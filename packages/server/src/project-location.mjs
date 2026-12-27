@@ -20,7 +20,7 @@ export const SLUG_MAX_LENGTH = 24;
 export { SLUG_PATTERN };
 export const RESERVED_SLUGS = new Set([
   'api', 'assets', 'ui', '__miyoo', 'projects', 'status', 'health', 'settings', 'static',
-  'favicon.ico', 'robots.txt', 'canvas', 'www', 'miyoo', 'localhost',
+  'admin', 'favicon.ico', 'robots.txt', 'canvas', 'www', 'miyoo', 'localhost',
 ]);
 
 export function normalizeSlugSegment(raw) {
