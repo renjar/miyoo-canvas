@@ -27,6 +27,33 @@ function createMemoryStorage() {
   };
 }
 
+/** 包装持久化存储以精确等待后台异步读写（含 WebCrypto 与 IDB 事务）全部落稳，避免固定 tick 竞态。 */
+function trackSnapshotStore(store) {
+  const pending = new Set();
+  const track = fn => (...args) => {
+    const promise = Promise.resolve().then(() => fn.apply(store, args));
+    const tracked = promise.finally(() => pending.delete(tracked));
+    pending.add(tracked);
+    return promise;
+  };
+  return {
+    ...store,
+    set: track(store.set),
+    get: track(store.get),
+    listSnapshotMeta: track(store.listSnapshotMeta),
+    listBoardStates: track(store.listBoardStates),
+    deleteByBoard: track(store.deleteByBoard),
+    clearProject: track(store.clearProject),
+    async flush() {
+      while (pending.size > 0) {
+        await Promise.allSettled([...pending]);
+        await new Promise(resolve => setImmediate(resolve));
+      }
+      await new Promise(resolve => setImmediate(resolve));
+    },
+  };
+}
+
 /**
  * 轻量级内存 IndexedDB 夹具，完整模拟 open / onupgradeneeded / transaction / get / put / delete / getAll。
  */
@@ -333,7 +360,7 @@ describe('snapshot-store 超龄、竞态守卫与实例级控制器（#198）', 
     const local = createMemoryStorage();
     const session = createMemoryStorage();
     let clock = 100_000;
-    const store = createSnapshotStore({ indexedDB: fakeIdb, sessionStorage: session, now: () => clock });
+    const store = trackSnapshotStore(createSnapshotStore({ indexedDB: fakeIdb, sessionStorage: session, now: () => clock }));
 
     const ctrlA = createBoardSnapshotController({
       isPublicReviewRef: { current: false },
@@ -366,15 +393,12 @@ describe('snapshot-store 超龄、竞态守卫与实例级控制器（#198）', 
     assert.equal(ctrlA.hasFreshSnapshot('home', clock), false);
 
     // 登出清空（clearStore: true）：authEpoch 递增且清空项目 IDB。
-    const flushAsync = async () => {
-      for (let i = 0; i < 6; i++) await Promise.resolve();
-    };
-    await flushAsync();
+    await store.flush();
     const nextEpoch = ctrlA.bumpAuthEpoch({ clearStore: true });
     assert.equal(nextEpoch, 1);
     assert.equal(ctrlA.snapshotEpoch(), 1);
     assert.equal(ctrlA.hasSnapshot('home'), false);
-    await flushAsync();
+    await store.flush();
     assert.equal(getRawRecords(fakeIdb).length, 0);
   });
 
@@ -382,11 +406,8 @@ describe('snapshot-store 超龄、竞态守卫与实例级控制器（#198）', 
     const fakeIdb = createFakeIndexedDB();
     const session = createMemoryStorage();
     let clock = 200_000;
-    const flushAsync = async () => {
-      for (let i = 0; i < 6; i++) await new Promise(resolve => setImmediate(resolve));
-    };
 
-    const storeA = createSnapshotStore({ indexedDB: fakeIdb, sessionStorage: session, now: () => clock });
+    const storeA = trackSnapshotStore(createSnapshotStore({ indexedDB: fakeIdb, sessionStorage: session, now: () => clock }));
     const ctrlA = createBoardSnapshotController({
       isPublicReviewRef: { current: true },
       store: storeA,
@@ -401,13 +422,13 @@ describe('snapshot-store 超龄、竞态守卫与实例级控制器（#198）', 
       viewerScope: 'aaaa1111bbbb2222',
     });
     ctrlA.setSnapshot('home\0v1', 'blob:home-a', { blob: makeBlob('secret-visitor-a'), capturedAt: clock });
-    await flushAsync();
+    await storeA.flush();
     assert.equal(getRawRecords(fakeIdb).length, 1);
     const keyA = session.getItem('miyoo-snapshot-aes:https://review.example.com\0demo');
     assert.ok(keyA);
 
     // 同标签页同 viewerScope 刷新：保留密钥并可 0ms 解密恢复。
-    const storeReloadSame = createSnapshotStore({ indexedDB: fakeIdb, sessionStorage: session, now: () => clock });
+    const storeReloadSame = trackSnapshotStore(createSnapshotStore({ indexedDB: fakeIdb, sessionStorage: session, now: () => clock }));
     const ctrlReloadSame = createBoardSnapshotController({
       isPublicReviewRef: { current: true },
       store: storeReloadSame,
@@ -421,7 +442,7 @@ describe('snapshot-store 超龄、竞态守卫与实例级控制器（#198）', 
       isPublicReview: true,
       viewerScope: 'aaaa1111bbbb2222',
     });
-    await flushAsync();
+    await storeReloadSame.flush();
     assert.equal(ctrlReloadSame.hasSnapshot('home'), true);
     assert.equal(session.getItem('miyoo-snapshot-aes:https://review.example.com\0demo'), keyA);
 
@@ -432,7 +453,7 @@ describe('snapshot-store 超龄、竞态守卫与实例级控制器（#198）', 
       isPublicReview: true,
       viewerScope: 'cccc3333dddd4444',
     });
-    await flushAsync();
+    await storeReloadSame.flush();
     assert.equal(session.getItem('miyoo-snapshot-aes:https://review.example.com\0demo'), null);
     assert.equal(ctrlReloadSame.hasSnapshot('home'), false);
     assert.equal(getRawRecords(fakeIdb).length, 0);
@@ -442,7 +463,7 @@ describe('snapshot-store 超龄、竞态守卫与实例级控制器（#198）', 
     await storeReloadSame.set('other\0v1', makeBlob('other-project'), {
       context: { origin: 'https://review.example.com', projectSlug: 'other', isPublicReview: true, viewerScope: 'eeee5555ffff6666' },
     });
-    await flushAsync();
+    await storeReloadSame.flush();
     assert.equal(getRawRecords(fakeIdb).length, 2);
 
     await clearProjectPersistentSnapshots({
