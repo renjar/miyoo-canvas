@@ -44,7 +44,7 @@
   left: -9px;
   width: 18px;
   height: 18px;
-  border-radius: 50%;
+  border-radius: var(--rounded-full);
   border: 1.5px solid var(--agent-color);
   background: color-mix(in srgb, var(--agent-color) 16%, transparent);
   transform: scale(0.35);
@@ -256,7 +256,7 @@
   min-block-size: 22px;
   padding: 0;
   border: 0;
-  border-radius: 50%;
+  border-radius: var(--rounded-full);
   background: transparent;
   color: var(--colors-text-disabled);
   line-height: 0;
@@ -273,7 +273,7 @@
   min-block-size: 22px;
   padding: 0;
   border: 0;
-  border-radius: 50%;
+  border-radius: var(--rounded-full);
   background: transparent;
   color: var(--colors-text-disabled);
   line-height: 0;
@@ -296,7 +296,7 @@
   min-block-size: 22px;
   padding: 0;
   border: 0;
-  border-radius: 50%;
+  border-radius: var(--rounded-full);
   background: var(--agent-color, var(--colors-surface-sunken));
   color: #fff;
   font: var(--typography-label);
@@ -396,7 +396,7 @@ html[data-a11y="true"] .agent-avatar-button:focus {
   opacity: 0.45;
 }
 .agent-target-icon--initial {
-  border-radius: 50%;
+  border-radius: var(--rounded-full);
   background: var(--agent-color, var(--colors-surface-sunken));
   color: #fff;
   font-size: calc(10px * var(--ui-font-scale, 1));
@@ -433,7 +433,7 @@ html[data-a11y="true"] .agent-avatar-button:focus {
   z-index: 2;
   inline-size: 6px;
   block-size: 6px;
-  border-radius: 50%;
+  border-radius: var(--rounded-full);
   border: 0;
   box-shadow: 0 0 0 1.25px var(--glass-surface-opaque, var(--colors-surface));
   background: var(--agent-color);
@@ -473,7 +473,7 @@ html[data-a11y="true"] .agent-avatar-button:focus {
   inline-size: 100%;
   padding: var(--spacing-1) var(--spacing-2);
   border: 0;
-  border-radius: var(--rounded-md);
+  border-radius: var(--rounded-hover-card-item);
   background: transparent;
   color: var(--colors-text);
   text-align: left;
@@ -531,7 +531,7 @@ html[data-a11y="true"] .agent-avatar-button:focus {
   gap: var(--spacing-2);
   min-block-size: 30px;
   padding: 5px var(--spacing-2);
-  border-radius: var(--rounded-md);
+  border-radius: var(--rounded-hover-card-item);
 }
 .agent-hover-popover-row:hover {
   background: var(--fill-hover);
@@ -687,7 +687,7 @@ html[data-a11y="true"] .agent-avatar-button:focus {
   inline-size: 100%;
   padding: 4px var(--spacing-2);
   border: 0;
-  border-radius: var(--rounded-sm);
+  border-radius: var(--rounded-hover-card-item);
   background: transparent;
   color: var(--colors-text);
   font: var(--typography-label);
@@ -716,7 +716,7 @@ html[data-a11y="true"] .agent-avatar-button:focus {
   min-block-size: 36px;
   padding: 6px 8px;
   border: 0;
-  border-radius: var(--rounded-md);
+  border-radius: var(--rounded-hover-popover-item);
   background: transparent;
   color: var(--colors-text);
   text-align: start;
@@ -1025,7 +1025,7 @@ html[data-a11y="true"] .agent-avatar-button:focus {
   flex: none;
   padding: 0;
   border: 0;
-  border-radius: var(--rounded-md);
+  border-radius: var(--rounded-hover-compact);
   background: transparent;
   color: var(--colors-text-secondary);
   cursor: pointer;
@@ -1063,7 +1063,7 @@ html[data-a11y="true"] .agent-avatar-button:focus {
   flex: none;
   padding: 0;
   border: 0;
-  border-radius: var(--rounded-md);
+  border-radius: var(--rounded-hover-compact);
   background: transparent;
   color: var(--colors-text-secondary);
   cursor: pointer;
@@ -1080,7 +1080,7 @@ html[data-a11y="true"] .agent-avatar-button:focus {
 .agent-picker-rail-indicator {
   position: absolute;
   inset: 0;
-  border-radius: var(--rounded-md);
+  border-radius: var(--rounded-hover-compact);
   background: var(--fill-selected);
   pointer-events: none;
   z-index: 0;
@@ -1130,7 +1130,7 @@ html[data-a11y="true"] .agent-avatar-button:focus {
   position: absolute;
   inset: 0 auto auto 0;
   box-sizing: border-box;
-  border-radius: calc(var(--rounded-panel) - 6px);
+  border-radius: var(--rounded-hover-popover-item);
   background: var(--fill-hover);
   pointer-events: none;
   z-index: 0;
@@ -1151,7 +1151,7 @@ html[data-a11y="true"] .agent-avatar-button:focus {
   min-block-size: 30px;
   padding: 5px 8px;
   border: 0;
-  border-radius: calc(var(--rounded-panel) - 6px);
+  border-radius: var(--rounded-hover-popover-item);
   background: transparent;
   color: var(--colors-text);
   font: var(--typography-body-sm);
@@ -1380,7 +1380,7 @@ html[data-input-modality="keyboard"] .agent-picker-model-item:focus-visible {
 .agent-picker-active-pill {
   position: absolute;
   inset: 0 0 auto 0;
-  border-radius: calc(var(--rounded-panel) - 6px);
+  border-radius: var(--rounded-hover-popover-item);
   background: var(--fill-hover);
   pointer-events: none;
   z-index: 0;
@@ -1401,7 +1401,7 @@ html[data-input-modality="keyboard"] .agent-picker-model-item:focus-visible {
   display: flex;
   align-items: center;
   gap: 2px;
-  border-radius: calc(var(--rounded-panel) - 6px);
+  border-radius: var(--rounded-hover-popover-item);
   transition: background-color var(--motion-fast) var(--ease-out);
 }
 .agent-picker-session-row-wrap:hover {
@@ -1423,7 +1423,7 @@ html[data-input-modality="keyboard"] .agent-picker-model-item:focus-visible {
   min-block-size: 34px;
   padding: 5px 8px;
   border: 0;
-  border-radius: calc(var(--rounded-panel) - 6px);
+  border-radius: var(--rounded-hover-popover-item);
   background: transparent;
   color: var(--colors-text);
   font: var(--typography-body-sm);
@@ -1516,7 +1516,7 @@ html[data-input-modality="keyboard"] .agent-picker-session-row:focus-visible {
   min-block-size: 32px;
   padding: 5px 8px;
   border: 0;
-  border-radius: calc(var(--rounded-panel) - 6px);
+  border-radius: var(--rounded-hover-popover-item);
   background: transparent;
   color: var(--colors-text);
   font: var(--typography-body-sm);
@@ -1573,7 +1573,7 @@ html[data-input-modality="keyboard"] .agent-picker-footer-action:focus-visible {
   min-block-size: 44px;
   padding: var(--spacing-sm);
   border: 0;
-  border-radius: calc(var(--rounded-panel) - 6px);
+  border-radius: var(--rounded-hover-popover-item);
   background: transparent;
   color: var(--colors-text);
   font: var(--typography-body-sm);
@@ -1643,7 +1643,7 @@ html[data-input-modality="keyboard"] .agent-picker-bot-item:focus-visible {
   min-block-size: 32px;
   padding: 0 var(--spacing-sm);
   border: 0;
-  border-radius: var(--rounded-md);
+  border-radius: var(--rounded-hover-card-item);
   background: transparent;
   color: var(--colors-text);
   font: var(--typography-body-sm);
@@ -1677,7 +1677,7 @@ html[data-input-modality="keyboard"] .agent-picker-bot-item:focus-visible {
   flex: none;
   width: var(--presence-dot-size);
   height: var(--presence-dot-size);
-  border-radius: 50%;
+  border-radius: var(--rounded-full);
   background: var(--agent-color);
 }
 .agent-status-button .agent-status-dot { margin-inline-end: var(--spacing-xs); vertical-align: middle; }

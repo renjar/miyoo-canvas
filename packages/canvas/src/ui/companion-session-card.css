@@ -148,7 +148,7 @@
   min-block-size: 44px;
   padding: var(--spacing-sm) var(--spacing-sm) var(--spacing-sm) var(--spacing-md);
   border: 0;
-  border-radius: var(--rounded-md);
+  border-radius: var(--rounded-hover-card-item);
   background: color-mix(in srgb, var(--colors-warning) 11%, var(--colors-surface));
   color: color-mix(in srgb, var(--colors-warning) 82%, var(--colors-text));
   font: var(--typography-body-sm);
@@ -231,7 +231,7 @@
 .csc-aux-stack .companion-ask-option {
   padding: var(--spacing-xs) var(--spacing-sm);
   border: 1px solid transparent;
-  border-radius: var(--rounded-md);
+  border-radius: var(--rounded-hover-card-item);
   background: var(--fill-hover);
 }
 

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import test from 'node:test';
 
 const css = file => readFileSync(new URL('../../src/' + file, import.meta.url), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
@@ -259,4 +259,65 @@ test('世界锚点层层级低于左右侧栏、Chat 圆角继承裁切与 14px 
   const cardMorph = declarations(entryCss, '.companion-morph-surface[data-stage="session-card"]');
   assert.equal(cardMorph.get('background-color'), 'var(--colors-surface)');
   assert.equal(cardMorph.get('backdrop-filter'), 'none');
+});
+
+test('hover / 选中背景圆角按场景统一语义令牌化，禁止散落手写 calc 与混用旧圆角变量', () => {
+  const rootTokens = declarations(source.split('@supports')[0], ':root');
+  for (const [token, expected] of [
+    ['--rounded-hover-popover-item', 'calc(var(--rounded-panel) - 6px)'],
+    ['--rounded-hover-panel-item', 'var(--rounded-lg)'],
+    ['--rounded-hover-card-item', 'var(--rounded-md)'],
+    ['--rounded-hover-compact', 'var(--rounded-md)'],
+  ]) {
+    assert.equal(rootTokens.get(token), expected, `${token} 必须在 tokens.css :root 中定义且为合法语义值`);
+  }
+
+  const uiDir = new URL('../../src/ui/', import.meta.url);
+  const uiCssFiles = readdirSync(uiDir).filter(name => name.endsWith('.css'));
+  assert.ok(uiCssFiles.length > 0, 'packages/canvas/src/ui/ 应包含样式文件');
+  for (const file of uiCssFiles) {
+    const content = css('ui/' + file);
+    assert.doesNotMatch(
+      content,
+      /calc\(\s*var\(--rounded-panel\)\s*-/,
+      `${file} 禁止散落手写 calc(var(--rounded-panel) - ...)，请改用 --rounded-hover-* 语义令牌`,
+    );
+    assert.doesNotMatch(
+      content,
+      /var\(--radius-full\)/,
+      `${file} 禁止混用 var(--radius-full)，请统一使用 var(--rounded-full)`,
+    );
+    assert.doesNotMatch(
+      content,
+      /var\(--radius-inner\)/,
+      `${file} 禁止混用 var(--radius-inner)，请统一使用 --rounded-* 语义令牌`,
+    );
+    assert.doesNotMatch(
+      content,
+      /border-radius\s*:\s*50%\s*;/,
+      `${file} 禁止手写 border-radius: 50%，请统一使用 var(--rounded-full)`,
+    );
+  }
+
+  const agentCss = css('ui/agent-presence.css');
+  const slashCss = css('ui/slash-command-menu.css');
+  const branchedCss = css('ui/branched-menu.css');
+  const shellCss = css('ui/shell.css');
+  for (const [text, selector, token] of [
+    [agentCss, '.agent-picker-bot-item', '--rounded-hover-popover-item'],
+    [agentCss, '.agent-picker-session-row', '--rounded-hover-popover-item'],
+    [agentCss, '.agent-picker-model-item', '--rounded-hover-popover-item'],
+    [slashCss, '.slash-command-item', '--rounded-hover-popover-item'],
+    [slashCss, '.slash-command-active-pill', '--rounded-hover-popover-item'],
+    [branchedCss, '.bm-hover-pill', '--rounded-hover-panel-item'],
+    [branchedCss, '.bm-item-row', '--rounded-hover-panel-item'],
+    [shellCss, '.global-settings-nav-item', '--rounded-hover-panel-item'],
+    [primitives, '.ui-list-row', '--rounded-hover-card-item'],
+    [shellCss, '.global-settings-bot-row', '--rounded-hover-card-item'],
+    [shellCss, '.canvas-token-option', '--rounded-hover-card-item'],
+    [agentCss, '.agent-picker-provider-btn', '--rounded-hover-compact'],
+    [shellCss, '.scene-nav-icon-trigger', '--rounded-hover-compact'],
+  ]) {
+    assert.equal(declarations(text, selector).get('border-radius'), `var(${token})`, `${selector} 应使用 ${token}`);
+  }
 });

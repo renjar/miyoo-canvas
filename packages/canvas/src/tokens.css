@@ -91,6 +91,11 @@
   --rounded-composer-multiline: 18px;
   --rounded-capsule: 22px;
   --rounded-full: 9999px;
+  /* 按外层容器与交互场景划分的 hover / 选中背景语义圆角（同心圆角：内圆角 = 外圆角 - 间距） */
+  --rounded-hover-popover-item: calc(var(--rounded-panel) - 6px);
+  --rounded-hover-panel-item: var(--rounded-lg);
+  --rounded-hover-card-item: var(--rounded-md);
+  --rounded-hover-compact: var(--rounded-md);
   --spacing-xxs: 2px;
   --spacing-xs: 4px;
   --spacing-sm: 8px;

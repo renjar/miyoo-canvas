@@ -34,7 +34,7 @@
 .slash-command-active-pill {
   position: absolute;
   inset: 0 6px auto 6px;
-  border-radius: calc(var(--rounded-panel) - 6px);
+  border-radius: var(--rounded-hover-popover-item);
   background: var(--fill-hover);
   pointer-events: none;
   z-index: 0;
@@ -68,7 +68,7 @@
   inline-size: 100%;
   padding: 6px var(--spacing-sm);
   border: 0;
-  border-radius: calc(var(--rounded-panel) - 6px);
+  border-radius: var(--rounded-hover-popover-item);
   background: transparent;
   color: var(--colors-text);
   text-align: start;
