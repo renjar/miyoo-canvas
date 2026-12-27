@@ -1,0 +1,117 @@
+/* MiYoo Canvas Product Site — Dual-mode tokens
+ * Default: Obsidian dark engineering surface · Toggle: Warm paper light mode
+ * Brand accent: 40° Iris violet (strictly restrained)
+ */
+
+:root,
+[data-theme='dark'] {
+  color-scheme: dark;
+
+  --surface-base: #0b090f;
+  --surface-alt: #100d16;
+  --surface-raised: #16121f;
+  --surface-card: #1a1524;
+  --surface-card-hover: #211b2e;
+  --surface-pill: rgba(247, 243, 238, 0.08);
+  --surface-pill-hover: rgba(247, 243, 238, 0.14);
+  --surface-glass: rgba(11, 9, 15, 0.78);
+  --surface-code: #120e1a;
+  --surface-canvas: #0f0c16;
+
+  --ink-primary: #f7f3ee;
+  --ink-secondary: #c1b7c7;
+  --ink-muted: #8e8399;
+  --ink-on-primary: #14101b;
+
+  --btn-primary-bg: #f7f3ee;
+  --btn-primary-hover: #dfd3f7;
+  --btn-primary-ink: #14101b;
+
+  --iris: #a788e6;
+  --iris-strong: #926ce0;
+  --iris-soft: rgba(167, 136, 230, 0.14);
+  --iris-contrast: #14101b;
+
+  --connector-muted: rgba(247, 243, 238, 0.22);
+  --dot-grid: rgba(247, 243, 238, 0.07);
+  --live-green: #58c996;
+  --live-green-soft: rgba(88, 201, 150, 0.16);
+  --warn-soft: rgba(232, 180, 102, 0.14);
+  --warn-ink: #ecc380;
+
+  --radius-sm: 8px;
+  --radius-md: 10px;
+  --radius-lg: 16px;
+  --radius-xl: 22px;
+
+  --font-sans: 'PingFang SC', 'Hiragino Sans GB', 'SF Pro Text', -apple-system, BlinkMacSystemFont,
+    'Helvetica Neue', 'Noto Sans SC', sans-serif;
+  --font-display: 'PingFang SC', 'Hiragino Sans GB', 'SF Pro Display', -apple-system,
+    BlinkMacSystemFont, 'Helvetica Neue', 'Noto Sans SC', sans-serif;
+  --font-mono: 'SF Mono', 'JetBrains Mono', ui-monospace, Menlo, Monaco, Consolas, monospace;
+
+  --header-h: 64px;
+  --container-max: 1160px;
+}
+
+[data-theme='light'] {
+  color-scheme: light;
+
+  --surface-base: #f7f3ee;
+  --surface-alt: #efeae2;
+  --surface-raised: #ebe4d9;
+  --surface-card: #ffffff;
+  --surface-card-hover: #fdfbf8;
+  --surface-pill: rgba(34, 28, 38, 0.065);
+  --surface-pill-hover: rgba(34, 28, 38, 0.12);
+  --surface-glass: rgba(247, 243, 238, 0.84);
+  --surface-code: #ece5da;
+  --surface-canvas: #f1ece4;
+
+  --ink-primary: #221c26;
+  --ink-secondary: #55495c;
+  --ink-muted: #706378;
+  --ink-on-primary: #faf8f5;
+
+  --btn-primary-bg: #221c26;
+  --btn-primary-hover: #764fd1;
+  --btn-primary-ink: #faf8f5;
+
+  --iris: #764fd1;
+  --iris-strong: #643fc0;
+  --iris-soft: rgba(118, 79, 209, 0.11);
+  --iris-contrast: #faf8f5;
+
+  --connector-muted: rgba(34, 28, 38, 0.22);
+  --dot-grid: rgba(34, 28, 38, 0.08);
+  --live-green: #22845b;
+  --live-green-soft: rgba(34, 132, 91, 0.12);
+  --warn-soft: rgba(178, 118, 30, 0.12);
+  --warn-ink: #8e5a10;
+}
+
+/* Smooth circular View Transition on theme toggle */
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation: none;
+  mix-blend-mode: normal;
+}
+
+::view-transition-new(root) {
+  animation: theme-reveal 0.45s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes theme-reveal {
+  from {
+    clip-path: circle(0px at var(--vt-x, 50%) var(--vt-y, 50%));
+  }
+  to {
+    clip-path: circle(var(--vt-r, 150vmax) at var(--vt-x, 50%) var(--vt-y, 50%));
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  ::view-transition-new(root) {
+    animation: none;
+  }
+}
