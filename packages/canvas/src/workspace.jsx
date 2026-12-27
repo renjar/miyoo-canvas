@@ -550,12 +550,14 @@ function Workspace({ data, patchDocument, refreshData, fileError, connected, cha
           canCollaborateAgent={capabilities.canCollaborateAgent}
           isPublicReview={isPublicReview}
           agents={mergedAgents}
-          targetAgent={companion.sceneBoundAgent ?? inspectorTargetAgent ?? commentTargetAgent}
+          targetAgent={companion.selectedBot ?? companion.sceneBoundAgent ?? inspectorTargetAgent ?? commentTargetAgent}
+          selectedBot={companion.selectedBot}
           launchState={agentLaunch}
           storage={storage()}
           voice={voice}
           promptVoiceResult={companion.promptVoiceResult}
-          onSelectSession={agent => handleSelectTargetAgent?.(agent, null)}
+          onSelectBot={companion.handleSelectBot}
+          onSelectSession={agent => companion.handleSelectSession(agent, null)}
           onConfirmLaunch={agentLaunch?.launchSession ? async cfg => {
             const res = await agentLaunch.launchSession({ ...cfg, boardId: null, groupId: current?.id && !String(current.id).startsWith(':') ? current.id : null, groupTitle: current?.title ?? null });
             if (res?.ok) handleLaunchedSession?.(res, null);

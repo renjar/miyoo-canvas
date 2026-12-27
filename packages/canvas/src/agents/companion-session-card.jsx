@@ -30,7 +30,7 @@ import { AgentPickerPopover } from './agent-picker-popover';
 import { isSameLaunchConfig, resolveInitialPickerView } from './agent-launch-model.mjs';
 import { AgentTargetIcon } from './agent-status-pill';
 import { CompanionAskUserCard } from './companion-ask-user-card';
-import { ChangeItemActionRow, CompanionInlineError, buildPendingLaunchDisplayAgent, buildSelectedBotDisplayAgent, launchPendingConfigIfNeeded } from './companion-inline-error';
+import { ChangeItemActionRow, CompanionInlineError, buildPendingLaunchDisplayAgent, buildSelectedBotDisplayAgent, launchPendingConfigIfNeeded, useDefaultBotTarget } from './companion-inline-error';
 import { SlashCommandMenu, useSlashCommandTrigger } from './slash-command-menu';
 import { companionStreamStore, isAskVisibleForScene, useCompanionStreamStore } from './companion-stream-store.mjs';
 import {
@@ -147,7 +147,7 @@ export function CompanionSessionCard({
   slashMenu = null, renderSlashMenu = null, onInputKeyDown = null, inputCaretChange = null,
   submitError = '', submitErrorCode = null, onRetrySubmit = null, onClearSubmitError = null,
   onAskUserAnswered = null,
-  selectedBot = null,
+  selectedBot = undefined,
   onSelectBot = null,
   store = companionStreamStore,
 }) {
@@ -159,6 +159,7 @@ export function CompanionSessionCard({
   const [composerPickerView, setComposerPickerView] = useState('sessions');
   const [pendingLaunchConfig, setPendingLaunchConfig] = useState(null);
   const [localSelectedBot, setLocalSelectedBot] = useState(null);
+  const [preferSessionTarget, setPreferSessionTarget] = useState(false);
   const [verifiedItemIds, setVerifiedItemIds] = useState(() => new Set());
   const layoutRef = useRef(null);
   const inputRef = useRef(null);
@@ -337,9 +338,11 @@ export function CompanionSessionCard({
 
   const hasPendingStyles = Array.isArray(pendingStyleItemIds) && pendingStyleItemIds.length > 0;
 
+  const isBotControlled = selectedBot !== undefined;
+  const { defaultBot, onlineBotCount } = useDefaultBotTarget({ launchState, storage, sceneId, enabled: !isBotControlled });
   const activeBotTarget = pendingLaunchConfig?.agent
     ? null
-    : (selectedBot ?? localSelectedBot ?? (activeSession?.kind === 'bot' ? activeSession : null));
+    : (isBotControlled ? selectedBot : (preferSessionTarget ? null : (localSelectedBot ?? (activeSession?.kind === 'bot' ? activeSession : defaultBot))));
 
   const handleSend = async (submittedValue = displayFollowUpText) => {
     const trimmed = String(submittedValue ?? displayFollowUpText ?? '').trim();
@@ -425,12 +428,14 @@ export function CompanionSessionCard({
 
   const handleLaunchSelectionChange = useCallback(cfg => {
     if (!cfg?.agent) return;
+    setPreferSessionTarget(true);
     setLocalSelectedBot(null);
     setPendingLaunchConfig(prev => (isSameLaunchConfig(prev, cfg) ? prev : cfg));
   }, []);
 
   const handleSelectBot = useCallback(bot => {
     setPendingLaunchConfig(null);
+    setPreferSessionTarget(false);
     setLocalSelectedBot(buildSelectedBotDisplayAgent(bot));
     onSelectBot?.(bot);
     setComposerPickerOpen(false);
@@ -499,8 +504,8 @@ export function CompanionSessionCard({
           storage={storage} confirmLabel="开本场景新会话"
           onSelectionChange={handleLaunchSelectionChange}
           onSelectBot={handleSelectBot}
-          onSelectSession={agent => { setPendingLaunchConfig(null); setLocalSelectedBot(null); onSelectSession?.(agent); setComposerPickerOpen(false); }}
-          onConfirmLaunch={onCreateSession ? async cfg => { const res = await onCreateSession(cfg); if (res?.ok) { setLocalSelectedBot(null); setComposerPickerOpen(false); } return res; } : null}
+          onSelectSession={agent => { setPendingLaunchConfig(null); setPreferSessionTarget(true); setLocalSelectedBot(null); onSelectSession?.(agent); setComposerPickerOpen(false); }}
+          onConfirmLaunch={onCreateSession ? async cfg => { const res = await onCreateSession(cfg); if (res?.ok) { setPreferSessionTarget(true); setLocalSelectedBot(null); setComposerPickerOpen(false); } return res; } : null}
           onClose={reason => {
             setComposerPickerOpen(false);
             if (reason === 'confirmed' && typeof requestAnimationFrame === 'function') {
@@ -536,8 +541,7 @@ export function CompanionSessionCard({
                     agents,
                     launchAvailable: Boolean(launchState?.available),
                     pendingLaunchConfig,
-                    selectedBot: activeBotTarget,
-                    hasBots: Boolean(launchState?.bots?.length),
+                    hasBots: onlineBotCount > 0,
                   }));
                   return next;
                 });

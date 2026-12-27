@@ -17,7 +17,7 @@ import { AgentTargetIcon } from './agent-status-pill';
 import { isSameLaunchConfig, resolveInitialPickerView } from './agent-launch-model.mjs';
 import { CAPSULE_EXPANDED_WIDTH, CompanionCapsule, resolveLeadingIconMorph } from './companion-capsule';
 import { CompanionSessionCard } from './companion-session-card';
-import { buildPendingLaunchDisplayAgent, buildSelectedBotDisplayAgent, launchPendingConfigIfNeeded, resolveSubmitOutcome, runCompanionFollowUpSubmit } from './companion-inline-error';
+import { buildPendingLaunchDisplayAgent, buildSelectedBotDisplayAgent, launchPendingConfigIfNeeded, resolveSubmitOutcome, runCompanionFollowUpSubmit, useDefaultBotTarget } from './companion-inline-error';
 import { SLASH_ITEM_KINDS } from './slash-command-model.mjs';
 import { companionStreamStore, isAskVisibleForScene, useCompanionStreamStore } from './companion-stream-store.mjs';
 import {
@@ -52,7 +52,7 @@ export function CompanionEntrySurface({
   changeItems = EMPTY, focusItems = EMPTY, focusPin = null, anchorStore = canvasAnchorStore,
   cameraStore = canvasCameraStore, bridges = null, voice = null, promptVoiceResult = null, restoreNotice = null,
   lastPointerPoint = null, layoutVersion = 0, layoutSnapshot = null, obstacles = null, viewportRect = null, inspectorRect = null,
-  toolbarRect = null, leftPanelRect = null, bottomBarRect = null, selectedBot = null, onSelectBot = null, onSelectSession = null, onConfirmLaunch = null,
+  toolbarRect = null, leftPanelRect = null, bottomBarRect = null, selectedBot = undefined, onSelectBot = null, onSelectSession = null, onConfirmLaunch = null,
   onSubmitPrompt = null, onSendFollowUp = null, onRestoreAnchor = null, onVerifyItem = null, onUndoPendingStyles = null,
   onDeleteDraftPin = null, onChangeFreeDraftText = null, onExpandPinToSessionCard = null,
   initialDraftText = '', onChangeDraftText = null, onDismissCommentDraft = null, onDismissSceneEntry = null, onOutsideDismiss = null,
@@ -77,8 +77,10 @@ export function CompanionEntrySurface({
   const [submenuOpen, setSubmenuOpen] = useState(false);
   const [agentPickerOpen, setAgentPickerOpen] = useState(false), [agentPickerView, setAgentPickerView] = useState('sessions');
   const [pendingLaunchConfig, setPendingLaunchConfig] = useState(null), [hasPendingSubmit, setHasPendingSubmit] = useState(false);
-  const [localSelectedBot, setLocalSelectedBot] = useState(null);
-  const activeSelectedBot = selectedBot ?? localSelectedBot ?? (targetAgent?.kind === 'bot' ? targetAgent : null);
+  const [localSelectedBot, setLocalSelectedBot] = useState(null), [preferSessionTarget, setPreferSessionTarget] = useState(false);
+  const isBotControlled = selectedBot !== undefined;
+  const { defaultBot, onlineBotCount } = useDefaultBotTarget({ launchState, storage, sceneId, enabled: !isBotControlled });
+  const activeSelectedBot = isBotControlled ? selectedBot : (preferSessionTarget ? null : (localSelectedBot ?? (targetAgent?.kind === 'bot' ? targetAgent : defaultBot)));
   const effectiveTargetAgent = pendingLaunchConfig?.agent ? buildPendingLaunchDisplayAgent(pendingLaunchConfig, launchState) : (activeSelectedBot ?? targetAgent);
   const [pillHovered, setPillHovered] = useState(false), [capsuleMultiline, setCapsuleMultiline] = useState(false);
   const [morphing, setMorphing] = useState(false), [pinMorphSettled, setPinMorphSettled] = useState(false);
@@ -340,12 +342,12 @@ export function CompanionEntrySurface({
   const handleAgentPickerOpenChange = useCallback((nextOpen, opts = null) => {
     const isOpen = Boolean(nextOpen);
     if (!isOpen) { pendingSubmitRef.current = null; setHasPendingSubmit(false); }
-    else setAgentPickerView(opts?.view || resolveInitialPickerView({ agents, launchAvailable: Boolean(launchState?.available), pendingLaunchConfig, selectedBot: pendingLaunchConfig?.agent ? null : activeSelectedBot, hasBots: Boolean(launchState?.bots?.length) }));
+    else setAgentPickerView(opts?.view || resolveInitialPickerView({ agents, launchAvailable: Boolean(launchState?.available), pendingLaunchConfig, hasBots: onlineBotCount > 0 }));
     submenuOpenRef.current = isOpen; setAgentPickerOpen(isOpen); setSubmenuOpen(isOpen);
     if (isOpen && !dirtyLockedRef.current) { dirtyLockedRef.current = true; dispatch({ type: 'SET_DIRTY', patch: { hasOpenSubmenu: true } }); }
-  }, [dispatch, agents, launchState?.available, launchState?.bots?.length, pendingLaunchConfig, activeSelectedBot]);
+  }, [dispatch, agents, launchState?.available, onlineBotCount, pendingLaunchConfig]);
   const handleAgentPickerViewChange = useCallback(nextView => { if (nextView === 'sessions') setPendingLaunchConfig(null); setAgentPickerView(nextView); }, []);
-  const handleLaunchSelectionChange = useCallback(cfg => { if (!cfg?.agent) return; setLocalSelectedBot(null); setPendingLaunchConfig(prev => (isSameLaunchConfig(prev, cfg) ? prev : cfg)); }, []);
+  const handleLaunchSelectionChange = useCallback(cfg => { if (!cfg?.agent) return; setPreferSessionTarget(true); setLocalSelectedBot(null); setPendingLaunchConfig(prev => (isSameLaunchConfig(prev, cfg) ? prev : cfg)); }, []);
   const handleCardDirtyChange = useCallback(patch => {
     if (patch && Object.prototype.hasOwnProperty.call(patch, 'hasOpenSubmenu')) submenuOpenRef.current = Boolean(patch.hasOpenSubmenu);
     const fullPatch = { hasInputFocus: false, isRecording: false, ...patch };
@@ -407,19 +409,19 @@ export function CompanionEntrySurface({
 
   const handleCapsuleSelectBot = bot => {
     const normalizedBot = buildSelectedBotDisplayAgent(bot);
-    setPendingLaunchConfig(null); setLocalSelectedBot(normalizedBot); onSelectBot?.(bot);
+    setPendingLaunchConfig(null); setPreferSessionTarget(false); setLocalSelectedBot(normalizedBot); onSelectBot?.(bot);
     const pendingText = pendingSubmitRef.current; pendingSubmitRef.current = null; setHasPendingSubmit(false);
     if (pendingText !== null && normalizedBot?.agentId) void handleSubmit(pendingText, { targetAgentId: normalizedBot.agentId });
   };
   const handleCapsuleSelectSession = agent => {
-    setPendingLaunchConfig(null); setLocalSelectedBot(null); onSelectSession?.(agent);
+    setPendingLaunchConfig(null); setPreferSessionTarget(true); setLocalSelectedBot(null); onSelectSession?.(agent);
     const pendingText = pendingSubmitRef.current; pendingSubmitRef.current = null; setHasPendingSubmit(false);
     if (pendingText !== null) void handleSubmit(pendingText, { targetAgentId: agent?.agentId ?? null });
   };
   const handleCapsuleConfirmLaunch = onConfirmLaunch ? async cfg => {
     const pendingText = pendingSubmitRef.current;
     const res = await onConfirmLaunch(cfg);
-    if (res?.ok) setLocalSelectedBot(null);
+    if (res?.ok) { setPreferSessionTarget(true); setLocalSelectedBot(null); }
     if (res?.ok && pendingText !== null) { pendingSubmitRef.current = null; setHasPendingSubmit(false); void handleSubmit(pendingText, { targetAgentId: res.agentId ?? res.agent?.agentId ?? res.session?.agentId ?? null }); }
     return res;
   } : null;

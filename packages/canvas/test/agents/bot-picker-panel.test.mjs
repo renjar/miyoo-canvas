@@ -5,11 +5,15 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import {
   BOT_PICKER_PREF_KEY,
   buildSelectBotPayload,
+  filterOnlineBots,
+  isOnlineBot,
   loadSelectedBotPreference,
   normalizeBotDescriptors,
   normalizeFetchBotsResult,
   resolveBotScopeKey,
   resolveBotStatusMeta,
+  resolveDefaultBot,
+  resolveEffectivePickerView,
   resolveInitialPickerView,
   resolveSelectedBotId,
   resolveServerBotId,
@@ -142,56 +146,80 @@ test('[纯函数] #233 BotDescriptor 规整、头像地址安全校验、状态�
   assert.equal(loadSelectedBotPreference(store, scopeA), null);
 });
 
-test('[SSR] #233 有可用 Bot 时左侧栏最顶部固定 Bot 入口并默认激活，右侧渲染头像/首字母兜底/简介/状态点/选中态', async () => {
+test('[SSR] #233 第一层统一列表合并在线 Bot（置顶无副标题无绿点）与已连接会话（对勾互斥），第二层 create 彻底不含 Bot', async () => {
   const { AgentPickerPanel } = await loadBundledModule('src/agents/agent-picker-popover.jsx', { shimReactDom: true });
 
-  const html = renderToStaticMarkup(React.createElement(AgentPickerPanel, {
-    view: 'create',
+  const botsWithPausedAndOffline = [
+    ...SAMPLE_BOTS,
+    {
+      id: 'bot-paused',
+      host: 'generic-runner',
+      name: 'Paused Bot',
+      avatarUrl: '',
+      description: '已暂停不应显示',
+      status: 'paused',
+      targetAddress: 'runner://bots/paused',
+    },
+  ];
+
+  // 1) 第一层统一列表：在线 Bot 置顶（过滤 offline / paused）、无副标题无状态点、与已连接会话共用分隔线且选中对勾互斥
+  const unifiedHtml = renderToStaticMarkup(React.createElement(AgentPickerPanel, {
+    view: 'sessions',
     launchState: BASE_LAUNCH_STATE,
     agents: [{ agentId: 's-1', name: 'Codex', canWake: true }],
-    bots: SAMPLE_BOTS,
+    bots: botsWithPausedAndOffline,
     selectedBotId: 'bot-design',
+    selectedAgentId: 's-1',
     confirmLabel: '新建会话',
     onConfirmLaunch: async () => ({ ok: true }),
     onViewChange: () => {},
   }));
 
-  const botTabIdx = html.indexOf('data-testid="agent-picker-bot-tab"');
-  const backIdx = html.indexOf('data-testid="agent-picker-switch-sessions"');
-  const providerIdx = html.indexOf('data-testid="agent-launch-provider"');
-  assert.ok(botTabIdx > 0, '应渲染固定 Bot 入口');
-  assert.ok(backIdx > botTabIdx, 'Bot 入口必须位于左侧栏最顶部（返回会话按钮之上）');
-  assert.ok(providerIdx > backIdx, '编码 Agent 图标应位于 Bot 入口与返回按钮下方');
-  assert.match(html, /data-testid="agent-picker-bot-tab"[^>]*data-selected="true"/);
-  assert.match(html, /aria-selected="true"[^>]*aria-label="Bot"|aria-label="Bot"[^>]*aria-selected="true"/);
+  assert.match(unifiedHtml, /data-agent-picker-active-view="sessions"/);
+  assert.match(unifiedHtml, /data-testid="agent-session-list"/);
+  const botIdx = unifiedHtml.indexOf('data-bot-id="bot-design"');
+  const dividerIdx = unifiedHtml.indexOf('data-testid="agent-picker-section-divider"');
+  const sessionIdx = unifiedHtml.indexOf('data-agent-pick="s-1"');
+  const createTriggerIdx = unifiedHtml.indexOf('data-testid="agent-create-session-trigger"');
+  assert.ok(botIdx > 0 && dividerIdx > botIdx && sessionIdx > dividerIdx && createTriggerIdx > sessionIdx, '第一层列表顺序应为：在线 Bot → 分隔线 → 已连接会话 → 新建会话');
+  assert.match(unifiedHtml, /data-bot-id="bot-design"[^>]*data-selected="true"/);
+  assert.match(unifiedHtml, /data-bot-id="bot-qa"/);
+  assert.doesNotMatch(unifiedHtml, /data-bot-id="bot-unsafe"/, 'offline Bot 不应出现在第一层列表');
+  assert.doesNotMatch(unifiedHtml, /data-bot-id="bot-paused"/, 'paused Bot 不应出现在第一层列表');
+  assert.match(unifiedHtml, /src="\/api\/bots\/avatar\?id=bot-design"/);
+  assert.match(unifiedHtml, /class="agent-picker-bot-avatar-initial">Q</);
+  assert.doesNotMatch(unifiedHtml, /agent-picker-bot-desc|负责视觉与交互评审|回归检查与边界提示/, '第一层 Bot 行不渲染底部副标题介绍');
+  assert.doesNotMatch(unifiedHtml, /agent-picker-bot-status|aria-label="在线"|aria-label="忙碌"/, '第一层 Bot 行不渲染状态点');
+  assert.doesNotMatch(unifiedHtml, /data-agent-pick="s-1"[^>]*data-target-selected="true"/, '当前选了 Bot 时普通会话行不亮对勾');
 
-  assert.match(html, /data-testid="agent-bot-list"/);
-  assert.match(html, /data-bot-id="bot-design"[^>]*data-selected="true"/);
-  assert.match(html, /src="\/api\/bots\/avatar\?id=bot-design"/);
-  assert.match(html, /负责视觉与交互评审/);
-  assert.match(html, /class="agent-picker-bot-avatar-initial">Q</);
-  assert.match(html, /class="agent-picker-bot-avatar-initial">F</);
-  assert.doesNotMatch(html, /javascript:alert/);
-  assert.match(html, /aria-label="在线"/);
-  assert.match(html, /aria-label="忙碌"/);
-  assert.match(html, /aria-label="离线"/);
-  assert.doesNotMatch(html, /data-testid="agent-launch-effort"/, 'Bot 列表激活态下隐藏编码推理滑块');
-  assert.doesNotMatch(html, /data-testid="agent-launch-submit"/, 'Bot 列表激活态下隐藏新建编码会话按钮');
-
-  // 无本机编码 CLI（launchState 为空）但存在 Bot 时仍正常渲染两栏 Bot 列表
-  const botOnlyHtml = renderToStaticMarkup(React.createElement(AgentPickerPanel, {
-    view: 'create',
-    launchState: null,
-    bots: [SAMPLE_BOTS[1]],
+  // 切回普通会话（selectedBotId=null, selectedAgentId='s-1'）时，会话行亮对勾而 Bot 行不亮对勾
+  const sessionSelectedHtml = renderToStaticMarkup(React.createElement(AgentPickerPanel, {
+    view: 'sessions',
+    launchState: BASE_LAUNCH_STATE,
+    agents: [{ agentId: 's-1', name: 'Codex', canWake: true }],
+    bots: SAMPLE_BOTS,
+    selectedBotId: null,
+    selectedAgentId: 's-1',
+    onViewChange: () => {},
   }));
-  assert.match(botOnlyHtml, /agent-picker-split/);
-  assert.match(botOnlyHtml, /data-testid="agent-bot-list"/);
-  assert.match(botOnlyHtml, /QA Bot/);
-  assert.doesNotMatch(botOnlyHtml, /data-testid="agent-picker-unavailable"/);
+  assert.match(sessionSelectedHtml, /data-agent-pick="s-1"[^>]*data-target-selected="true"/);
+  assert.doesNotMatch(sessionSelectedHtml, /data-bot-id="bot-design"[^>]*data-selected="true"/);
 
-  // 通过 catalog.bots / sceneBots / selectedBot 注入与 status: 'available' 应无缝对接 #232
+  // 仅存在在线 Bot、0 已连接会话且无本机 CLI 时，仍留在第一层 sessions 视图展示在线 Bot，不渲染多余分隔线
+  const botOnlyHtml = renderToStaticMarkup(React.createElement(AgentPickerPanel, {
+    view: 'sessions',
+    launchState: null,
+    agents: [],
+    bots: [SAMPLE_BOTS[1]],
+    canCreate: false,
+  }));
+  assert.match(botOnlyHtml, /data-agent-picker-active-view="sessions"/);
+  assert.match(botOnlyHtml, /QA Bot/);
+  assert.doesNotMatch(botOnlyHtml, /agent-picker-section-divider/, '只有 Bot 无普通会话时不渲染分隔线');
+
+  // 通过 catalog.bots / sceneBots / selectedBot 注入在第一层统一列表中命中场景记忆 Bot
   const catalogBotsHtml = renderToStaticMarkup(React.createElement(AgentPickerPanel, {
-    view: 'create',
+    view: 'sessions',
     launchState: BASE_LAUNCH_STATE,
     currentGroupId: 'grp-pay',
     catalog: {
@@ -203,40 +231,15 @@ test('[SSR] #233 有可用 Bot 时左侧栏最顶部固定 Bot 入口并默认�
       sceneBots: { 'grp-pay': { botId: 'bot-qa' } },
     },
   }));
-  assert.match(catalogBotsHtml, /data-testid="agent-picker-bot-tab"/);
+  assert.match(catalogBotsHtml, /data-agent-picker-active-view="sessions"/);
   assert.match(catalogBotsHtml, /data-bot-id="bot-design"[^>]*data-bot-status="available"/);
   assert.match(catalogBotsHtml, /data-bot-id="bot-qa"[^>]*data-selected="true"/);
-  assert.match(catalogBotsHtml, /aria-label="在线"/);
-
-  // 显式打开 sessions 视图时不强行劫持到 Bot 列表
-  const explicitSessionsHtml = renderToStaticMarkup(React.createElement(AgentPickerPanel, {
-    view: 'sessions',
-    launchState: BASE_LAUNCH_STATE,
-    agents: [{ agentId: 's-1', name: 'Codex', canWake: true }],
-    bots: SAMPLE_BOTS,
-    onViewChange: () => {},
-  }));
-  assert.match(explicitSessionsHtml, /data-testid="agent-session-list"/);
-  assert.doesNotMatch(explicitSessionsHtml, /data-testid="agent-bot-list"/);
-
-  // 从 sessions 点击「新建会话」（fromSessions=true）时保留顶部 Bot 入口但默认激活编码 Agent 视图
-  const fromSessionsHtml = renderToStaticMarkup(React.createElement(AgentPickerPanel, {
-    view: 'create',
-    fromSessions: true,
-    launchState: BASE_LAUNCH_STATE,
-    agents: [{ agentId: 's-1', name: 'Codex', canWake: true }],
-    bots: SAMPLE_BOTS,
-    onViewChange: () => {},
-  }));
-  assert.match(fromSessionsHtml, /data-testid="agent-picker-bot-tab"/);
-  assert.doesNotMatch(fromSessionsHtml, /data-testid="agent-picker-bot-tab"[^>]*data-selected="true"/);
-  assert.match(fromSessionsHtml, /data-testid="agent-launch-models"/);
 
   // 通过 storage 记住当前项目/场景上次选中的 Bot
   const store = memoryStorage();
   saveSelectedBotPreference(store, resolveBotScopeKey('proj-x', 'grp-pay'), 'bot-qa');
   const rememberedHtml = renderToStaticMarkup(React.createElement(AgentPickerPanel, {
-    view: 'create',
+    view: 'sessions',
     launchState: BASE_LAUNCH_STATE,
     bots: SAMPLE_BOTS,
     projectId: 'proj-x',
@@ -244,9 +247,30 @@ test('[SSR] #233 有可用 Bot 时左侧栏最顶部固定 Bot 入口并默认�
     storage: store,
   }));
   assert.match(rememberedHtml, /data-bot-id="bot-qa"[^>]*data-selected="true"/);
+
+  // 2) 第二层 create 视图：彻底不含 Bot 入口，← 返回按钮固定在左侧最顶部 .agent-picker-rail-top
+  const createHtml = renderToStaticMarkup(React.createElement(AgentPickerPanel, {
+    view: 'create',
+    launchState: BASE_LAUNCH_STATE,
+    agents: [],
+    bots: SAMPLE_BOTS,
+    selectedBotId: 'bot-design',
+    confirmLabel: '新建会话',
+    onConfirmLaunch: async () => ({ ok: true }),
+    onViewChange: () => {},
+  }));
+  assert.match(createHtml, /data-agent-picker-active-view="create"/);
+  assert.doesNotMatch(createHtml, /agent-picker-bot-tab|agent-bot-list|agent-picker-bot-rail-top|agent-bot-item/, '第二层 create 视图彻底不含 Bot 入口与列表');
+  const railTopIdx = createHtml.indexOf('class="agent-picker-rail-top"');
+  const backIdx = createHtml.indexOf('data-testid="agent-picker-switch-sessions"');
+  const providerIdx = createHtml.indexOf('data-testid="agent-launch-provider"');
+  assert.ok(railTopIdx > 0 && backIdx > railTopIdx && providerIdx > backIdx, '有在线 Bot 时第二层 create 视图的 ← 返回按钮固定在左侧最顶部 .agent-picker-rail-top 且位于 Agent 图标上方');
+  assert.match(createHtml, /data-testid="agent-launch-models"/);
+  assert.match(createHtml, /data-testid="agent-launch-effort"/);
+  assert.match(createHtml, /data-testid="agent-launch-submit"/);
 });
 
-test('[SSR] #233 无可用 Bot 或宿主不支持时完全隐藏顶部 Bot 入口并保持既有视图行为不变', async () => {
+test('[SSR] #233 无可用 Bot 或宿主不支持时无感回退纯会话/新建会话视图，默认优先解析在线 Bot 且不污染无 Bot 场景', async () => {
   const { AgentPickerPanel } = await loadBundledModule('src/agents/agent-picker-popover.jsx', { shimReactDom: true });
 
   const emptyBotsHtml = renderToStaticMarkup(React.createElement(AgentPickerPanel, {
@@ -255,18 +279,19 @@ test('[SSR] #233 无可用 Bot 或宿主不支持时完全隐藏顶部 Bot 入�
     bots: [],
     storage: memoryStorage(),
   }));
-  assert.doesNotMatch(emptyBotsHtml, /agent-picker-bot-tab|agent-bot-list|agent-picker-bot-rail-top/);
+  assert.doesNotMatch(emptyBotsHtml, /agent-picker-bot-tab|agent-bot-list|agent-picker-bot-rail-top|agent-bot-item/);
   assert.match(emptyBotsHtml, /data-testid="agent-launch-models"/);
   assert.match(emptyBotsHtml, /data-provider-id="codex"[^>]*data-selected="true"/);
 
   const unsupportedHtml = renderToStaticMarkup(React.createElement(AgentPickerPanel, {
-    view: 'create',
+    view: 'sessions',
     launchState: BASE_LAUNCH_STATE,
+    agents: [{ agentId: 's-1', name: 'Codex', canWake: true }],
     adapter: { id: 'custom-host' },
     storage: memoryStorage(),
   }));
-  assert.doesNotMatch(unsupportedHtml, /agent-picker-bot-tab|agent-bot-list|agent-picker-bot-rail-top/);
-  assert.match(unsupportedHtml, /data-testid="agent-launch-models"/);
+  assert.doesNotMatch(unsupportedHtml, /agent-bot-item|agent-picker-section-divider/);
+  assert.match(unsupportedHtml, /data-agent-pick="s-1"/);
 
   const emptyCatalogAndNoCliHtml = renderToStaticMarkup(React.createElement(AgentPickerPanel, {
     view: 'create',
@@ -274,11 +299,57 @@ test('[SSR] #233 无可用 Bot 或宿主不支持时完全隐藏顶部 Bot 入�
     catalog: { bots: [] },
     storage: memoryStorage(),
   }));
-  assert.doesNotMatch(emptyCatalogAndNoCliHtml, /agent-picker-bot-tab|agent-bot-list/);
+  assert.doesNotMatch(emptyCatalogAndNoCliHtml, /agent-picker-bot-tab|agent-bot-list|agent-bot-item/);
   assert.match(emptyCatalogAndNoCliHtml, /data-testid="agent-picker-unavailable"/);
+
+  // isOnlineBot / filterOnlineBots / resolveDefaultBot 优先级校验
+  assert.equal(isOnlineBot({ id: 'a', status: 'available' }), true);
+  assert.equal(isOnlineBot({ id: 'b', status: 'busy' }), true);
+  assert.equal(isOnlineBot({ id: 'c', status: 'offline' }), false);
+  assert.equal(isOnlineBot({ id: 'd', status: 'paused' }), false);
+  assert.equal(isOnlineBot({ id: 'e', status: 'available', paused: true }), false);
+  assert.equal(filterOnlineBots(normalizeBotDescriptors(SAMPLE_BOTS)).map(b => b.id).join(','), 'bot-design,bot-qa');
+
+  assert.equal(
+    resolveDefaultBot({
+      bots: SAMPLE_BOTS,
+      controlledBotId: 'bot-qa',
+      storedBotId: 'bot-design',
+      selectedBot: { botId: 'bot-design' },
+    })?.id,
+    'bot-qa',
+    '显式受控选择优先级最高',
+  );
+  assert.equal(
+    resolveDefaultBot({
+      bots: SAMPLE_BOTS,
+      storedBotId: 'bot-qa',
+      selectedBot: { botId: 'bot-design' },
+    })?.id,
+    'bot-qa',
+    '本地场景记忆优先于服务端默认',
+  );
+  assert.equal(
+    resolveDefaultBot({
+      bots: SAMPLE_BOTS,
+      sceneBots: { 'grp-1': { botId: 'bot-qa' } },
+      selectedBot: { botId: 'bot-design' },
+      groupId: 'grp-1',
+    })?.id,
+    'bot-qa',
+    '服务端场景记忆优先于服务端全局默认',
+  );
+  assert.equal(
+    resolveDefaultBot({
+      bots: [{ ...SAMPLE_BOTS[2] }, SAMPLE_BOTS[1]],
+    })?.id,
+    'bot-qa',
+    '无记忆时回落首个在线可用 Bot（自动跳过 offline）',
+  );
+  assert.equal(resolveDefaultBot({ bots: [SAMPLE_BOTS[2]] }), null, '全离线时返回 null 无感回退');
 });
 
-test('[SSR] #233 选中 Bot 构造目标对象、输入框左侧按钮圆形头像回显与无图首字回退', async () => {
+test('[SSR] #233 默认打开第一层统一列表、有在线 Bot 时输入框默认回显默认 Bot 头像、无 Bot 无感回退', async () => {
   const { buildSelectedBotDisplayAgent } = await loadBundledModule('src/agents/companion-inline-error.jsx', { shimReactDom: true });
   const botTarget = buildSelectedBotDisplayAgent(SAMPLE_BOTS[0], { pathname: '/demo/' });
   assert.equal(botTarget.kind, 'bot');
@@ -287,15 +358,36 @@ test('[SSR] #233 选中 Bot 构造目标对象、输入框左侧按钮圆形头�
   assert.equal(botTarget.avatarUrl, '/demo/api/bots/avatar?id=bot-design');
   assert.equal(botTarget.displayName, '设计助手');
 
+  // resolveInitialPickerView & resolveEffectivePickerView：有在线 Bot 或会话一律先开第一层 sessions
   assert.equal(
-    resolveInitialPickerView({ agents: [{ agentId: 's-1' }], launchAvailable: true, selectedBot: botTarget }),
-    'create',
-    '已选 Bot 时再次打开选择面板应直进 create 视图以高亮当前 Bot',
+    resolveInitialPickerView({ agents: [{ agentId: 's-1' }], launchAvailable: true, hasBots: true }),
+    'sessions',
+    '有在线 Bot 与会话时默认先打开第一层统一列表',
   );
   assert.equal(
-    resolveInitialPickerView({ agents: [], launchAvailable: false, hasBots: true }),
+    resolveInitialPickerView({ agents: [], launchAvailable: true, hasBots: true }),
+    'sessions',
+    '0 会话但存在在线 Bot 时默认先打开第一层统一列表',
+  );
+  assert.equal(
+    resolveInitialPickerView({ agents: [], launchAvailable: true, hasBots: false }),
     'create',
-    '0 会话且存在可用 Bot 时打开面板应直进 create 视图',
+    '0 Bot 且 0 会话且支持新建时直进 create 视图',
+  );
+  assert.equal(
+    resolveInitialPickerView({ agents: [{ agentId: 's-1' }], launchAvailable: true, hasBots: true, pendingLaunchConfig: { agent: 'codex' } }),
+    'create',
+    '暂存新建会话配置时直进 create 视图',
+  );
+  assert.equal(
+    resolveEffectivePickerView({ view: 'sessions', sessionCount: 0, botCount: 1, canCreate: true }),
+    'sessions',
+    '存在在线 Bot 时 view=sessions 不被强转 create',
+  );
+  assert.equal(
+    resolveEffectivePickerView({ view: 'sessions', sessionCount: 0, botCount: 0, canCreate: true }),
+    'create',
+    '0 Bot 且 0 会话且可新建时自动直进 create',
   );
 
   const { AgentTargetIcon } = await loadBundledModule('src/agents/agent-status-pill.jsx', { shimReactDom: true });
@@ -322,6 +414,42 @@ test('[SSR] #233 选中 Bot 构造目标对象、输入框左侧按钮圆形头�
   assert.match(capsuleHtml, /当前 Bot：设计助手/);
   assert.match(capsuleHtml, /class="agent-target-bot-avatar"/);
   assert.match(capsuleHtml, /data-bot-id="bot-design"/);
+
+  // EmptyCanvasChatLanding：有在线 Bot 且未显式切去会话时自动回显默认 Bot 圆形头像；显式传 selectedBot=null（切回普通会话）时不反跳 Bot
+  const { EmptyCanvasChatLanding } = await loadBundledModule('src/agents/empty-canvas-chat.jsx', { shimReactDom: true });
+  const landingWithDefaultBotHtml = renderToStaticMarkup(React.createElement(EmptyCanvasChatLanding, {
+    visible: true,
+    sceneId: ':overview',
+    agents: [{ agentId: 's-1', name: 'Codex', brand: 'codex', canWake: true }],
+    targetAgent: { agentId: 's-1', name: 'Codex', brand: 'codex' },
+    launchState: { ...BASE_LAUNCH_STATE, bots: SAMPLE_BOTS },
+    storage: memoryStorage(),
+  }));
+  assert.match(landingWithDefaultBotHtml, /当前 Bot：设计助手/);
+  assert.match(landingWithDefaultBotHtml, /data-bot-id="bot-design"/);
+
+  const landingManualSessionHtml = renderToStaticMarkup(React.createElement(EmptyCanvasChatLanding, {
+    visible: true,
+    sceneId: ':overview',
+    agents: [{ agentId: 's-1', name: 'Codex', brand: 'codex', canWake: true }],
+    targetAgent: { agentId: 's-1', name: 'Codex', brand: 'codex' },
+    selectedBot: null,
+    launchState: { ...BASE_LAUNCH_STATE, bots: SAMPLE_BOTS },
+    storage: memoryStorage(),
+  }));
+  assert.doesNotMatch(landingManualSessionHtml, /data-bot-id="bot-design"/, '用户手动切去普通会话（selectedBot=null）后不被自动反跳回 Bot');
+  assert.match(landingManualSessionHtml, /data-agent-target-id="s-1"/);
+
+  const landingNoBotHtml = renderToStaticMarkup(React.createElement(EmptyCanvasChatLanding, {
+    visible: true,
+    sceneId: ':overview',
+    agents: [{ agentId: 's-1', name: 'Codex', brand: 'codex', canWake: true }],
+    targetAgent: { agentId: 's-1', name: 'Codex', brand: 'codex' },
+    launchState: { ...BASE_LAUNCH_STATE, bots: [] },
+    storage: memoryStorage(),
+  }));
+  assert.doesNotMatch(landingNoBotHtml, /data-agent-kind="bot"/, '无在线 Bot 时无感回退普通会话');
+  assert.match(landingNoBotHtml, /data-agent-target-id="s-1"/);
 });
 
 test('[SSR] #233 左侧 Agent 图标完整支持 grok 与 pi 品牌矢量且 fetchBots 复用缓存防重复请求闪动', async () => {

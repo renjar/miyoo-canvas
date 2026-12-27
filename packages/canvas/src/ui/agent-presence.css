@@ -1551,39 +1551,17 @@ html[data-input-modality="keyboard"] .agent-picker-footer-action:focus-visible {
   white-space: nowrap;
 }
 
-.agent-picker-bot-tab {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  inline-size: var(--tool-button-size);
-  block-size: var(--tool-button-size);
+.agent-picker-section-divider {
+  block-size: 1px;
+  margin: 4px 6px;
+  background: var(--edge-weak);
   flex: none;
-  padding: 0;
-  border: 0;
-  border-radius: var(--rounded-md);
-  background: transparent;
-  color: var(--colors-text-secondary);
-  cursor: pointer;
-  transition: background-color var(--motion-fast) var(--ease-out), color var(--motion-fast) var(--ease-out);
 }
-.agent-picker-bot-tab:hover:not(:disabled) {
-  background: var(--fill-hover);
-  color: var(--colors-text);
-}
-.agent-picker-bot-tab[data-selected="true"] {
-  background: transparent;
-  color: var(--colors-text);
-}
-.agent-picker-bots-list {
+.agent-picker-bot-entry {
   position: relative;
+  z-index: 1;
   display: flex;
   flex-direction: column;
-  gap: var(--spacing-xxs);
-  padding: var(--spacing-xs);
-  overflow-y: auto;
-  flex: 1 1 auto;
-  min-block-size: 0;
 }
 .agent-picker-bot-item {
   position: relative;
@@ -1592,8 +1570,8 @@ html[data-input-modality="keyboard"] .agent-picker-footer-action:focus-visible {
   align-items: center;
   gap: var(--spacing-sm);
   inline-size: 100%;
-  min-block-size: 40px;
-  padding: var(--spacing-xs) var(--spacing-sm);
+  min-block-size: 44px;
+  padding: var(--spacing-sm);
   border: 0;
   border-radius: calc(var(--rounded-panel) - 6px);
   background: transparent;
@@ -1607,22 +1585,25 @@ html[data-input-modality="keyboard"] .agent-picker-footer-action:focus-visible {
   background: var(--fill-hover);
   color: var(--colors-text);
 }
-.agent-picker-bots-list[data-has-pill="true"] .agent-picker-bot-item:hover:not(:disabled) {
+.agent-picker-session-rows[data-has-pill="true"] .agent-picker-bot-item:hover:not(:disabled) {
   background: transparent;
 }
 .agent-picker-bot-item[data-selected="true"] {
   background: var(--fill-selected);
   color: var(--colors-text);
 }
-.agent-picker-bots-list[data-has-pill="true"] .agent-picker-bot-item[data-selected="true"] {
+.agent-picker-session-rows[data-has-pill="true"] .agent-picker-bot-item[data-selected="true"] {
   background: transparent;
+}
+html[data-input-modality="keyboard"] .agent-picker-bot-item:focus-visible {
+  outline: none;
 }
 .agent-picker-bot-avatar {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  inline-size: var(--tool-button-size);
-  block-size: var(--tool-button-size);
+  inline-size: 28px;
+  block-size: 28px;
   flex: none;
   border-radius: var(--rounded-full);
   background: var(--fill-control);
@@ -1640,40 +1621,15 @@ html[data-input-modality="keyboard"] .agent-picker-footer-action:focus-visible {
   font-weight: 600;
   line-height: 1;
 }
-.agent-picker-bot-main {
-  display: flex;
-  flex-direction: column;
-  gap: var(--spacing-xxs);
+.agent-picker-bot-name {
   flex: 1 1 auto;
   min-inline-size: 0;
-}
-.agent-picker-bot-head {
-  display: flex;
-  align-items: center;
-  gap: var(--spacing-xs);
-  min-inline-size: 0;
-}
-.agent-picker-bot-name {
-  min-inline-size: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font: var(--typography-label);
+  font: var(--typography-body-sm);
+  font-weight: 500;
   color: var(--colors-text);
-}
-.agent-picker-bot-status {
-  display: inline-flex;
-  align-items: center;
-  flex: none;
-  line-height: 0;
-}
-.agent-picker-bot-desc {
-  min-inline-size: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font: var(--typography-caption);
-  color: var(--colors-text-secondary);
 }
 
 /* 修改单底部单行会话选择触发器（复用 AgentPickerPopover） */

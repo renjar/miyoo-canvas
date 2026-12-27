@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { filterOnlineBots, normalizeBotDescriptors } from './agent-launch-model.mjs';
 import { formatAgentSessionLabels } from './agent-target.mjs';
 import { buildSelectedBotDisplayAgent } from './companion-inline-error';
 import { AgentPickerPopover } from './agent-picker-popover';
@@ -66,8 +67,13 @@ export function AgentSendPicker({
     [agents],
   );
   const hasWakeable = wakeableAgents.length > 0;
+  const hasOnlineBots = useMemo(
+    () => filterOnlineBots(normalizeBotDescriptors(launchState?.bots)).length > 0,
+    [launchState?.bots],
+  );
+  const hasUnifiedTargets = hasWakeable || hasOnlineBots;
   const canCreate = Boolean(launchState?.available && (onConfirmLaunch || onCreateSession));
-  const hasAnyCapability = hasWakeable || canCreate;
+  const hasAnyCapability = hasUnifiedTargets || canCreate;
 
   const clearTimers = () => {
     if (hoverTimerRef.current) {
@@ -107,7 +113,7 @@ export function AgentSendPicker({
 
   const handleMouseEnter = () => {
     clearTimers();
-    if (open || !hasWakeable) return;
+    if (open || !hasUnifiedTargets) return;
     hoverTimerRef.current = setTimeout(() => {
       hoverTimerRef.current = null;
       openSessionsMenu({ byHover: true });
@@ -128,13 +134,13 @@ export function AgentSendPicker({
   };
 
   const handleContextMenu = event => {
-    if (!hasWakeable && !canCreate) return;
+    if (!hasUnifiedTargets && !canCreate) return;
     event.preventDefault();
     event.stopPropagation();
     clearTimers();
     openedByHoverRef.current = false;
     setFromSessions(false);
-    setView(hasWakeable ? 'sessions' : 'create');
+    setView(hasUnifiedTargets ? 'sessions' : 'create');
     setOpen(true);
   };
 
@@ -178,7 +184,7 @@ export function AgentSendPicker({
         view={view}
         onViewChange={handleViewSwitch}
         fromSessions={fromSessions}
-        allowSessionSwitch={hasWakeable}
+        allowSessionSwitch={hasUnifiedTargets}
         launchState={launchState}
         agents={wakeableAgents}
         selectedAgentId={targetAgent?.kind === 'bot' ? null : (targetAgent?.agentId ?? null)}

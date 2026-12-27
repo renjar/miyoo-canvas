@@ -1,7 +1,14 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Button, IconButton } from '../ui/controls';
 import { Glyph } from '../ui/icons';
-import { sanitizeBotAvatarUrl } from './agent-launch-model.mjs';
+import {
+  filterOnlineBots,
+  loadSelectedBotPreference,
+  normalizeBotDescriptors,
+  resolveBotScopeKey,
+  resolveDefaultBot,
+  sanitizeBotAvatarUrl,
+} from './agent-launch-model.mjs';
 import { companionStreamStore } from './companion-stream-store.mjs';
 
 const TERMINAL_BATCH_STATUSES = new Set([
@@ -65,6 +72,30 @@ export function buildSelectedBotDisplayAgent(bot, { pathname } = {}) {
     status: typeof bot.status === 'string' && bot.status.trim() ? bot.status.trim() : 'available',
     connectionMode: 'bot',
   };
+}
+
+/**
+ * 解析当前场景的默认在线 Bot 展示对象与在线 Bot 数量（受控关闭时跳过默认回退）。
+ */
+export function useDefaultBotTarget({ launchState = null, storage = null, sceneId = null, enabled = true } = {}) {
+  const botGroupId = sceneId && !String(sceneId).startsWith(':') ? sceneId : null;
+  const botScopeKey = useMemo(() => resolveBotScopeKey(null, botGroupId), [botGroupId]);
+  const onlineBotCount = useMemo(
+    () => filterOnlineBots(normalizeBotDescriptors(launchState?.bots)).length,
+    [launchState?.bots],
+  );
+  const defaultBot = useMemo(() => {
+    if (!enabled) return null;
+    const resolved = resolveDefaultBot({
+      bots: launchState?.bots,
+      storedBotId: loadSelectedBotPreference(storage, botScopeKey),
+      sceneBots: launchState?.sceneBots,
+      selectedBot: launchState?.selectedBot,
+      groupId: botGroupId,
+    });
+    return resolved ? buildSelectedBotDisplayAgent(resolved) : null;
+  }, [enabled, launchState?.bots, launchState?.sceneBots, launchState?.selectedBot, storage, botScopeKey, botGroupId]);
+  return { defaultBot, onlineBotCount };
 }
 
 /**

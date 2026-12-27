@@ -3,7 +3,7 @@ import { AnimatePresence, MOTION_DURATION, MOTION_EASE, motion, useReducedMotion
 import { MiyooAvatar } from '../ui/miyoo-avatar';
 import { CompanionCapsule } from './companion-capsule';
 import { isSameLaunchConfig, resolveInitialPickerView } from './agent-launch-model.mjs';
-import { buildPendingLaunchDisplayAgent, buildSelectedBotDisplayAgent, launchPendingConfigIfNeeded, resolveSubmitOutcome } from './companion-inline-error';
+import { buildPendingLaunchDisplayAgent, buildSelectedBotDisplayAgent, launchPendingConfigIfNeeded, resolveSubmitOutcome, useDefaultBotTarget } from './companion-inline-error';
 import { COMPANION_ANCHOR_KINDS, shouldPromptAgentPickOnSubmit } from './companion-entry-model.mjs';
 import { SLASH_ITEM_KINDS } from './slash-command-model.mjs';
 import { companionStreamStore, useCompanionStreamStore } from './companion-stream-store.mjs';
@@ -47,6 +47,7 @@ export function EmptyCanvasChatLanding({
   storage = null,
   voice = null,
   promptVoiceResult = null,
+  selectedBot: controlledSelectedBot = undefined,
   onSelectBot = null,
   onSelectSession = null,
   onConfirmLaunch = null,
@@ -63,6 +64,7 @@ export function EmptyCanvasChatLanding({
   const [agentPickerView, setAgentPickerView] = useState('sessions');
   const [pendingLaunchConfig, setPendingLaunchConfig] = useState(null);
   const [selectedBot, setSelectedBot] = useState(null);
+  const [preferSessionTarget, setPreferSessionTarget] = useState(false);
   const [hasPendingSubmit, setHasPendingSubmit] = useState(false);
   const pendingSubmitRef = useRef(null);
   const lastFailedSubmitRef = useRef(null);
@@ -103,9 +105,11 @@ export function EmptyCanvasChatLanding({
     setter(prev => (prev.includes(item.id) ? prev : [...prev, item.id]));
   }, []);
 
+  const isBotControlled = controlledSelectedBot !== undefined;
+  const { defaultBot, onlineBotCount } = useDefaultBotTarget({ launchState, storage, sceneId, enabled: !isBotControlled });
   const activeSelectedBot = pendingLaunchConfig?.agent
     ? null
-    : (selectedBot ?? (targetAgent?.kind === 'bot' ? targetAgent : null));
+    : (isBotControlled ? controlledSelectedBot : (preferSessionTarget ? null : (selectedBot ?? (targetAgent?.kind === 'bot' ? targetAgent : defaultBot))));
   const effectiveTargetAgent = pendingLaunchConfig?.agent
     ? buildPendingLaunchDisplayAgent(pendingLaunchConfig, launchState)
     : (activeSelectedBot ?? targetAgent);
@@ -120,12 +124,11 @@ export function EmptyCanvasChatLanding({
         agents,
         launchAvailable: Boolean(launchState?.available),
         pendingLaunchConfig,
-        selectedBot: activeSelectedBot,
-        hasBots: Boolean(launchState?.bots?.length),
+        hasBots: onlineBotCount > 0,
       }));
     }
     setAgentPickerOpen(isOpen);
-  }, [agents, launchState?.available, launchState?.bots?.length, pendingLaunchConfig, activeSelectedBot]);
+  }, [agents, launchState?.available, onlineBotCount, pendingLaunchConfig]);
 
   const handleAgentPickerViewChange = useCallback(nextView => {
     if (nextView === 'sessions') setPendingLaunchConfig(null);
@@ -134,6 +137,7 @@ export function EmptyCanvasChatLanding({
 
   const handleLaunchSelectionChange = useCallback(cfg => {
     if (!cfg?.agent) return;
+    setPreferSessionTarget(true);
     setSelectedBot(null);
     setPendingLaunchConfig(prev => (isSameLaunchConfig(prev, cfg) ? prev : cfg));
   }, []);
@@ -268,6 +272,7 @@ export function EmptyCanvasChatLanding({
                 onSelectBot={bot => {
                   const normalizedBot = buildSelectedBotDisplayAgent(bot);
                   setPendingLaunchConfig(null);
+                  setPreferSessionTarget(false);
                   setSelectedBot(normalizedBot);
                   onSelectBot?.(bot);
                   const pending = pendingSubmitRef.current;
@@ -277,6 +282,7 @@ export function EmptyCanvasChatLanding({
                 }}
                 onSelectSession={agent => {
                   setPendingLaunchConfig(null);
+                  setPreferSessionTarget(true);
                   setSelectedBot(null);
                   onSelectSession?.(agent);
                   const pending = pendingSubmitRef.current;
@@ -287,7 +293,7 @@ export function EmptyCanvasChatLanding({
                 onConfirmLaunch={onConfirmLaunch ? async cfg => {
                   const pending = pendingSubmitRef.current;
                   const res = await onConfirmLaunch(cfg);
-                  if (res?.ok) setSelectedBot(null);
+                  if (res?.ok) { setPreferSessionTarget(true); setSelectedBot(null); }
                   if (res?.ok && pending !== null) {
                     pendingSubmitRef.current = null;
                     setHasPendingSubmit(false);

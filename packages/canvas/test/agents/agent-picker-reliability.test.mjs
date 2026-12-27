@@ -622,9 +622,31 @@ test('[业务] 已有活跃会话打开看一眼/进 create 未操作就返回�
     assert.equal(handled, true);
     assert.equal(picked, 'sess-2');
 
+    // 4b) 第一层统一列表（在线 Bot + 已连接会话 + 新建会话）共用键盘 Enter 路由
+    const bots = [{ id: 'bot-1', name: '设计助手', status: 'available' }];
+    let pickedBot = null;
+    let pickedSessionFromUnified = null;
+    let openedCreateFromUnified = false;
+    handleSessionListKeyDown(
+      { key: 'Enter', preventDefault() {}, stopPropagation() {} },
+      { activeIndex: 0, bots, sessions, canCreate: true, onSelectBot: b => { pickedBot = b.id; } },
+    );
+    handleSessionListKeyDown(
+      { key: 'Enter', preventDefault() {}, stopPropagation() {} },
+      { activeIndex: 2, bots, sessions, canCreate: true, onSelectSession: s => { pickedSessionFromUnified = s.agentId; } },
+    );
+    handleSessionListKeyDown(
+      { key: 'Enter', preventDefault() {}, stopPropagation() {} },
+      { activeIndex: 3, bots, sessions, canCreate: true, onCreate: () => { openedCreateFromUnified = true; } },
+    );
+    assert.equal(pickedBot, 'bot-1');
+    assert.equal(pickedSessionFromUnified, 'sess-2');
+    assert.equal(openedCreateFromUnified, true);
+
     // 5) resolveInitialPickerView 与 isSameLaunchConfig 契约
     assert.equal(resolveInitialPickerView({ agents: sessions, launchAvailable: true, pendingLaunchConfig: null }), 'sessions');
-    assert.equal(resolveInitialPickerView({ agents: [], launchAvailable: true, pendingLaunchConfig: null }), 'create');
+    assert.equal(resolveInitialPickerView({ agents: [], launchAvailable: true, pendingLaunchConfig: null, hasBots: true }), 'sessions');
+    assert.equal(resolveInitialPickerView({ agents: [], launchAvailable: true, pendingLaunchConfig: null, hasBots: false }), 'create');
     assert.equal(resolveInitialPickerView({ agents: sessions, launchAvailable: true, pendingLaunchConfig: { agent: 'codex', model: 'gpt-5', effort: 'high' } }), 'create');
     assert.equal(isSameLaunchConfig({ agent: 'claude', model: 'opus-4', effort: 'high' }, { agent: 'claude', model: 'opus-4', effort: 'high' }), true);
     assert.equal(isSameLaunchConfig({ agent: 'claude', model: 'opus-4', effort: 'high' }, { agent: 'claude', model: 'sonnet-4', effort: 'high' }), false);
