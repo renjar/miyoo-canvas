@@ -36,34 +36,33 @@ export function VoiceBarRects({
       'data-accent': bar.accent ? 'true' : undefined,
     };
 
-    let animate = { y: targetY, height: bar.height, opacity: bar.opacity };
+    let animate = { attrY: targetY, height: bar.height, opacity: bar.opacity };
     let transition = VOICE_BAR_TRANSITIONS.level;
 
     if (reduced) {
       transition = VOICE_BAR_TRANSITIONS.reduced;
     } else if (isReadyBreathe) {
       animate = {
-        y: [minY, maxY, minY],
+        attrY: [minY, maxY, minY],
         height: [bar.breatheMin, bar.breatheMax, bar.breatheMin],
-        opacity: [bar.opacity * 0.9, Math.min(1, bar.opacity * 1.06), bar.opacity * 0.9],
+        opacity: bar.opacity,
       };
       transition = { duration: readyBreatheDuration, repeat: Infinity, ease: 'easeInOut', delay: bar.delay };
     } else if (isSilentBreathe) {
       animate = {
-        y: [minY, maxY, minY],
+        attrY: [minY, maxY, minY],
         height: [bar.breatheMin, bar.breatheMax, bar.breatheMin],
-        opacity: [0.58, 0.92, 0.58],
+        opacity: [0.82, 1, 0.82],
       };
       transition = { duration: silentBreatheDuration, repeat: Infinity, ease: 'easeInOut', delay: bar.delay };
     }
 
+    // 严禁同时传 SVG `y` 与 Motion `animate.y`（Motion 会将 `animate.y` 转为 `translateY` 叠加到 `y` 上导致竖条贴底）。
     return (
       <motion.rect
         key={bar.index}
         x={x}
-        y={targetY}
         width={bar.width}
-        height={bar.height}
         rx={bar.width / 2}
         ry={bar.width / 2}
         fill={fill}

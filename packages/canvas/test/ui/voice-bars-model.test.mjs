@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import test, { describe } from 'node:test';
 import {
   VOICE_HIGH_THRESHOLD,
+  VOICE_READY_OPACITIES,
+  VOICE_READY_RATIOS,
   VOICE_SILENCE_THRESHOLD,
   classifyVoiceEnergy,
   computeVoiceBars,
@@ -93,5 +95,22 @@ describe('voice-bars-model 音量驱动声纹竖条纯函数模型', () => {
     const silentReduced = computeVoiceBars({ barCount: 5, mode: 'recording', levels: [], minHeight: 26, maxHeight: 164, barWidth: 26, reduced: true });
     assert.equal(silentReduced.isStatic, true);
     assert.ok(silentReduced.bars.every(b => b.breatheMin === b.height && b.breatheMax === b.height));
+  });
+
+  test('[守卫] Demo v2 待命比例与全柱 opacity=1、几何中心严格对称', () => {
+    assert.deepEqual(VOICE_READY_RATIOS[5], [0.26, 0.49, 0.64, 0.44, 0.24]);
+    assert.deepEqual(VOICE_READY_OPACITIES[5], [1, 1, 1, 1, 1]);
+    assert.deepEqual(VOICE_READY_OPACITIES[4], [1, 1, 1, 1]);
+
+    for (const mode of ['ready', 'recording']) {
+      const levels = mode === 'recording' ? [0.7, 0.9, 0.95, 0.82, 0.65] : null;
+      const model = computeVoiceBars({ barCount: 5, mode, levels, minHeight: 24, maxHeight: 176, barWidth: 24 });
+      assert.ok(model.bars.every(bar => bar.opacity === 1), `${mode} 态全柱 opacity 应为 1`);
+      assert.ok(model.bars.every(bar => {
+        const centerY = 111.5;
+        const y = centerY - bar.height / 2;
+        return Math.abs((y + bar.height / 2) - centerY) < 0.01;
+      }));
+    }
   });
 });

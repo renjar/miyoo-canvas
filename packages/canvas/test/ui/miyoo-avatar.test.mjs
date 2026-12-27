@@ -259,5 +259,20 @@ describe('MiyooAvatar 状态动效与减敏降级（#130 / #130K）', () => {
     assert.equal(recReduced.showVoiceBars, true);
     assert.equal(recReduced.voiceBars.isStatic, true);
     assert.equal(recReduced.faceTransition.duration, 0);
+
+    // 居中对称与无 translateY 偏移校验（viewBox="-8 -10 243 243" 几何中心为 113.5, 111.5）
+    for (const [label, html] of [['voice-ready', readyHtml], ['voice-silent', silentHtml], ['voice-loud', loudHtml]]) {
+      const rectMatches = [...html.matchAll(/<rect\b[^>]*>/g)].map(m => m[0]);
+      assert.equal(rectMatches.length, 5, `${label} 应渲染 5 根声纹竖条`);
+      for (const rectTag of rectMatches) {
+        assert.doesNotMatch(rectTag, /translateY\(/, `${label} 声纹竖条禁止叠加 CSS translateY 偏移`);
+        const yMatch = rectTag.match(/\by="([^"]+)"/);
+        const hMatch = rectTag.match(/\bheight="([^"]+)"/);
+        assert.ok(yMatch && hMatch, `${label} 声纹竖条缺少 y 或 height 属性: ${rectTag}`);
+        const y = Number.parseFloat(yMatch[1]);
+        const h = Number.parseFloat(hMatch[1]);
+        assert.ok(Math.abs((y + h / 2) - 111.5) <= 0.1, `${label} 竖条中心应严格对齐 111.5，实际: ${y + h / 2}`);
+      }
+    }
   });
 });
