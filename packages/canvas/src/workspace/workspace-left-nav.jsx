@@ -16,6 +16,7 @@ import { PanelShell } from '../ui';
 import { useEscapeDismiss } from '../ui/use-overlay-dismiss';
 import { LeftTopSlot } from './workspace-slots';
 import { ThemeToggle } from './theme-toggle';
+import { projectUrl } from '../canvas/project-path.mjs';
 import {
   LEFT_DEFAULT_WIDTH,
   LEFT_RAIL_WIDTH,
@@ -199,8 +200,61 @@ function CollapsedSceneRail({ activeSceneTitle = '场景', children }) {
 }
 
 /**
+ * 项目图标渲染：支持 url / asset / emoji，加载失败或无图标时自动回退干净的圆角首字徽标。
+ */
+export function ProjectIconBadge({ title = '', projectIcon = null, rail = false }) {
+  const [failedSrc, setFailedSrc] = useState(null);
+  const rawSrc = (projectIcon?.kind === 'url' || projectIcon?.kind === 'asset')
+    ? (typeof projectIcon.url === 'string' && projectIcon.url.trim()
+      ? projectIcon.url.trim()
+      : (projectIcon.kind === 'asset' ? projectUrl('/api/project-icon') : null))
+    : null;
+  const showImage = Boolean(rawSrc && failedSrc !== rawSrc);
+  const sizeClass = rail ? 'workspace-left-project-icon--rail' : '';
+  const badgeSizeClass = rail ? 'workspace-left-project-badge--rail' : '';
+
+  if (showImage) {
+    return (
+      <img
+        className={['workspace-left-project-icon', sizeClass].filter(Boolean).join(' ')}
+        data-testid={rail ? 'left-nav-project-icon-rail' : 'left-nav-project-icon'}
+        src={rawSrc}
+        alt=""
+        aria-hidden="true"
+        referrerPolicy="no-referrer"
+        decoding="async"
+        onError={() => setFailedSrc(rawSrc)}
+      />
+    );
+  }
+  if (projectIcon?.kind === 'emoji' && typeof projectIcon.value === 'string' && projectIcon.value.trim()) {
+    return (
+      <span
+        className={['workspace-left-project-badge', badgeSizeClass].filter(Boolean).join(' ')}
+        data-kind="emoji"
+        data-testid={rail ? 'left-nav-project-icon-rail' : 'left-nav-project-icon'}
+        aria-hidden="true"
+      >
+        {projectIcon.value.trim()}
+      </span>
+    );
+  }
+  const initial = typeof title === 'string' && title.trim() ? title.trim().slice(0, 1) : '?';
+  return (
+    <span
+      className={['workspace-left-project-badge', badgeSizeClass].filter(Boolean).join(' ')}
+      data-kind="initial"
+      data-testid={rail ? 'left-nav-project-badge-rail' : 'left-nav-project-badge'}
+      aria-hidden="true"
+    >
+      {initial}
+    </span>
+  );
+}
+
+/**
  * 上块左栏固定贴边导航（对齐 Astryx 官方 shell-side-nav 模板，复用 SideNav + SideNavHeading + SideNavSection + SideNavItem + SideNavCollapseButton + Divider）：
- * - header：置顶头像入口 + SideNavHeading 项目标题，不放折叠按钮；
+ * - header：项目图标 + SideNavHeading 项目标题，不放折叠按钮；
  * - topContent：SideNavSection（isHeaderHidden）下原生 SideNavItem「新建」入口 + topSlot + Divider（公网评审模式隐藏）；
  * - children：场景列表（窄条态悬停「场景」图标呼出悬浮场景菜单）；
  * - footerIcons：服务登录 / 主题切换 + SideNavCollapseButton（公网评审模式裁剪本地工具）；
@@ -208,6 +262,7 @@ function CollapsedSceneRail({ activeSceneTitle = '场景', children }) {
  */
 export function WorkspaceLeftNav({
   title,
+  projectIcon = null,
   collapsed = false,
   width = LEFT_DEFAULT_WIDTH,
   fontScale = 1,
@@ -276,12 +331,17 @@ export function WorkspaceLeftNav({
   const headerNode = collapsed
     ? (
       <div className="workspace-left-header workspace-left-header--rail" data-testid="left-nav-header">
-        <span className="workspace-left-title-rail" title={title} aria-label={title}>{title.slice(0, 1)}</span>
+        <span className="workspace-left-title-rail" title={title} aria-label={title}>
+          <ProjectIconBadge title={title} projectIcon={projectIcon} rail />
+        </span>
       </div>
     )
     : (
       <div className="workspace-left-header" data-testid="left-nav-header">
-        <SideNavHeading heading={title} />
+        <SideNavHeading
+          heading={title}
+          icon={<ProjectIconBadge title={title} projectIcon={projectIcon} />}
+        />
       </div>
     );
 

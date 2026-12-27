@@ -646,6 +646,7 @@ function Workspace({
   return (
     <WorkspaceShell
       title={title}
+      projectIcon={data.projectIcon ?? null}
       layout={layout}
       drawerLayout={drawerLayout}
       isPublicReview={isPublicReview}

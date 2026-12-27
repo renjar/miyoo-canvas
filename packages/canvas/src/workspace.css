@@ -76,11 +76,41 @@ html:not([data-input-modality="keyboard"]) .astryx-selector:focus-within { outli
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  inline-size: var(--size-element-sm);
-  block-size: var(--size-element-sm);
+  inline-size: 24px;
+  block-size: 24px;
   font: var(--typography-title);
   color: var(--colors-text);
   user-select: none;
+}
+.workspace-left-project-icon,
+.workspace-left-project-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  inline-size: 20px;
+  block-size: 20px;
+  flex: none;
+  box-sizing: border-box;
+  border: 0;
+  user-select: none;
+}
+.workspace-left-project-icon {
+  display: block;
+  object-fit: cover;
+}
+.workspace-left-project-badge {
+  font: var(--typography-label);
+  font-weight: 600;
+  line-height: 1;
+}
+.workspace-left-project-icon--rail,
+.workspace-left-project-badge--rail {
+  inline-size: 24px;
+  block-size: 24px;
+}
+.workspace-left-project-badge--rail {
+  font: var(--typography-body-sm);
+  font-weight: 600;
 }
 .workspace-left-top-slot {
   display: flex;

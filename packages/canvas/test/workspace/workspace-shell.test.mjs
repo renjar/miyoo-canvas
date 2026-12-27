@@ -687,3 +687,98 @@ test('branched-menu：左侧场景菜单层级字号、字重、箭头色与 she
   assert.match(css, /\.bm-body--flat \.bm-item-row,\s*\.bm-item-row--flat\s*\{[^}]*padding-inline:\s*var\(--spacing-2\);/);
   assert.match(workspaceCss, /\.workspace-left-header\s*\{[^}]*padding-inline:\s*0;/);
 });
+
+test('左侧栏项目图标：展开态与 48px 窄条态均渲染真实图片，无图标或加载失败时自动回退首字徽标（#244）', async () => {
+  const { WorkspaceLeftNav, ProjectIconBadge } = await loadBundledModule('src/workspace/workspace-left-nav.jsx', {
+    shimReactDom: true,
+    jsx: 'automatic',
+  });
+
+  // 1) 展开态传入 url 项目图标：通过 SideNavHeading 渲染 20×20 圆角图（带 referrerPolicy="no-referrer"）
+  const expandedWithUrl = renderToStaticMarkup(React.createElement(WorkspaceLeftNav, {
+    title: '微购相册',
+    projectIcon: { kind: 'url', url: 'https://example.com/logo.png', source: 'orca' },
+    collapsed: false,
+  }));
+  assert.match(expandedWithUrl, /data-testid="left-nav-project-icon"/);
+  assert.match(expandedWithUrl, /src="https:\/\/example\.com\/logo\.png"/);
+  assert.match(expandedWithUrl, /referrerPolicy="no-referrer"/i);
+  assert.doesNotMatch(expandedWithUrl, /data-testid="left-nav-project-badge"/);
+
+  // 2) 48px 窄条收起态传入 asset 项目图标：直接渲染 24×24 居中圆角图
+  const railWithAsset = renderToStaticMarkup(React.createElement(WorkspaceLeftNav, {
+    title: '微购相册',
+    projectIcon: { kind: 'asset', url: '/shop/api/project-icon', source: 'canvas-asset' },
+    collapsed: true,
+  }));
+  assert.match(railWithAsset, /workspace-left-header--rail/);
+  assert.match(railWithAsset, /data-testid="left-nav-project-icon-rail"/);
+  assert.match(railWithAsset, /workspace-left-project-icon--rail/);
+  assert.match(railWithAsset, /src="\/shop\/api\/project-icon"/);
+
+  // 3) 无图标时展开态与窄条态均渲染干净的首字小方标
+  const expandedFallback = renderToStaticMarkup(React.createElement(WorkspaceLeftNav, {
+    title: '微购相册',
+    projectIcon: null,
+    collapsed: false,
+  }));
+  assert.match(expandedFallback, /data-testid="left-nav-project-badge"[^>]*>微<\/span>/);
+
+  const railFallback = renderToStaticMarkup(React.createElement(WorkspaceLeftNav, {
+    title: '微购相册',
+    projectIcon: null,
+    collapsed: true,
+  }));
+  assert.match(railFallback, /data-testid="left-nav-project-badge-rail"[^>]*>微<\/span>/);
+
+  // 4) emoji 图标支持
+  const emojiMarkup = renderToStaticMarkup(React.createElement(WorkspaceLeftNav, {
+    title: 'Rocket',
+    projectIcon: { kind: 'emoji', value: '🚀', source: 'orca' },
+    collapsed: false,
+  }));
+  assert.match(emojiMarkup, /data-kind="emoji"[^>]*>🚀<\/span>/);
+
+  // 5) 图片加载失败（onError）时自动回退到首字徽标（使用 React hook dispatcher 验证状态转换）
+  const internals = React.__CLIENT_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_USE_SHARED_INTERNALS
+    ?? React.__SECRET_INTERNALS_DO_NOT_USE_OR_YOU_WILL_BE_FIRED?.ReactCurrentDispatcher;
+  if (internals && ('H' in internals || 'current' in internals)) {
+    let slot = null;
+    const prev = 'H' in internals ? internals.H : internals.current;
+    const dispatcher = {
+      useState(init) {
+        if (slot === null) slot = typeof init === 'function' ? init() : init;
+        return [slot, next => { slot = typeof next === 'function' ? next(slot) : next; }];
+      },
+    };
+    if ('H' in internals) internals.H = dispatcher;
+    else internals.current = dispatcher;
+    try {
+      const iconProps = { title: '微购相册', projectIcon: { kind: 'url', url: 'https://example.com/broken.png' }, rail: false };
+      const initialEl = ProjectIconBadge(iconProps);
+      assert.equal(initialEl.type, 'img');
+      assert.equal(typeof initialEl.props.onError, 'function');
+      initialEl.props.onError();
+      const afterErrorEl = ProjectIconBadge(iconProps);
+      assert.equal(afterErrorEl.type, 'span');
+      assert.equal(afterErrorEl.props['data-kind'], 'initial');
+      assert.equal(afterErrorEl.props.children, '微');
+
+      // URL 变化后自动重试展示新图片
+      const retryEl = ProjectIconBadge({ title: '微购相册', projectIcon: { kind: 'url', url: 'https://example.com/good.png' }, rail: false });
+      assert.equal(retryEl.type, 'img');
+      assert.equal(retryEl.props.src, 'https://example.com/good.png');
+    } finally {
+      if ('H' in internals) internals.H = prev;
+      else internals.current = prev;
+    }
+  }
+
+  // 6) 尺寸与样式规则断言：展开 20×20px、窄条 24×24px、无边框无线条、rounded-sm 在 shell.css
+  const workspaceCss = readFileSync(path.join(canvasRoot, 'src/workspace.css'), 'utf8');
+  const shellCss = readFileSync(path.join(canvasRoot, 'src/ui/shell.css'), 'utf8');
+  assert.match(workspaceCss, /\.workspace-left-project-icon,\s*\.workspace-left-project-badge\s*\{[^}]*inline-size:\s*20px;[^}]*block-size:\s*20px;[^}]*border:\s*0;/s);
+  assert.match(workspaceCss, /\.workspace-left-project-icon\s*\{[^}]*object-fit:\s*cover;/s);
+  assert.match(workspaceCss, /\.workspace-left-project-icon--rail,\s*\.workspace-left-project-badge--rail\s*\{[^}]*inline-size:\s*24px;[^}]*block-size:\s*24px;/s);
+  assert.match(shellCss, /\.workspace-left-project-icon,\s*\.workspace-left-project-badge\s*\{[^}]*border-radius:\s*var\(--rounded-sm\);/s);
+});

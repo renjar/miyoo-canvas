@@ -88,6 +88,11 @@ export function checkPublicProjectRoute(method, subpath) {
       ? { allowed: true, auth: 'view' }
       : { allowed: false, status: 403 };
   }
+  if (subpath === '/api/project-icon') {
+    return method === 'GET' || method === 'HEAD'
+      ? { allowed: true, auth: 'view' }
+      : { allowed: false, status: 405, allow: 'GET, HEAD' };
+  }
   if (subpath === '/api/native-surfaces' || subpath === '/api/miniapp-sandbox') {
     return method === 'GET'
       ? { allowed: true, auth: 'view' }
@@ -216,6 +221,7 @@ export function buildCanvasApiResponse({
   voiceSummarizeEnabled = false,
   voiceRuntime = null,
   browserStt = null,
+  projectIcon = null,
 }) {
   const serverMode = isPublicReview ? 'public-review' : 'local';
   const capabilities = capabilitiesFor({ isPublicReview, role: session?.role ?? null });
@@ -291,6 +297,7 @@ export function buildCanvasApiResponse({
       slug: meta.slug,
       title: meta.title,
       runtime: runtimeInfo,
+      projectIcon: projectIcon ?? null,
       layoutExternalChange,
     };
   }
@@ -345,6 +352,7 @@ function sanitizePublicCanvasDoc(doc, knownDirs) {
     slug: meta.slug,
     title: meta.title,
     runtime: runtimeInfo,
+    projectIcon: projectIcon ?? null,
     layoutExternalChange: null,
   };
 }

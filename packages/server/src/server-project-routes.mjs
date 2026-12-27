@@ -13,6 +13,7 @@ import { createNativeSurfaceRegistry } from './native-surfaces.mjs';
 import { handleOpenExternal } from './open-external.mjs';
 import { announceWrite, handlePresence, validAgentId } from './presence.mjs';
 import { handlePreviews } from './previews.mjs';
+import { createProjectIconResolver, serveProjectIcon } from './project-icon.mjs';
 import { frameSources } from './proxy.mjs';
 import { buildAuthStateConnectSrc } from './proxy-auth-state.mjs';
 import { enforcePublicProjectAccess } from './public-auth.mjs';
@@ -76,6 +77,7 @@ export function createProjectRequestHandler({
   options,
 }) {
   const sharedNativeLive = network?.isPublicReview ? null : createNativeLiveSessionManager();
+  const projectIconResolver = options.projectIconResolver ?? createProjectIconResolver(options.projectIconOptions);
   let localAsrService = null;
   let localPolishManager = null;
   const getLocalAsrService = () => (localAsrService ??= createVoiceLocalAsrService({
@@ -160,6 +162,14 @@ export function createProjectRequestHandler({
         services: data.routing?.summary?.services ?? [],
         diagnostics: redactOutboundPayload(data.diagnostics ?? []),
         frameHandshake: frames.stats(),
+      });
+    }
+    if (subpath === '/api/project-icon') {
+      return await serveProjectIcon(request, response, {
+        projectDir: meta.projectDir,
+        isPublicReview: network.isPublicReview,
+        resolver: projectIconResolver,
+        send,
       });
     }
     if (subpath === '/api/board-snapshot') {
@@ -491,6 +501,11 @@ export function createProjectRequestHandler({
     if (subpath === '/api/canvas') {
       const { routing, ...data } = await rt.load();
       await rt.events.layoutGuard.observe(data.etags?.layout ?? null, data.etags?.canvas ?? null);
+      const projectIcon = await projectIconResolver.resolveMeta({
+        projectDir: meta.projectDir,
+        slug: meta.slug,
+        isPublicReview: network.isPublicReview,
+      }).catch(() => null);
       const payload = buildCanvasApiResponse({
         data,
         routing,
@@ -508,6 +523,7 @@ export function createProjectRequestHandler({
         isPublicReview: network.isPublicReview,
         session: publicSession,
         sessionSecret: network.isPublicReview ? cloudConfig.sessionSecret : null,
+        projectIcon,
       });
       return json(response, data.canvas ? 200 : 422, payload);
     }

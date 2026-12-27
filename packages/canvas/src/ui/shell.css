@@ -1926,3 +1926,14 @@ html[data-input-modality="keyboard"] .workspace-status-voice:focus-visible {
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
 }
+.workspace-left-project-icon,
+.workspace-left-project-badge {
+  border-radius: var(--rounded-sm);
+}
+.workspace-left-project-badge[data-kind="initial"] {
+  background: var(--fill-control);
+  color: var(--colors-text);
+}
+.workspace-left-project-badge[data-kind="emoji"] {
+  background: transparent;
+}
