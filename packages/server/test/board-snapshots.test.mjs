@@ -10,6 +10,7 @@ import {
   createBoardSnapshots,
   DEFAULT_SNAPSHOT_CONCURRENCY,
   DEFAULT_SNAPSHOT_TTL_MS,
+  mountAppEntry,
   resolveSnapshotConcurrency,
   resolveSnapshotTtlMs,
 } from '../src/board-snapshots.mjs';
@@ -460,5 +461,129 @@ test('[隔离] 多项目下 App 容器画板快照打开对应项目路径返回
     upstream.closeAllConnections();
     await new Promise(resolve => upstream.close(resolve));
     await rm(tmp, { recursive: true, force: true });
+  }
+});
+
+test('[隔离] mountAppEntry 对同一 nonce 的重复 board-request 去重，换新 nonce 重新校验且非法跳转仍失败', async () => {
+  const flushMicrotasks = async () => {
+    for (let i = 0; i < 6; i += 1) await Promise.resolve();
+  };
+  const canvasOrigin = origin;
+  const bridgeOrigin = 'http://app-web.alpha.' + host;
+  const entryUrl = bridgeOrigin + '/alpha';
+  const consumed = new Set();
+  const fetchCalls = [];
+  const posted = [];
+  const listeners = [];
+  const frameWindow = {
+    postMessage: (msg, targetOrigin) => posted.push({ msg, targetOrigin }),
+  };
+  const fakeFrame = {
+    style: {},
+    src: '',
+    contentWindow: frameWindow,
+  };
+  const fakeWindow = {
+    miyooSnapshotReady: undefined,
+    addEventListener: (type, handler) => {
+      if (type === 'message') listeners.push(handler);
+    },
+  };
+  const fakeLocation = { origin: canvasOrigin, pathname: '/alpha/' };
+  const fakeDocument = {
+    getElementById: id => (id === 'workspace' ? {} : null),
+    createElement: tag => (tag === 'iframe' ? fakeFrame : null),
+    body: { replaceChildren: () => {} },
+  };
+  const fakeFetch = async (url, init) => {
+    const nonce = init?.headers?.['X-Miyoo-Frame'];
+    fetchCalls.push({ url, nonce, board: init?.headers?.['X-Miyoo-Board'] });
+    if (consumed.has(nonce)) return { status: 404 };
+    consumed.add(nonce);
+    return { status: 204 };
+  };
+  const globals = ['window', 'location', 'document', 'fetch'];
+  const saved = Object.fromEntries(globals.map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
+  Object.defineProperty(globalThis, 'window', { value: fakeWindow, configurable: true, writable: true });
+  Object.defineProperty(globalThis, 'location', { value: fakeLocation, configurable: true, writable: true });
+  Object.defineProperty(globalThis, 'document', { value: fakeDocument, configurable: true, writable: true });
+  Object.defineProperty(globalThis, 'fetch', { value: fakeFetch, configurable: true, writable: true });
+  try {
+    const ok = mountAppEntry({
+      origin: canvasOrigin,
+      slug: 'alpha',
+      id: 'app-home',
+      url: entryUrl,
+      bridgeOrigin,
+      width: 390,
+      height: 844,
+      theme: 'light',
+      themeVia: null,
+      params: ['version'],
+      deviceSafeArea: { top: 47, right: 0, bottom: 34, left: 0 },
+      isPc: false,
+    });
+    assert.equal(ok, true);
+    const dispatch = data => listeners.forEach(fn => fn({ source: frameWindow, origin: bridgeOrigin, data }));
+
+    // 1. 同一 nonce 首次 board-request 返回 204；150ms 重试再次发送同一 nonce（服务端返回 404），不得覆写 confirmation
+    const nonce1 = '11111111-1111-4111-8111-111111111111';
+    dispatch({ channel: 'miyoo-bridge/1', type: 'board-request', nonce: nonce1 });
+    await flushMicrotasks();
+    dispatch({ channel: 'miyoo-bridge/1', type: 'board-request', nonce: nonce1 });
+    await flushMicrotasks();
+    assert.equal(fetchCalls.length, 1, '重复 board-request 不应再次 POST /api/frame-context');
+
+    dispatch({ channel: 'miyoo-bridge/1', type: 'hello', sandboxed: false });
+    const initMsg = posted.find(item => item.msg?.type === 'init')?.msg;
+    assert.ok(initMsg, '收到 hello 后应回复 init');
+    dispatch({
+      channel: 'miyoo-bridge/1',
+      type: 'state',
+      frameId: initMsg.frameId,
+      token: initMsg.token,
+      state: { url: entryUrl + '?version=100', loadFailed: false, sandboxed: false, viewport: { w: 390, h: 844 } },
+    });
+    await flushMicrotasks();
+    assert.equal(fakeWindow.miyooSnapshotReady, true, '重复 nonce 重试不应导致快照握手失败');
+
+    // 2. 非法跳转仍必须判定为 false
+    dispatch({
+      channel: 'miyoo-bridge/1',
+      type: 'state',
+      frameId: initMsg.frameId,
+      token: initMsg.token,
+      state: { url: bridgeOrigin + '/evil', loadFailed: false, sandboxed: false, viewport: { w: 390, h: 844 } },
+    });
+    await flushMicrotasks();
+    assert.equal(fakeWindow.miyooSnapshotReady, false, '非法跳转必须返回 false');
+
+    // 3. 新文档导航携带新 nonce 仍必须重新校验；未通过确认时 state 必须为 false
+    const nonce2 = '22222222-2222-4222-8222-222222222222';
+    consumed.add(nonce2);
+    dispatch({ channel: 'miyoo-bridge/1', type: 'board-request', nonce: nonce2 });
+    await flushMicrotasks();
+    assert.equal(fetchCalls.length, 2, '新 nonce 必须重新 POST 校验');
+    dispatch({
+      channel: 'miyoo-bridge/1',
+      type: 'state',
+      frameId: initMsg.frameId,
+      token: initMsg.token,
+      state: { url: entryUrl, loadFailed: false, sandboxed: false, viewport: { w: 390, h: 844 } },
+    });
+    await flushMicrotasks();
+    assert.equal(fakeWindow.miyooSnapshotReady, false, '新 nonce 未确认时必须返回 false');
+
+    // 4. 重复 nested-release 同样去重，只 POST 一次
+    const release1 = 'abcdef0123456789abcdef0123456789abcd';
+    dispatch({ channel: 'miyoo-bridge/1', type: 'nested-release', nonce: release1 });
+    dispatch({ channel: 'miyoo-bridge/1', type: 'nested-release', nonce: release1 });
+    await flushMicrotasks();
+    assert.equal(fetchCalls.length, 3, '重复 nested-release 不应重复 POST');
+  } finally {
+    for (const key of globals) {
+      if (saved[key]) Object.defineProperty(globalThis, key, saved[key]);
+      else delete globalThis[key];
+    }
   }
 });
