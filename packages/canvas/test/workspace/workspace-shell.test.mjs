@@ -571,14 +571,17 @@ test('毛玻璃首帧直出与全局 .ui-glass 复用、右侧工具栏 hover �
   assert.doesNotMatch(primitivesCss, /--liquid-glass-filter-refract/);
   assert.match(primitivesCss, /\.workspace \.canvas-controls \.ui-tool-capsule:hover\s*\{[\s\S]*?backdrop-filter:\s*var\(--liquid-glass-filter\);/);
 
-  // 4) 弹窗/抽屉毛玻璃与遮罩统一：global-settings-drawer 外层透明托管，毛玻璃统一承载于单层 .global-settings-panel，无内层卡片叠加底色
+  // 4) 弹窗/抽屉毛玻璃与遮罩统一：全局设置彻底移除 Astryx Drawer 补丁，改由原生顶层 .global-settings-overlay + 单层 .global-settings-panel 承载毛玻璃
   assert.match(tokensCss, /--dialog-backdrop:\s*color-mix\(in srgb, var\(--colors-black\) 22%, transparent\);/);
   assert.match(shellCss, /:is\(dialog\.ui-dialog, dialog\.ui-drawer\)::backdrop\s*\{\s*background:\s*var\(--dialog-backdrop\);/);
-  assert.doesNotMatch(shellCss, /dialog:not\(\.global-settings-drawer\)/);
-  const settingsDrawerRule = shellCss.match(/dialog\.ui-drawer\.global-settings-drawer[^{]*\{([^}]*)\}/)?.[1] ?? '';
-  assert.match(settingsDrawerRule, /background-color:\s*transparent;/);
-  assert.match(settingsDrawerRule, /overflow:\s*visible;/);
+  assert.doesNotMatch(shellCss, /dialog\.ui-drawer\.global-settings-drawer/);
+  assert.doesNotMatch(motionCss, /dialog\.ui-drawer\.global-settings-drawer/);
+  const settingsOverlayRule = shellCss.match(/\.global-settings-overlay\s*\{([^}]*)\}/)?.[1] ?? '';
+  assert.match(settingsOverlayRule, /position:\s*fixed;/);
+  const settingsBackdropRule = shellCss.match(/\.global-settings-backdrop\s*\{([^}]*)\}/)?.[1] ?? '';
+  assert.match(settingsBackdropRule, /background-color:\s*var\(--dialog-backdrop\);/);
   const settingsPanelRule = shellCss.match(/\.global-settings-panel\s*\{([^}]*)\}/)?.[1] ?? '';
+  assert.match(settingsPanelRule, /border-radius:\s*var\(--rounded-panel\);/);
   assert.match(settingsPanelRule, /background-color:\s*var\(--glass-surface\);/);
   assert.match(settingsPanelRule, /backdrop-filter:\s*var\(--glass-filter\);/);
   assert.match(tokensCss, /:root\s*\{[\s\S]*?--glass-card-surface:\s*[^;]+;[\s\S]*?--glass-card-border:\s*[^;]+;/);
@@ -590,10 +593,6 @@ test('毛玻璃首帧直出与全局 .ui-glass 复用、右侧工具栏 hover �
   assert.doesNotMatch(shellCss, /\.global-settings-bento-card/);
   assert.match(shellCss, /\.global-settings-nav\s*\{[^}]*background:\s*transparent;/);
   assert.match(shellCss, /\.desktop-panel \.ui-panel,[\s\S]*dialog\.ui-drawer \.ui-panel\s*\{[^}]*background-color:\s*transparent;/);
-  assert.ok(
-    motionCss.indexOf('dialog.ui-drawer.global-settings-drawer,') > motionCss.indexOf('dialog.ui-drawer[open]'),
-    'global-settings-drawer 规则须位于通用 dialog.ui-drawer[open] 之后，杜绝级联冲突',
-  );
 
   // 5) 全局毛玻璃入场保持 opacity: 1 首帧直出（去掉 opacity 0→1 渐变，仅保留 transform 入场）
   assert.match(motionCss, /:is\(\[popover\]:popover-open, dialog\.ui-dialog\[open\], dialog\.ui-drawer\[open\]\)\s*\{[^}]*transition:\s*transform var\(--motion-base\) var\(--ease-out\);/);

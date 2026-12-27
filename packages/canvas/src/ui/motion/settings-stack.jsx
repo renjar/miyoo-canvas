@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useRef } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 
 export const SETTINGS_MOTION_SPEC = Object.freeze({
@@ -57,32 +57,106 @@ export function getSettingsPanelMotionProps({ reduced = false } = {}) {
 }
 
 /**
- * 右侧全局设置统一单层毛玻璃面板容器：
- * 仅 1 层合成表面 + 轻量入退场，避免多卡毛玻璃错峰滑入与 LayoutGroup FLIP 抖动。
+ * 全局设置轻遮罩层入退场参数：与单层毛玻璃面板完全同步入退场，无双动画竞争。
+ */
+export function getSettingsBackdropMotionProps({ reduced = false } = {}) {
+  const enterDuration = reduced ? SETTINGS_MOTION_SPEC.reducedDuration : SETTINGS_MOTION_SPEC.panelEnterDuration;
+  const exitDuration = reduced ? SETTINGS_MOTION_SPEC.reducedDuration : SETTINGS_MOTION_SPEC.panelExitDuration;
+  return {
+    initial: { opacity: 0 },
+    animate: {
+      opacity: 1,
+      transition: { duration: enterDuration, ease: EASE_OUT },
+    },
+    exit: {
+      opacity: 0,
+      transition: { duration: exitDuration, ease: EASE_IN },
+    },
+  };
+}
+
+/**
+ * 右侧全局设置原生受控顶层悬浮抽屉容器：
+ * - 无 Astryx Drawer / 原生 dialog 样式竞争；
+ * - 透明定位宿主 + 轻遮罩层 + 唯一单层圆角毛玻璃面板；
+ * - 内置 Escape 关闭、点击遮罩关闭、打开移焦与关闭还焦、减敏自动降级。
  */
 export function SettingsPanelSurface({
+  id,
   open,
+  onClose,
   onExited,
+  label,
   className,
   children,
   ...props
 }) {
   const reduced = Boolean(useReducedMotion());
-  const motionProps = getSettingsPanelMotionProps({ reduced });
+  const panelMotion = getSettingsPanelMotionProps({ reduced });
+  const backdropMotion = getSettingsBackdropMotionProps({ reduced });
+  const panelRef = useRef(null);
+  const previousFocusRef = useRef(null);
   const mergedClass = ['global-settings-panel', className].filter(Boolean).join(' ');
+
+  useEffect(() => {
+    if (!open || typeof document === 'undefined') return undefined;
+    previousFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const panelEl = panelRef.current;
+    if (panelEl && !panelEl.contains(document.activeElement)) {
+      panelEl.focus({ preventScroll: true });
+    }
+    const handleKeyDown = event => {
+      if (event.key !== 'Escape' || event.defaultPrevented) return;
+      event.preventDefault();
+      event.stopPropagation();
+      onClose?.();
+    };
+    document.addEventListener('keydown', handleKeyDown, true);
+    return () => {
+      document.removeEventListener('keydown', handleKeyDown, true);
+      const prev = previousFocusRef.current;
+      previousFocusRef.current = null;
+      if (prev && prev.isConnected && typeof prev.focus === 'function') {
+        prev.focus({ preventScroll: true });
+      }
+    };
+  }, [open, onClose]);
+
   return (
-    <AnimatePresence onExitComplete={() => { if (!open) onExited?.(); }}>
-      {open && (
-        <motion.section
-          key="global-settings-panel"
-          className={mergedClass}
-          {...motionProps}
-          {...props}
-        >
-          {children}
-        </motion.section>
-      )}
-    </AnimatePresence>
+    <div
+      id={id}
+      className="global-settings-overlay"
+      data-testid="global-settings-drawer"
+      data-state={open ? 'open' : 'closing'}
+    >
+      <AnimatePresence onExitComplete={() => { if (!open) onExited?.(); }}>
+        {open && (
+          <motion.div
+            key="global-settings-backdrop"
+            className="global-settings-backdrop"
+            data-testid="global-settings-backdrop"
+            aria-hidden="true"
+            onClick={() => onClose?.()}
+            {...backdropMotion}
+          />
+        )}
+        {open && (
+          <motion.section
+            key="global-settings-panel"
+            ref={panelRef}
+            role="dialog"
+            aria-modal="true"
+            aria-label={label}
+            tabIndex={-1}
+            className={mergedClass}
+            {...panelMotion}
+            {...props}
+          >
+            {children}
+          </motion.section>
+        )}
+      </AnimatePresence>
+    </div>
   );
 }
 

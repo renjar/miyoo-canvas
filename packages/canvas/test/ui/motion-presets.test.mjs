@@ -87,7 +87,7 @@ describe('ui/motion 统一出口与浮层/面板动效预设（#179）', () => {
     assert.match(shortcutHtml, /class="ui-shortcut-grid"/);
     assert.doesNotMatch(shortcutHtml, /<div class="ui-shortcut-grid" style="/, '网格不再包裹内层 motion.div 行内动画样式');
 
-    const { GlobalSettingsMenu } = await loadBundledModule('src/workspace/global-settings-menu.jsx', {
+    const { GlobalSettingsMenu, GlobalSettingsDrawerBody } = await loadBundledModule('src/workspace/global-settings-menu.jsx', {
       shimReactDom: true,
       jsx: 'automatic',
     });
@@ -95,12 +95,29 @@ describe('ui/motion 统一出口与浮层/面板动效预设（#179）', () => {
       profile: { name: '阿杰', avatar: { kind: 'preset', id: 'miyoo-1' } },
       sections: [],
     }));
-    assert.match(closedDrawerHtml, /data-state="closing"/);
-    assert.match(closedDrawerHtml, /global-settings-drawer/);
+    assert.match(closedDrawerHtml, /global-settings-trigger/);
+    assert.doesNotMatch(closedDrawerHtml, /global-settings-drawer/, '关闭态不再渲染废弃 Drawer 空壳');
+
+    const openOverlayHtml = renderToStaticMarkup(React.createElement(GlobalSettingsDrawerBody, {
+      drawerId: 'settings-motion-test',
+      open: true,
+      onClose: () => {},
+      onExited: () => {},
+      triggerLabel: '全局设置',
+      profile: { name: '阿杰', avatar: { kind: 'preset', id: 'miyoo-1' } },
+      sections: [],
+    }));
+    assert.match(openOverlayHtml, /class="global-settings-overlay"[^>]*data-state="open"/);
+    assert.match(openOverlayHtml, /class="global-settings-panel"/);
+    assert.doesNotMatch(openOverlayHtml, /<dialog\b/, '全局设置面板不再使用原生 dialog / Astryx Drawer');
   });
 
-  test('[业务] getSettingsPanelMotionProps：单层设置面板入退场 → 首帧 opacity: 1、轻量滑入与减敏降级', async () => {
-    const { getSettingsPanelMotionProps, SETTINGS_MOTION_SPEC } = await loadBundledModule('src/ui/motion/index.jsx', {
+  test('[业务] getSettingsPanelMotionProps / getSettingsBackdropMotionProps：单层设置面板入退场 → 首帧 opacity: 1、轻量滑入与减敏降级', async () => {
+    const {
+      getSettingsBackdropMotionProps,
+      getSettingsPanelMotionProps,
+      SETTINGS_MOTION_SPEC,
+    } = await loadBundledModule('src/ui/motion/index.jsx', {
       shimReactDom: true,
       jsx: 'automatic',
     });
@@ -113,6 +130,12 @@ describe('ui/motion 统一出口与浮层/面板动效预设（#179）', () => {
     assert.equal(panel.animate.transition.x.duration, SETTINGS_MOTION_SPEC.panelEnterDuration);
     assert.equal(panel.exit.opacity, 0);
     assert.equal(panel.exit.transition.duration, SETTINGS_MOTION_SPEC.panelExitDuration);
+
+    const backdrop = getSettingsBackdropMotionProps({ reduced: false });
+    assert.equal(backdrop.initial.opacity, 0);
+    assert.equal(backdrop.animate.opacity, 1);
+    assert.equal(backdrop.animate.transition.duration, SETTINGS_MOTION_SPEC.panelEnterDuration);
+    assert.equal(backdrop.exit.transition.duration, SETTINGS_MOTION_SPEC.panelExitDuration);
 
     const reducedPanel = getSettingsPanelMotionProps({ reduced: true });
     assert.equal(reducedPanel.initial.x, undefined, '减敏模式下关闭水平位移');
