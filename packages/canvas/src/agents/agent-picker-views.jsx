@@ -2,7 +2,7 @@ import React, { useId, useRef } from 'react';
 import { Button, IconButton, Text, Tooltip } from '../ui/controls';
 import { LayoutGroup, MOTION_DURATION, MOTION_EASE, SHARED_LAYOUT_SPRING, motion } from '../ui/motion';
 import { AgentBrandGlyph, Glyph } from '../ui/icons';
-import { resolveInstalledAgentVisual } from './agent-launch-model.mjs';
+import { resolveInstalledAgentVisual, resolveNextListIndex } from './agent-launch-model.mjs';
 import { EffortElasticSlider } from './effort-elastic-slider';
 import { AgentTargetIcon } from './agent-status-pill';
 import { connectionModeLabel } from './agent-session-manager';
@@ -21,8 +21,7 @@ export function AgentPickerSessionsView({
   failedAvatars = null,
   labeledSessions,
   selectedAgentId,
-  safeSessionIdx,
-  isSessionPillOnSelected,
+  highlightedSessionIdx = null,
   showSessionMeta,
   sessionItemTestId,
   createTriggerTestId,
@@ -47,14 +46,13 @@ export function AgentPickerSessionsView({
           <motion.div
             className="agent-picker-active-pill"
             data-testid="agent-picker-active-pill"
-            data-selected={isSessionPillOnSelected ? 'true' : undefined}
             aria-hidden="true"
             style={sessionPill}
           />
         )}
         {onlineBots.map((bot, botIdx) => {
           const isSelected = Boolean(activeBotId && activeBotId === bot.id);
-          const isActive = botIdx === safeSessionIdx;
+          const isActive = botIdx === highlightedSessionIdx;
           const avatarKey = `${bot.id}\0${bot.avatarUrl ?? ''}`;
           const showAvatarImg = Boolean(bot.avatarUrl && !failedAvatars?.has?.(avatarKey));
           return (
@@ -114,7 +112,7 @@ export function AgentPickerSessionsView({
           const mode = agent.connectionMode || 'mcp';
           const statusText = connectionModeLabel(agent);
           const isSelected = !activeBotId && Boolean(selectedAgentId && selectedAgentId === agent.agentId);
-          const isActive = rowIdx === safeSessionIdx;
+          const isActive = rowIdx === highlightedSessionIdx;
           return (
             <div
               key={agent.agentId}
@@ -174,7 +172,7 @@ export function AgentPickerSessionsView({
               role="menuitem"
               className="agent-picker-footer-action"
               data-testid={createTriggerTestId}
-              data-active={safeSessionIdx === totalTargets ? 'true' : undefined}
+              data-active={highlightedSessionIdx === totalTargets ? 'true' : undefined}
               onMouseMove={e => onSessionHover(totalTargets, e)}
               onClick={event => {
                 event.stopPropagation();
@@ -193,7 +191,7 @@ export function AgentPickerSessionsView({
               role="menuitem"
               className="agent-picker-footer-action"
               data-testid="agent-link-existing-trigger"
-              data-active={safeSessionIdx === totalTargets + (canCreate ? 1 : 0) ? 'true' : undefined}
+              data-active={highlightedSessionIdx === totalTargets + (canCreate ? 1 : 0) ? 'true' : undefined}
               onMouseMove={e => onSessionHover(totalTargets + (canCreate ? 1 : 0), e)}
               onClick={event => {
                 event.stopPropagation();
@@ -225,7 +223,6 @@ export function AgentPickerCreateView({
   pickedAgentId,
   modelListRef,
   modelPill,
-  isModelPillOnSelected,
   currentModels,
   loadingModels,
   modelsError,
@@ -262,6 +259,21 @@ export function AgentPickerCreateView({
     ? { duration: 0 }
     : { duration: MOTION_DURATION.fast, ease: MOTION_EASE.out };
 
+  const handleRailKeyDown = event => {
+    if (!event || event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return;
+    if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
+    const buttons = [...(event.currentTarget?.querySelectorAll?.('[data-testid="agent-launch-provider"]:not(:disabled)') ?? [])];
+    if (!buttons.length) return;
+    const doc = event.currentTarget?.ownerDocument ?? (typeof document !== 'undefined' ? document : null);
+    const focusedIdx = doc ? buttons.indexOf(doc.activeElement) : -1;
+    const selectedIdx = buttons.findIndex(btn => btn.getAttribute?.('data-selected') === 'true');
+    const currentIdx = focusedIdx >= 0 ? focusedIdx : selectedIdx;
+    const nextIdx = resolveNextListIndex(currentIdx, event.key, buttons.length);
+    event.preventDefault();
+    event.stopPropagation();
+    buttons[nextIdx]?.focus?.({ preventScroll: true });
+  };
+
   return (
     <div className="agent-picker-create" data-testid="agent-picker-create">
       {launchAvailable ? (
@@ -288,7 +300,7 @@ export function AgentPickerCreateView({
                   <span className="agent-picker-rail-divider" aria-hidden="true" />
                 </div>
               )}
-              <div className="agent-picker-rail" role="tablist" aria-label="选择 Agent" aria-orientation="vertical">
+              <div className="agent-picker-rail" role="tablist" aria-label="选择 Agent" aria-orientation="vertical" onKeyDown={handleRailKeyDown}>
                 {installedAgents.map(agent => {
                   const visual = resolveInstalledAgentVisual(agent);
                   const selected = agent.id === pickedAgentId;
@@ -351,7 +363,6 @@ export function AgentPickerCreateView({
                   <motion.div
                     className="agent-picker-model-pill"
                     data-testid="agent-picker-model-pill"
-                    data-selected={isModelPillOnSelected ? 'true' : undefined}
                     aria-hidden="true"
                     style={modelPill}
                   />

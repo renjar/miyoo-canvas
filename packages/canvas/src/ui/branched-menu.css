@@ -216,7 +216,7 @@ html[data-input-modality="keyboard"] .bm-section-head:focus-visible {
   will-change: transform;
 }
 
-.bm-nav[data-has-pill="true"] .bm-item-row:hover::before {
+.bm-nav[data-has-pill="true"] .bm-item-row:not([data-active="true"]):hover::before {
   opacity: 0;
 }
 

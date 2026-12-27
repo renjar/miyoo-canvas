@@ -80,7 +80,7 @@ test('[业务] Agent 选择列表键盘 ArrowDown/ArrowUp/Enter 循环导航与�
   assert.equal(handleSessionListKeyDown({ key: 'Enter', preventDefault() {}, stopPropagation() {} }, { ...baseOpts, activeIndex: 3 }), true);
   assert.equal(linked, 1);
 
-  // SSR 渲染包含高亮胶囊与初始激活行
+  // SSR 渲染包含高亮胶囊与已选深底行（初始无 hover，不预标 data-active）
   const html = renderToStaticMarkup(React.createElement(AgentPickerPanel, {
     view: 'sessions',
     selectedAgentId: 'a2',
@@ -88,7 +88,8 @@ test('[业务] Agent 选择列表键盘 ArrowDown/ArrowUp/Enter 循环导航与�
     canCreate: true,
   }));
   assert.match(html, /data-testid="agent-picker-active-pill"/);
-  assert.match(html, /data-agent-session-entry="a2"[^>]*data-active="true"/);
+  assert.match(html, /class="agent-picker-session-row-wrap" data-target-selected="true"/);
+  assert.doesNotMatch(html, /data-agent-session-entry="a2"[^>]*data-active="true"/);
 });
 
 test('[业务] 评论光标 CommentPointerAvatar 使用独立内层 GPU 过渡层且保持外层跟手坐标', async () => {
@@ -163,7 +164,8 @@ test('[业务] #241 返修 #4：create 视图模型列表键盘上下切换、�
     onConfirmLaunch: async () => ({ ok: true }),
   }));
   assert.match(createHtml, /data-testid="agent-picker-model-pill"/);
-  assert.match(createHtml, /data-model-active="true"/);
+  assert.match(createHtml, /data-model-id="m1"[^>]*data-selected="true"/);
+  assert.doesNotMatch(createHtml, /data-model-active="true"/);
 
   // 2) 左侧场景菜单栏可见场景展开收集与焦点内 ArrowUp/ArrowDown/Enter（绝不拦截 Alt+Arrow 排序与编辑态）
   const groups = [
@@ -317,7 +319,9 @@ test('[业务] 0 会话传入 view=sessions 时 resolveEffectivePickerView 统�
   }));
   assert.match(html, /data-agent-picker-active-view="create"/);
   assert.match(html, /data-testid="agent-launch-models"/);
-  assert.match(html, /data-testid="agent-picker-model-pill"[^>]*data-selected="true"[^>]*><\/div>/, '滑动胶囊仅承载背景高亮，绝不内置选中对勾');
+  assert.match(html, /data-testid="agent-picker-model-pill"/, '应渲染独立 hover 滑动胶囊');
+  assert.doesNotMatch(html, /data-testid="agent-picker-model-pill"[^>]*data-selected="true"/, 'hover 胶囊不得通过 data-selected 冒充选中态');
+  assert.match(html, /data-testid="agent-picker-model-pill"[^>]*><\/div>/, '滑动胶囊仅承载背景高亮，绝不内置选中对勾');
   assert.match(html, /data-model-id="sonnet-4"[^>]*data-selected="true"[^>]*>[\s\S]*?data-glyph="Check"/, '选中对勾应稳定渲染在已选模型行右侧');
   assert.match(html, /Sonnet 4/);
   assert.match(html, /Opus 4/);
@@ -432,7 +436,25 @@ test('[业务] create 视图按 Enter：showSubmitButton=false 关闭面板回�
   }), true);
   assert.equal(confirmed, 2);
 
-  // 4) IME 组词态或 Shift+Enter 不拦截
+  // 4) hoveredIndex 指向非当前已选模型时按 Enter 先提交选中模型，不直接确认/关闭；指向 .agent-picker-rail 时不抢按键
+  let pickedModelId = null;
+  const hoverModels = [{ id: 'm1', label: 'M1' }, { id: 'm2', label: 'M2' }];
+  assert.equal(handleModelListKeyDown(makeEnter(), {
+    models: hoverModels,
+    hoveredIndex: 1,
+    selectedIndex: 0,
+    showSubmitButton: true,
+    canConfirm: true,
+    onSelectModel: model => { pickedModelId = model.id; },
+    onConfirm: () => { confirmed += 1; },
+    onConfirmClose: () => { closed += 1; },
+  }), true);
+  assert.equal(pickedModelId, 'm2');
+  assert.equal(confirmed, 2, '首次 Enter 提交非当前已选模型时不应直接触发确认发射');
+  assert.equal(closed, 1, '首次 Enter 提交非当前已选模型时不应直接关闭面板');
+  assert.equal(handleModelListKeyDown({ key: 'ArrowDown', target: { closest: sel => (sel === '.agent-picker-rail' ? {} : null) } }, { models: hoverModels, activeIndex: 0, onMove: () => { confirmed += 1; } }), false);
+
+  // 5) IME 组词态或 Shift+Enter 不拦截
   assert.equal(handleModelListKeyDown({ key: 'Enter', isComposing: true }, { showSubmitButton: true, canConfirm: true, onConfirm: () => { confirmed += 1; } }), false);
   assert.equal(handleModelListKeyDown({ key: 'Enter', shiftKey: true }, { showSubmitButton: true, canConfirm: true, onConfirm: () => { confirmed += 1; } }), false);
   assert.equal(confirmed, 2);

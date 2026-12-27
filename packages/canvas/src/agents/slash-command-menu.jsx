@@ -461,6 +461,7 @@ export const SlashCommandMenu = forwardRef(function SlashCommandMenu({
       return undefined;
     }
     listEl.dataset.hasPill = 'true';
+    const onSelectedRow = activeEl.getAttribute?.('data-selected') === 'true' || activeEl.dataset?.selected === 'true';
     const nextTop = activeEl.offsetTop;
     const nextHeight = activeEl.offsetHeight;
     const prev = highlightTrackRef.current;
@@ -475,7 +476,7 @@ export const SlashCommandMenu = forwardRef(function SlashCommandMenu({
     });
     highlightTrackRef.current = { index: safeActiveIndex, top: nextTop, scrollTop: nextScrollTop };
     highlightH.jump(nextHeight);
-    highlightOpacity.jump(1);
+    highlightOpacity.jump(onSelectedRow ? 0 : 1);
     if (shouldJump) {
       highlightY.jump(nextTop);
       return undefined;
