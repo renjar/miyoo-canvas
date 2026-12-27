@@ -256,8 +256,23 @@ export function WorkspaceLeftNav({
   };
 
   const headerNode = collapsed
-    ? <span className="workspace-left-title-rail" title={title} aria-label={title}>{title.slice(0, 1)}</span>
-    : <SideNavHeading heading={title} />;
+    ? (
+      <div className="workspace-left-header workspace-left-header--rail" data-testid="left-nav-header">
+        {!isPublicReview && globalSettings
+          ? globalSettings
+          : <span className="workspace-left-title-rail" title={title} aria-label={title}>{title.slice(0, 1)}</span>}
+      </div>
+    )
+    : (
+      <div className="workspace-left-header" data-testid="left-nav-header">
+        {!isPublicReview && globalSettings && (
+          <div className="workspace-left-header-avatar">{globalSettings}</div>
+        )}
+        <div className="workspace-left-header-title">
+          <SideNavHeading heading={title} />
+        </div>
+      </div>
+    );
 
   const hasTopSlot = !isPublicReview && Boolean(leftTopSlotRegistry?.has?.());
   const topContentNode = !isPublicReview && (newMenuItems.length > 0 || hasTopSlot) ? (
@@ -307,7 +322,6 @@ export function WorkspaceLeftNav({
         <div className="workspace-left-footer-group">
           {serviceLogin}
           <ThemeToggle />
-          {globalSettings}
         </div>
       )}
       <div className="workspace-left-footer-collapse">

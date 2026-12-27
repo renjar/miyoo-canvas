@@ -4,7 +4,7 @@ import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 export const SETTINGS_MOTION_SPEC = Object.freeze({
   panelEnterDuration: 0.18,
   panelExitDuration: 0.12,
-  panelOffsetX: 8,
+  panelOffsetX: -8,
   stageEnterDuration: 0.12,
   reducedDuration: 0.06,
 });

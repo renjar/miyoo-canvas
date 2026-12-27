@@ -1,9 +1,16 @@
-import React from 'react';
+import React, { useMemo, useSyncExternalStore } from 'react';
 import { Glyph } from '../ui/icons';
 import { Button, IconButton, StatusDot } from '../ui/controls';
 import { WorkspaceSlot } from './workspace-slots';
 import { Presence } from '../ui/motion';
 import { Pill } from '../ui';
+import { preferencesStore } from './preferences.mjs';
+import { useLocalVoiceStatus } from './global-settings-runtime.mjs';
+
+const defaultVoicePrefSnapshot = { localVoiceEnabled: true };
+const subscribeVoicePref = listener => (preferencesStore ? preferencesStore.subscribe(listener) : () => {});
+const getVoicePrefSnapshot = () => (preferencesStore ? preferencesStore.getSnapshot() : defaultVoicePrefSnapshot);
+const getServerVoicePrefSnapshot = () => defaultVoicePrefSnapshot;
 
 export function ConnectionStatus({ connected, hasAgents = false }) {
   const isConnected = Boolean(connected);
@@ -37,8 +44,60 @@ export function formatAgentStatusSummary(agents = []) {
   };
 }
 
+export function formatVoiceStatusBarSummary(voiceSummary = null, { localVoiceEnabled = true, loaded = true } = {}) {
+  if (!localVoiceEnabled || !loaded || !voiceSummary || voiceSummary.isUnsupported || voiceSummary.state === 'unsupported') {
+    return null;
+  }
+  if (voiceSummary.state === 'ready') {
+    return {
+      state: 'ready',
+      variant: 'success',
+      pulsing: false,
+      text: '语音就绪',
+      title: voiceSummary.detail || voiceSummary.label || '本地实时语音已就绪',
+    };
+  }
+  if (voiceSummary.state === 'downloading') {
+    const pct = Number(voiceSummary.progressPercent) || 0;
+    return {
+      state: 'downloading',
+      variant: 'accent',
+      pulsing: true,
+      text: pct > 0 ? `语音模型准备中 ${pct}%` : '语音模型准备中…',
+      title: voiceSummary.detail || voiceSummary.label || '正在准备本地语音模型',
+    };
+  }
+  if (voiceSummary.state === 'partial') {
+    return {
+      state: 'partial',
+      variant: 'warning',
+      pulsing: false,
+      text: '语音待补全',
+      title: voiceSummary.detail || voiceSummary.label || '顺句小模型待准备',
+    };
+  }
+  if (voiceSummary.state === 'error') {
+    return {
+      state: 'error',
+      variant: 'error',
+      pulsing: false,
+      text: '语音准备失败',
+      title: voiceSummary.detail || voiceSummary.label || '本地语音模型准备失败',
+    };
+  }
+  return {
+    state: 'idle',
+    variant: 'neutral',
+    pulsing: false,
+    text: '语音待准备',
+    title: voiceSummary.detail || voiceSummary.label || '本地语音模型待准备',
+  };
+}
+
 /**
- * 底部通栏实时状态条（常驻 28px，仅左 + 右两段，左右保留 ≥ 16px 安全间距，窄窗下低优先级文案自动省略/降级）。
+ * 右列极细底部实时状态栏（常驻 22px，仅占右列宽度，不横穿左栏底部）：
+ * - 左段：保留扩展槽位；
+ * - 右段：Agent 摘要 + 本地语音模型状态（点击直达 AI 与语音设置）+ 服务连接态（已连接 / 服务已就绪 / 服务连接中断）。
  */
 export function StatusBar({
   connected = true,
@@ -47,19 +106,42 @@ export function StatusBar({
   registry = null,
   message = '',
   showConnectionStatus = true,
+  isPublicReview = false,
+  projectId = null,
+  voiceStatus = undefined,
+  onOpenVoiceSettings = null,
   hidden = false,
 }) {
+  const { localVoiceEnabled } = useSyncExternalStore(
+    subscribeVoicePref,
+    getVoicePrefSnapshot,
+    getServerVoicePrefSnapshot,
+  );
+  const autoVoiceEnabled = Boolean(!hidden && !isPublicReview && projectId && voiceStatus === undefined && localVoiceEnabled !== false);
+  const localVoiceRuntime = useLocalVoiceStatus({
+    enabled: autoVoiceEnabled,
+    isPublicReview: isPublicReview || !autoVoiceEnabled,
+    projectId,
+  });
+  const derivedVoiceStatus = useMemo(
+    () => (voiceStatus !== undefined
+      ? voiceStatus
+      : formatVoiceStatusBarSummary(localVoiceRuntime.voiceSummary, {
+        localVoiceEnabled: localVoiceEnabled !== false,
+        loaded: localVoiceRuntime.loaded,
+      })),
+    [voiceStatus, localVoiceRuntime.voiceSummary, localVoiceRuntime.loaded, localVoiceEnabled],
+  );
   if (hidden) return null;
   const toast = typeof message === 'string'
     ? (message ? { text: message } : null)
     : (message?.text ? message : null);
   const agentSummary = formatAgentStatusSummary(agents);
+  const voiceBadge = !isPublicReview ? derivedVoiceStatus : null;
 
   return (
     <footer className="workspace-statusbar" aria-label="工作区状态" data-testid="workspace-statusbar">
-      <WorkspaceSlot name="status-left" registry={registry} className="workspace-status-segment workspace-status-segment--left">
-        {showConnectionStatus && <ConnectionStatus connected={connected} hasAgents={hasAgents || Boolean(agentSummary)} />}
-      </WorkspaceSlot>
+      <WorkspaceSlot name="status-left" registry={registry} className="workspace-status-segment workspace-status-segment--left" />
       <WorkspaceSlot name="status-right" registry={registry} className="workspace-status-segment workspace-status-segment--right">
         {agentSummary && (
           <span className="workspace-status-agent" data-active={agentSummary.active ? 'true' : undefined}
@@ -73,6 +155,25 @@ export function StatusBar({
             <span className="workspace-status-agent-text">{agentSummary.text}</span>
           </span>
         )}
+        {voiceBadge && (
+          <button
+            type="button"
+            className="workspace-status-voice"
+            data-testid="workspace-status-voice"
+            data-voice-state={voiceBadge.state}
+            data-status-priority={voiceBadge.state === 'downloading' || voiceBadge.state === 'error' ? 'normal' : 'low'}
+            title={voiceBadge.title}
+            onClick={() => onOpenVoiceSettings?.()}
+          >
+            <StatusDot
+              variant={voiceBadge.variant}
+              isPulsing={voiceBadge.pulsing}
+              label={voiceBadge.text}
+            />
+            <span className="workspace-status-voice-text">{voiceBadge.text}</span>
+          </button>
+        )}
+        {showConnectionStatus && <ConnectionStatus connected={connected} hasAgents={hasAgents || Boolean(agentSummary)} />}
       </WorkspaceSlot>
       <div className="workspace-toast-anchor" role="status" aria-live="polite" data-testid="workspace-toast-region">
         <Presence show={Boolean(toast)} as="div" motion="notice">

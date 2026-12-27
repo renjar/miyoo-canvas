@@ -15,8 +15,8 @@ export const RIGHT_DEFAULT_WIDTH = 340;
 export const RIGHT_MIN_WIDTH = 260;
 export const RIGHT_MAX_WIDTH = 640;
 export const RIGHT_STORED_MAX_WIDTH = 960;
-export const CARD_OUTER_GUTTER = 8;
-export const STATUS_BAR_HEIGHT = 28;
+export const CARD_OUTER_GUTTER = 4;
+export const STATUS_BAR_HEIGHT = 22;
 
 export const LAYOUT_STORAGE_KEYS = Object.freeze({
   leftCollapsed: 'miyoo-workspace-left-collapsed-v1',

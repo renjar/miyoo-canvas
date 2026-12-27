@@ -83,7 +83,7 @@ test('[业务] 窄窗挤压保底：中栏画布最小 360px，优先自动收�
   assert.equal(medium.rightEffectiveWidth, 360);
   assert.ok(medium.canvasWidth >= CANVAS_MIN_WIDTH);
 
-  // 极窄窗 700（48 + 360 + 8 = 416，剩 284 给右栏）：限制右栏最大宽度为 284，确保零横向滚动条
+  // 极窄窗 700（48 + 360 + 4 = 412，剩 288 给右栏）：限制右栏最大宽度为 288，确保零横向滚动条
   const narrow = computeResponsiveLayout({
     viewportWidth: 700,
     leftCollapsedPref: false,
@@ -92,7 +92,7 @@ test('[业务] 窄窗挤压保底：中栏画布最小 360px，优先自动收�
     rightPreferredWidth: 420,
   });
   assert.equal(narrow.leftEffectiveWidth, LEFT_RAIL_WIDTH);
-  assert.equal(narrow.rightEffectiveWidth, 284);
+  assert.equal(narrow.rightEffectiveWidth, 288);
   assert.equal(narrow.canvasWidth, CANVAS_MIN_WIDTH);
   assert.ok(narrow.leftEffectiveWidth + narrow.canvasWidth + narrow.rightEffectiveWidth <= 700);
 
