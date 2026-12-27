@@ -116,7 +116,7 @@ button.ui-section-header { cursor: pointer; }
   min-block-size: var(--list-row-height);
   padding: 0 var(--spacing-sm);
   border: 0;
-  border-radius: var(--rounded-md);
+  border-radius: var(--rounded-hover-card-item);
   background: transparent;
   color: var(--colors-text);
   font: var(--typography-body);

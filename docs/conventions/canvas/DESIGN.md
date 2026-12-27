@@ -27,8 +27,13 @@ rounded:
   sm: 4px
   md: 8px
   lg: 12px
+  panel: 22px
   capsule: 22px
   full: 9999px
+  hover-popover-item: "calc(var(--rounded-panel) - 6px)"
+  hover-panel-item: "var(--rounded-lg)"
+  hover-card-item: "var(--rounded-md)"
+  hover-compact: "var(--rounded-md)"
 spacing:
   xxs: 2px
   xs: 4px

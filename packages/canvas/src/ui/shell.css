@@ -173,7 +173,7 @@ html:is([data-input-modality="keyboard"], [data-a11y="true"]) :is(button, a, sum
   gap: var(--spacing-sm);
   min-block-size: var(--grid-action);
   padding-inline: var(--spacing-sm);
-  border-radius: var(--rounded-sm);
+  border-radius: var(--rounded-hover-card-item);
   font: var(--typography-mono-sm);
   cursor: pointer;
   font-variant-numeric: tabular-nums;
@@ -284,7 +284,7 @@ html:is([data-input-modality="keyboard"], [data-a11y="true"]) :is(button, a, sum
 .canvas-inspector-field { position: relative; min-inline-size: 0; }
 .ui-field-mark { display: inline-grid; place-items: center; width: 16px; height: 16px; font: var(--typography-caption); }
 .ui-list-with-actions .ui-list-row { min-inline-size: 0; }
-.ui-list-with-actions:is(:hover, :focus-within) { border-radius: var(--rounded-md); background: var(--fill-hover); }
+.ui-list-with-actions:is(:hover, :focus-within) { border-radius: var(--rounded-hover-card-item); background: var(--fill-hover); }
 .ui-list-with-actions:is(:hover, :focus-within) .ui-list-row { background: transparent; }
 .ui-list-actions { display: flex; align-items: center; padding-inline-end: var(--spacing-xs); }
 .ui-list-stack { display: grid; grid-template-columns: minmax(0, 1fr); flex: 1; min-inline-size: 0; }
@@ -417,7 +417,7 @@ html[data-input-modality="keyboard"] :is(.ui-button, .ui-icon-button)[data-varia
   min-inline-size: var(--field-height);
   block-size: var(--field-height);
   min-block-size: var(--field-height);
-  border-radius: var(--rounded-sm);
+  border-radius: var(--rounded-hover-compact);
   background-color: var(--fill-control);
   color: var(--colors-text);
 }
@@ -533,7 +533,7 @@ dialog .astryx-metadata-list-item { gap: var(--spacing-xs); }
 [role="menuitem"], [role="option"] {
   font: var(--typography-body);
   color: var(--colors-text);
-  border-radius: var(--rounded-md);
+  border-radius: var(--rounded-hover-card-item);
   padding: var(--spacing-xs) var(--spacing-sm);
 }
 :is([role="menuitem"], [role="option"]):is(:hover, :focus-visible, [data-highlighted]) {
@@ -567,8 +567,8 @@ dialog .astryx-metadata-list-item { gap: var(--spacing-xs); }
   gap: var(--spacing-sm);
 }
 .change-sheet-banner,
-.change-sheet-connect-guide,
-.change-sheet-row { border-radius: var(--rounded-md); }
+.change-sheet-connect-guide { border-radius: var(--rounded-md); }
+.change-sheet-row { border-radius: var(--rounded-hover-card-item); }
 .change-sheet-kind-badge { border-radius: var(--rounded-full); }
 .change-sheet-status-error,
 .change-sheet-status-warning,
@@ -792,12 +792,12 @@ html[data-input-modality="keyboard"] :is(.ui-field, .ui-input, .canvas-token-sea
 
 /* 外壳组件的形状与表面。 */
 .workspace-pill, .workspace .workspace-pill {
-  border-radius: var(--radius-full);
+  border-radius: var(--rounded-full);
 }
 .workspace-glass {
   border-radius: var(--rounded-lg);
 }
-.scene-nav-row[data-scene-dragging] { z-index: 2; border-radius: var(--rounded-md); background: var(--colors-surface); }
+.scene-nav-row[data-scene-dragging] { z-index: 2; border-radius: var(--rounded-hover-panel-item); background: var(--colors-surface); }
 .scene-nav-icon-placeholder { display: block; inline-size: var(--spacing-lg); block-size: var(--spacing-lg); }
 .scene-nav-icon-slot {
   position: absolute;
@@ -819,7 +819,7 @@ html[data-input-modality="keyboard"] :is(.ui-field, .ui-input, .canvas-token-sea
   block-size: 22px;
   padding: 0;
   border: 0;
-  border-radius: var(--rounded-sm);
+  border-radius: var(--rounded-hover-compact);
   background: transparent;
   color: var(--colors-text-secondary);
   cursor: pointer;
@@ -847,7 +847,7 @@ html[data-input-modality="keyboard"] .scene-nav-icon-trigger:focus-visible {
   block-size: 32px;
   padding: 0;
   border: 0;
-  border-radius: var(--rounded-sm);
+  border-radius: var(--rounded-hover-compact);
   background: transparent;
   color: var(--colors-text-secondary);
   cursor: pointer;
@@ -876,13 +876,13 @@ html[data-input-modality="keyboard"] .scene-icon-picker-item:focus-visible {
 .canvas-controls .astryx-button {
   inline-size: 100%;
   min-inline-size: 0;
-  border-radius: var(--radius-full);
+  border-radius: var(--rounded-full);
 }
 .workspace-tab {
   flex: 0 0 auto;
   max-inline-size: 134px;
   padding-inline-end: var(--spacing-xs);
-  border-radius: var(--radius-full);
+  border-radius: var(--rounded-full);
 }
 .workspace-tab > [role="tab"] {
   cursor: pointer;
@@ -892,12 +892,12 @@ html[data-input-modality="keyboard"] .scene-icon-picker-item:focus-visible {
   overflow: hidden;
   text-overflow: ellipsis;
   border: 0;
-  border-radius: var(--radius-full);
+  border-radius: var(--rounded-full);
   min-block-size: var(--size-element-sm);
   padding-inline: var(--spacing-2);
   background: transparent;
 }
-.workspace-tabs .astryx-button { border-radius: var(--radius-full); flex: none; }
+.workspace-tabs .astryx-button { border-radius: var(--rounded-full); flex: none; }
 .workspace-document, .workspace-webpage {
   margin-inline: auto;
   min-inline-size: 0;
@@ -936,7 +936,7 @@ html[data-input-modality="keyboard"] .scene-icon-picker-item:focus-visible {
   background-color: var(--fill-hover);
   color: var(--colors-inspect);
 }
-.scene-nav-group-heading { border-radius: var(--rounded-md); }
+.scene-nav-group-heading { border-radius: var(--rounded-hover-panel-item); }
 .review-avatar {
   position: relative;
   display: grid;
@@ -1012,7 +1012,7 @@ html[data-input-modality="keyboard"] .scene-icon-picker-item:focus-visible {
   flex: none;
   width: var(--spacing-3);
   height: var(--spacing-3);
-  border-radius: var(--radius-full);
+  border-radius: var(--rounded-full);
 }
 .canvas-inspector-color-field {
   flex: 1; min-inline-size: 0;
@@ -1021,7 +1021,7 @@ html[data-input-modality="keyboard"] .scene-icon-picker-item:focus-visible {
 .canvas-token-swatch {
   position: relative; flex: none; overflow: hidden;
   inline-size: var(--spacing-5); block-size: var(--spacing-5);
-  border-radius: var(--radius-inner);
+  border-radius: var(--rounded-sm);
   background: repeating-conic-gradient(var(--color-border) 0% 25%, var(--color-background-surface) 0% 50%)
     0 0 / var(--spacing-2) var(--spacing-2);
 }
@@ -1034,17 +1034,17 @@ html[data-input-modality="keyboard"] .scene-icon-picker-item:focus-visible {
 .canvas-token-option {
   display: flex; align-items: center; gap: var(--spacing-2);
   padding: var(--spacing-1) var(--spacing-2);
-  min-block-size: var(--size-element-sm); cursor: pointer; border-radius: var(--radius-inner);
+  min-block-size: var(--size-element-sm); cursor: pointer; border-radius: var(--rounded-hover-card-item);
 }
 .canvas-inspector-color-plane {
-  position: relative; height: 160px; border-radius: var(--radius-inner); touch-action: none; cursor: crosshair;
+  position: relative; height: 160px; border-radius: var(--rounded-md); touch-action: none; cursor: crosshair;
   background-color: hsl(var(--inspector-hue) 100% 50%);
   background-image: linear-gradient(to top, var(--colors-black), transparent), linear-gradient(to right, var(--colors-white), transparent);
 }
 .canvas-inspector-color-plane::after {
   position: absolute; inset-inline-start: var(--inspector-chroma); inset-block-start: var(--inspector-lightness);
   inline-size: var(--spacing-3); block-size: var(--spacing-3); border: 2px solid var(--colors-white);
-  border-radius: var(--radius-full); box-shadow: 0 0 0 1px var(--colors-pin-shadow); pointer-events: none;
+  border-radius: var(--rounded-full); box-shadow: 0 0 0 1px var(--colors-pin-shadow); pointer-events: none;
   translate: -50% -50%; background: var(--inspector-color); content: '';
 }
 .scene-edge-trigger .scene-edge-mark {
@@ -1168,7 +1168,7 @@ html[data-input-modality="keyboard"] .scene-icon-picker-item:focus-visible {
   min-block-size: 34px;
   padding-inline: var(--spacing-sm);
   border: 0;
-  border-radius: var(--rounded-md);
+  border-radius: var(--rounded-hover-panel-item);
   background: transparent;
   color: var(--colors-text-secondary);
   font: var(--typography-label);
@@ -1326,7 +1326,7 @@ html[data-input-modality="keyboard"] .global-settings-nav-item:focus-visible {
   gap: var(--spacing-xs);
   padding: var(--spacing-xs);
   border: 0;
-  border-radius: var(--rounded-md);
+  border-radius: var(--rounded-hover-card-item);
   background: var(--fill-input);
   color: var(--colors-text-secondary);
   cursor: pointer;
@@ -1479,7 +1479,7 @@ html[data-input-modality="keyboard"] .global-settings-choice-card:focus-visible 
   block-size: 40px;
   padding-inline: var(--spacing-md);
   border: 0;
-  border-radius: var(--rounded-md);
+  border-radius: var(--rounded-hover-card-item);
   background-color: var(--canvas-swatch);
   color: var(--canvas-swatch-label);
   cursor: pointer;
@@ -1528,7 +1528,7 @@ html[data-input-modality="keyboard"] .global-settings-bg-swatch:focus-visible {
   min-block-size: 36px;
   padding: var(--spacing-xs) var(--spacing-sm);
   border: 0;
-  border-radius: var(--rounded-md);
+  border-radius: var(--rounded-hover-card-item);
   background: transparent;
   color: var(--colors-text);
   font: var(--typography-body-sm);

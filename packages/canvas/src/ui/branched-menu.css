@@ -81,7 +81,7 @@
   height: var(--bm-row);
   padding: 0 8px 0 8px;
   border: 0;
-  border-radius: var(--rounded-md);
+  border-radius: var(--rounded-hover-panel-item);
   background: transparent;
   color: var(--bm-muted);
   font: var(--typography-body);
@@ -96,7 +96,7 @@
   content: "";
   position: absolute;
   inset: 0;
-  border-radius: var(--rounded-md);
+  border-radius: var(--rounded-hover-panel-item);
   background: var(--bm-ink);
   opacity: 0;
   pointer-events: none;
@@ -210,7 +210,7 @@ html[data-input-modality="keyboard"] .bm-section-head:focus-visible {
   top: 0;
   left: 0;
   z-index: 0;
-  border-radius: var(--rounded-md);
+  border-radius: var(--rounded-hover-panel-item);
   background: color-mix(in srgb, var(--bm-ink) 5.5%, transparent);
   pointer-events: none;
   will-change: transform;
@@ -232,7 +232,7 @@ html[data-input-modality="keyboard"] .bm-section-head:focus-visible {
   margin-inline-start: var(--bm-indent);
   height: var(--bm-row);
   padding: 0 8px;
-  border-radius: var(--rounded-md);
+  border-radius: var(--rounded-hover-panel-item);
   color: var(--bm-ink);
   transition: color 200ms ease;
 }
@@ -241,7 +241,7 @@ html[data-input-modality="keyboard"] .bm-section-head:focus-visible {
   content: "";
   position: absolute;
   inset: 0;
-  border-radius: var(--rounded-md);
+  border-radius: var(--rounded-hover-panel-item);
   background: var(--bm-ink);
   opacity: 0;
   pointer-events: none;
@@ -322,7 +322,7 @@ html[data-input-modality="keyboard"] .bm-section-head:focus-visible {
   block-size: 100%;
   padding: 0;
   border: 0;
-  border-radius: var(--rounded-sm);
+  border-radius: var(--rounded-hover-panel-item);
   background: transparent;
   color: inherit;
   font: var(--typography-body);
