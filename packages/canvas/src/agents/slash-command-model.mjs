@@ -22,8 +22,12 @@ export function clampActiveIndex(index, length) {
   return clamp(safe, 0, length - 1);
 }
 
+const SLASH_BLOCKED_PREV_RE = /[A-Za-z0-9_.:/\\-]/;
+
 /**
- * 检测光标前是否存在行首或空白后的 `/<query>` 触发词。
+ * 检测光标前是否存在可触发斜杠命令的 `/<query>`。
+ * - 行首、空白后或非英文/数字/网址路径字符（如中文字符、标点）后均可触发；
+ * - 紧贴 `[A-Za-z0-9_.:/\\-]` 的 `/`（如 `https://`、`src/ui`、`1/2`、`./a`）返回 `null`。
  * 返回 `{ active: true, query, start, end }` 或 `null`。
  */
 export function parseSlashTrigger(text, caretIndex) {
@@ -37,7 +41,7 @@ export function parseSlashTrigger(text, caretIndex) {
     if (/\s/.test(ch)) return null;
     if (ch === '/') {
       const prev = cursor === 0 ? '' : before[cursor - 1];
-      if (cursor === 0 || /\s/.test(prev)) {
+      if (cursor === 0 || /\s/.test(prev) || !SLASH_BLOCKED_PREV_RE.test(prev)) {
         return {
           active: true,
           query: before.slice(cursor + 1, end),
@@ -51,6 +55,19 @@ export function parseSlashTrigger(text, caretIndex) {
   }
 
   return null;
+}
+
+/**
+ * 判断句中斜杠查询无匹配时是否应自动收起菜单（如 `浅色/深色`），避免挡字或吞 `Enter`。
+ * 行首（`start === 0` 或紧跟换行 `\n`）搜索无结果时仍保留空态提示。
+ */
+export function shouldHideEmptySlashMenu(text, trigger, itemCount) {
+  if (!trigger || !trigger.active) return false;
+  if (itemCount > 0) return false;
+  if (!trigger.query || trigger.query.length === 0) return false;
+  const source = typeof text === 'string' ? text : '';
+  const start = clamp(Math.trunc(trigger.start ?? 0), 0, source.length);
+  return start > 0 && source[start - 1] !== '\n';
 }
 
 function isSubsequence(needle, haystack) {

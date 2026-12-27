@@ -9,6 +9,7 @@ import {
   handleSlashKeyDown,
   parseSlashTrigger,
   prepareSlashCandidates,
+  shouldHideEmptySlashMenu,
   SLASH_ITEM_KINDS,
 } from '../../src/agents/slash-command-model.mjs';
 
@@ -24,18 +25,84 @@ const sampleMcps = [
 ];
 
 describe('slash-command-model & SlashCommandMenu（#130）', () => {
-  test('[业务] parseSlashTrigger：准确识别行首或空白后的 /<query>，忽略 URL 与词中斜杠', () => {
+  test('[业务] parseSlashTrigger：支持行首、空白、中文与标点后触发，忽略网址、路径与词中斜杠', () => {
     assert.deepEqual(parseSlashTrigger('/', 1), { active: true, query: '', start: 0, end: 1 });
     assert.deepEqual(parseSlashTrigger('/des', 4), { active: true, query: 'des', start: 0, end: 4 });
     assert.deepEqual(parseSlashTrigger('帮我 /fi', 6), { active: true, query: 'fi', start: 3, end: 6 });
     assert.deepEqual(parseSlashTrigger('第一行\n/审查', 7), { active: true, query: '审查', start: 4, end: 7 });
     assert.deepEqual(parseSlashTrigger('先看 /fig 再继续', 7), { active: true, query: 'fig', start: 3, end: 7 });
+    // 中文字符与中英文标点后紧贴触发
+    assert.deepEqual(parseSlashTrigger('帮我/', 3), { active: true, query: '', start: 2, end: 3 });
+    assert.deepEqual(parseSlashTrigger('帮我/mot', 6), { active: true, query: 'mot', start: 2, end: 6 });
+    assert.deepEqual(parseSlashTrigger('改一下，/', 5), { active: true, query: '', start: 4, end: 5 });
+    assert.deepEqual(parseSlashTrigger('先（/', 3), { active: true, query: '', start: 2, end: 3 });
+    assert.deepEqual(parseSlashTrigger('浅色/深色', 5), { active: true, query: '深色', start: 2, end: 5 });
 
     assert.equal(parseSlashTrigger('', 0), null);
     assert.equal(parseSlashTrigger('hello', 5), null);
+    assert.equal(parseSlashTrigger('https://', 8), null);
+    assert.equal(parseSlashTrigger('http://', 7), null);
     assert.equal(parseSlashTrigger('https://example.com/a', 21), null);
+    assert.equal(parseSlashTrigger('src/ui/shell.css', 16), null);
+    assert.equal(parseSlashTrigger('src/ui', 6), null);
+    assert.equal(parseSlashTrigger('1/2', 3), null);
     assert.equal(parseSlashTrigger('a/b', 3), null);
+    assert.equal(parseSlashTrigger('./foo', 5), null);
+    assert.equal(parseSlashTrigger('./a', 3), null);
+    assert.equal(parseSlashTrigger('foo_bar/baz', 11), null);
+    assert.equal(parseSlashTrigger('a-b/c', 5), null);
     assert.equal(parseSlashTrigger('/des done', 9), null);
+  });
+
+  test('[业务] shouldHideEmptySlashMenu & useSlashCommandTrigger：句中无匹配自动收起不吞 Enter，行首无匹配保留空态', async () => {
+    const tMid = parseSlashTrigger('浅色/深色', 5);
+    assert.equal(shouldHideEmptySlashMenu('浅色/深色', tMid, 0), true);
+    assert.equal(shouldHideEmptySlashMenu('浅色/深色', tMid, 1), false);
+    assert.equal(shouldHideEmptySlashMenu('浅色/', parseSlashTrigger('浅色/', 3), 0), false);
+    assert.equal(shouldHideEmptySlashMenu('/不存在', parseSlashTrigger('/不存在', 4), 0), false);
+    assert.equal(shouldHideEmptySlashMenu('第一行\n/不存在', parseSlashTrigger('第一行\n/不存在', 8), 0), false);
+
+    const { useSlashCommandTrigger } = await loadBundledModule('src/agents/slash-command-menu.jsx', {
+      shimReactDom: true,
+      jsx: 'automatic',
+    });
+    const probe = text => {
+      let state = null;
+      function Probe() {
+        state = useSlashCommandTrigger({ text, skills: sampleSkills, mcps: sampleMcps });
+        return null;
+      }
+      renderToStaticMarkup(React.createElement(Probe));
+      return state;
+    };
+
+    const midEmpty = probe('浅色/深色');
+    assert.equal(midEmpty.slashOpen, false);
+    assert.equal(midEmpty.slashItems.length, 0);
+    let prevented = false;
+    assert.equal(midEmpty.handleKeyDown({ key: 'Enter', preventDefault() { prevented = true; } }), false);
+    assert.equal(prevented, false);
+
+    const midMatch = probe('帮我/设计');
+    assert.equal(midMatch.slashOpen, true);
+    assert.equal(midMatch.slashItems[0]?.id, 'design-review');
+
+    const headEmpty = probe('/不存在');
+    assert.equal(headEmpty.slashOpen, true);
+    assert.equal(headEmpty.slashItems.length, 0);
+
+    const newlineEmpty = probe('第一行\n/不存在');
+    assert.equal(newlineEmpty.slashOpen, true);
+    assert.equal(newlineEmpty.slashItems.length, 0);
+
+    // 连续触发：选完 1 个 Skill 后再次输入 `/` 立即弹出
+    const tFirst = parseSlashTrigger('帮我/设', 4);
+    const afterFirst = applySlashSelection('帮我/设', tFirst);
+    assert.deepEqual(afterFirst, { nextText: '帮我', nextCaret: 2 });
+    const reTriggered = probe(`${afterFirst.nextText}/`);
+    assert.equal(reTriggered.slashOpen, true);
+    assert.equal(reTriggered.slashSig, '2:');
+    assert.ok(reTriggered.slashItems.length > 0);
   });
 
   test('[业务] filterSlashItems：统一归一化、支持中英文模糊过滤、去重并遵守上限', () => {
@@ -75,6 +142,9 @@ describe('slash-command-model & SlashCommandMenu（#130）', () => {
 
     const t3 = parseSlashTrigger('第一行\n/des  第二行', 8);
     assert.deepEqual(applySlashSelection('第一行\n/des  第二行', t3), { nextText: '第一行\n第二行', nextCaret: 4 });
+
+    const t4 = parseSlashTrigger('帮我/mot', 6);
+    assert.deepEqual(applySlashSelection('帮我/mot', t4), { nextText: '帮我', nextCaret: 2 });
 
     assert.deepEqual(applySlashSelection('普通文本', null), { nextText: '普通文本', nextCaret: 4 });
   });
