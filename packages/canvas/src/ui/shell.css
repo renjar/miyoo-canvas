@@ -1869,6 +1869,10 @@ html[data-input-modality="keyboard"] .global-settings-panel .review-portrait-opt
   border-radius: var(--rounded-lg);
   box-shadow: none;
 }
+.workspace-unified-card::after {
+  border-radius: inherit;
+  box-shadow: inset 0 0 0 1px var(--workspace-card-border);
+}
 .workspace[data-canvas-fullscreen="true"] .workspace-unified-card,
 .workspace[data-drawer="true"] .workspace-unified-card {
   border-radius: 0;

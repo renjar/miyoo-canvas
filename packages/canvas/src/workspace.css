@@ -22,7 +22,7 @@ html:not([data-input-modality="keyboard"]) .astryx-selector:focus-within { outli
   --workspace-canvas-background: var(--canvas-bg, var(--workspace-canvas-default-bg));
   --workspace-dot: var(--canvas-dot, var(--colors-border));
   --workspace-canvas-text: var(--canvas-text, var(--colors-text));
-  --workspace-card-border: var(--colors-border);
+  --workspace-card-border: color-mix(in srgb, var(--colors-text) 10%, transparent);
   display: flex;
   flex-direction: row;
   block-size: 100dvh;
@@ -37,7 +37,10 @@ html:not([data-input-modality="keyboard"]) .astryx-selector:focus-within { outli
 :root[data-theme="dark"] .workspace {
   --workspace-shell-bg: var(--colors-canvas);
   --workspace-canvas-default-bg: var(--workspace-stage-bg);
-  --workspace-card-border: var(--edge-weak);
+  --workspace-card-border: color-mix(in srgb, var(--colors-text) 9%, transparent);
+}
+:root[data-canvas-bg="charcoal"] .workspace {
+  --workspace-card-border: color-mix(in srgb, var(--canvas-text) 10%, transparent);
 }
 .workspace-left-shell {
   position: relative;
@@ -246,13 +249,25 @@ html:not([data-input-modality="keyboard"]) .astryx-selector:focus-within { outli
   min-block-size: 0;
   margin: var(--spacing-xs) var(--spacing-xs) 0 0;
   overflow: hidden;
-  border: 1px solid var(--workspace-card-border);
+  border: 0;
   background: var(--workspace-stage-bg);
+}
+.workspace-unified-card::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 9;
 }
 .workspace[data-canvas-fullscreen="true"] .workspace-unified-card,
 .workspace[data-drawer="true"] .workspace-unified-card {
   margin: 0;
   border: 0;
+}
+.workspace[data-canvas-fullscreen="true"] .workspace-unified-card::after,
+.workspace[data-drawer="true"] .workspace-unified-card::after {
+  content: none;
+  display: none;
 }
 .workspace-canvas-stage {
   position: relative;

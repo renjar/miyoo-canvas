@@ -33,12 +33,20 @@ test('右列底部状态栏收窄至 22px、垂直居中、已连接移至右侧
   assert.equal(workspaceBlock.get('flex-direction'), 'row', '主骨架改为左列全高 + 右列纵向两段');
   assert.doesNotMatch(workspaceShellSource, /className="workspace-upper"/);
 
-  assert.equal(workspaceBlock.get('--workspace-card-border'), 'var(--colors-border)', '浅色主工作区边框使用清晰的 --colors-border');
-  assert.match(workspaceCss, /:root\[data-theme="dark"\]\s*\.workspace\s*\{[^}]*--workspace-card-border:\s*var\(--edge-weak\);/s, '深色主工作区边框保持原样 --edge-weak');
+  assert.equal(workspaceBlock.get('--workspace-card-border'), 'color-mix(in srgb, var(--colors-text) 10%, transparent)', '浅色主工作区边框使用 10% 半透明墨黑');
+  assert.match(workspaceCss, /:root\[data-theme="dark"\]\s*\.workspace\s*\{[^}]*--workspace-card-border:\s*color-mix\(in srgb, var\(--colors-text\) 9%, transparent\);/s, '深色主工作区边框使用 9% 半透明白');
+  assert.match(workspaceCss, /:root\[data-canvas-bg="charcoal"\]\s*\.workspace\s*\{[^}]*--workspace-card-border:\s*color-mix\(in srgb, var\(--canvas-text\) 10%, transparent\);/s, '浅色深炭画布主工作区边框使用 10% 白透');
   const cardBlock = blockFor(workspaceCss, '.workspace-unified-card');
-  assert.equal(cardBlock.get('border'), '1px solid var(--workspace-card-border)', '主工作区圆角卡片与中右分屏线统一使用 var(--workspace-card-border)');
+  assert.equal(cardBlock.get('border'), '0', '主工作区外边框归零，改由顶层内边框承载');
+  const cardAfterBlock = blockFor(workspaceCss, '.workspace-unified-card::after');
+  const cardAfterShellBlock = blockFor(shellCss, '.workspace-unified-card::after');
+  assert.equal(cardAfterShellBlock.get('box-shadow'), 'inset 0 0 0 1px var(--workspace-card-border)', '顶层 ::after 内边框使用 var(--workspace-card-border)');
+  assert.equal(cardAfterBlock.get('pointer-events'), 'none', '内边框不拦截点击事件');
+  assert.equal(cardAfterBlock.get('z-index'), '9', '内边框位于画布与右栏顶层');
+  assert.equal(cardAfterShellBlock.get('border-radius'), 'inherit', '内边框贴合卡片圆角');
+  assert.match(workspaceCss, /\.workspace\[data-canvas-fullscreen="true"\]\s*\.workspace-unified-card::after,\s*\.workspace\[data-drawer="true"\]\s*\.workspace-unified-card::after\s*\{[^}]*content:\s*none;[^}]*display:\s*none;/s, '全屏与抽屉态隐藏内边框');
   const rightPaneBlock = blockFor(workspaceCss, '.workspace-right-pane');
-  assert.equal(rightPaneBlock.get('border-inline-start'), '1px solid var(--workspace-card-border)', '右侧分屏线与主工作区外边框保持一致');
+  assert.equal(rightPaneBlock.get('border-inline-start'), '1px solid var(--workspace-card-border)', '右侧分屏线与主工作区内边框保持一致');
   assert.equal(cardBlock.get('margin'), 'var(--spacing-xs) var(--spacing-xs) 0 0', '画布上右收紧至 4px 且底部 0 间距紧挨状态栏');
   const cardShellBlock = blockFor(shellCss, '.workspace-unified-card');
   assert.equal(cardShellBlock.get('box-shadow'), 'none', '去掉画布四周外阴影');
