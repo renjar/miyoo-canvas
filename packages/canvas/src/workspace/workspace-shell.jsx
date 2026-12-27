@@ -5,6 +5,7 @@ import { WorkspaceLeftNav } from './workspace-left-nav';
 import { WorkspaceRightPane } from './workspace-right-pane';
 import { StatusBar } from './status-bar';
 import { WorkspaceChangeSheetLayer } from './workspace-change-sheet';
+import { LEFT_DEFAULT_WIDTH, LEFT_RAIL_WIDTH } from './workspace-layout-model.mjs';
 import { createRightPaneRegistry } from './workspace-registry.mjs';
 import { workspaceRightPanes } from './workspace-slots';
 
@@ -87,6 +88,11 @@ export function WorkspaceShell({
   overlaysFooter,
   children,
 }) {
+  const leftWidthCssVar = drawerLayout || layout.canvasFullscreen
+    ? '0px'
+    : (layout.leftEffectiveCollapsed
+      ? `calc(${LEFT_RAIL_WIDTH}px * var(--ui-font-scale, 1))`
+      : `calc(${layout.leftWidthPref ?? LEFT_DEFAULT_WIDTH}px * var(--ui-font-scale, 1))`);
   return (
     <div
       className="workspace"
@@ -95,14 +101,18 @@ export function WorkspaceShell({
       data-right-fullscreen={!drawerLayout && layout.rightPane.fullscreen ? 'true' : undefined}
       data-drawer={drawerLayout ? 'true' : undefined}
       data-testid="workspace-root"
+      style={{ '--workspace-left-width': leftWidthCssVar }}
     >
       {!drawerLayout && !layout.canvasFullscreen && (
         <WorkspaceLeftNav
           title={title}
           collapsed={layout.leftEffectiveCollapsed}
           width={layout.leftEffectiveWidth}
+          fontScale={layout.fontScale ?? 1}
+          baseWidth={layout.leftWidthPref ?? LEFT_DEFAULT_WIDTH}
           onCollapsedChange={layout.setLeftCollapsed}
           onWidthChange={layout.setLeftWidth}
+          onResetWidth={layout.resetLeftWidth}
           isPublicReview={isPublicReview}
           onCreateScene={onCreateScene}
           onCreateCategory={onCreateCategory}

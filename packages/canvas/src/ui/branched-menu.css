@@ -141,8 +141,7 @@ html[data-input-modality="keyboard"] .bm-section-head:focus-visible {
 }
 
 .bm-body--flat .bm-item-row {
-  inline-size: 100%;
-  margin-inline-start: 0;
+  padding-inline-start: var(--spacing-sm);
 }
 
 .bm-hover-pill {
@@ -160,7 +159,7 @@ html[data-input-modality="keyboard"] .bm-section-head:focus-visible {
   opacity: 0;
 }
 
-/* 二级场景行：干净横向 flex 布局（固定图标槽 + gap + 文本/行内输入），彻底杜绝重叠 */
+/* 二级场景行：对齐 Astryx SideNavItem 满宽行规范（悬停/选中底色左右齐平，缩进置于行内 padding） */
 .bm-item-row {
   position: relative;
   z-index: 1;
@@ -168,10 +167,12 @@ html[data-input-modality="keyboard"] .bm-section-head:focus-visible {
   align-items: center;
   gap: 6px;
   box-sizing: border-box;
-  inline-size: calc(100% - var(--bm-indent));
-  margin-inline-start: var(--bm-indent);
+  inline-size: 100%;
+  margin-inline-start: 0;
   height: var(--bm-row);
-  padding: 0 8px;
+  padding-block: 0;
+  padding-inline-start: calc(var(--spacing-sm) + var(--bm-indent));
+  padding-inline-end: var(--spacing-sm);
   border-radius: var(--rounded-hover-panel-item);
   color: var(--bm-ink);
   transition: color 200ms ease;
@@ -237,16 +238,16 @@ html[data-input-modality="keyboard"] .bm-section-head:focus-visible {
   align-items: center;
   justify-content: center;
   flex: none;
-  inline-size: 20px;
-  block-size: 20px;
+  inline-size: calc(20px * var(--ui-font-scale, 1));
+  block-size: calc(20px * var(--ui-font-scale, 1));
   color: inherit;
 }
 
 .bm-item-icon-slot .scene-nav-icon-trigger {
-  inline-size: 20px;
-  block-size: 20px;
-  min-inline-size: 20px;
-  min-block-size: 20px;
+  inline-size: calc(20px * var(--ui-font-scale, 1));
+  block-size: calc(20px * var(--ui-font-scale, 1));
+  min-inline-size: calc(20px * var(--ui-font-scale, 1));
+  min-block-size: calc(20px * var(--ui-font-scale, 1));
   padding: 0;
   color: inherit;
 }

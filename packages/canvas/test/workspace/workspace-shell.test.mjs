@@ -352,6 +352,7 @@ test('SceneEntry 提交改名后立即乐观展示新标题不闪回，服务端
               export const preloadLucideIcons = () => Promise.resolve({ loaded: false, icons: null, names: [] });
               export const useLucideIcons = () => ({ loaded: false, icons: null, names: [] });
               export const Button = props => ({ type: 'Button', props });
+              export const SideNavSection = ({ children }) => children;
               export const HStack = props => ({ type: 'HStack', props });
               export const VStack = props => ({ type: 'VStack', props });
               export const Popover = props => ({ type: 'Popover', props });

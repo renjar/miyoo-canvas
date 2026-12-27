@@ -108,6 +108,7 @@ async function loadMockedSceneModule(entry) {
             export const preloadLucideIcons = () => Promise.resolve({ loaded: false, icons: null, names: [] });
             export const useLucideIcons = () => ({ loaded: false, icons: null, names: [] });
             export const Button = props => ({ type: 'Button', props });
+            export const SideNavSection = ({ children }) => children;
             export const HStack = props => ({ type: 'HStack', props });
             export const VStack = props => ({ type: 'VStack', props });
             export const Popover = props => ({ type: 'Popover', props });

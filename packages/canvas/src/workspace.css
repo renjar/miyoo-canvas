@@ -16,7 +16,7 @@ html:not([data-input-modality="keyboard"]) .astryx-selector:focus-within { outli
   --workspace-header-height: 44px;
   --workspace-panel-start: calc(var(--workspace-gutter) + var(--panel-header-height) + var(--spacing-sm));
   --workspace-toolbar-width: calc(var(--tool-button-size) + 2 * var(--spacing-xs));
-  --workspace-status-height: 22px;
+  --workspace-status-height: calc(22px * var(--ui-font-scale, 1));
   --workspace-shell-bg: color-mix(in srgb, var(--colors-canvas) 95%, var(--colors-text) 5%);
   --workspace-canvas-default-bg: color-mix(in srgb, var(--colors-surface) 58%, var(--colors-canvas) 42%);
   --workspace-canvas-background: var(--canvas-bg, var(--workspace-canvas-default-bg));
@@ -39,9 +39,10 @@ html:not([data-input-modality="keyboard"]) .astryx-selector:focus-within { outli
 }
 .workspace-left-shell {
   position: relative;
-  flex: 0 0 var(--workspace-left-width, 228px);
-  inline-size: var(--workspace-left-width, 228px);
-  min-inline-size: 0;
+  flex: 0 0 var(--workspace-left-width, calc(240px * var(--ui-font-scale, 1)));
+  inline-size: var(--workspace-left-width, calc(240px * var(--ui-font-scale, 1)));
+  min-inline-size: calc(180px * var(--ui-font-scale, 1));
+  max-inline-size: calc(340px * var(--ui-font-scale, 1));
   block-size: 100%;
   box-sizing: border-box;
   display: flex;
@@ -50,8 +51,10 @@ html:not([data-input-modality="keyboard"]) .astryx-selector:focus-within { outli
   z-index: 6;
 }
 .workspace-left-shell[data-collapsed="true"] {
-  flex: 0 0 48px;
-  inline-size: 48px;
+  flex: 0 0 var(--workspace-left-width, calc(48px * var(--ui-font-scale, 1)));
+  inline-size: var(--workspace-left-width, calc(48px * var(--ui-font-scale, 1)));
+  min-inline-size: calc(48px * var(--ui-font-scale, 1));
+  max-inline-size: calc(48px * var(--ui-font-scale, 1));
 }
 .workspace-left-header {
   display: flex;
@@ -77,8 +80,8 @@ html:not([data-input-modality="keyboard"]) .astryx-selector:focus-within { outli
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  inline-size: 28px;
-  block-size: 28px;
+  inline-size: var(--size-element-sm);
+  block-size: var(--size-element-sm);
   font: var(--typography-title);
   color: var(--colors-text);
   user-select: none;
@@ -89,6 +92,10 @@ html:not([data-input-modality="keyboard"]) .astryx-selector:focus-within { outli
   gap: var(--spacing-xs);
   padding-inline: 0;
   padding-block-end: var(--spacing-xs);
+}
+.workspace-left-top-divider {
+  inline-size: 100%;
+  padding-block: var(--spacing-xxs);
 }
 .workspace-left-top[data-collapsed] {
   align-items: center;
@@ -178,7 +185,7 @@ html:not([data-input-modality="keyboard"]) .astryx-selector:focus-within { outli
   position: fixed;
   inset-block-start: var(--rail-flyout-y, 84px);
   inset-inline-start: var(--rail-flyout-x, 56px);
-  inline-size: 240px;
+  inline-size: calc(240px * var(--ui-font-scale, 1));
   max-block-size: calc(100dvh - 112px);
   z-index: 40;
   display: flex;
@@ -637,8 +644,7 @@ html:not([data-input-modality="keyboard"]) .astryx-selector:focus-within { outli
 
 .workspace-statusbar {
   position: relative;
-  flex: 0 0 var(--workspace-status-height);
-  block-size: var(--workspace-status-height);
+  flex: 0 0 auto;
   min-block-size: var(--workspace-status-height);
   inline-size: 100%;
   box-sizing: border-box;
@@ -657,7 +663,6 @@ html:not([data-input-modality="keyboard"]) .astryx-selector:focus-within { outli
   display: flex;
   align-items: center;
   gap: var(--spacing-md);
-  block-size: 100%;
   min-inline-size: 0;
   overflow: hidden;
   white-space: nowrap;
@@ -684,7 +689,7 @@ html:not([data-input-modality="keyboard"]) .astryx-selector:focus-within { outli
 }
 .workspace-status-voice {
   padding: 0 var(--spacing-xs);
-  block-size: 18px;
+  min-block-size: calc(18px * var(--ui-font-scale, 1));
   border: 0;
   background: transparent;
   color: inherit;

@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 import { DndContext, DragOverlay, MeasuringStrategy, MouseSensor, TouchSensor, pointerWithin, rectIntersection, useDroppable, useSensor, useSensors } from '@dnd-kit/core';
 import { SortableContext, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable';
 import { Glyph } from '../ui/icons';
-import { ContextMenu, Tooltip } from '../ui/controls';
+import { ContextMenu, SideNavSection, Tooltip } from '../ui/controls';
 import { LayoutGroup, animateMotionValue, motion, reducedMotion, useMotionValue } from '../ui/motion';
 import { collectVisibleNavSceneIds, handleSceneNavKeyDown, shouldJumpHighlightPill } from '../ui/use-sliding-highlight.mjs';
 import { usePanelState } from '../ui/use-panel-state';
@@ -628,24 +628,26 @@ export function Scenes({
         measuring={{ droppable: { strategy: MeasuringStrategy.Always } }}
         onDragStart={onDragStart} onDragOver={onDragOver} onDragCancel={onDragCancel} onDragEnd={onDragEnd}>
         <LayoutGroup id={scope ? `scene-nav-${scope}` : 'scene-nav'}>
-          {renderedGroups.map((group, index) => (
-            <SceneBranchSection key={group.id} groupId={group.id} index={index} total={renderedGroups.length}
-              title={group.title} flat={Boolean(group.flat)} items={group.items}
-              expanded={group.flat ? true : !collapsed.includes(group.id)}
-              onToggle={() => setCollapsed(toggleCollapsedGroupId(collapsed, group.id))}
-              current={current} editingId={editingId} onStartEdit={setEditingId} onEndEdit={() => setEditingId(null)}
-              layoutTransition={layoutTransition}
-              onSwitch={onSwitch} onPrewarmScene={onPrewarmScene} onRenameGroup={onRenameGroup} onUpdateGroupIcon={onUpdateGroupIcon} onDeleteGroup={onDeleteGroup}
-              canReorderScene={canDragScenes && (group.items.length > 1 || renderedGroups.length > 1)}
-              onReorder={nextIds => { void onReorderGroups?.(nextIds); }}
-              canSortCategories={canSortCategories} editingCategory={editingCategoryId === group.id}
-              onStartCategoryEdit={setEditingCategoryId} onEndCategoryEdit={() => setEditingCategoryId(null)}
-              onRenameCategory={onRenameCategory} onDeleteCategory={onDeleteCategory}
-              onMoveCategory={direction => moveCategoryByDirection(index, direction)}
-              onCategoryKeyDown={canSortCategories ? event => onCategoryKeyDown(event, index) : undefined}
-              sceneActivityById={debouncedSceneActivity}
-              categoryActivity={Object.hasOwn(effectiveCategoryActivity, group.id) ? effectiveCategoryActivity[group.id] : null} />
-          ))}
+          <SideNavSection title="场景" isHeaderHidden>
+            {renderedGroups.map((group, index) => (
+              <SceneBranchSection key={group.id} groupId={group.id} index={index} total={renderedGroups.length}
+                title={group.title} flat={Boolean(group.flat)} items={group.items}
+                expanded={group.flat ? true : !collapsed.includes(group.id)}
+                onToggle={() => setCollapsed(toggleCollapsedGroupId(collapsed, group.id))}
+                current={current} editingId={editingId} onStartEdit={setEditingId} onEndEdit={() => setEditingId(null)}
+                layoutTransition={layoutTransition}
+                onSwitch={onSwitch} onPrewarmScene={onPrewarmScene} onRenameGroup={onRenameGroup} onUpdateGroupIcon={onUpdateGroupIcon} onDeleteGroup={onDeleteGroup}
+                canReorderScene={canDragScenes && (group.items.length > 1 || renderedGroups.length > 1)}
+                onReorder={nextIds => { void onReorderGroups?.(nextIds); }}
+                canSortCategories={canSortCategories} editingCategory={editingCategoryId === group.id}
+                onStartCategoryEdit={setEditingCategoryId} onEndCategoryEdit={() => setEditingCategoryId(null)}
+                onRenameCategory={onRenameCategory} onDeleteCategory={onDeleteCategory}
+                onMoveCategory={direction => moveCategoryByDirection(index, direction)}
+                onCategoryKeyDown={canSortCategories ? event => onCategoryKeyDown(event, index) : undefined}
+                sceneActivityById={debouncedSceneActivity}
+                categoryActivity={Object.hasOwn(effectiveCategoryActivity, group.id) ? effectiveCategoryActivity[group.id] : null} />
+            ))}
+          </SideNavSection>
         </LayoutGroup>
         {typeof document !== 'undefined' && typeof createPortal === 'function'
           ? createPortal(overlayNode, document.body)

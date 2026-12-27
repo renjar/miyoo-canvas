@@ -6,20 +6,26 @@ import { buildAndStop, canvasRoot, createNodeBundlePlugin, loadBundledModule } f
 import {
   CANVAS_MIN_WIDTH,
   LEFT_DEFAULT_WIDTH,
+  LEFT_MAX_WIDTH,
+  LEFT_MIN_WIDTH,
   LEFT_RAIL_WIDTH,
   activateRightTab,
   closeRightTab,
   closeRightTabsByKind,
   computeResponsiveLayout,
   createInitialRightPaneState,
+  normalizeLeftBaseWidth,
   openRightTab,
   readWorkspaceLayoutPrefs,
+  resolveLeftBounds,
+  resolveLeftRenderedWidth,
   resolveRightTabWidth,
   toggleRightPaneFullscreen,
   writeLeftCollapsedPref,
   writeLeftWidthPref,
   writeRightWidthsPref,
 } from '../../src/workspace/workspace-layout-model.mjs';
+import { FONT_SIZE_SCALES, resolveFontScale } from '../../src/workspace/preferences.mjs';
 import {
   createLeftTopSlotRegistry,
   createRightPaneRegistry,
@@ -295,4 +301,134 @@ test('[业务] 左侧菜单视觉大减法：无分组直接平铺不套「场�
   assert.match(groupedHtml, /data-glyph="ChevronRight"/, '分组头使用极简箭头');
   assert.doesNotMatch(groupedHtml, /bm-marker/);
   assert.doesNotMatch(groupedHtml, /bm-svg|bm-path-base|bm-path-active/);
+});
+
+test('[业务] 侧边栏自适应大字体：standard / large / xlarge 默认宽、窄条宽、拖拽归一化跨字号缩放与窄窗挤压（#244）', async () => {
+  // 1) 三档字号倍率与默认/窄条/上下界等比缩放
+  assert.deepEqual(FONT_SIZE_SCALES, { standard: 1, large: 1.15, xlarge: 1.3 });
+  assert.equal(resolveFontScale('standard'), 1);
+  assert.equal(resolveFontScale('large'), 1.15);
+  assert.equal(resolveFontScale('xlarge'), 1.3);
+  assert.equal(resolveFontScale('unknown'), 1);
+
+  const std = resolveLeftBounds(resolveFontScale('standard'));
+  const lg = resolveLeftBounds(resolveFontScale('large'));
+  const xl = resolveLeftBounds(resolveFontScale('xlarge'));
+  assert.deepEqual(std, { fontScale: 1, railWidth: 48, defaultWidth: LEFT_DEFAULT_WIDTH, minWidth: LEFT_MIN_WIDTH, maxWidth: LEFT_MAX_WIDTH });
+  assert.deepEqual(lg, {
+    fontScale: 1.15,
+    railWidth: Math.round(LEFT_RAIL_WIDTH * 1.15),
+    defaultWidth: Math.round(LEFT_DEFAULT_WIDTH * 1.15),
+    minWidth: Math.round(LEFT_MIN_WIDTH * 1.15),
+    maxWidth: Math.round(LEFT_MAX_WIDTH * 1.15),
+  });
+  assert.deepEqual(xl, {
+    fontScale: 1.3,
+    railWidth: Math.round(LEFT_RAIL_WIDTH * 1.3),
+    defaultWidth: Math.round(LEFT_DEFAULT_WIDTH * 1.3),
+    minWidth: Math.round(LEFT_MIN_WIDTH * 1.3),
+    maxWidth: Math.round(LEFT_MAX_WIDTH * 1.3),
+  });
+  assert.equal(std.defaultWidth, 240);
+  assert.equal(lg.defaultWidth, 276);
+  assert.equal(xl.defaultWidth, 312);
+
+  // 2) 拖拽渲染像素宽按当前 fontScale 归一化存储，切字号后等比缩放且受缩放后上下限约束
+  const storage = createMemoryStorage();
+  const baseFromLarge = normalizeLeftBaseWidth(322, 1.15); // 322 / 1.15 = 280
+  assert.equal(baseFromLarge, 280);
+  writeLeftWidthPref(storage, baseFromLarge);
+  assert.equal(readWorkspaceLayoutPrefs(storage).leftWidth, 280);
+  assert.equal(resolveLeftRenderedWidth(280, 1), 280);
+  assert.equal(resolveLeftRenderedWidth(280, 1.15), 322);
+  assert.equal(resolveLeftRenderedWidth(280, 1.3), 364);
+  // 极端值归一化钳制在 [LEFT_MIN_WIDTH, LEFT_MAX_WIDTH]
+  assert.equal(normalizeLeftBaseWidth(100, 1.3), LEFT_MIN_WIDTH);
+  assert.equal(normalizeLeftBaseWidth(600, 1.3), LEFT_MAX_WIDTH);
+  // 恢复默认自适应宽度清除持久化项
+  writeLeftWidthPref(storage, null);
+  assert.equal(storage.getItem('miyoo-workspace-left-width-v1'), null);
+  assert.equal(readWorkspaceLayoutPrefs(storage).leftWidth, LEFT_DEFAULT_WIDTH);
+
+  // 3) 窄窗挤压与 rightMaxWidth 随大字体同步联动
+  const xlWide = computeResponsiveLayout({
+    viewportWidth: 1440,
+    leftCollapsedPref: false,
+    leftWidthPref: LEFT_DEFAULT_WIDTH,
+    fontScale: 1.3,
+    rightOpen: true,
+    rightPreferredWidth: 360,
+  });
+  assert.equal(xlWide.autoCollapsedLeft, false);
+  assert.equal(xlWide.leftEffectiveWidth, 312);
+  assert.equal(xlWide.rightEffectiveWidth, 360);
+  assert.equal(xlWide.canvasWidth, 1440 - 312 - 4 - 360);
+
+  // 980px 视口：标准字号（240 + 360 + 360 + 4 = 964 <= 980）可展开；超大字号（312 + 360 + 360 + 4 = 1036 > 980）自动收窄为 62px 窄条
+  const stdFit = computeResponsiveLayout({
+    viewportWidth: 980,
+    leftCollapsedPref: false,
+    leftWidthPref: LEFT_DEFAULT_WIDTH,
+    fontScale: 1,
+    rightOpen: true,
+    rightPreferredWidth: 360,
+  });
+  assert.equal(stdFit.autoCollapsedLeft, false);
+  assert.equal(stdFit.leftEffectiveWidth, 240);
+
+  const xlAutoRail = computeResponsiveLayout({
+    viewportWidth: 980,
+    leftCollapsedPref: false,
+    leftWidthPref: LEFT_DEFAULT_WIDTH,
+    fontScale: 1.3,
+    rightOpen: true,
+    rightPreferredWidth: 360,
+  });
+  assert.equal(xlAutoRail.autoCollapsedLeft, true);
+  assert.equal(xlAutoRail.leftEffectiveCollapsed, true);
+  assert.equal(xlAutoRail.leftEffectiveWidth, 62);
+  assert.equal(xlAutoRail.rightEffectiveWidth, 360);
+  assert.ok(xlAutoRail.canvasWidth >= CANVAS_MIN_WIDTH);
+
+  // 极窄窗下 rightMaxWidth 按大字体窄条宽 62px 精确扣除
+  const xlTiny = computeResponsiveLayout({
+    viewportWidth: 700,
+    leftCollapsedPref: false,
+    leftWidthPref: LEFT_DEFAULT_WIDTH,
+    fontScale: 1.3,
+    rightOpen: true,
+    rightPreferredWidth: 420,
+  });
+  assert.equal(xlTiny.leftEffectiveWidth, 62);
+  assert.equal(xlTiny.rightMaxWidth, 700 - 62 - 4 - CANVAS_MIN_WIDTH);
+  assert.equal(xlTiny.rightEffectiveWidth, xlTiny.rightMaxWidth);
+  assert.equal(xlTiny.canvasWidth, CANVAS_MIN_WIDTH);
+
+  // 4) WorkspaceLeftNav 对齐 Astryx shell-side-nav：流体 calc CSS 变量、SideNavItem「新建」+ Divider
+  const { WorkspaceLeftNav } = await loadBundledModule('src/workspace/workspace-left-nav.jsx', {
+    shimReactDom: true,
+    jsx: 'automatic',
+  });
+  const expandedHtml = renderToStaticMarkup(React.createElement(WorkspaceLeftNav, {
+    title: '演示项目',
+    collapsed: false,
+    fontScale: 1.3,
+    baseWidth: 240,
+    onCreateScene: () => {},
+    onWidthChange: () => {},
+  }, React.createElement('div', null, '场景')));
+  assert.match(expandedHtml, /--workspace-left-width:calc\(240px \* var\(--ui-font-scale, 1\)\)/);
+  assert.match(expandedHtml, /data-testid="left-nav-new-btn"/);
+  assert.match(expandedHtml, /class="ui-divider astryx-divider"/);
+  assert.match(expandedHtml, /role="separator"/);
+
+  const railHtml = renderToStaticMarkup(React.createElement(WorkspaceLeftNav, {
+    title: '演示项目',
+    collapsed: true,
+    fontScale: 1.3,
+    baseWidth: 240,
+    onCreateScene: () => {},
+  }, React.createElement('div', null, '场景')));
+  assert.match(railHtml, /--workspace-left-width:calc\(48px \* var\(--ui-font-scale, 1\)\)/);
+  assert.match(railHtml, /data-testid="left-nav-new-btn"/);
 });
