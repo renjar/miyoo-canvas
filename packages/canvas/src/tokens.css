@@ -1,6 +1,8 @@
 :root {
   --colors-canvas: #F2F2F4;
   --colors-surface: #FFFFFF;
+  --workspace-shell-bg: color-mix(in srgb, var(--colors-canvas) 93%, var(--colors-text) 7%);
+  --workspace-stage-bg: color-mix(in srgb, var(--colors-surface) 78%, var(--colors-canvas) 22%);
   --fill-hover: rgb(120 120 128 / 7%);
   --fill-selected: rgb(120 120 128 / 14%);
   --fill-control: rgb(120 120 128 / 18%);
@@ -206,6 +208,8 @@
 :root[data-theme="dark"] {
   --colors-canvas: #0E0E10;
   --colors-surface: #1A1A1D;
+  --workspace-shell-bg: var(--colors-canvas);
+  --workspace-stage-bg: color-mix(in srgb, var(--colors-surface) 68%, var(--colors-canvas) 32%);
   --fill-hover: rgb(120 120 128 / 14%);
   --fill-selected: rgb(120 120 128 / 24%);
   --fill-control: rgb(120 120 128 / 28%);
@@ -234,12 +238,12 @@
   --colors-cursor-outline: #F4F4F5;
   --colors-pin-summary-border: var(--colors-border-strong);
   --colors-pin-summary-text: var(--colors-text);
-  --glass-surface-opaque: var(--colors-surface);
-  --glass-surface: rgb(26 26 29 / 88%);
+  --glass-surface-opaque: #202024;
+  --glass-surface: rgb(32 32 36 / 88%);
   --glass-drawer-surface: rgb(24 24 28 / 74%);
   --glass-card-surface: rgb(255 255 255 / 8.5%);
   --glass-card-border: rgb(255 255 255 / 9%);
-  --liquid-glass-surface: rgb(32 32 38 / 64%);
+  --liquid-glass-surface: rgb(36 36 42 / 72%);
   --liquid-glass-shadow: 0 0 0 1px rgb(255 255 255 / 8%), inset 0 1px 0 rgb(255 255 255 / 10%),
     0 10px 28px rgb(0 0 0 / 36%), 0 2px 8px rgb(0 0 0 / 20%);
   --liquid-glass-bubble-bg: rgb(255 255 255 / 10%);

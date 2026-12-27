@@ -1912,4 +1912,17 @@ html[data-input-modality="keyboard"] .workspace-status-voice:focus-visible {
 .change-sheet-popover--embedded {
   border-radius: 0;
   box-shadow: none;
+  background-color: var(--workspace-stage-bg);
+  background-image: none;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+.workspace-right-inspector > .ui-inspector,
+.workspace-right-inspector > .ui-inspector .ui-panel {
+  border-radius: 0;
+  box-shadow: none;
+  background-color: var(--workspace-stage-bg);
+  background-image: none;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
 }

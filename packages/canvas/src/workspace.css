@@ -17,8 +17,8 @@ html:not([data-input-modality="keyboard"]) .astryx-selector:focus-within { outli
   --workspace-panel-start: calc(var(--workspace-gutter) + var(--panel-header-height) + var(--spacing-sm));
   --workspace-toolbar-width: calc(var(--tool-button-size) + 2 * var(--spacing-xs));
   --workspace-status-height: calc(22px * var(--ui-font-scale, 1));
-  --workspace-shell-bg: color-mix(in srgb, var(--colors-canvas) 95%, var(--colors-text) 5%);
-  --workspace-canvas-default-bg: color-mix(in srgb, var(--colors-surface) 58%, var(--colors-canvas) 42%);
+  --workspace-shell-bg: color-mix(in srgb, var(--colors-canvas) 93%, var(--colors-text) 7%);
+  --workspace-canvas-default-bg: var(--workspace-stage-bg);
   --workspace-canvas-background: var(--canvas-bg, var(--workspace-canvas-default-bg));
   --workspace-dot: var(--canvas-dot, var(--colors-border));
   --workspace-canvas-text: var(--canvas-text, var(--colors-text));
@@ -35,7 +35,7 @@ html:not([data-input-modality="keyboard"]) .astryx-selector:focus-within { outli
 }
 :root[data-theme="dark"] .workspace {
   --workspace-shell-bg: var(--colors-canvas);
-  --workspace-canvas-default-bg: color-mix(in srgb, var(--colors-canvas) 55%, var(--colors-surface) 45%);
+  --workspace-canvas-default-bg: var(--workspace-stage-bg);
 }
 .workspace-left-shell {
   position: relative;
@@ -215,7 +215,7 @@ html:not([data-input-modality="keyboard"]) .astryx-selector:focus-within { outli
   margin: var(--spacing-xs) var(--spacing-xs) 0 0;
   overflow: hidden;
   border: 0;
-  background: var(--workspace-canvas-background);
+  background: var(--workspace-stage-bg);
 }
 .workspace[data-canvas-fullscreen="true"] .workspace-unified-card,
 .workspace[data-drawer="true"] .workspace-unified-card {
@@ -229,7 +229,7 @@ html:not([data-input-modality="keyboard"]) .astryx-selector:focus-within { outli
   min-block-size: 0;
   display: grid;
   overflow: hidden;
-  background: radial-gradient(circle, var(--workspace-dot) .8px, transparent 1px) 0 0 / 18px 18px;
+  background: var(--workspace-canvas-background) radial-gradient(circle, var(--workspace-dot) .8px, transparent 1px) 0 0 / 18px 18px;
 }
 .workspace-canvas-stage[data-hidden-by-right-fullscreen="true"] {
   flex: 0 0 0;
@@ -245,7 +245,9 @@ html:not([data-input-modality="keyboard"]) .astryx-selector:focus-within { outli
   inline-size: var(--workspace-right-width, 340px);
   min-inline-size: 0;
   min-block-size: 0;
-  background: var(--colors-surface);
+  --colors-surface-opaque: var(--workspace-stage-bg);
+  background: var(--workspace-stage-bg);
+  background-image: none;
   border-inline-start: 1px solid var(--colors-border);
   z-index: 4;
 }
@@ -294,7 +296,8 @@ html:not([data-input-modality="keyboard"]) .astryx-selector:focus-within { outli
   min-block-size: 36px;
   padding-inline: var(--spacing-xs);
   border-block-end: 1px solid var(--colors-border);
-  background: var(--colors-surface);
+  background: var(--workspace-stage-bg);
+  background-image: none;
   min-inline-size: 0;
 }
 .workspace-right-tabs-strip {
@@ -331,6 +334,8 @@ html:not([data-input-modality="keyboard"]) .astryx-selector:focus-within { outli
   display: flex;
   flex-direction: column;
   overflow: hidden;
+  background: var(--workspace-stage-bg);
+  background-image: none;
 }
 .workspace-right-tabpanel {
   flex: 1 1 0;
@@ -339,6 +344,8 @@ html:not([data-input-modality="keyboard"]) .astryx-selector:focus-within { outli
   display: flex;
   flex-direction: column;
   overflow: auto;
+  background: var(--workspace-stage-bg);
+  background-image: none;
 }
 .workspace-right-tabpanel[data-tab-kind="docs-browser"] {
   overflow: hidden;
@@ -351,10 +358,14 @@ html:not([data-input-modality="keyboard"]) .astryx-selector:focus-within { outli
   min-block-size: 0;
   display: flex;
   flex-direction: column;
+  background: var(--workspace-stage-bg);
+  background-image: none;
 }
 .workspace-right-inspector > .ui-inspector {
   flex: 1 1 0;
   min-block-size: 0;
+  background: var(--workspace-stage-bg);
+  background-image: none;
 }
 .workspace-fullscreen-restore {
   position: absolute;

@@ -6,7 +6,8 @@
   block-size: 100%;
   min-block-size: 0;
   min-inline-size: 0;
-  background: var(--colors-surface);
+  background: var(--workspace-stage-bg);
+  background-image: none;
 }
 
 .docs-browser-toolbar {
@@ -15,7 +16,8 @@
   gap: var(--spacing-xs);
   flex: none;
   padding: var(--spacing-xs) var(--spacing-sm);
-  background: var(--colors-surface);
+  background: var(--workspace-stage-bg);
+  background-image: none;
 }
 
 .docs-browser-nav-actions {
@@ -47,7 +49,8 @@
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  background: var(--colors-canvas);
+  background: var(--workspace-stage-bg);
+  background-image: none;
 }
 
 .docs-browser-viewport-host > div {
@@ -102,5 +105,6 @@
   gap: var(--spacing-sm);
   padding: var(--spacing-lg);
   text-align: center;
-  background: var(--colors-surface);
+  background: var(--workspace-stage-bg);
+  background-image: none;
 }
