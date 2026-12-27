@@ -49,6 +49,12 @@ function checkTokens(text) {
       assert.match(theme.get('--colors-' + key) ?? '', /^#[a-f0-9]{6}$/i, key);
     }
     assert.match(theme.get('--glass-surface') ?? '', /\/\s*88%\)/);
+    assert.equal(theme.get('--glass-drawer-surface'), theme === base ? 'rgb(242 242 246 / 74%)' : 'rgb(24 24 28 / 74%)', 'glass-drawer-surface');
+    assert.equal(theme.get('--glass-card-surface'), theme === base ? 'rgb(255 255 255 / 88%)' : 'rgb(255 255 255 / 8.5%)', 'glass-card-surface');
+    assert.equal(theme.get('--glass-card-border'), theme === base ? 'rgb(24 24 27 / 6%)' : 'rgb(255 255 255 / 9%)', 'glass-card-border');
+    if (theme === base) {
+      assert.equal(theme.get('--glass-drawer-filter'), 'blur(28px) saturate(1.65)', 'glass-drawer-filter');
+    }
     for (const [key, light, night] of [['hover', 7, 14], ['selected', 14, 24], ['control', 18, 28]]) {
       assert.equal(theme.get('--fill-' + key), 'rgb(120 120 128 / ' + (theme === base ? light : night) + '%)', key);
     }

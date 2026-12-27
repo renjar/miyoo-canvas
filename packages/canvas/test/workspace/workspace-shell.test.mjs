@@ -582,8 +582,8 @@ test('毛玻璃首帧直出与全局 .ui-glass 复用、右侧工具栏 hover �
   assert.match(settingsBackdropRule, /background-color:\s*transparent;/);
   const settingsPanelRule = shellCss.match(/\.global-settings-panel\s*\{([^}]*)\}/)?.[1] ?? '';
   assert.match(settingsPanelRule, /border-radius:\s*var\(--rounded-panel\);/);
-  assert.match(settingsPanelRule, /background-color:\s*var\(--glass-surface\);/);
-  assert.match(settingsPanelRule, /backdrop-filter:\s*var\(--glass-filter\);/);
+  assert.match(settingsPanelRule, /background-color:\s*var\(--glass-drawer-surface\);/);
+  assert.match(settingsPanelRule, /backdrop-filter:\s*var\(--glass-drawer-filter\);/);
   assert.match(settingsPanelRule, /will-change:\s*transform;/);
   assert.match(settingsPanelRule, /contain:\s*layout style paint;/);
   assert.match(tokensCss, /:root\s*\{[\s\S]*?--glass-card-surface:\s*[^;]+;[\s\S]*?--glass-card-border:\s*[^;]+;/);
