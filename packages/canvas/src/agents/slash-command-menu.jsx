@@ -527,6 +527,10 @@ export const SlashCommandMenu = forwardRef(function SlashCommandMenu({
     });
   }, [onClose, inputRef]);
 
+  if (items.length === 0 && Boolean(query)) {
+    return null;
+  }
+
   const menuNode = (
     <motion.div
       ref={menuRootRef}

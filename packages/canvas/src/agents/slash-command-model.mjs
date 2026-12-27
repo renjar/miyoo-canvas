@@ -58,16 +58,13 @@ export function parseSlashTrigger(text, caretIndex) {
 }
 
 /**
- * 判断句中斜杠查询无匹配时是否应自动收起菜单（如 `浅色/深色`），避免挡字或吞 `Enter`。
- * 行首（`start === 0` 或紧跟换行 `\n`）搜索无结果时仍保留空态提示。
+ * 判断斜杠查询无匹配时是否应自动收起菜单（不显示空状态、不吞 `Enter`）。
+ * 只要斜杠后输入了非空查询且匹配结果为空，一律返回 `true`；仅敲裸 `/` 时保留正常弹出行为。
  */
-export function shouldHideEmptySlashMenu(text, trigger, itemCount) {
+export function shouldHideEmptySlashMenu(_text, trigger, itemCount) {
   if (!trigger || !trigger.active) return false;
   if (itemCount > 0) return false;
-  if (!trigger.query || trigger.query.length === 0) return false;
-  const source = typeof text === 'string' ? text : '';
-  const start = clamp(Math.trunc(trigger.start ?? 0), 0, source.length);
-  return start > 0 && source[start - 1] !== '\n';
+  return Boolean(trigger.query && trigger.query.length > 0);
 }
 
 function isSubsequence(needle, haystack) {

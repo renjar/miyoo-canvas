@@ -54,15 +54,15 @@ describe('slash-command-model & SlashCommandMenu（#130）', () => {
     assert.equal(parseSlashTrigger('/des done', 9), null);
   });
 
-  test('[业务] shouldHideEmptySlashMenu & useSlashCommandTrigger：句中无匹配自动收起不吞 Enter，行首无匹配保留空态', async () => {
+  test('[业务] shouldHideEmptySlashMenu & useSlashCommandTrigger：斜杠后输入内容无匹配一律收起不吞 Enter、不显示空态', async () => {
     const tMid = parseSlashTrigger('浅色/深色', 5);
     assert.equal(shouldHideEmptySlashMenu('浅色/深色', tMid, 0), true);
     assert.equal(shouldHideEmptySlashMenu('浅色/深色', tMid, 1), false);
     assert.equal(shouldHideEmptySlashMenu('浅色/', parseSlashTrigger('浅色/', 3), 0), false);
-    assert.equal(shouldHideEmptySlashMenu('/不存在', parseSlashTrigger('/不存在', 4), 0), false);
-    assert.equal(shouldHideEmptySlashMenu('第一行\n/不存在', parseSlashTrigger('第一行\n/不存在', 8), 0), false);
+    assert.equal(shouldHideEmptySlashMenu('/不存在', parseSlashTrigger('/不存在', 4), 0), true);
+    assert.equal(shouldHideEmptySlashMenu('第一行\n/不存在', parseSlashTrigger('第一行\n/不存在', 8), 0), true);
 
-    const { useSlashCommandTrigger } = await loadBundledModule('src/agents/slash-command-menu.jsx', {
+    const { useSlashCommandTrigger, SlashCommandMenu } = await loadBundledModule('src/agents/slash-command-menu.jsx', {
       shimReactDom: true,
       jsx: 'automatic',
     });
@@ -76,24 +76,28 @@ describe('slash-command-model & SlashCommandMenu（#130）', () => {
       return state;
     };
 
-    const midEmpty = probe('浅色/深色');
-    assert.equal(midEmpty.slashOpen, false);
-    assert.equal(midEmpty.slashItems.length, 0);
-    let prevented = false;
-    assert.equal(midEmpty.handleKeyDown({ key: 'Enter', preventDefault() { prevented = true; } }), false);
-    assert.equal(prevented, false);
+    const assertHiddenEmpty = text => {
+      const state = probe(text);
+      assert.equal(state.slashOpen, false, text);
+      assert.equal(state.slashItems.length, 0, text);
+      let prevented = false;
+      assert.equal(state.handleKeyDown({ key: 'Enter', preventDefault() { prevented = true; } }), false, text);
+      assert.equal(prevented, false, text);
+    };
+
+    assertHiddenEmpty('浅色/深色');
+    assertHiddenEmpty('/不存在');
+    assertHiddenEmpty('第一行\n/不存在');
+
+    const emptyMenuHtml = renderToStaticMarkup(React.createElement(SlashCommandMenu, {
+      items: [],
+      query: '不存在',
+    }));
+    assert.equal(emptyMenuHtml, '');
 
     const midMatch = probe('帮我/设计');
     assert.equal(midMatch.slashOpen, true);
     assert.equal(midMatch.slashItems[0]?.id, 'design-review');
-
-    const headEmpty = probe('/不存在');
-    assert.equal(headEmpty.slashOpen, true);
-    assert.equal(headEmpty.slashItems.length, 0);
-
-    const newlineEmpty = probe('第一行\n/不存在');
-    assert.equal(newlineEmpty.slashOpen, true);
-    assert.equal(newlineEmpty.slashItems.length, 0);
 
     // 连续触发：选完 1 个 Skill 后再次输入 `/` 立即弹出
     const tFirst = parseSlashTrigger('帮我/设', 4);
@@ -239,8 +243,7 @@ describe('slash-command-model & SlashCommandMenu（#130）', () => {
       items: [],
       query: 'notfound',
     }));
-    assert.match(emptyHtml, /data-testid="slash-command-empty"/);
-    assert.match(emptyHtml, /\/notfound/);
+    assert.equal(emptyHtml, '');
 
     // 激活光标与已选行重叠时保留各自状态属性，避免丢失选中态语义
     const overlapHtml = renderToStaticMarkup(React.createElement(SlashCommandMenu, {
