@@ -487,7 +487,7 @@ export function CompanionCapsule({
                 selectedSkills={selectedSkills}
                 selectedMcps={selectedMcps}
                 disabled={submitting}
-                defaultIsCollapsed={false}
+                defaultIsCollapsed={true}
                 onUndoPendingStyles={onUndoPendingStyles}
                 onRemoveSkill={onToggleSkill}
                 onRemoveMcp={onToggleMcp}

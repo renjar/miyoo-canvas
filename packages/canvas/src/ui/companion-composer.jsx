@@ -1,5 +1,5 @@
-import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { ChatComposerDrawer, Token } from './controls';
+import React, { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import { Token } from './controls';
 import { Glyph } from './icons';
 import { MOTION_DURATION, MOTION_EASE, motion } from './motion';
 
@@ -414,8 +414,9 @@ export function renderCompanionActiveCapabilityChips({
 export const CompanionActiveCapabilityChips = renderCompanionActiveCapabilityChips;
 
 /**
- * 随行 AI 胶囊与完整会话卡共用的原生 `ChatComposerDrawer` 上下文抽屉（基于 @astryxdesign/core `ChatComposerDrawer` + `Token`）。
- * 统一承载待发送样式改动明细/一键撤销与已选 Skill / MCP 标签，严禁在胶囊态另写手搓提示条。
+ * 随行 AI 胶囊与完整会话卡共用的上下文抽屉（原生简洁语义折叠结构 + @astryxdesign/core `Token`）。
+ * 统一承载待发送样式改动明细/一键撤销与已选 Skill / MCP 标签，默认收起，避免 `ChatComposerDrawer`
+ * 内置 StyleX 间距与粗大顶部横条破坏紧凑输入体验。
  */
 export function CompanionContextDrawer({
   testId = 'companion-context-drawer',
@@ -425,12 +426,19 @@ export function CompanionContextDrawer({
   selectedSkills = [],
   selectedMcps = [],
   disabled = false,
+  isCollapsed: controlledCollapsed,
   defaultIsCollapsed = true,
+  onCollapsedChange = null,
   onUndoPendingStyles = null,
   onRemoveSkill = null,
   onRemoveMcp = null,
   activeChipsTestId = 'companion-active-chips',
 }) {
+  const [internalCollapsed, setInternalCollapsed] = useState(defaultIsCollapsed);
+  const contentId = useId();
+  const isControlled = controlledCollapsed !== undefined;
+  const isCollapsed = isControlled ? controlledCollapsed : internalCollapsed;
+
   const normalizedStyleDiffs = Array.isArray(styleDiffs) ? styleDiffs.filter(Boolean) : [];
   const hasStyleDiffs = normalizedStyleDiffs.length > 0;
   const hasStyleSummaryOnly = !hasStyleDiffs && Boolean(styleSummary);
@@ -447,73 +455,110 @@ export function CompanionContextDrawer({
   ].filter(Boolean);
   const drawerLabel = categories.length === 1 ? categories[0] : '项上下文';
 
+  const toggle = () => {
+    const next = !isCollapsed;
+    if (!isControlled) setInternalCollapsed(next);
+    onCollapsedChange?.(next);
+  };
+
+  const handleToggleKeyDown = event => {
+    if (event.key === 'Enter' || event.key === ' ') {
+      event.preventDefault();
+      toggle();
+    }
+  };
+
+  const rootClassName = ['companion-context-drawer', className].filter(Boolean).join(' ');
+
   return (
-    <ChatComposerDrawer
+    <div
+      className={rootClassName}
       data-testid={testId}
-      className={className}
-      count={contextItemCount}
-      label={drawerLabel}
-      defaultIsCollapsed={defaultIsCollapsed}
+      data-collapsed={isCollapsed ? 'true' : undefined}
     >
-      {hasStyleDiffs && (
-        <span className="csc-drawer-group" data-testid="companion-style-diffs">
-          {normalizedStyleDiffs.map((diff, idx) => {
-            const diffLabel = diff.before
-              ? `${diff.label}: ${diff.before} → ${diff.after}`
-              : `${diff.label}: ${diff.after}`;
-            const singleRemovable = normalizedStyleDiffs.length === 1 && Boolean(onUndoPendingStyles);
-            return (
-              <Token
-                key={`${diff.label}-${idx}`}
-                size="sm"
-                label={diffLabel}
-                data-testid={singleRemovable ? 'companion-style-undo' : 'companion-style-diff-item'}
-                isDisabled={disabled}
-                onRemove={singleRemovable ? () => { void onUndoPendingStyles(); } : undefined}
-              />
-            );
-          })}
-          {normalizedStyleDiffs.length > 1 && onUndoPendingStyles && (
+      <button
+        type="button"
+        className="companion-context-drawer-toggle"
+        aria-expanded={!isCollapsed}
+        aria-controls={contentId}
+        aria-label={isCollapsed ? `展开 ${contextItemCount} ${drawerLabel}` : `收起 ${contextItemCount} ${drawerLabel}`}
+        onClick={toggle}
+        onKeyDown={handleToggleKeyDown}
+      >
+        <span className="companion-context-drawer-summary" aria-hidden="true">
+          <span className="companion-context-drawer-count">{contextItemCount}</span>
+          <span className="companion-context-drawer-label">{drawerLabel}</span>
+        </span>
+        <span className="companion-context-drawer-handle" aria-hidden="true" />
+      </button>
+
+      <div
+        id={contentId}
+        className="companion-context-drawer-grid"
+        inert={isCollapsed ? true : undefined}
+      >
+        <div className="companion-context-drawer-content">
+          {hasStyleDiffs && (
+            <span className="csc-drawer-group" data-testid="companion-style-diffs">
+              {normalizedStyleDiffs.map((diff, idx) => {
+                const diffLabel = diff.before
+                  ? `${diff.label}: ${diff.before} → ${diff.after}`
+                  : `${diff.label}: ${diff.after}`;
+                const singleRemovable = normalizedStyleDiffs.length === 1 && Boolean(onUndoPendingStyles);
+                return (
+                  <Token
+                    key={`${diff.label}-${idx}`}
+                    size="sm"
+                    label={diffLabel}
+                    data-testid={singleRemovable ? 'companion-style-undo' : 'companion-style-diff-item'}
+                    isDisabled={disabled}
+                    onRemove={singleRemovable ? () => { void onUndoPendingStyles(); } : undefined}
+                  />
+                );
+              })}
+              {normalizedStyleDiffs.length > 1 && onUndoPendingStyles && (
+                <Token
+                  size="sm"
+                  label="撤销"
+                  data-testid="companion-style-undo"
+                  isDisabled={disabled}
+                  onClick={() => { void onUndoPendingStyles(); }}
+                />
+              )}
+            </span>
+          )}
+          {hasStyleSummaryOnly && (
             <Token
               size="sm"
-              label="撤销"
-              data-testid="companion-style-undo"
+              label={styleSummary}
+              data-testid={onUndoPendingStyles ? 'companion-style-undo' : undefined}
               isDisabled={disabled}
-              onClick={() => { void onUndoPendingStyles(); }}
+              onRemove={onUndoPendingStyles ? () => { void onUndoPendingStyles(); } : undefined}
             />
           )}
-        </span>
-      )}
-      {hasStyleSummaryOnly && (
-        <Token
-          size="sm"
-          label={styleSummary}
-          data-testid={onUndoPendingStyles ? 'companion-style-undo' : undefined}
-          isDisabled={disabled}
-          onRemove={onUndoPendingStyles ? () => { void onUndoPendingStyles(); } : undefined}
-        />
-      )}
-      {hasSelectedCaps && (
-        <span className="csc-drawer-group" data-testid={activeChipsTestId}>
-          {selectedSkills.map(id => (
-            <Token
-              key={`skill:${id}`}
-              size="sm"
-              label={`/${id}`}
-              onRemove={onRemoveSkill ? () => onRemoveSkill(id) : undefined}
-            />
-          ))}
-          {selectedMcps.map(id => (
-            <Token
-              key={`mcp:${id}`}
-              size="sm"
-              label={`MCP: ${id}`}
-              onRemove={onRemoveMcp ? () => onRemoveMcp(id) : undefined}
-            />
-          ))}
-        </span>
-      )}
-    </ChatComposerDrawer>
+          {hasSelectedCaps && (
+            <span className="csc-drawer-group" data-testid={activeChipsTestId}>
+              {selectedSkills.map(id => (
+                <Token
+                  key={`skill:${id}`}
+                  size="sm"
+                  label={`/${id}`}
+                  onRemove={onRemoveSkill ? () => onRemoveSkill(id) : undefined}
+                />
+              ))}
+              {selectedMcps.map(id => (
+                <Token
+                  key={`mcp:${id}`}
+                  size="sm"
+                  label={`MCP: ${id}`}
+                  onRemove={onRemoveMcp ? () => onRemoveMcp(id) : undefined}
+                />
+              ))}
+            </span>
+          )}
+        </div>
+      </div>
+    </div>
   );
 }
 
