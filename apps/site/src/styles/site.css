@@ -58,15 +58,12 @@ button {
   pointer-events: none;
 }
 
-/* Brand Mask */
-.miyoo-brand-mark {
-  display: inline-block;
+/* Brand Horizontal Lockup (minHeightPx: 24) */
+.site-brand-lockup {
+  display: block;
   flex: none;
-  height: 20px;
-  aspect-ratio: 227 / 223;
-  background-color: currentColor;
-  mask: url('/miyoo-mark.svg') center / contain no-repeat;
-  -webkit-mask: url('/miyoo-mark.svg') center / contain no-repeat;
+  height: 24px;
+  width: auto;
 }
 
 /* ============================================================

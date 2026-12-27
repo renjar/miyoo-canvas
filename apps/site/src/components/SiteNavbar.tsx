@@ -47,6 +47,14 @@ export function SiteNavbar({ isDark, onToggleTheme }: SiteNavbarProps) {
     navigate(target);
   };
 
+  const lockupSrc = isZh
+    ? isDark
+      ? '/lockup-zh-canvas-reverse.svg'
+      : '/lockup-zh-canvas-mono-black.svg'
+    : isDark
+      ? '/lockup-en-canvas-reverse.svg'
+      : '/lockup-en-canvas-mono-black.svg';
+
   return (
     <header className="site-header" data-scrolled={scrolled} data-menu-open={mobileMenuOpen}>
       <div className="site-header-inner">
@@ -57,10 +65,11 @@ export function SiteNavbar({ isDark, onToggleTheme }: SiteNavbarProps) {
             aria-label={isZh ? '米由设计首页' : 'MiYoo Canvas Home'}
             onClick={event => handleNav(event, '/')}
           >
-            <span className="miyoo-brand-mark" aria-hidden="true" />
-            <span className="site-brand-name">
-              {isZh ? '米由设计' : 'MiYoo Canvas'}
-            </span>
+            <img
+              className="site-brand-lockup"
+              src={lockupSrc}
+              alt={isZh ? '米由设计' : 'MiYoo Canvas'}
+            />
           </a>
 
           <nav className="site-nav-links" aria-label={isZh ? '主导航' : 'Primary navigation'}>
