@@ -1764,3 +1764,40 @@ html[data-input-modality="keyboard"] .global-settings-panel .review-portrait-opt
   border-radius: 0;
   box-shadow: none;
 }
+
+/* 新分栏工作台外观：同框一体圆角大卡片、窄条悬浮场景菜单与隐形分割线指示器（圆角/阴影/过渡统一归 ui/shell.css） */
+.workspace-unified-card {
+  border-radius: var(--rounded-lg);
+}
+.workspace[data-canvas-fullscreen="true"] .workspace-unified-card,
+.workspace[data-drawer="true"] .workspace-unified-card {
+  border-radius: 0;
+}
+.workspace-rail-scenes-surface {
+  border-radius: var(--rounded-lg);
+  box-shadow: var(--elevation-float);
+  backdrop-filter: var(--glass-filter);
+  -webkit-backdrop-filter: var(--glass-filter);
+}
+.workspace-split-resizer::after {
+  transition: background-color var(--motion-fast) var(--ease-out);
+}
+.workspace-fullscreen-restore {
+  transition: opacity var(--motion-fast) var(--ease-out);
+}
+.workspace-fullscreen-restore-btn {
+  border-radius: var(--rounded-md);
+  background: var(--glass-surface);
+  box-shadow: var(--elevation-float);
+}
+.workspace-right-tab-close {
+  border-radius: var(--rounded-sm);
+  transition: background-color var(--motion-fast) var(--ease-out), color var(--motion-fast) var(--ease-out);
+}
+.workspace-right-tab-close:hover {
+  background: var(--fill-hover);
+}
+.change-sheet-popover--embedded {
+  border-radius: 0;
+  box-shadow: none;
+}

@@ -80,6 +80,7 @@ export function UnifiedChangeSheet({
   styles,
   review,
   narrow,
+  embedded = false,
   authorProfile,
   projectName = '',
   targetMode = 'legacy_binding',
@@ -413,15 +414,17 @@ export function UnifiedChangeSheet({
             />
           </Tooltip>
         )}
-        {onClose && <ToolButton label="关闭" icon="X" size={16} onClick={onClose} />}
+        {!embedded && onClose && <ToolButton label="关闭" icon="X" size={16} onClick={onClose} />}
       </div>
     </header>
   );
 
   return <>
-    <PanelShell ref={panelRef} id="unified-change-sheet-popover" className="change-sheet-popover"
+    <PanelShell ref={panelRef} id="unified-change-sheet-popover"
+      className={embedded ? 'change-sheet-popover change-sheet-popover--embedded' : 'change-sheet-popover'}
       bodyClassName="change-sheet-panel-body"
-      data-viewport-edge={narrow ? undefined : 'right'}
+      data-embedded={embedded ? 'true' : undefined}
+      data-viewport-edge={embedded || narrow ? undefined : 'right'}
       role="region" aria-label="修改单" data-testid="unified-change-sheet"
       header={mergedHeader}>
       <div ref={extraRef} className="change-sheet-extra">

@@ -357,8 +357,8 @@ test('[业务] SceneNav：工作态保留左侧图标并在右侧渲染 14px 渐
     const dotIdx = children.findIndex(n => n?.type === 'span' && n.props?.className === 'bm-section-working-dot');
     const chevronIdx = children.findIndex(n => n?.type === 'span' && n.props?.className === 'bm-chevron');
     assert.ok(dotIdx >= 0, '折叠工作态分组头应渲染 .bm-section-working-dot');
-    assert.equal(chevronIdx, dotIdx + 1, '呼吸微光点应紧邻在 .bm-chevron 左侧');
-    assert.equal(children[chevronIdx].props.children?.props?.name, 'ChevronDown');
+    assert.ok(chevronIdx >= 0, '折叠分组头应保留极简 .bm-chevron 箭头');
+    assert.equal(children[chevronIdx].props.children?.props?.name, 'ChevronRight');
   }));
 });
 

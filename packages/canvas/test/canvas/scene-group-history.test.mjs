@@ -91,7 +91,8 @@ test('[业务] branched-menu-geometry：SVG 圆角分支路径与默认分组映
   assert.ok(metrics.branches[2].length > metrics.branches[0].length);
 
   const grouped = resolveBranchedNavGroups([{ id: 'flat', title: null, flat: true, items: [{ id: 'a' }] }]);
-  assert.equal(grouped[0].title, '场景');
+  assert.equal(grouped[0].flat, true);
+  assert.equal(grouped[0].title, '');
   const named = resolveBranchedNavGroups([
     { id: 'flow', title: '流程', items: [{ id: 'a' }] },
     { id: 'state', title: '状态', items: [{ id: 'b' }] },

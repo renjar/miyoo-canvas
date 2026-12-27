@@ -221,11 +221,11 @@ export async function locateWorkspaceChangeItem(item, {
   if (dx || dy) cameraControlRef.current?.pan(dx, dy);
 }
 
-export function WorkspaceChangeSheetLayer({
-  show,
+export function WorkspaceChangeSheetContent({
   styles,
   review,
-  narrow,
+  narrow = false,
+  embedded = false,
   changeSheet,
   projectName,
   selectedBoardTargetAgentId,
@@ -244,73 +244,81 @@ export function WorkspaceChangeSheetLayer({
   handleNotifyAgent,
   handleRefreshCurrentPage,
   handleVerifyItem,
+  onClose,
 }) {
   return (
+    <UnifiedChangeSheet
+      styles={styles}
+      review={review}
+      narrow={narrow}
+      embedded={embedded}
+      state={changeSheet.state}
+      authorProfile={review.authorProfile}
+      projectName={projectName}
+      targetMode={selectedBoardTargetAgentId && targetResolution.mode === 'pick' ? 'auto' : targetResolution.mode}
+      agents={changeSheetAgents}
+      selectedTargetAgentId={selectedBoardTargetAgentId ?? targetResolution.agentId ?? null}
+      onSelectTargetAgent={handleSelectTargetAgent}
+      pickingTarget={Boolean(pendingTargetPick)}
+      missingTargetIds={changeSheet.missingTargetIds}
+      otherPageIds={changeSheet.otherPageIds}
+      backlogOnly
+      launchState={agentLaunch}
+      currentGroupId={current.id}
+      currentGroupTitle={current.title}
+      storage={storage}
+      onLaunched={res => { handleLaunchedSession(res, selected); void changeSheet.refresh(); }}
+      onClose={onClose ?? (() => { clearSelectedChangeItem(); setPendingTargetPick(null); changeSheet.setOpen(false); })}
+      onLocateItem={item => void handleLocateChangeItem(item)}
+      onDeselectItem={clearSelectedChangeItem}
+      onNotifyAgent={handleNotifyAgent}
+      onRecallItems={id => changeSheet.recallItems([id])}
+      onRetryBatch={batchId => void changeSheet.retryBatch(batchId)}
+      onSupersedeBatch={batchId => void changeSheet.supersedeBatch(batchId)}
+      onRefreshCurrentPage={handleRefreshCurrentPage}
+      onVerifyItem={id => void handleVerifyItem(id)}
+      onMarkHandled={id => void changeSheet.markHandled([id])}
+      onCompleteItem={async item => {
+        if (changeSheet.state.selectedItemId === item.id) clearSelectedChangeItem();
+        const ok = await changeSheet.completeItem(item.id);
+        if (ok && item.kind === 'style' && item.sceneId) {
+          const remaining = filterRemainingPendingStyleItems(changeSheet.getLatestItems(), {
+            sceneId: item.sceneId,
+            excludedItemId: item.id,
+          });
+          styles.pruneDeliveredForScene?.(item.sceneId, remaining);
+        }
+      }}
+      onAddFollowUpReply={(item, text) => changeSheet.addFollowUpReply(item, text, review.authorProfile)}
+      onDeleteStyleItem={async item => {
+        if (changeSheet.state.selectedItemId === item.id) clearSelectedChangeItem();
+        const allowDelivered = Boolean((item.deliveredRevision ?? 0) > 0 || item.status !== 'pending');
+        const ok = await changeSheet.deleteStyleItem(item.id, { allowDelivered });
+        if (ok && item.sceneId) {
+          if (!allowDelivered) {
+            styles.recordDeleteStyleItem?.(item);
+            styles.clearDeletedStylePreview?.(item);
+          }
+          const remaining = filterRemainingPendingStyleItems(changeSheet.getLatestItems(), { sceneId: item.sceneId, excludedItemId: item.id });
+          styles.pruneDeliveredForScene?.(item.sceneId, remaining, { preserveDeleteHistory: !allowDelivered });
+        }
+      }}
+      onDeleteCommentItem={item => {
+        if (changeSheet.state.selectedItemId === item.id) clearSelectedChangeItem();
+        review.requestDelete({ id: item.annotationId });
+      }}
+      onChangeAuthorName={review.changeAuthorName}
+      onSelectAuthorPreset={review.selectAuthorPreset}
+      onUploadAuthorAvatar={review.uploadAuthorAvatar}
+      onResetAuthorAvatar={review.resetAuthorAvatar}
+    />
+  );
+}
+
+export function WorkspaceChangeSheetLayer({ show, ...props }) {
+  return (
     <Presence show={show} motion="sheet" className="change-sheet-popover-layer">
-      <UnifiedChangeSheet
-        styles={styles}
-        review={review}
-        narrow={narrow}
-        state={changeSheet.state}
-        authorProfile={review.authorProfile}
-        projectName={projectName}
-        targetMode={selectedBoardTargetAgentId && targetResolution.mode === 'pick' ? 'auto' : targetResolution.mode}
-        agents={changeSheetAgents}
-        selectedTargetAgentId={selectedBoardTargetAgentId ?? targetResolution.agentId ?? null}
-        onSelectTargetAgent={handleSelectTargetAgent}
-        pickingTarget={Boolean(pendingTargetPick)}
-        missingTargetIds={changeSheet.missingTargetIds}
-        otherPageIds={changeSheet.otherPageIds}
-        backlogOnly
-        launchState={agentLaunch}
-        currentGroupId={current.id}
-        currentGroupTitle={current.title}
-        storage={storage}
-        onLaunched={res => { handleLaunchedSession(res, selected); void changeSheet.refresh(); }}
-        onClose={() => { clearSelectedChangeItem(); setPendingTargetPick(null); changeSheet.setOpen(false); }}
-        onLocateItem={item => void handleLocateChangeItem(item)}
-        onDeselectItem={clearSelectedChangeItem}
-        onNotifyAgent={handleNotifyAgent}
-        onRecallItems={id => changeSheet.recallItems([id])}
-        onRetryBatch={batchId => void changeSheet.retryBatch(batchId)}
-        onSupersedeBatch={batchId => void changeSheet.supersedeBatch(batchId)}
-        onRefreshCurrentPage={handleRefreshCurrentPage}
-        onVerifyItem={id => void handleVerifyItem(id)}
-        onMarkHandled={id => void changeSheet.markHandled([id])}
-        onCompleteItem={async item => {
-          if (changeSheet.state.selectedItemId === item.id) clearSelectedChangeItem();
-          const ok = await changeSheet.completeItem(item.id);
-          if (ok && item.kind === 'style' && item.sceneId) {
-            const remaining = filterRemainingPendingStyleItems(changeSheet.getLatestItems(), {
-              sceneId: item.sceneId,
-              excludedItemId: item.id,
-            });
-            styles.pruneDeliveredForScene?.(item.sceneId, remaining);
-          }
-        }}
-        onAddFollowUpReply={(item, text) => changeSheet.addFollowUpReply(item, text, review.authorProfile)}
-        onDeleteStyleItem={async item => {
-          if (changeSheet.state.selectedItemId === item.id) clearSelectedChangeItem();
-          const allowDelivered = Boolean((item.deliveredRevision ?? 0) > 0 || item.status !== 'pending');
-          const ok = await changeSheet.deleteStyleItem(item.id, { allowDelivered });
-          if (ok && item.sceneId) {
-            if (!allowDelivered) {
-              styles.recordDeleteStyleItem?.(item);
-              styles.clearDeletedStylePreview?.(item);
-            }
-            const remaining = filterRemainingPendingStyleItems(changeSheet.getLatestItems(), { sceneId: item.sceneId, excludedItemId: item.id });
-            styles.pruneDeliveredForScene?.(item.sceneId, remaining, { preserveDeleteHistory: !allowDelivered });
-          }
-        }}
-        onDeleteCommentItem={item => {
-          if (changeSheet.state.selectedItemId === item.id) clearSelectedChangeItem();
-          review.requestDelete({ id: item.annotationId });
-        }}
-        onChangeAuthorName={review.changeAuthorName}
-        onSelectAuthorPreset={review.selectAuthorPreset}
-        onUploadAuthorAvatar={review.uploadAuthorAvatar}
-        onResetAuthorAvatar={review.resetAuthorAvatar}
-      />
+      <WorkspaceChangeSheetContent {...props} />
     </Presence>
   );
 }

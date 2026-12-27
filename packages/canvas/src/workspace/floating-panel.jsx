@@ -2,7 +2,7 @@ import { useLayoutEffect } from 'react';
 import { floatingPanelPosition, nextFloatingHidden, visibilityRatio } from './floating-panel.mjs';
 import { viewportObstacle, visibleViewport } from './viewport-insets.mjs';
 
-export const inspectorPinKey = 'miyoo-inspector-pinned-v2';
+export const inspectorPinKey = 'miyoo-inspector-pinned-v3';
 
 function hasOpenPopup(panel) {
   if (panel.querySelector('[role="combobox"][aria-expanded="true"], [aria-haspopup][aria-expanded="true"]')) {
@@ -37,14 +37,17 @@ export function useFloatingPanel(panelRef, enabled, board, elementRect, motion, 
       return;
     }
     const slot = panel.parentElement;
-    const plane = slot.querySelector('.canvas-plane');
+    const plane = slot?.querySelector('.canvas-plane') ?? panel.closest('.workspace-canvas-stage')?.querySelector('.canvas-plane');
+    if (!plane) return;
     const flow = plane.querySelector('.react-flow__viewport');
     const workspace = plane.closest('.workspace');
-    const status = workspace.querySelector('.workspace-statusbar');
-    // 修改单随开关挂载。只在开关变化时重新收集障碍，内容尺寸由 ResizeObserver 追踪。
-    const obstacles = [...workspace.querySelectorAll(viewportObstacle)]
-      .filter(node => node !== panel && !status.contains(node));
+    const status = workspace?.querySelector('.workspace-statusbar');
+    // 只收集画布舞台内可见的障碍，中栏自身边界天然避开右侧分栏边线。
+    const obstacles = workspace
+      ? [...workspace.querySelectorAll(viewportObstacle)].filter(node => node !== panel && (!status || !status.contains(node)))
+      : [];
     const surface = panel.querySelector('.workspace-inspector');
+    if (!surface) return;
     const width = 280;
     let frame, geometry, sizeDirty = true;
     let hidden = false;
@@ -61,7 +64,9 @@ export function useFloatingPanel(panelRef, enabled, board, elementRect, motion, 
       if (sizeDirty) {
         const content = panel.querySelector('.inspector-content');
         const rect = plane.getBoundingClientRect();
-        const edges = [{ edge: 'bottom', rect: status.getBoundingClientRect() }];
+        const edges = status && !status.hidden && getComputedStyle(status).visibility === 'visible'
+          ? [{ edge: 'bottom', rect: status.getBoundingClientRect() }]
+          : [];
         const avoid = [];
         for (const node of obstacles) {
           if (node.closest('[hidden], [inert]') || getComputedStyle(node).visibility !== 'visible') continue;
@@ -112,7 +117,7 @@ export function useFloatingPanel(panelRef, enabled, board, elementRect, motion, 
     const visibility = new MutationObserver(invalidateSize);
     function syncObserved() {
       const content = panel.querySelector('.inspector-content');
-      const next = new Set([plane, status, surface, ...(content?.children ?? []), ...obstacles]);
+      const next = new Set([plane, ...(status ? [status] : []), surface, ...(content?.children ?? []), ...obstacles]);
       for (const node of observed) {
         if (!next.has(node)) {
           layoutChanges.unobserve(node);

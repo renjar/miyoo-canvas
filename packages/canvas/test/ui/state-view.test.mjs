@@ -163,16 +163,20 @@ test('[业务] StateView 与 EmptyScenesGuide 直接向原生 EmptyState actions
   assert.equal(roHtml.includes('empty-scenes-ai-btn'), false);
 });
 
-test('[业务] ScenePanelHeader 通过 renderTrigger 正确渲染右上角 + 新建入口（#160）', async () => {
-  const { ScenePanelHeader } = await loadBundledModule('src/workspace/workspace-header.jsx', { shimReactDom: true, jsx: 'automatic' });
-  const html = renderToStaticMarkup(React.createElement(ScenePanelHeader, {
-    narrow: false, onToggle: () => {}, onCreateScene: () => {}, onCreateCategory: () => {},
-  }));
-  assert.ok(html.includes('data-testid="scene-nav-add-group"'), '+ 按钮必须实际渲染到 DOM');
-  assert.ok(html.includes('aria-label="新建"'));
+test('[业务] WorkspaceLeftNav 渲染统一 + 新建入口并在公网评审/只读模式隐藏（#244）', async () => {
+  const { WorkspaceLeftNav } = await loadBundledModule('src/workspace/workspace-left-nav.jsx', { shimReactDom: true, jsx: 'automatic' });
+  const html = renderToStaticMarkup(React.createElement(WorkspaceLeftNav, {
+    title: '测试项目',
+    onCreateScene: () => {},
+    onCreateCategory: () => {},
+  }, React.createElement('div', null, '场景')));
+  assert.ok(html.includes('data-testid="left-nav-new-btn"'), '左栏 + 新建主入口必须渲染到 DOM');
+  assert.ok(html.includes('新建'));
 
-  const roHtml = renderToStaticMarkup(React.createElement(ScenePanelHeader, {
-    narrow: false, onToggle: () => {},
-  }));
-  assert.equal(roHtml.includes('scene-nav-add-group'), false, '只读模式隐藏新建入口');
+  const roHtml = renderToStaticMarkup(React.createElement(WorkspaceLeftNav, {
+    title: '测试项目',
+    isPublicReview: true,
+    onCreateScene: () => {},
+  }, React.createElement('div', null, '场景')));
+  assert.equal(roHtml.includes('left-nav-new-btn'), false, '公网评审模式隐藏新建入口');
 });

@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { selectChangeSheetTarget } from '../agents/agent-target.mjs';
-import { canvasTabId } from './workspace-registry.mjs';
 import {
   enrichChangeSheetAgents,
   resolveActiveTargetAgentId,
@@ -20,7 +19,7 @@ export function useAgentSelection({
   changeSheet,
   review,
   styles,
-  tabs,
+  onActivateCanvas = null,
   model,
   entries,
   selected,
@@ -76,7 +75,7 @@ export function useAgentSelection({
 
   const openConnectGuide = useCallback(() => {
     clearBrowserStatus();
-    tabs.activate(canvasTabId);
+    onActivateCanvas?.();
     changeSheet.setOpen(true);
     setConnectGuideOpen(true);
   }, [clearBrowserStatus, tabs, changeSheet]);
@@ -207,7 +206,7 @@ export function useAgentSelection({
 
     if (decision.kind === 'pick') {
       setPendingTargetPick(decision.pendingPick);
-      tabs.activate(canvasTabId);
+      onActivateCanvas?.();
       changeSheet.setOpen(true);
       showTransientStatus('请在修改单中选择要派发的 Agent');
       return false;

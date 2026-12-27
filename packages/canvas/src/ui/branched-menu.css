@@ -11,57 +11,26 @@
   font-size: calc(14px * var(--ui-font-scale, 1));
 }
 
-/* BranchedMenu 左侧场景菜单样式与动效（仅映射画布深/浅色主题语义变量） */
+/* 极简左侧场景菜单样式与动效（去竖线、去激活短线、去 SVG 树干分支连线） */
 .bm-nav {
   --bm-ink: var(--colors-text);
   --bm-accent: var(--colors-text);
-  --bm-line: var(--colors-border-strong);
   --bm-muted: color-mix(in srgb, var(--bm-ink) 66%, transparent);
-  --bm-row: calc(36px * var(--ui-font-scale, 1));
-  --bm-indent: 28px;
-  --bm-line-w: 1.5;
-  --bm-draw: 400ms;
-  --bm-fold: 300ms;
+  --bm-row: calc(32px * var(--ui-font-scale, 1));
+  --bm-indent: 14px;
+  --bm-fold: 240ms;
   --bm-ease: cubic-bezier(0.23, 1, 0.32, 1);
   position: relative;
   display: flex;
   flex-direction: column;
+  gap: var(--spacing-xxs);
   box-sizing: border-box;
   inline-size: 100%;
   max-inline-size: 100%;
-  padding-inline-start: 8px;
-  letter-spacing: -0.015em;
+  padding-inline: 0;
+  letter-spacing: -0.01em;
   font: var(--typography-body);
   color: var(--bm-ink);
-}
-
-.bm-nav::before {
-  content: "";
-  position: absolute;
-  top: 8px;
-  bottom: 0;
-  left: 0;
-  width: 2px;
-  background: linear-gradient(to bottom, var(--bm-line) 0%, var(--bm-line) 55%, transparent 100%);
-  pointer-events: none;
-}
-
-.bm-marker {
-  position: absolute;
-  top: -1px;
-  left: 0;
-  z-index: 1;
-  height: 16px;
-  width: 2px;
-  border-radius: 1px;
-  background: var(--bm-accent);
-  opacity: 0;
-  pointer-events: none;
-  transition: top 220ms var(--bm-ease), opacity 150ms ease;
-}
-
-.bm-marker[data-on="true"] {
-  opacity: 1;
 }
 
 .bm-section {
@@ -74,19 +43,17 @@
   position: relative;
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 8px;
+  justify-content: flex-start;
+  gap: 6px;
   box-sizing: border-box;
   inline-size: 100%;
   height: var(--bm-row);
-  padding: 0 8px 0 8px;
+  padding: 0 8px;
   border: 0;
   border-radius: var(--rounded-hover-panel-item);
   background: transparent;
   color: var(--bm-muted);
-  font: var(--typography-body);
-  font-size: calc(14px * var(--ui-font-scale, 1));
-  font-weight: 400;
+  font: var(--typography-label);
   text-align: start;
   cursor: pointer;
   transition: color 200ms ease;
@@ -127,7 +94,6 @@ html[data-input-modality="keyboard"] .bm-section-head:focus-visible {
   white-space: nowrap;
   text-overflow: ellipsis;
   font: inherit;
-  font-size: inherit;
 }
 
 .bm-chevron {
@@ -137,10 +103,10 @@ html[data-input-modality="keyboard"] .bm-section-head:focus-visible {
   align-items: center;
   justify-content: center;
   flex: none;
-  inline-size: 16px;
-  block-size: 16px;
+  inline-size: 14px;
+  block-size: 14px;
   color: var(--colors-text-tertiary);
-  transition: transform 200ms ease, color 200ms ease;
+  transition: transform 180ms var(--bm-ease), color 180ms ease;
 }
 
 .bm-section-head:hover .bm-chevron {
@@ -148,7 +114,7 @@ html[data-input-modality="keyboard"] .bm-section-head:focus-visible {
 }
 
 .bm-section[data-open="true"] .bm-section-head .bm-chevron {
-  transform: rotate(180deg);
+  transform: rotate(90deg);
 }
 
 .bm-fold {
@@ -169,40 +135,14 @@ html[data-input-modality="keyboard"] .bm-section-head:focus-visible {
 .bm-body {
   position: relative;
   box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-xxs);
 }
 
-.bm-svg {
-  position: absolute;
-  top: 0;
-  left: 0;
-  width: var(--bm-indent);
-  height: 100%;
-  overflow: visible;
-  pointer-events: none;
-  opacity: 0;
-  transition: opacity 200ms ease;
-}
-
-.bm-section[data-open="true"] .bm-svg {
-  opacity: 1;
-  transition: opacity 250ms ease 100ms;
-}
-
-.bm-path-base {
-  fill: none;
-  stroke: var(--bm-line);
-  stroke-width: var(--bm-line-w);
-  stroke-linecap: round;
-  stroke-linejoin: round;
-}
-
-.bm-path-active {
-  fill: none;
-  stroke: var(--bm-accent);
-  stroke-width: var(--bm-line-w);
-  stroke-linecap: round;
-  stroke-linejoin: round;
-  transition: stroke-dashoffset var(--bm-draw) var(--bm-ease);
+.bm-body--flat .bm-item-row {
+  inline-size: 100%;
+  margin-inline-start: 0;
 }
 
 .bm-hover-pill {
@@ -392,13 +332,8 @@ html[data-input-modality="keyboard"] .bm-item-icon-slot .scene-nav-icon-trigger:
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .bm-marker {
-    transition: opacity 150ms ease;
-  }
   .bm-chevron,
   .bm-fold,
-  .bm-svg,
-  .bm-path-active,
   .bm-section-head,
   .bm-section-head::before,
   .bm-item-row,
