@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
-import { Clock, Film, Play } from 'lucide-react';
+import { Play } from 'lucide-react';
 import { useLocale } from '../i18n/LocaleContext';
 import { EASE_PRECISE, VIDEO_CHAPTERS } from '../data/siteData';
 
@@ -15,89 +15,80 @@ export function VideoShowcaseSlot() {
   return (
     <section className="site-section" aria-labelledby="video-slot-heading">
       <div className="site-container">
-        <div className="section-intro">
-          <span className="section-kicker">{isZh ? '演示视频' : 'Product Walkthrough'}</span>
+        <header className="section-header-split">
           <h2 id="video-slot-heading" className="section-heading">
-            {isZh ? '完整流程演示，视频筹备中' : 'Full walkthrough video in preparation'}
+            {isZh ? '完整流程演示，视频筹备中' : 'Full walkthrough video in preparation.'}
           </h2>
           <p className="section-sub">
             {isZh
-              ? '当前交互仍在持续打磨，本槽位已预留章节与高清封面结构，定稿后直接替换为 MP4 即可上线'
-              : 'Interactions are still evolving. This slot reserves chapter controls and poster framing so an MP4 can drop in directly when finalized.'}
+              ? '当前交互仍在持续打磨，本槽位已预留章节与 16:9 静态封面结构，交互定稿后将直接替换为 MP4 实录'
+              : 'Interactions are being refined. This 16:9 frame reserves chapter navigation and will swap directly to the final MP4 recording once locked.'}
           </p>
-        </div>
+        </header>
 
         <motion.div
-          className="video-slot-shell"
-          initial={prefersReduced ? false : { opacity: 0, y: 20 }}
+          className="video-frame"
+          initial={prefersReduced ? false : { opacity: 0, y: 14 }}
           whileInView={prefersReduced ? undefined : { opacity: 1, y: 0 }}
           viewport={{ once: true, amount: 0.2 }}
-          transition={{ duration: 0.55, ease: EASE_PRECISE }}
+          transition={{ duration: 0.45, ease: EASE_PRECISE }}
         >
-          {/* Poster / Video swap container */}
+          {/* Minimal 1px Hairline 16:9 Poster Stage (Zero purple aura) */}
           <div
-            className="video-slot-stage"
+            className="video-stage"
             data-chapter={activeChapter.id}
             role="region"
             aria-label={pick(activeChapter.title)}
           >
-            <div className="video-slot-backdrop" aria-hidden="true">
-              {/* Restrained v0.16.0 3-column silhouette watermark (hidden on narrow screens) */}
-              <div className="vs-preview-card">
-                <div className="vs-preview-top">
-                  <span className="wb-live-dot" />
-                  <span>{pick(activeChapter.badge)}</span>
+            <div className="video-stage-top">
+              <span className="video-meta-mono">
+                {isZh ? 'MP4 实录槽位 · 交互定稿后替换' : 'MP4 SLOT · PENDING FINAL INTERACTION LOCK'}
+              </span>
+              <span className="video-meta-mono">02:35 · 1080p</span>
+            </div>
+
+            {/* Subtle monochrome software wireframe poster */}
+            <div className="video-poster-wireframe" aria-hidden="true">
+              <div className="vpw-rail">
+                <span className="vpw-line" />
+                <span className="vpw-line short" />
+                <span className="vpw-line short" />
+              </div>
+              <div className="vpw-canvas">
+                <div className="vpw-board">
+                  <div className="vpw-board-head" />
+                  <div className="vpw-board-row" />
+                  <div className="vpw-board-row short" />
+                  <div className="vpw-board-anchor" />
                 </div>
-                <div className="vs-mini-shell">
-                  <div className="vs-mini-rail">
-                    <span />
-                    <span />
-                    <span />
-                  </div>
-                  <div className="vs-mini-canvas">
-                    <div className="vs-bar wide" />
-                    <div className="vs-bar short" />
-                  </div>
-                  <div className="vs-mini-pane">
-                    <div className="vs-bar" />
-                    <div className="vs-bar short" />
-                  </div>
-                </div>
+              </div>
+              <div className="vpw-inspector">
+                <span className="vpw-line" />
+                <span className="vpw-line short" />
               </div>
             </div>
 
-            <div className="video-slot-meta-top">
-              <span className="video-badge-prep">
-                <Film size={12} aria-hidden="true" />
-                <span>{isZh ? '演示视频筹备中' : 'Video Coming Soon'}</span>
-              </span>
-              <span className="video-badge-duration">
-                <Clock size={12} aria-hidden="true" />
-                <span>02:35</span>
-              </span>
-            </div>
-
-            <div className="video-slot-center">
-              <div className="video-play-ring" aria-hidden="true">
-                <Play size={22} fill="currentColor" strokeWidth={1.6} />
+            <div className="video-stage-center">
+              <div className="video-play-btn" aria-hidden="true">
+                <Play size={16} fill="currentColor" strokeWidth={1.6} />
               </div>
               <AnimatePresence mode="wait">
                 <motion.div
                   key={activeChapter.id}
-                  className="video-slot-copy"
-                  initial={prefersReduced ? false : { opacity: 0, y: 6 }}
+                  className="video-stage-copy"
+                  initial={prefersReduced ? false : { opacity: 0, y: 4 }}
                   animate={{ opacity: 1, y: 0 }}
-                  exit={prefersReduced ? undefined : { opacity: 0, y: -6 }}
-                  transition={{ duration: 0.22, ease: EASE_PRECISE }}
+                  exit={prefersReduced ? undefined : { opacity: 0, y: -4 }}
+                  transition={{ duration: 0.18, ease: EASE_PRECISE }}
                 >
-                  <p className="video-slot-title">{pick(activeChapter.title)}</p>
-                  <p className="video-slot-desc">{pick(activeChapter.summary)}</p>
+                  <p className="video-stage-title">{pick(activeChapter.title)}</p>
+                  <p className="video-stage-desc">{pick(activeChapter.summary)}</p>
                 </motion.div>
               </AnimatePresence>
             </div>
           </div>
 
-          {/* Chapter switcher */}
+          {/* 3-Column 1px Hairline Chapter Switcher */}
           <div className="video-chapters" role="tablist" aria-label={isZh ? '视频章节' : 'Video chapters'}>
             {VIDEO_CHAPTERS.map(chapter => {
               const active = chapter.id === activeChapter.id;

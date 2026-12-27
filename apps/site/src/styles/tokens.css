@@ -1,150 +1,146 @@
-/* MiYoo Canvas Product Site — Dual-mode tokens
- * Default: Obsidian dark engineering surface · Toggle: Warm paper light mode
- * Brand accent: 40° Iris violet (strictly restrained)
+/* MiYoo Canvas Product Site — Achromatic Neutral Design Tokens
+ * 95%+ pure neutral black/white/gray · Violet strictly reserved for 4 key accents:
+ *   1. Selected element 1px anchor box & connector
+ *   2. Active AI dispatch / working indicator dot
+ *   3. Active tab / docs TOC indicator line
+ *   4. focus-visible ring & brand accent stroke
  */
 
 :root,
 [data-theme='dark'] {
   color-scheme: dark;
 
-  --surface-base: #0b090f;
-  --surface-alt: #100d16;
-  --surface-raised: #16121f;
-  --surface-card: #191423;
-  --surface-card-hover: #211b2e;
-  --surface-pill: rgba(247, 243, 238, 0.075);
-  --surface-pill-hover: rgba(247, 243, 238, 0.13);
-  --surface-glass: rgba(11, 9, 15, 0.8);
-  --surface-glass-strong: rgba(18, 14, 26, 0.94);
-  --surface-code: #120e1a;
-  --surface-canvas: #0f0c16;
+  /* Pure neutral charcoal ladder (zero violet tint) */
+  --surface-base: #08090a;
+  --surface-alt: #0e0f11;
+  --surface-raised: #141517;
+  --surface-card: #18191b;
+  --surface-card-hover: #1e2023;
+  --surface-pill: rgba(255, 255, 255, 0.055);
+  --surface-pill-hover: rgba(255, 255, 255, 0.095);
+  --surface-glass: rgba(8, 9, 10, 0.84);
+  --surface-glass-strong: rgba(14, 15, 17, 0.96);
+  --surface-code: #0e0f11;
+  --surface-canvas: #0b0c0e;
 
-  /* v0.16.0 Workbench shell tonal ladder */
-  --wb-shell-bg: #130f1b;
-  --wb-stage-bg: #0e0b15;
-  --wb-pane-bg: #171221;
-  --wb-board-bg: #1c1728;
-  --wb-board-inner: #120e1b;
-  --wb-dock-bg: rgba(22, 18, 32, 0.9);
-  --wb-status-bg: #100c18;
+  /* Workbench tonal ladder */
+  --wb-shell-bg: #0c0d0f;
+  --wb-stage-bg: #090a0c;
+  --wb-pane-bg: #111214;
+  --wb-board-bg: #141517;
+  --wb-board-inner: #0d0e10;
+  --wb-dock-bg: rgba(17, 18, 20, 0.92);
+  --wb-status-bg: #0a0b0d;
 
-  /* Luminous 1px hairlines & restrained elevation */
-  --border-subtle: rgba(247, 243, 238, 0.06);
-  --border-hairline: rgba(247, 243, 238, 0.09);
-  --border-strong: rgba(247, 243, 238, 0.16);
-  --border-iris: rgba(167, 136, 230, 0.36);
-  --highlight-top: inset 0 1px 0 rgba(247, 243, 238, 0.075);
-  --shadow-card: 0 1px 0 rgba(247, 243, 238, 0.05) inset, 0 16px 36px -28px rgba(0, 0, 0, 0.72);
-  --shadow-workbench:
-    0 40px 96px -30px rgba(0, 0, 0, 0.78),
-    0 12px 32px -12px rgba(0, 0, 0, 0.55),
-    0 0 0 1px var(--border-hairline),
-    inset 0 1px 0 rgba(247, 243, 238, 0.09);
-  --shadow-popover: 0 20px 44px -12px rgba(0, 0, 0, 0.65), 0 0 0 1px var(--border-hairline);
+  /* 1px architectural hairlines */
+  --border-subtle: rgba(255, 255, 255, 0.06);
+  --border-hairline: rgba(255, 255, 255, 0.10);
+  --border-strong: rgba(255, 255, 255, 0.16);
+  --shadow-popover: 0 20px 44px -12px rgba(0, 0, 0, 0.72), 0 0 0 1px var(--border-hairline);
 
-  --ink-primary: #f7f3ee;
-  --ink-secondary: #c1b7c7;
-  --ink-muted: #91869c;
-  --ink-on-primary: #14101b;
+  /* Pure neutral typography */
+  --ink-primary: #f7f8f8;
+  --ink-secondary: #8a8f98;
+  --ink-muted: #62666d;
+  --ink-on-primary: #08090a;
 
-  --btn-primary-bg: #f7f3ee;
-  --btn-primary-hover: #e5dbf8;
-  --btn-primary-ink: #14101b;
+  /* Primary CTA: pure white on dark, zero violet hover */
+  --btn-primary-bg: #f7f8f8;
+  --btn-primary-hover: #ffffff;
+  --btn-primary-ink: #08090a;
 
-  --iris: #a788e6;
-  --iris-strong: #926ce0;
-  --iris-soft: rgba(167, 136, 230, 0.14);
-  --iris-aura: rgba(167, 136, 230, 0.16);
-  --iris-contrast: #14101b;
+  /* Restricted violet accent (4 key highlight usages only) */
+  --iris: #8b6ce8;
+  --iris-strong: #7a58e0;
+  --iris-soft: rgba(139, 108, 232, 0.12);
+  --iris-contrast: #ffffff;
 
-  --connector-muted: rgba(247, 243, 238, 0.24);
-  --dot-grid: rgba(247, 243, 238, 0.085);
-  --live-green: #58c996;
-  --live-green-soft: rgba(88, 201, 150, 0.15);
-  --live-green-border: rgba(88, 201, 150, 0.26);
-  --warn-soft: rgba(232, 180, 102, 0.14);
-  --warn-ink: #ecc380;
-  --warn-border: rgba(232, 180, 102, 0.26);
+  /* Technical UI signals */
+  --connector-muted: rgba(255, 255, 255, 0.16);
+  --dot-grid: rgba(255, 255, 255, 0.075);
+  --live-green: #46a758;
+  --live-green-soft: rgba(70, 167, 88, 0.14);
+  --diff-add-bg: rgba(70, 167, 88, 0.10);
+  --diff-add-ink: #63c174;
+  --diff-del-bg: rgba(229, 72, 77, 0.10);
+  --diff-del-ink: #e57373;
 
   --focus-ring: 0 0 0 2px var(--surface-base), 0 0 0 4px var(--iris);
 
-  --radius-xs: 6px;
-  --radius-sm: 8px;
-  --radius-md: 10px;
-  --radius-lg: 14px;
-  --radius-xl: 20px;
+  --radius-xs: 4px;
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: 10px;
+  --radius-xl: 12px;
 
-  --font-sans: 'PingFang SC', 'Hiragino Sans GB', 'SF Pro Text', -apple-system, BlinkMacSystemFont,
+  --font-sans: 'Inter', 'PingFang SC', 'Hiragino Sans GB', 'SF Pro Text', -apple-system, BlinkMacSystemFont,
     'Helvetica Neue', 'Noto Sans SC', sans-serif;
-  --font-display: 'PingFang SC', 'Hiragino Sans GB', 'SF Pro Display', -apple-system,
+  --font-display: 'Inter', 'PingFang SC', 'Hiragino Sans GB', 'SF Pro Display', -apple-system,
     BlinkMacSystemFont, 'Helvetica Neue', 'Noto Sans SC', sans-serif;
   --font-mono: 'SF Mono', 'JetBrains Mono', ui-monospace, Menlo, Monaco, Consolas, monospace;
 
-  --header-h: 64px;
-  --container-max: 1160px;
+  --header-h: 56px;
+  --container-max: 1120px;
+  --wide-max: 1240px;
 }
 
 [data-theme='light'] {
   color-scheme: light;
 
-  --surface-base: #f7f3ee;
-  --surface-alt: #eee8de;
-  --surface-raised: #e6dfd3;
-  --surface-card: #fcfaf7;
-  --surface-card-hover: #ffffff;
-  --surface-pill: rgba(34, 28, 38, 0.06);
-  --surface-pill-hover: rgba(34, 28, 38, 0.11);
-  --surface-glass: rgba(247, 243, 238, 0.86);
-  --surface-glass-strong: rgba(252, 250, 247, 0.96);
-  --surface-code: #ece5da;
-  --surface-canvas: #efe9df;
+  /* Clean architectural cool-white ladder */
+  --surface-base: #ffffff;
+  --surface-alt: #f7f8f9;
+  --surface-raised: #eff1f3;
+  --surface-card: #ffffff;
+  --surface-card-hover: #f7f8f9;
+  --surface-pill: rgba(17, 18, 19, 0.045);
+  --surface-pill-hover: rgba(17, 18, 19, 0.08);
+  --surface-glass: rgba(255, 255, 255, 0.86);
+  --surface-glass-strong: rgba(255, 255, 255, 0.96);
+  --surface-code: #f7f8f9;
+  --surface-canvas: #f4f5f7;
 
-  /* v0.16.0 Workbench shell tonal ladder — crisp separation, zero white-on-white */
-  --wb-shell-bg: #ebe4d9;
-  --wb-stage-bg: #f3eee5;
-  --wb-pane-bg: #fbf8f4;
+  /* Workbench tonal ladder */
+  --wb-shell-bg: #f7f8f9;
+  --wb-stage-bg: #f1f3f5;
+  --wb-pane-bg: #ffffff;
   --wb-board-bg: #ffffff;
-  --wb-board-inner: #f5f0e8;
-  --wb-dock-bg: rgba(252, 250, 247, 0.92);
-  --wb-status-bg: #e7dfd2;
+  --wb-board-inner: #f7f8f9;
+  --wb-dock-bg: rgba(255, 255, 255, 0.94);
+  --wb-status-bg: #eff1f3;
 
-  /* Warm architectural hairlines & soft tonal shadows */
-  --border-subtle: rgba(34, 28, 38, 0.075);
-  --border-hairline: rgba(34, 28, 38, 0.11);
-  --border-strong: rgba(34, 28, 38, 0.18);
-  --border-iris: rgba(118, 79, 209, 0.34);
-  --highlight-top: inset 0 1px 0 rgba(255, 255, 255, 0.8);
-  --shadow-card: 0 1px 2px rgba(34, 28, 38, 0.04), inset 0 1px 0 rgba(255, 255, 255, 0.72);
-  --shadow-workbench:
-    0 32px 72px -28px rgba(34, 28, 38, 0.18),
-    0 8px 24px -10px rgba(34, 28, 38, 0.08),
-    0 0 0 1px var(--border-hairline),
-    inset 0 1px 0 rgba(255, 255, 255, 0.75);
-  --shadow-popover: 0 16px 36px -10px rgba(34, 28, 38, 0.16), 0 0 0 1px var(--border-hairline);
+  /* 1px hairlines */
+  --border-subtle: rgba(0, 0, 0, 0.07);
+  --border-hairline: rgba(0, 0, 0, 0.12);
+  --border-strong: rgba(0, 0, 0, 0.18);
+  --shadow-popover: 0 16px 36px -10px rgba(0, 0, 0, 0.14), 0 0 0 1px var(--border-hairline);
 
-  --ink-primary: #221c26;
-  --ink-secondary: #53475a;
-  --ink-muted: #6e6176;
-  --ink-on-primary: #faf8f5;
+  /* Pure neutral typography */
+  --ink-primary: #111213;
+  --ink-secondary: #5e626a;
+  --ink-muted: #868b94;
+  --ink-on-primary: #ffffff;
 
-  --btn-primary-bg: #221c26;
-  --btn-primary-hover: #6d47c8;
-  --btn-primary-ink: #faf8f5;
+  /* Primary CTA: pure black on light, zero violet hover */
+  --btn-primary-bg: #111213;
+  --btn-primary-hover: #26282b;
+  --btn-primary-ink: #ffffff;
 
-  --iris: #764fd1;
-  --iris-strong: #613db8;
-  --iris-soft: rgba(118, 79, 209, 0.1);
-  --iris-aura: rgba(118, 79, 209, 0.09);
-  --iris-contrast: #faf8f5;
+  /* Restricted violet accent */
+  --iris: #6e4fd6;
+  --iris-strong: #5b3cc4;
+  --iris-soft: rgba(110, 79, 214, 0.09);
+  --iris-contrast: #ffffff;
 
-  --connector-muted: rgba(34, 28, 38, 0.24);
-  --dot-grid: rgba(34, 28, 38, 0.1);
-  --live-green: #1e7c55;
-  --live-green-soft: rgba(30, 124, 85, 0.11);
-  --live-green-border: rgba(30, 124, 85, 0.24);
-  --warn-soft: rgba(178, 118, 30, 0.12);
-  --warn-ink: #84520c;
-  --warn-border: rgba(178, 118, 30, 0.25);
+  /* Technical UI signals */
+  --connector-muted: rgba(0, 0, 0, 0.18);
+  --dot-grid: rgba(0, 0, 0, 0.09);
+  --live-green: #1e7c45;
+  --live-green-soft: rgba(30, 124, 69, 0.1);
+  --diff-add-bg: rgba(26, 127, 55, 0.08);
+  --diff-add-ink: #1a7f37;
+  --diff-del-bg: rgba(207, 34, 46, 0.08);
+  --diff-del-ink: #cf222e;
 
   --focus-ring: 0 0 0 2px var(--surface-base), 0 0 0 4px var(--iris);
 }

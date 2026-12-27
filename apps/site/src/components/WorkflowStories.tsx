@@ -1,307 +1,281 @@
 import { useState } from 'react';
 import { motion, useReducedMotion } from 'motion/react';
-import {
-  CheckCircle2,
-  GitBranch,
-  Globe,
-  ListTodo,
-  MessageSquare,
-  Monitor,
-  MousePointer2,
-  Send,
-  SlidersHorizontal,
-  Smartphone,
-  Tablet,
-} from 'lucide-react';
 import { useLocale } from '../i18n/LocaleContext';
-import { EASE_PRECISE, SPRING_SNAPPY } from '../data/siteData';
+import { EASE_PRECISE } from '../data/siteData';
 
-const DEVICE_WIDTH: Record<'desktop' | 'tablet' | 'mobile', number> = {
-  desktop: 396,
-  tablet: 272,
-  mobile: 186,
+type ViewportKey = 'desktop' | 'tablet' | 'mobile';
+
+const VIEWPORT_SPEC: Record<
+  ViewportKey,
+  { width: string; route: string; ruler: number[]; labelZh: string; labelEn: string }
+> = {
+  desktop: {
+    width: '1440 × 900',
+    route: 'http://127.0.0.1:3000/checkout',
+    ruler: [0, 360, 720, 1080, 1440],
+    labelZh: '桌面端 1440',
+    labelEn: 'Desktop 1440',
+  },
+  tablet: {
+    width: '834 × 1194',
+    route: 'http://127.0.0.1:3000/checkout?layout=split',
+    ruler: [0, 208, 417, 625, 834],
+    labelZh: '平板 834',
+    labelEn: 'Tablet 834',
+  },
+  mobile: {
+    width: '390 × 844',
+    route: 'http://127.0.0.1:3000/checkout/confirm',
+    ruler: [0, 96, 195, 292, 390],
+    labelZh: '移动端 390',
+    labelEn: 'Mobile 390',
+  },
 };
 
 export function WorkflowStories() {
   const { isZh } = useLocale();
   const prefersReduced = useReducedMotion();
-  const [viewport, setViewport] = useState<'desktop' | 'tablet' | 'mobile'>('desktop');
+  const [viewport, setViewport] = useState<ViewportKey>('desktop');
   const [dispatched, setDispatched] = useState(true);
+
+  const spec = VIEWPORT_SPEC[viewport];
 
   return (
     <section className="site-section" aria-labelledby="workflows-heading">
       <div className="site-container">
-        <div className="section-intro">
-          <span className="section-kicker">{isZh ? '核心工作流' : 'Core Workflow'}</span>
+        {/* Linear-style Section Header: Left Headline + Right 2-line Subtitle */}
+        <header className="section-header-split">
           <h2 id="workflows-heading" className="section-heading">
-            {isZh ? '从真实页面到代码改动，一条闭环走完' : 'From live pixels to merged code in one loop'}
+            {isZh ? '从真实页面到代码改动，一条闭环走完' : 'From live pixels to merged code in one loop.'}
           </h2>
-        </div>
+          <p className="section-sub">
+            {isZh
+              ? '不再在截图、聊天窗口与编辑器之间来回切换。多端活页、元素批注与公网评审在同一套工程语境下流转'
+              : 'Stop bouncing between screenshots, chat threads, and your editor. Live routes, element notes, and public reviews stay in one engineering loop.'}
+          </p>
+        </header>
 
-        <div className="workflow-list">
-          {/* Workflow 1: Multi-device live boards */}
-          <motion.article
-            className="workflow-row"
-            initial={prefersReduced ? false : { opacity: 0, y: 22 }}
-            whileInView={prefersReduced ? undefined : { opacity: 1, y: 0 }}
-            viewport={{ once: true, amount: 0.2 }}
-            transition={{ duration: 0.55, ease: EASE_PRECISE }}
-          >
-            <div className="workflow-copy">
-              <span className="workflow-index">01</span>
-              <h3>{isZh ? '多端真实页面直接上画板对照' : 'Compare real multi-device routes side by side'}</h3>
+        {/* Part 1: Full-Width Close-Up — Real Viewport Ruler & Route Switcher */}
+        <motion.div
+          className="wf-featured"
+          initial={prefersReduced ? false : { opacity: 0, y: 16 }}
+          whileInView={prefersReduced ? undefined : { opacity: 1, y: 0 }}
+          viewport={{ once: true, amount: 0.15 }}
+          transition={{ duration: 0.5, ease: EASE_PRECISE }}
+        >
+          <div className="wf-featured-head">
+            <div className="wf-featured-copy">
+              <h3>{isZh ? '多端视口标尺与真实路由热更新' : 'Multi-device viewport rulers & live route HMR'}</h3>
               <p>
                 {isZh
-                  ? '接入本地回环服务或原生模拟器截图控件树，桌面、平板与移动端共享同一画布，并行分支可同屏比对且支持实时热更新'
-                  : 'Connect loopback dev servers, mini-apps, or native simulators on one canvas. Compare feature branches live with instant hot reload.'}
+                  ? '直连本地回环服务或模拟器截图控件树，同屏比对不同断点与并行分支，代码保存即刻刷新'
+                  : 'Connect loopback dev servers or simulator captures directly. Compare breakpoints and feature branches side by side with instant hot reload.'}
               </p>
-              <div className="workflow-pills" role="tablist" aria-label={isZh ? '切换预览设备' : 'Switch device viewport'}>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={viewport === 'desktop'}
-                  className="mini-tab"
-                  data-active={viewport === 'desktop'}
-                  onClick={() => setViewport('desktop')}
-                >
-                  <Monitor size={13} aria-hidden="true" />
-                  <span>{isZh ? '桌面端' : 'Desktop'}</span>
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={viewport === 'tablet'}
-                  className="mini-tab"
-                  data-active={viewport === 'tablet'}
-                  onClick={() => setViewport('tablet')}
-                >
-                  <Tablet size={13} aria-hidden="true" />
-                  <span>{isZh ? '平板' : 'Tablet'}</span>
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={viewport === 'mobile'}
-                  className="mini-tab"
-                  data-active={viewport === 'mobile'}
-                  onClick={() => setViewport('mobile')}
-                >
-                  <Smartphone size={13} aria-hidden="true" />
-                  <span>{isZh ? '移动端' : 'Mobile'}</span>
-                </button>
-              </div>
             </div>
 
-            <div className="workflow-visual">
-              <div className="wf-card">
-                <div className="wf-card-top">
-                  <span className="wf-badge">
-                    <GitBranch size={12} aria-hidden="true" />
-                    <span>feat/checkout-ui</span>
-                  </span>
-                  <span className="wf-status-live">
-                    <span className="wb-live-dot" />
-                    <span>{isZh ? '实时代理' : 'Live Proxy'}</span>
-                  </span>
-                </div>
-                <div className="wf-device-stage">
-                  <motion.div
-                    className="wf-device-frame"
-                    data-viewport={viewport}
-                    animate={{ maxWidth: DEVICE_WIDTH[viewport] }}
-                    transition={prefersReduced ? { duration: 0 } : SPRING_SNAPPY}
+            <div className="wf-tab-strip" role="tablist" aria-label={isZh ? '切换视口尺寸' : 'Switch viewport'}>
+              {(['desktop', 'tablet', 'mobile'] as const).map(key => {
+                const active = viewport === key;
+                return (
+                  <button
+                    key={key}
+                    type="button"
+                    role="tab"
+                    aria-selected={active}
+                    className="wf-tab-btn"
+                    data-active={active}
+                    onClick={() => setViewport(key)}
                   >
-                    <div className="wf-device-bar">
-                      <span>
-                        {viewport === 'desktop'
-                          ? '1440 × 900'
-                          : viewport === 'tablet'
-                            ? '834 × 1194'
-                            : '393 × 852'}
-                      </span>
-                      <span className="wf-device-route">/checkout</span>
-                    </div>
-                    <div className="wf-device-preview" data-viewport={viewport}>
-                      <div className="wf-prev-nav">
-                        <span className="wf-prev-dot" />
-                        <span className="wf-prev-pill" />
-                        <span className="wf-prev-badge">{isZh ? '热更新' : 'HMR'}</span>
-                      </div>
-                      <div className="wf-prev-body">
-                        <div className="wf-prev-main">
-                          <div className="wf-prev-kicker" />
-                          <div className="wf-prev-line" />
-                          <div className="wf-prev-line short" />
-                          <div className="wf-prev-cta">{isZh ? '确认支付' : 'Confirm'}</div>
-                        </div>
-                        {viewport !== 'mobile' ? (
-                          <div className="wf-prev-side">
-                            <div className="wf-prev-tile" />
-                            <div className="wf-prev-tile accent" />
-                          </div>
-                        ) : null}
-                      </div>
-                    </div>
-                  </motion.div>
-                </div>
-              </div>
+                    {isZh ? VIEWPORT_SPEC[key].labelZh : VIEWPORT_SPEC[key].labelEn}
+                  </button>
+                );
+              })}
             </div>
-          </motion.article>
+          </div>
 
-          {/* Workflow 2: Anchor comment & v0.16.0 Right Split Pane Change Queue */}
-          <motion.article
-            className="workflow-row workflow-row-reverse"
-            initial={prefersReduced ? false : { opacity: 0, y: 22 }}
-            whileInView={prefersReduced ? undefined : { opacity: 1, y: 0 }}
-            viewport={{ once: true, amount: 0.2 }}
-            transition={{ duration: 0.55, ease: EASE_PRECISE }}
-          >
-            <div className="workflow-copy">
-              <span className="workflow-index">02</span>
-              <h3>{isZh ? '元素锚点批注直派 AI 改代码' : 'Dispatch element-anchored edits straight to AI'}</h3>
-              <p>
-                {isZh
-                  ? '按 V 在右侧分屏微调圆角、字号与间距，按 C 原地落钉评论并附带元素选择器、样式草稿与截图附件，一键直发当前会话，改完原地验收'
-                  : 'Press V to tune radius, type, or spacing in the split inspector, or C to pin comments with exact selectors and screenshots straight to your AI session.'}
-              </p>
-              <div className="workflow-pills">
-                <button
-                  type="button"
-                  className="mini-tab"
-                  data-active={dispatched}
-                  onClick={() => setDispatched(prev => !prev)}
-                >
-                  <Send size={12} aria-hidden="true" />
-                  <span>
-                    {dispatched
-                      ? isZh
-                        ? '切换为待派发草稿'
-                        : 'Preview draft queue'
-                      : isZh
-                        ? '模拟派发给 AI'
-                        : 'Simulate dispatch'}
-                  </span>
-                </button>
+          {/* Frameless Edge-Masked Software Close-Up */}
+          <div className="wf-ruler-closeup">
+            <div className="wf-ruler-bar" aria-hidden="true">
+              {spec.ruler.map(px => (
+                <span key={px} className="wf-ruler-tick">
+                  {px}
+                </span>
+              ))}
+            </div>
+
+            <div className="wf-route-bar">
+              <div className="wf-route-left">
+                <span className="wb-live-dot" aria-hidden="true" />
+                <code className="wf-route-url">{spec.route}</code>
+              </div>
+              <div className="wf-route-right">
+                <span className="wf-route-meta">feat/checkout-ui</span>
+                <span className="wb-sep">·</span>
+                <span className="wf-route-meta">{spec.width}</span>
               </div>
             </div>
 
-            <div className="workflow-visual">
-              <div className="wf-card wf-comment-card">
-                <div className="wf-split-mini-head" aria-hidden="true">
-                  <span className="wf-split-tab">
-                    <SlidersHorizontal size={11} />
-                    <span>{isZh ? '属性' : 'Inspect'}</span>
-                  </span>
-                  <span className="wf-split-tab" data-active="true">
-                    <ListTodo size={11} />
-                    <span>{isZh ? '变更清单' : 'Change Queue'}</span>
-                  </span>
+            <div className="wf-viewport-stage" data-viewport={viewport}>
+              <div className="wf-live-surface">
+                <div className="wf-live-nav">
+                  <span>checkout.tsx</span>
+                  <span>{isZh ? '热更新 14ms' : 'HMR 14ms'}</span>
                 </div>
-
-                <div className="wf-comment-thread">
-                  <div className="wf-comment-item">
-                    <div className="wf-pin-badge" aria-hidden="true">
-                      <MessageSquare size={12} />
+                <div className="wf-live-columns">
+                  <div className="wf-live-col">
+                    <div className="wf-live-row head">
+                      <span>{isZh ? '配送地址' : 'Shipping Address'}</span>
+                      <span>{isZh ? '已校验' : 'Verified'}</span>
                     </div>
-                    <div className="wf-comment-body">
-                      <div className="wf-comment-meta">
-                        <span>header .cta-primary</span>
-                        <span className="wf-pin-num">#1</span>
-                      </div>
-                      <p>
-                        {isZh
-                          ? '主按钮在暗色模式下对比度偏强，收束为克制的鸢尾紫强调并保持 10px 圆角'
-                          : 'Soften the dark-mode contrast on the primary button and keep a 10px architectural radius.'}
-                      </p>
-                      <div className="wf-diff-chips">
-                        <span>border-radius: 999px → 10px</span>
-                        <span>padding-inline: 22px</span>
-                      </div>
+                    <div className="wf-live-row">
+                      <span>{isZh ? '上海市徐汇区漕河泾开发区 88 号' : '88 Caohejing Park, Xuhui, Shanghai'}</span>
+                    </div>
+                    <div className="wf-live-row muted">
+                      <span>{isZh ? '预计明日 14:00 前送达' : 'Est. delivery tomorrow by 14:00'}</span>
                     </div>
                   </div>
+                  <div className="wf-live-col">
+                    <div className="wf-live-row head">
+                      <span>{isZh ? '费用明细' : 'Summary'}</span>
+                      <span className="wb-mono">CNY</span>
+                    </div>
+                    <div className="wf-live-row">
+                      <span>{isZh ? '商品小计' : 'Subtotal'}</span>
+                      <span className="wb-mono">¥ 299.00</span>
+                    </div>
+                    <div className="wf-live-row">
+                      <span>{isZh ? '优惠券抵扣' : 'Promo'}</span>
+                      <span className="wb-mono">-¥ 20.00</span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </motion.div>
 
-                  <div className="wf-dispatch-bar" data-sent={dispatched}>
-                    <CheckCircle2 size={14} aria-hidden="true" />
+        {/* Part 2: 2-Column 1px Hairline Split Close-Ups (Zero Card Boxes) */}
+        <div className="wf-split-grid">
+          {/* Left Column: Element Annotation Thread + Real Git Diff */}
+          <motion.article
+            className="wf-split-cell"
+            initial={prefersReduced ? false : { opacity: 0, y: 14 }}
+            whileInView={prefersReduced ? undefined : { opacity: 1, y: 0 }}
+            viewport={{ once: true, amount: 0.15 }}
+            transition={{ duration: 0.45, ease: EASE_PRECISE }}
+          >
+            <div className="wf-cell-copy">
+              <h3>{isZh ? '元素批注直派 AI，改动精确到行' : 'Element notes straight to line-level diffs'}</h3>
+              <p>
+                {isZh
+                  ? '点选任意 DOM 元素落钉留评，携带精确选择器与样式草稿直发当前会话，AI 改完后自动回执待验收'
+                  : 'Pin feedback on any DOM element with exact selector context and style drafts. AI edits the source and reports back in place.'}
+              </p>
+            </div>
+
+            <div className="wf-closeup-panel">
+              <div className="wf-thread-block">
+                <div className="wf-thread-head">
+                  <span className="wf-anchor-chip">button.order-submit</span>
+                  <button
+                    type="button"
+                    className="wf-dispatch-toggle"
+                    onClick={() => setDispatched(prev => !prev)}
+                  >
+                    <span className="wb-agent-dot" data-active={dispatched} aria-hidden="true" />
                     <span>
                       {dispatched
                         ? isZh
-                          ? '已回执并同步等待原地验收'
-                          : 'Reported back and ready for in-place review'
+                          ? '已派发 · 等待验收'
+                          : 'Dispatched · Ready'
                         : isZh
-                          ? '已存为修改单草稿，按 Enter 交给 AI'
-                          : 'Saved in change queue — press Enter to send'}
+                          ? '草稿 · 点击派发'
+                          : 'Draft · Click to dispatch'}
                     </span>
-                  </div>
+                  </button>
+                </div>
+                <p className="wf-thread-body">
+                  {isZh
+                    ? '主按钮圆角改为 6px，内边距收紧为 8px 16px，保证与左侧价格小计对齐'
+                    : 'Set primary button radius to 6px and tighten padding to 8px 16px to align with subtotal.'}
+                </p>
+              </div>
+
+              <div className="wf-diff-block" aria-label={isZh ? '代码差异预览' : 'Code diff preview'}>
+                <div className="wf-diff-file">src/pages/checkout/CheckoutFooter.css</div>
+                <div className="wf-diff-line ctx">
+                  <span className="wf-ln">41</span>
+                  <code>.order-submit &#123;</code>
+                </div>
+                <div className="wf-diff-line del">
+                  <span className="wf-ln">42</span>
+                  <code>-  border-radius: 4px;</code>
+                </div>
+                <div className="wf-diff-line add">
+                  <span className="wf-ln">42</span>
+                  <code>+  border-radius: 6px;</code>
+                </div>
+                <div className="wf-diff-line del">
+                  <span className="wf-ln">43</span>
+                  <code>-  padding: 10px 20px;</code>
+                </div>
+                <div className="wf-diff-line add">
+                  <span className="wf-ln">43</span>
+                  <code>+  padding: 8px 16px;</code>
+                </div>
+                <div className="wf-diff-line ctx">
+                  <span className="wf-ln">44</span>
+                  <code>&#125;</code>
                 </div>
               </div>
             </div>
           </motion.article>
 
-          {/* Workflow 3: LAN / public review & multiplayer presence */}
+          {/* Right Column: Public Review Access Bar + MCP JSON Stream */}
           <motion.article
-            className="workflow-row"
-            initial={prefersReduced ? false : { opacity: 0, y: 22 }}
+            className="wf-split-cell"
+            initial={prefersReduced ? false : { opacity: 0, y: 14 }}
             whileInView={prefersReduced ? undefined : { opacity: 1, y: 0 }}
-            viewport={{ once: true, amount: 0.2 }}
-            transition={{ duration: 0.55, ease: EASE_PRECISE }}
+            viewport={{ once: true, amount: 0.15 }}
+            transition={{ duration: 0.45, delay: 0.06, ease: EASE_PRECISE }}
           >
-            <div className="workflow-copy">
-              <span className="workflow-index">03</span>
-              <h3>{isZh ? '局域网与公网评审，多人光效协作' : 'Share to LAN or public review with live presence'}</h3>
+            <div className="wf-cell-copy">
+              <h3>{isZh ? '公网只读评审与 MCP 工具流闭环' : 'Public read-only review & MCP tool stream'}</h3>
               <p>
                 {isZh
-                  ? '一键发布白名单画板到公网评审台，设计、产品与研发免装插件打开链接即可评论、传附件与验收，随后无冲突拉回本地'
-                  : 'Publish whitelisted boards to the review hub so teammates open a link, leave feedback, and verify without installing anything locally.'}
+                  ? '仅发布白名单画板到公网评审台，协作者免装插件按口令验收评论；本地通过标准 MCP 协议拉回修改单'
+                  : 'Publish whitelisted snapshots with passcode-protected read-only access, then pull review notes directly through standard MCP calls.'}
               </p>
             </div>
 
-            <div className="workflow-visual">
-              <div className="wf-card wf-presence-stage">
-                <div className="wf-card-top">
-                  <span className="wf-badge">
-                    <Globe size={12} aria-hidden="true" />
-                    <span>review.miyoox.com</span>
-                  </span>
-                  <span className="wf-avatars" aria-hidden="true">
-                    <span className="wf-avatar">A</span>
-                    <span className="wf-avatar iris">B</span>
-                    <span className="wf-avatar muted">AI</span>
-                  </span>
-                </div>
+            <div className="wf-closeup-panel">
+              <div className="wf-access-bar">
+                <span className="wf-access-url">review.miyoox.com/p/checkout</span>
+                <span className="wf-access-meta">
+                  {isZh ? '只读验收 · 口令保护' : 'Read-only · Passcode'}
+                </span>
+              </div>
 
-                {/* Dedicated mini collaborative canvas stage for live reviewer cursor */}
-                <div className="wf-presence-canvas" aria-hidden="true">
-                  <div className="wf-presence-mini-board">
-                    <span className="wf-presence-mini-bar" />
-                    <span className="wf-presence-mini-bar short" />
-                  </div>
-                  <div className="wf-presence-mini-board active">
-                    <span className="wf-presence-mini-bar" />
-                    <span className="wf-presence-mini-bar short" />
-                  </div>
-                  <motion.div
-                    className="wf-cursor-demo"
-                    animate={prefersReduced ? undefined : { x: [0, 34, 12, 0], y: [0, -8, 6, 0] }}
-                    transition={{ duration: 6.5, repeat: Infinity, ease: 'easeInOut' }}
-                  >
-                    <MousePointer2 size={12} fill="var(--iris)" stroke="var(--iris-contrast)" strokeWidth={1.6} />
-                    <span>{isZh ? '协作者' : 'Reviewer'}</span>
-                  </motion.div>
+              <div className="wf-mcp-stream" aria-label={isZh ? 'MCP 工具调用流' : 'MCP tool stream'}>
+                <div className="wf-mcp-row">
+                  <span className="wf-mcp-dir">→</span>
+                  <code>miyoo_get_changes(&#123; scene: &quot;checkout&quot; &#125;)</code>
                 </div>
-
-                <div className="wf-sync-grid">
-                  <div className="wf-sync-tile">
-                    <span className="wf-sync-k">{isZh ? '白名单发布' : 'Published'}</span>
-                    <span className="wf-sync-v">{isZh ? '12 画板' : '12 boards'}</span>
-                  </div>
-                  <div className="wf-sync-tile">
-                    <span className="wf-sync-k">{isZh ? '待拉回评论' : 'Pending'}</span>
-                    <span className="wf-sync-v">{isZh ? '3 条反馈' : '3 notes'}</span>
-                  </div>
-                  <div className="wf-sync-tile">
-                    <span className="wf-sync-k">{isZh ? '验收状态' : 'Sign-off'}</span>
-                    <span className="wf-sync-v iris-text">{isZh ? '已同步' : 'Synced'}</span>
-                  </div>
+                <div className="wf-mcp-row muted">
+                  <span className="wf-mcp-dir">←</span>
+                  <code>&#123; pending: 2, anchored: [&quot;button.order-submit&quot;] &#125;</code>
+                </div>
+                <div className="wf-mcp-row">
+                  <span className="wf-mcp-dir">→</span>
+                  <code>miyoo_upsert_board(&#123; id: &quot;checkout-web&quot;, status: &quot;ready&quot; &#125;)</code>
+                </div>
+                <div className="wf-mcp-row muted">
+                  <span className="wf-mcp-dir">←</span>
+                  <code>&#123; ok: true, hmrSynced: true &#125;</code>
+                </div>
+                <div className="wf-mcp-row">
+                  <span className="wf-mcp-dir">→</span>
+                  <code>miyoo_report_changes(&#123; ids: [&quot;chg_01&quot;], status: &quot;reported&quot; &#125;)</code>
                 </div>
               </div>
             </div>

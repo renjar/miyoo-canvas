@@ -110,8 +110,8 @@ export function SiteNavbar({ isDark, onToggleTheme }: SiteNavbarProps) {
               aria-label={
                 isZh
                   ? isDark
-                    ? '切换为浅色暖白主题'
-                    : '切换为深色暗夜主题'
+                    ? '切换为浅色主题'
+                    : '切换为深色主题'
                   : isDark
                     ? 'Switch to light theme'
                     : 'Switch to dark theme'
@@ -119,8 +119,8 @@ export function SiteNavbar({ isDark, onToggleTheme }: SiteNavbarProps) {
               title={
                 isZh
                   ? isDark
-                    ? '切换为浅色暖白主题'
-                    : '切换为深色暗夜主题'
+                    ? '切换为浅色主题'
+                    : '切换为深色主题'
                   : isDark
                     ? 'Switch to light theme'
                     : 'Switch to dark theme'

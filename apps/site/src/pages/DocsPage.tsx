@@ -82,7 +82,7 @@ export function DocsPage() {
         {/* Main doc content */}
         <article className="docs-content">
           <header className="subpage-header">
-            <span className="section-kicker">{isZh ? '文档中心' : 'Docs'}</span>
+            <span className="subpage-eyebrow">{isZh ? '文档中心' : 'Documentation'}</span>
             <h1>{isZh ? '米由设计使用指南' : 'MiYoo Canvas Guide'}</h1>
             <p>
               {isZh
