@@ -194,6 +194,7 @@ function Workspace({
     overlays,
     navigation,
     setNavigation,
+    setTemporaryScenes,
     helpOpen,
     setHelpOpen,
     openHelp,

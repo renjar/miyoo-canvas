@@ -1,4 +1,5 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Button,
   DropdownMenu,
@@ -44,12 +45,57 @@ export function buildLeftNewMenuItems({
 }
 
 /**
- * 48px 窄条收起态的「场景」图标触发器与悬停悬浮场景菜单，离开或按 Esc 自动收起。
+ * 48px 窄条收起态的「场景」图标触发器与悬停悬浮场景菜单：
+ * - 通过 Portal 挂载到 body 避开 SideNav overflow: hidden 裁切；
+ * - 留出短延迟与左桥接区保证指针从窄条平滑移入菜单可点击，离开或按 Esc 自动收起。
  */
 function CollapsedSceneRail({ activeSceneTitle = '场景', children }) {
   const [flyoutOpen, setFlyoutOpen] = useState(false);
+  const [flyoutPos, setFlyoutPos] = useState({ x: 56, y: 84 });
   const regionRef = useRef(null);
   const triggerRef = useRef(null);
+  const flyoutRef = useRef(null);
+  const closeTimerRef = useRef(null);
+
+  const clearCloseTimer = useCallback(() => {
+    if (closeTimerRef.current != null) {
+      clearTimeout(closeTimerRef.current);
+      closeTimerRef.current = null;
+    }
+  }, []);
+
+  const syncFlyoutPos = useCallback(() => {
+    const triggerEl = triggerRef.current;
+    if (!triggerEl || typeof triggerEl.getBoundingClientRect !== 'function') return;
+    const rect = triggerEl.getBoundingClientRect();
+    const shellRect = triggerEl.closest?.('.workspace-left-shell')?.getBoundingClientRect?.();
+    const x = Math.round((shellRect ? shellRect.right : rect.right) + 8);
+    const y = Math.max(8, Math.round(rect.top - 4));
+    setFlyoutPos(prev => (prev.x === x && prev.y === y ? prev : { x, y }));
+  }, []);
+
+  const openFlyout = useCallback(() => {
+    clearCloseTimer();
+    syncFlyoutPos();
+    setFlyoutOpen(true);
+  }, [clearCloseTimer, syncFlyoutPos]);
+
+  const scheduleClose = useCallback(() => {
+    clearCloseTimer();
+    closeTimerRef.current = setTimeout(() => {
+      closeTimerRef.current = null;
+      setFlyoutOpen(false);
+    }, 150);
+  }, [clearCloseTimer]);
+
+  useEffect(() => () => clearCloseTimer(), [clearCloseTimer]);
+
+  useEffect(() => {
+    if (!flyoutOpen || typeof window === 'undefined') return undefined;
+    const onResize = () => syncFlyoutPos();
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, [flyoutOpen, syncFlyoutPos]);
 
   useEscapeDismiss({
     active: flyoutOpen,
@@ -57,53 +103,90 @@ function CollapsedSceneRail({ activeSceneTitle = '场景', children }) {
     shouldIgnore: event => Boolean(event.defaultPrevented || document.querySelector('dialog[open], [popover]:popover-open')),
     onEscape: event => {
       event.preventDefault();
+      clearCloseTimer();
       setFlyoutOpen(false);
       triggerRef.current?.focus?.();
     },
   });
+
+  const handleBlur = useCallback(event => {
+    const next = event.relatedTarget;
+    if (regionRef.current?.contains?.(next) || flyoutRef.current?.contains?.(next)) return;
+    clearCloseTimer();
+    setFlyoutOpen(false);
+  }, [clearCloseTimer]);
+
+  const flyoutNode = flyoutOpen ? (
+    <div
+      ref={flyoutRef}
+      id="workspace-rail-scenes-flyout"
+      className="workspace-rail-scenes-flyout"
+      data-testid="rail-scenes-flyout"
+      role="region"
+      aria-label="场景菜单"
+      style={{ '--rail-flyout-x': `${flyoutPos.x}px`, '--rail-flyout-y': `${flyoutPos.y}px` }}
+      onPointerEnter={clearCloseTimer}
+      onPointerLeave={event => {
+        if (event.pointerType === 'mouse') scheduleClose();
+      }}
+      onBlur={handleBlur}
+      onClick={event => {
+        if (event.target?.closest?.('.bm-item')) {
+          clearCloseTimer();
+          setFlyoutOpen(false);
+        }
+      }}
+    >
+      <PanelShell className="workspace-rail-scenes-surface">
+        {children}
+      </PanelShell>
+    </div>
+  ) : null;
+
+  const triggerButton = (
+    <IconButton
+      ref={triggerRef}
+      size="sm"
+      variant="ghost"
+      className="workspace-rail-scene-trigger"
+      data-testid="rail-scenes-trigger"
+      label="场景列表"
+      aria-expanded={flyoutOpen}
+      aria-controls="workspace-rail-scenes-flyout"
+      icon={<Glyph name="Layers" size={16} />}
+      onPointerEnter={event => {
+        if (event.pointerType === 'mouse' && event.buttons === 0) openFlyout();
+      }}
+      onFocus={openFlyout}
+      onClick={() => {
+        clearCloseTimer();
+        if (flyoutOpen) {
+          setFlyoutOpen(false);
+        } else {
+          syncFlyoutPos();
+          setFlyoutOpen(true);
+        }
+      }}
+    />
+  );
 
   return (
     <div
       ref={regionRef}
       className="workspace-rail-scene-region"
       onPointerLeave={event => {
-        if (event.pointerType === 'mouse') setFlyoutOpen(false);
+        if (event.pointerType === 'mouse') scheduleClose();
       }}
-      onBlur={event => {
-        if (!event.currentTarget.contains(event.relatedTarget)) setFlyoutOpen(false);
-      }}
+      onBlur={handleBlur}
     >
-      <Tooltip content={`场景 · ${activeSceneTitle}`} placement="after" alignment="center" hasHoverIndication={false}>
-        <IconButton
-          ref={triggerRef}
-          size="sm"
-          variant="ghost"
-          className="workspace-rail-scene-trigger"
-          data-testid="rail-scenes-trigger"
-          label="场景列表"
-          aria-expanded={flyoutOpen}
-          aria-controls="workspace-rail-scenes-flyout"
-          icon={<Glyph name="Layers" size={18} />}
-          onPointerEnter={event => {
-            if (event.pointerType === 'mouse' && event.buttons === 0) setFlyoutOpen(true);
-          }}
-          onFocus={() => setFlyoutOpen(true)}
-          onClick={() => setFlyoutOpen(open => !open)}
-        />
-      </Tooltip>
-      {flyoutOpen && (
-        <div
-          id="workspace-rail-scenes-flyout"
-          className="workspace-rail-scenes-flyout"
-          data-testid="rail-scenes-flyout"
-          role="region"
-          aria-label="场景菜单"
-        >
-          <PanelShell className="workspace-rail-scenes-surface">
-            {children}
-          </PanelShell>
-        </div>
+      {flyoutOpen ? triggerButton : (
+        <Tooltip content={`场景 · ${activeSceneTitle}`} placement="after" alignment="center" hasHoverIndication={false}>
+          {triggerButton}
+        </Tooltip>
       )}
+      {flyoutNode && (typeof document !== 'undefined' && typeof createPortal === 'function'
+        ? createPortal(flyoutNode, document.body)
+        : flyoutNode)}
     </div>
   );
 }
@@ -217,16 +300,27 @@ export function WorkspaceLeftNav({
     </div>
   ) : null;
 
+  const collapseLabel = collapsed ? '展开侧边栏' : '收起侧边栏';
   const footerIconsNode = (
     <div className="workspace-left-footer-icons" data-collapsed={collapsed || undefined} data-testid="left-nav-footer-icons">
-      {!isPublicReview && serviceLogin}
-      {!isPublicReview && <ThemeToggle />}
-      {!isPublicReview && globalSettings}
-      <SideNavCollapseButton
-        collapsible={collapsibleConfig}
-        label={collapsed ? '展开侧边栏' : '收起侧边栏'}
-        size="sm"
-      />
+      {!isPublicReview && (
+        <div className="workspace-left-footer-group">
+          {serviceLogin}
+          <ThemeToggle />
+          {globalSettings}
+        </div>
+      )}
+      <div className="workspace-left-footer-collapse">
+        <Tooltip content={collapseLabel} placement={collapsed ? 'after' : 'above'} alignment="center" hasHoverIndication={false}>
+          <SideNavCollapseButton
+            collapsible={collapsibleConfig}
+            label={collapseLabel}
+            size="sm"
+          >
+            <Glyph name="PanelLeft" size={16} />
+          </SideNavCollapseButton>
+        </Tooltip>
+      </div>
     </div>
   );
 
@@ -244,6 +338,7 @@ export function WorkspaceLeftNav({
         topContent={topContentNode}
         footerIcons={footerIconsNode}
         collapsible={collapsibleConfig}
+        style={collapsed ? undefined : { width: '100%' }}
       >
         {collapsed ? (
           <CollapsedSceneRail activeSceneTitle={activeSceneTitle}>

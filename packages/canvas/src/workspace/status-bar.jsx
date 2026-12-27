@@ -13,7 +13,7 @@ export function ConnectionStatus({ connected, hasAgents = false }) {
   return (
     <span className="workspace-status-connection" data-connected={isConnected ? 'true' : 'false'}
       role="status" aria-label={label}>
-      <StatusDot status={isConnected ? 'success' : 'danger'} size="sm" />
+      <StatusDot variant={isConnected ? 'success' : 'error'} label={label} />
       <span className="workspace-status-label">{label}</span>
     </span>
   );
@@ -65,7 +65,11 @@ export function StatusBar({
           <span className="workspace-status-agent" data-active={agentSummary.active ? 'true' : undefined}
             data-status-priority={agentSummary.active ? 'normal' : 'low'}
             title={agentSummary.text}>
-            <StatusDot status={agentSummary.active ? 'info' : 'neutral'} size="sm" />
+            <StatusDot
+              variant={agentSummary.active ? 'accent' : 'neutral'}
+              isPulsing={agentSummary.active}
+              label={agentSummary.text}
+            />
             <span className="workspace-status-agent-text">{agentSummary.text}</span>
           </span>
         )}

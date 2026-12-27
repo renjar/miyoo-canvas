@@ -763,7 +763,7 @@ export const GlobalSettingsMenu = memo(function GlobalSettingsMenu({
       aria-haspopup="dialog" aria-expanded={open}
       aria-controls={mounted ? drawerId : undefined}
       onClick={toggleDrawer}
-      icon={<ReviewAvatar name={name} avatar={avatar} size={24} />} />
+      icon={<ReviewAvatar name={name} avatar={avatar} size={20} />} />
     {mounted && portalTarget && createPortal(
       <GlobalSettingsDrawerBody
         drawerId={drawerId} open={open} onExited={handlePanelExited} onClose={closeDrawer}

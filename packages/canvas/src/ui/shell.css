@@ -1768,10 +1768,15 @@ html[data-input-modality="keyboard"] .global-settings-panel .review-portrait-opt
 /* 新分栏工作台外观：同框一体圆角大卡片、窄条悬浮场景菜单与隐形分割线指示器（圆角/阴影/过渡统一归 ui/shell.css） */
 .workspace-unified-card {
   border-radius: var(--rounded-lg);
+  box-shadow: 0 1px 2px var(--edge-shadow-soft);
+}
+:root[data-theme="dark"] .workspace-unified-card {
+  box-shadow: inset 0 1px 0 var(--edge-highlight);
 }
 .workspace[data-canvas-fullscreen="true"] .workspace-unified-card,
 .workspace[data-drawer="true"] .workspace-unified-card {
   border-radius: 0;
+  box-shadow: none;
 }
 .workspace-rail-scenes-surface {
   border-radius: var(--rounded-lg);
@@ -1779,7 +1784,9 @@ html[data-input-modality="keyboard"] .global-settings-panel .review-portrait-opt
   backdrop-filter: var(--glass-filter);
   -webkit-backdrop-filter: var(--glass-filter);
 }
+.workspace-left-resizer::after,
 .workspace-split-resizer::after {
+  border-radius: var(--rounded-full);
   transition: background-color var(--motion-fast) var(--ease-out);
 }
 .workspace-fullscreen-restore {

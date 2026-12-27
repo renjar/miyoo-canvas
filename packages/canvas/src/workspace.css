@@ -17,7 +17,10 @@ html:not([data-input-modality="keyboard"]) .astryx-selector:focus-within { outli
   --workspace-panel-start: calc(var(--workspace-gutter) + var(--panel-header-height) + var(--spacing-sm));
   --workspace-toolbar-width: calc(var(--tool-button-size) + 2 * var(--spacing-xs));
   --workspace-status-height: 28px;
-  --workspace-canvas-background: var(--canvas-bg, var(--colors-canvas));
+  --workspace-shell-bg: color-mix(in srgb, var(--colors-canvas) 95%, var(--colors-text) 5%);
+  --workspace-canvas-default-bg: color-mix(in srgb, var(--colors-surface) 58%, var(--colors-canvas) 42%);
+  --workspace-canvas-background: var(--canvas-bg, var(--workspace-canvas-default-bg));
+  --workspace-card-border: color-mix(in srgb, var(--colors-border-strong) 62%, var(--colors-border) 38%);
   --workspace-dot: var(--canvas-dot, var(--colors-border));
   --workspace-canvas-text: var(--canvas-text, var(--colors-text));
   display: flex;
@@ -27,9 +30,14 @@ html:not([data-input-modality="keyboard"]) .astryx-selector:focus-within { outli
   overflow: hidden;
   position: relative;
   min-inline-size: 0;
-  background: var(--colors-canvas);
+  background: var(--workspace-shell-bg);
   color: var(--colors-text);
   font: var(--typography-body);
+}
+:root[data-theme="dark"] .workspace {
+  --workspace-shell-bg: var(--colors-canvas);
+  --workspace-canvas-default-bg: color-mix(in srgb, var(--colors-canvas) 55%, var(--colors-surface) 45%);
+  --workspace-card-border: var(--colors-border);
 }
 .workspace-upper {
   display: flex;
@@ -44,6 +52,7 @@ html:not([data-input-modality="keyboard"]) .astryx-selector:focus-within { outli
   inline-size: var(--workspace-left-width, 228px);
   min-inline-size: 0;
   block-size: 100%;
+  box-sizing: border-box;
   display: flex;
   flex-direction: column;
   background: transparent;
@@ -67,12 +76,12 @@ html:not([data-input-modality="keyboard"]) .astryx-selector:focus-within { outli
   display: flex;
   flex-direction: column;
   gap: var(--spacing-xs);
-  padding-inline: var(--spacing-sm);
+  padding-inline: 0;
   padding-block-end: var(--spacing-xs);
 }
 .workspace-left-top[data-collapsed] {
   align-items: center;
-  padding-inline: var(--spacing-xs);
+  padding-inline: 0;
 }
 .workspace-left-top-slot {
   display: flex;
@@ -87,7 +96,7 @@ html:not([data-input-modality="keyboard"]) .astryx-selector:focus-within { outli
   flex: 1 1 0;
   min-block-size: 0;
   overflow-y: auto;
-  padding-inline: var(--spacing-xs);
+  padding-inline: 0;
 }
 .workspace-left-footer-icons {
   display: flex;
@@ -96,20 +105,57 @@ html:not([data-input-modality="keyboard"]) .astryx-selector:focus-within { outli
   justify-content: space-between;
   gap: var(--spacing-xs);
   inline-size: 100%;
+  min-inline-size: 0;
+}
+.workspace-left-footer-group {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: var(--spacing-xs);
+  min-inline-size: 0;
+}
+.workspace-left-footer-collapse {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  margin-inline-start: auto;
 }
 .workspace-left-footer-icons[data-collapsed] {
   flex-direction: column;
   align-items: center;
   justify-content: flex-end;
+  gap: var(--spacing-xs);
+}
+.workspace-left-footer-icons[data-collapsed] .workspace-left-footer-group {
+  flex-direction: column;
+  align-items: center;
+  gap: var(--spacing-xs);
+}
+.workspace-left-footer-icons[data-collapsed] .workspace-left-footer-collapse {
+  margin-inline-start: 0;
 }
 .workspace-left-resizer {
   position: absolute;
-  inset-block: 0;
+  inset-block: var(--spacing-sm);
   inset-inline-end: -3px;
   inline-size: 6px;
   cursor: col-resize;
   touch-action: none;
   z-index: 8;
+}
+.workspace-left-resizer::after {
+  content: "";
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: 2px;
+  inline-size: 2px;
+  background: transparent;
+  pointer-events: none;
+}
+.workspace-left-resizer:hover::after,
+.workspace-left-shell[data-resizing="true"] .workspace-left-resizer::after {
+  background: var(--colors-review);
 }
 .workspace-rail-scene-region {
   position: relative;
@@ -118,13 +164,20 @@ html:not([data-input-modality="keyboard"]) .astryx-selector:focus-within { outli
   padding-block: var(--spacing-xs);
 }
 .workspace-rail-scenes-flyout {
-  position: absolute;
-  inset-block-start: 0;
-  inset-inline-start: calc(100% + var(--spacing-xs));
+  position: fixed;
+  inset-block-start: var(--rail-flyout-y, 84px);
+  inset-inline-start: var(--rail-flyout-x, 56px);
   inline-size: 240px;
-  max-block-size: calc(100dvh - 120px);
-  z-index: 20;
+  max-block-size: calc(100dvh - 112px);
+  z-index: 40;
   display: flex;
+}
+.workspace-rail-scenes-flyout::before {
+  content: "";
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: -12px;
+  inline-size: 12px;
 }
 .workspace-rail-scenes-surface {
   inline-size: 100%;
@@ -154,7 +207,7 @@ html:not([data-input-modality="keyboard"]) .astryx-selector:focus-within { outli
   gap: var(--spacing-xs);
   padding: var(--spacing-xs) var(--spacing-sm);
   flex: none;
-  background: var(--colors-canvas);
+  background: var(--workspace-shell-bg);
 }
 .workspace-unified-card {
   position: relative;
@@ -163,7 +216,7 @@ html:not([data-input-modality="keyboard"]) .astryx-selector:focus-within { outli
   min-inline-size: 0;
   min-block-size: 0;
   overflow: hidden;
-  border: 1px solid var(--colors-border);
+  border: 1px solid var(--workspace-card-border);
   background: var(--workspace-canvas-background);
 }
 .workspace[data-canvas-fullscreen="true"] .workspace-unified-card,
@@ -315,7 +368,7 @@ html:not([data-input-modality="keyboard"]) .astryx-selector:focus-within { outli
 .scene-nav-row { position: relative; min-inline-size: 0; }
 .scene-nav-row[data-scene-reorderable] { user-select: none; -webkit-touch-callout: none; }
 .scene-nav-row[data-scene-dragging] .scene-nav-item { cursor: grabbing; }
-.canvas-scene-slot { position: absolute; inset: 0; display: grid; }
+.canvas-scene-slot { position: relative; display: grid; }
 .canvas-scene-slot[inert] { visibility: hidden; opacity: 0; }
 .canvas-plane {
   position: relative; isolation: isolate; overflow: hidden; min-width: 0; min-height: 0;
@@ -582,8 +635,8 @@ html:not([data-input-modality="keyboard"]) .astryx-selector:focus-within { outli
   align-items: center;
   justify-content: space-between;
   gap: var(--spacing-lg);
-  padding-inline: var(--spacing-md);
-  background: var(--colors-canvas);
+  padding-inline: var(--spacing-lg);
+  background: var(--workspace-shell-bg);
   color: var(--colors-text-secondary);
   font: var(--typography-caption);
 }
@@ -612,6 +665,9 @@ html:not([data-input-modality="keyboard"]) .astryx-selector:focus-within { outli
   min-inline-size: 0;
   overflow: hidden;
   white-space: nowrap;
+}
+.workspace-status-connection[data-connected="false"] {
+  color: var(--colors-danger);
 }
 .workspace-status-label,
 .workspace-status-agent-text {
@@ -738,10 +794,11 @@ html:not([data-input-modality="keyboard"]) .astryx-selector:focus-within { outli
   .workspace-document, .workspace-webpage { padding: var(--spacing-3); }
   .workspace-statusbar {
     display: flex;
-    flex-wrap: wrap-reverse;
+    flex-wrap: nowrap;
     align-items: center;
     justify-content: space-between;
-    gap: var(--spacing-xs) var(--spacing-sm);
+    gap: var(--spacing-lg);
+    padding-inline: var(--spacing-md);
   }
   .workspace-statusbar [data-slot="status-left"] > .ui-stack { flex-wrap: nowrap; }
   .workspace-statusbar [data-slot="status-right"] {
