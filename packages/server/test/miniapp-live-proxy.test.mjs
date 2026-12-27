@@ -87,6 +87,10 @@ test('[Server] wxa-runner 宿主 HTML 在 miniapp 模式下注入无双框样式
     capsuleSafeArea: { enabled: true, width: 87, height: 32, top: 63, right: 7 },
   });
   assert.ok(injectedWxa.includes('id="miyoo-wxa-frameless"'), injectedWxa);
+  assert.ok(injectedWxa.includes('html,body,#wxa-root{margin:0!important;padding:0!important;width:100%!important;height:100%!important;'), injectedWxa);
+  assert.ok(injectedWxa.includes('.wxa-device{display:flex!important;flex-direction:column!important;'), injectedWxa);
+  assert.ok(injectedWxa.includes('.wxa-pages{flex:1 1 auto!important;min-height:0!important;width:100%!important;height:100%!important;position:relative!important}'), injectedWxa);
+  assert.ok(injectedWxa.includes('.wxa-pages>iframe{width:100%!important;height:100%!important;border:0!important}'), injectedWxa);
   assert.ok(injectedWxa.includes('.wxa-toolbar'), injectedWxa);
   assert.ok(injectedWxa.includes('height:59px!important'), injectedWxa);
 

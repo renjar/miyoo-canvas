@@ -19,6 +19,8 @@ import './surface-chrome.css';
 
 const sharedFrameCache = createLiveFrameCache(24);
 const TEXT_COALESCE_MS = 16;
+const NATIVE_SIM_CHANGED_EVENT = 'miyoo:native-simulators-changed';
+const NATIVE_NOTIFY_PHASES = new Set(['idle', 'booting_simulator', 'launching_app', 'live', 'error']);
 
 function postNativeLive(body, { keepalive = false, signal } = {}) {
   return fetch(projectUrl('/api/native-live'), {
@@ -75,10 +77,20 @@ export function NativeLiveContainer({
   const decodingRef = useRef(false);
   const queuedFrameRef = useRef(null);
   const hasPaintedRef = useRef(false);
+  const prevAttachPhaseRef = useRef(attachPhase);
 
   const liveActive = shouldActivateNativeLive({ board, selected, visible, mode, isPublicReview });
   const liveReady = liveActive && attachPhase === 'live' && hasLiveCanvasFrame;
   const inspectActive = selected && !isPublicReview && (mode === 'edit' || mode === 'comment');
+
+  useEffect(() => {
+    const prev = prevAttachPhaseRef.current;
+    prevAttachPhaseRef.current = attachPhase;
+    if (prev === attachPhase || !NATIVE_NOTIFY_PHASES.has(attachPhase)) return;
+    if (typeof window === 'undefined' || typeof window.dispatchEvent !== 'function' || typeof CustomEvent !== 'function') return;
+    const platform = board?.source?.platform ? String(board.source.platform).toLowerCase() : '';
+    window.dispatchEvent(new CustomEvent(NATIVE_SIM_CHANGED_EVENT, { detail: { platform, phase: attachPhase } }));
+  }, [attachPhase, board?.source?.platform]);
 
   const markBurst = useCallback(() => {
     burstUntilRef.current = Date.now() + NATIVE_BURST_MS;

@@ -191,11 +191,13 @@ function wxaFramelessCss(safeArea) {
   const safeTop = Number.isFinite(safeArea?.top) ? `${safeArea.top}px` : '0px';
   const safeBottom = Number.isFinite(safeArea?.bottom) ? `${safeArea.bottom}px` : '0px';
   return [
-    'html,body{margin:0!important;padding:0!important;width:100%!important;height:100%!important;overflow:hidden!important;background:#fff!important}',
+    'html,body,#wxa-root{margin:0!important;padding:0!important;width:100%!important;height:100%!important;overflow:hidden!important;background:#fff!important}',
     '.wxa-stage{min-height:100%!important;height:100%!important;width:100%!important;padding:0!important;gap:0!important;display:block!important;background:transparent!important}',
     '.wxa-device-slot{width:100%!important;height:100%!important;transform:none!important}',
-    `.wxa-device{position:relative!important;inset:0!important;width:100%!important;height:100%!important;border-radius:0!important;box-shadow:none!important;transform:none!important;--wxa-safe-bottom:${safeBottom}!important}`,
+    `.wxa-device{display:flex!important;flex-direction:column!important;position:relative!important;inset:0!important;width:100%!important;height:100%!important;border-radius:0!important;box-shadow:none!important;transform:none!important;--wxa-safe-bottom:${safeBottom}!important}`,
     `.wxa-statusbar{height:${safeTop}!important;padding:0!important}`,
+    '.wxa-pages{flex:1 1 auto!important;min-height:0!important;width:100%!important;height:100%!important;position:relative!important}',
+    '.wxa-pages>iframe{width:100%!important;height:100%!important;border:0!important}',
     '.wxa-statusbar-time,.wxa-statusbar-icons,.wxa-capsule,.wxa-notch,.wxa-home-indicator,.wxa-toolbar{display:none!important}',
   ].join('');
 }

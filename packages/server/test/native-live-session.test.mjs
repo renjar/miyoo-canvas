@@ -364,3 +364,87 @@ test('[Server] /api/native-simulators/status 与 /action 物理拦截公网评�
   );
   assert.equal(okWinRes.status, 200);
 });
+
+test('[Server] native-live 启动/跳转命令使用独立超时 (>=30s) 且状态接口支持 live/booting/booted 映射', async () => {
+  const iosOptions = [];
+  const iosMgr = createNativeLiveSessionManager({
+    idleHibernateMs: 0,
+    execFileImpl: async (cmd, args, options) => {
+      if (cmd === 'xcrun' && args.includes('available')) {
+        return {
+          stdout: JSON.stringify({
+            devices: { 'iOS 18': [{ udid: 'IOS-1', name: 'iPhone 18 Pro', state: 'Booted', isAvailable: true }] },
+          }),
+        };
+      }
+      if (cmd === 'xcrun' && args[1] === 'launch') {
+        iosOptions.push(options);
+      }
+      return { stdout: '' };
+    },
+  });
+  try {
+    await iosMgr.attach({
+      board: { id: 'ios-timeout', w: 402, h: 874, source: { kind: 'native-app', platform: 'ios', bundleId: 'com.demo.app' } },
+    });
+    assert.equal(iosOptions.length, 1);
+    assert.ok(iosOptions[0]?.timeout >= 30_000, `期望 simctl launch timeout >= 30000，实际为 ${iosOptions[0]?.timeout}`);
+  } finally {
+    iosMgr.dispose();
+  }
+
+  const androidOptions = [];
+  const androidMgr = createNativeLiveSessionManager({
+    idleHibernateMs: 0,
+    execFileImpl: async (cmd, args, options) => {
+      if (cmd === 'adb' && args[0] === 'devices') {
+        return { stdout: 'List of devices attached\nemulator-5554 device model:Pixel_8\n' };
+      }
+      if (cmd === 'adb' && args.includes('sys.boot_completed')) return { stdout: '1\n' };
+      if (cmd === 'adb' && args.includes('start')) {
+        androidOptions.push(options);
+        return { stdout: 'Starting: Intent { cmp=com.demo/.MainActivity }\n' };
+      }
+      return { stdout: '' };
+    },
+  });
+  try {
+    await androidMgr.attach({
+      board: { id: 'and-timeout', w: 412, h: 915, source: { kind: 'native-app', platform: 'android', appId: 'com.demo', route: '.MainActivity' } },
+    });
+    assert.equal(androidOptions.length, 1);
+    assert.ok(androidOptions[0]?.timeout >= 30_000, `期望 am start timeout >= 30000，实际为 ${androidOptions[0]?.timeout}`);
+  } finally {
+    androidMgr.dispose();
+  }
+
+  const origin = 'http://miyoo.localhost:48123';
+  const rt = { verifyPageToken: t => t === 'valid-token', load: async () => ({ view: { scenes: [] } }) };
+  const fakeLive = {
+    getAllPlatformStates: () => ({
+      ios: { platform: 'ios', phase: 'live', deviceId: 'IOS-1', deviceName: 'iPhone 18 Pro', message: '', error: '' },
+      android: { platform: 'android', phase: 'launching_app', deviceId: 'emulator-5554', deviceName: 'Pixel 8', message: '正在启动…', error: '' },
+    }),
+  };
+  const fakeExec = async (cmd, args) => {
+    if (cmd === 'xcode-select') return { stdout: '/Applications/Xcode.app/Contents/Developer\n' };
+    if (cmd === 'xcrun' && args.includes('available')) {
+      return {
+        stdout: JSON.stringify({
+          devices: { 'iOS 18': [{ udid: 'IOS-1', name: 'iPhone 18 Pro', state: 'Shutdown', isAvailable: true }] },
+        }),
+      };
+    }
+    if (cmd === 'adb') return { stdout: 'List of devices attached\n' };
+    return { stdout: '' };
+  };
+  const res = await handleSurfaceProjectRoutes(
+    { method: 'GET', url: '/api/native-simulators/status?refresh=1', headers: { host: 'miyoo.localhost:48123', 'x-miyoo-page-token': 'valid-token' } },
+    '/api/native-simulators/status',
+    { origin, rt, nativeLive: fakeLive, execFileImpl: fakeExec, hostPlatform: 'darwin' },
+  );
+  assert.equal(res.status, 200);
+  assert.equal(res.body.platforms.ios.state, 'booted');
+  assert.equal(res.body.platforms.ios.activeDeviceName, 'iPhone 18 Pro');
+  assert.equal(res.body.platforms.android.state, 'booting');
+});

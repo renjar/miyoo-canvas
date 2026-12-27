@@ -9,6 +9,8 @@ import { preferencesStore } from './preferences.mjs';
 import { useLocalVoiceStatus } from './global-settings-runtime.mjs';
 
 const SIM_STATUS_STALE_MS = 15_000;
+const SIM_EVENT_THROTTLE_MS = 200;
+const NATIVE_SIM_CHANGED_EVENT = 'miyoo:native-simulators-changed';
 const SIM_PLATFORM_LABELS = {
   ios: 'iOS',
   android: 'Android',
@@ -341,9 +343,17 @@ export function StatusBar({
   const [simBusyAction, setSimBusyAction] = useState('');
   const [simActionErrors, setSimActionErrors] = useState({});
   const lastSimFetchAtRef = useRef(0);
+  const simFetchInflightRef = useRef(false);
+  const simRefreshQueuedRef = useRef(false);
+  const simEventTimerRef = useRef(0);
 
   const fetchSimulatorStatus = useCallback(async (force = false) => {
     if (!autoSimEnabled) return;
+    if (simFetchInflightRef.current) {
+      if (force) simRefreshQueuedRef.current = true;
+      return;
+    }
+    simFetchInflightRef.current = true;
     lastSimFetchAtRef.current = Date.now();
     try {
       const url = projectUrl(`/api/native-simulators/status${force ? '?refresh=1' : ''}`);
@@ -358,20 +368,42 @@ export function StatusBar({
       }
     } catch {
       // 状态栏探测失败静默忽略，不打扰画布主流程
+    } finally {
+      simFetchInflightRef.current = false;
+      if (simRefreshQueuedRef.current) {
+        simRefreshQueuedRef.current = false;
+        void fetchSimulatorStatus(true);
+      }
     }
   }, [autoSimEnabled]);
 
   useEffect(() => {
     if (!autoSimEnabled) return undefined;
     void fetchSimulatorStatus(false);
-    if (typeof document === 'undefined') return undefined;
+    const hasDoc = typeof document !== 'undefined';
+    const hasWin = typeof window !== 'undefined' && typeof window.addEventListener === 'function';
     const handleVisibility = () => {
       if (document.visibilityState === 'visible') {
         void fetchSimulatorStatus(false);
       }
     };
-    document.addEventListener('visibilitychange', handleVisibility);
-    return () => document.removeEventListener('visibilitychange', handleVisibility);
+    const handleSimChanged = () => {
+      if (simEventTimerRef.current) return;
+      simEventTimerRef.current = setTimeout(() => {
+        simEventTimerRef.current = 0;
+        void fetchSimulatorStatus(true);
+      }, SIM_EVENT_THROTTLE_MS);
+    };
+    if (hasDoc) document.addEventListener('visibilitychange', handleVisibility);
+    if (hasWin) window.addEventListener(NATIVE_SIM_CHANGED_EVENT, handleSimChanged);
+    return () => {
+      if (hasDoc) document.removeEventListener('visibilitychange', handleVisibility);
+      if (hasWin) window.removeEventListener(NATIVE_SIM_CHANGED_EVENT, handleSimChanged);
+      if (simEventTimerRef.current) {
+        clearTimeout(simEventTimerRef.current);
+        simEventTimerRef.current = 0;
+      }
+    };
   }, [autoSimEnabled, fetchSimulatorStatus]);
 
   const handleSimulatorOpen = useCallback(() => {

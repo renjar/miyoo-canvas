@@ -31,8 +31,11 @@ const execFileAsync = promisify(execFile);
 const FRAME_TIMEOUT_MS = 12_000;
 const INPUT_TIMEOUT_MS = 20_000;
 const TREE_TIMEOUT_MS = 25_000;
+const LAUNCH_TIMEOUT_MS = 35_000;
 const IOS_LAUNCH_RETRIES = 3;
 const IOS_LAUNCH_BACKOFF_MS = 1200;
+const IOS_FRESH_BOOT_LAUNCH_RETRIES = 4;
+const IOS_FRESH_BOOT_LAUNCH_BACKOFF_MS = 2000;
 const IOS_POST_LAUNCH_SETTLE_MS = 350;
 const MAX_FRAME_BYTES = 16 * 1024 * 1024;
 const DEFAULT_IDLE_HIBERNATE_MS = 300_000;
@@ -253,7 +256,7 @@ export function createNativeLiveSessionManager({
 
   async function runAdbAmStart(session, targetLabel, extraArgs) {
     try {
-      const res = await runCmd(execFileImpl, 'adb', ['-s', session.deviceId, 'shell', 'am', 'start', ...extraArgs]);
+      const res = await runCmd(execFileImpl, 'adb', ['-s', session.deviceId, 'shell', 'am', 'start', ...extraArgs], { timeout: LAUNCH_TIMEOUT_MS });
       const amErr = extractAdbAmStartError(res?.stdout, res?.stderr);
       if (amErr) throw makeLaunchError(`在 Android 设备 ${session.deviceName} 上打开 ${targetLabel} 失败：${amErr}`, { detail: amErr });
     } catch (err) {
@@ -287,7 +290,7 @@ export function createNativeLiveSessionManager({
     if (session.platform === 'ios') {
       if (scheme && SCHEME_RE.test(scheme)) {
         try {
-          await runCmd(execFileImpl, 'xcrun', ['simctl', 'openurl', session.deviceId, scheme]);
+          await runCmd(execFileImpl, 'xcrun', ['simctl', 'openurl', session.deviceId, scheme], { timeout: LAUNCH_TIMEOUT_MS });
           lastLaunchedSignatureByDevice.set(session.deviceId, session.targetSignature);
         } catch (err) {
           const detail = extractCmdErrorText(err);
@@ -300,13 +303,15 @@ export function createNativeLiveSessionManager({
         // 仅在切到不同目标画板/启动参数或刚冷启动时终止旧进程，重选同一画板直接拉回前台避免黑屏闪断
         const shouldTerminate = launchArgs.length > 0 && !freshlyBooted && previousSig !== undefined && previousSig !== session.targetSignature;
         const args = ['simctl', 'launch', ...(shouldTerminate ? ['--terminate-running-process'] : []), session.deviceId, bundleOrApp, ...launchArgs];
+        const maxRetries = freshlyBooted ? IOS_FRESH_BOOT_LAUNCH_RETRIES : IOS_LAUNCH_RETRIES;
+        const backoffMs = freshlyBooted ? IOS_FRESH_BOOT_LAUNCH_BACKOFF_MS : IOS_LAUNCH_BACKOFF_MS;
         let lastErr = null;
         let launched = false;
-        for (let attempt = 0; attempt < IOS_LAUNCH_RETRIES; attempt += 1) {
-          try { await runCmd(execFileImpl, 'xcrun', args); launched = true; break; } catch (err) {
+        for (let attempt = 0; attempt < maxRetries; attempt += 1) {
+          try { await runCmd(execFileImpl, 'xcrun', args, { timeout: LAUNCH_TIMEOUT_MS }); launched = true; break; } catch (err) {
             lastErr = err;
             if (isIosAppNotInstalledError(extractCmdErrorText(err))) break;
-            if (attempt < IOS_LAUNCH_RETRIES - 1) await delay(IOS_LAUNCH_BACKOFF_MS);
+            if (attempt < maxRetries - 1) await delay(backoffMs);
           }
         }
         if (!launched) {
@@ -331,7 +336,7 @@ export function createNativeLiveSessionManager({
       return;
     }
     if (bundleOrApp && BUNDLE_OR_APP_ID_RE.test(bundleOrApp) && route && HARMONY_ABILITY_RE.test(route)) {
-      await runCmd(execFileImpl, 'hdc', ['-t', session.deviceId, 'shell', 'aa', 'start', '-b', bundleOrApp, '-a', route]).catch(err => {
+      await runCmd(execFileImpl, 'hdc', ['-t', session.deviceId, 'shell', 'aa', 'start', '-b', bundleOrApp, '-a', route], { timeout: LAUNCH_TIMEOUT_MS }).catch(err => {
         const detail = extractCmdErrorText(err);
         throw makeLaunchError(`在鸿蒙设备 ${session.deviceName} 上启动 ${bundleOrApp}/${route} 失败：${detail || 'aa start 执行失败'}`, { detail });
       });

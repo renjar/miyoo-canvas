@@ -199,9 +199,12 @@ function mergeRuntimePlatformState(probed, runtimeState) {
     if (runtimeState.deviceId && (!next.devices?.length || next.state === 'booting')) {
       next.activeDeviceName = runtimeState.deviceName || runtimeState.deviceId;
     }
-  } else if (runtimeState.phase === 'streaming') {
+  } else if (runtimeState.phase === 'streaming' || runtimeState.phase === 'live') {
     if (next.state !== 'unavailable') next.state = 'booted';
     next.error = '';
+    if (runtimeState.deviceName || runtimeState.deviceId) {
+      next.activeDeviceName = runtimeState.deviceName || runtimeState.deviceId;
+    }
   } else if (runtimeState.phase === 'error') {
     const errText = runtimeState.error || runtimeState.message || '';
     if (errText) next.error = errText;
