@@ -15,6 +15,8 @@ import {
   readWorkspaceLayoutPrefs,
   renameRightTab,
   resolveRightTabWidth,
+  setRightPaneCollapsed,
+  toggleRightPaneCollapsed,
   toggleRightPaneFullscreen,
   writeLeftCollapsedPref,
   writeLeftWidthPref,
@@ -109,6 +111,14 @@ export function useWorkspaceLayout({ storage, rightPaneRegistry, drawerLayout = 
     setRightPane(prev => toggleRightPaneFullscreen(prev));
   }, []);
 
+  const setRightCollapsed = useCallback(next => {
+    setRightPane(prev => setRightPaneCollapsed(prev, next));
+  }, []);
+
+  const toggleRightCollapsed = useCallback(() => {
+    setRightPane(prev => toggleRightPaneCollapsed(prev));
+  }, []);
+
   const toggleCanvasFullscreen = useCallback(() => {
     setCanvasFullscreen(prev => !prev);
   }, []);
@@ -140,25 +150,29 @@ export function useWorkspaceLayout({ storage, rightPaneRegistry, drawerLayout = 
     });
   }, [activeRightTab, rightPaneRegistry, storage]);
 
+  const rightHasTabs = rightPane.tabs.length > 0;
+  const rightCollapsed = rightHasTabs && Boolean(rightPane.collapsed);
+  const rightVisible = rightHasTabs && !rightCollapsed;
+
   const metrics = useMemo(() => computeResponsiveLayout({
     viewportWidth,
     leftCollapsedPref,
     leftWidthPref,
     fontScale,
-    rightOpen: rightPane.tabs.length > 0,
+    rightOpen: rightVisible,
     rightDefaultWidth: activeRightDef?.defaultWidth ?? RIGHT_DEFAULT_WIDTH,
     rightMinWidth: activeRightDef?.minWidth ?? RIGHT_MIN_WIDTH,
     rightMaxWidth: activeRightDef?.maxWidth ?? RIGHT_MAX_WIDTH,
     rightPreferredWidth: activeRightPreferredWidth,
     canvasFullscreen,
-    rightFullscreen: rightPane.fullscreen,
+    rightFullscreen: rightVisible && rightPane.fullscreen,
     drawerLayout,
   }), [
     viewportWidth,
     leftCollapsedPref,
     leftWidthPref,
     fontScale,
-    rightPane.tabs.length,
+    rightVisible,
     rightPane.fullscreen,
     activeRightDef,
     activeRightPreferredWidth,
@@ -183,7 +197,9 @@ export function useWorkspaceLayout({ storage, rightPaneRegistry, drawerLayout = 
     autoCollapsedLeft: metrics.autoCollapsedLeft,
     rightPane,
     activeRightTab,
-    rightOpen: rightPane.tabs.length > 0,
+    rightHasTabs,
+    rightCollapsed,
+    rightOpen: rightVisible,
     rightEffectiveWidth: metrics.rightEffectiveWidth,
     rightMaxWidth: metrics.rightMaxWidth,
     canvasWidth: metrics.canvasWidth,
@@ -197,6 +213,8 @@ export function useWorkspaceLayout({ storage, rightPaneRegistry, drawerLayout = 
     closeTabsByKind,
     activateTab,
     renameTab,
+    setRightCollapsed,
+    toggleRightCollapsed,
     toggleRightFullscreen,
     toggleCanvasFullscreen,
     exitCanvasFullscreen,

@@ -250,6 +250,7 @@ export function createInitialRightPaneState() {
     tabs: [],
     activeTabId: null,
     fullscreen: false,
+    collapsed: false,
   };
 }
 
@@ -267,6 +268,7 @@ export function openRightTab(state, registry, kind, { id = null, title = null, s
         ...state,
         tabs: nextTabs,
         activeTabId: existing.id,
+        collapsed: false,
       };
     }
     const tabId = id || def.kind;
@@ -274,6 +276,7 @@ export function openRightTab(state, registry, kind, { id = null, title = null, s
       ...state,
       tabs: [...tabs, { id: tabId, kind: def.kind, title: title || def.label }],
       activeTabId: tabId,
+      collapsed: false,
     };
   }
   const tabId = id || `${def.kind}-${seq}`;
@@ -281,6 +284,7 @@ export function openRightTab(state, registry, kind, { id = null, title = null, s
     ...state,
     tabs: [...tabs, { id: tabId, kind: def.kind, title: title || def.label }],
     activeTabId: tabId,
+    collapsed: false,
   };
 }
 
@@ -294,6 +298,7 @@ export function closeRightTab(state, tabId) {
       tabs: [],
       activeTabId: null,
       fullscreen: false,
+      collapsed: false,
     };
   }
   const nextActiveId = state.activeTabId === tabId
@@ -319,8 +324,27 @@ export function closeRightTabsByKind(state, kind) {
 export function activateRightTab(state, tabId) {
   const tabs = Array.isArray(state?.tabs) ? state.tabs : [];
   if (!tabs.some(tab => tab.id === tabId)) return state;
-  if (state.activeTabId === tabId) return state;
-  return { ...state, activeTabId: tabId };
+  if (state.activeTabId === tabId && !state.collapsed) return state;
+  return { ...state, activeTabId: tabId, collapsed: false };
+}
+
+export function setRightPaneCollapsed(state, collapsed) {
+  if (!state?.tabs?.length) {
+    return { ...state, collapsed: false, fullscreen: false };
+  }
+  const nextCollapsed = Boolean(collapsed);
+  if (Boolean(state.collapsed) === nextCollapsed && (!nextCollapsed || !state.fullscreen)) {
+    return state;
+  }
+  return {
+    ...state,
+    collapsed: nextCollapsed,
+    fullscreen: nextCollapsed ? false : Boolean(state.fullscreen),
+  };
+}
+
+export function toggleRightPaneCollapsed(state) {
+  return setRightPaneCollapsed(state, !state?.collapsed);
 }
 
 export function renameRightTab(state, tabId, title) {

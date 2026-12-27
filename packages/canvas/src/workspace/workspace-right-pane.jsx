@@ -15,6 +15,7 @@ export function WorkspaceRightPane({
   tabs = [],
   activeTabId = null,
   fullscreen = false,
+  collapsed = false,
   width = 340,
   maxWidth = 640,
   registry = null,
@@ -22,6 +23,7 @@ export function WorkspaceRightPane({
   onActivateTab,
   onCloseTab,
   onOpenTab,
+  onToggleCollapsed,
   onToggleFullscreen,
   onResizeWidth,
   renderTabContent,
@@ -74,8 +76,10 @@ export function WorkspaceRightPane({
       className="workspace-right-pane"
       aria-label="右侧分屏面板"
       data-fullscreen={fullscreen ? 'true' : undefined}
+      data-collapsed={collapsed ? 'true' : undefined}
       data-resizing={resizing ? 'true' : undefined}
       data-testid="workspace-right-pane"
+      hidden={collapsed || undefined}
       style={fullscreen ? undefined : { '--workspace-right-width': `${width}px` }}
     >
       {!fullscreen && (
@@ -158,6 +162,19 @@ export function WorkspaceRightPane({
           )}
         </div>
         <div className="workspace-right-header-actions">
+          {onToggleCollapsed && (
+            <Tooltip content="收起分屏" placement="below" alignment="end" hasHoverIndication={false}>
+              <IconButton
+                size="xs"
+                variant="ghost"
+                className="workspace-right-collapse-btn"
+                data-testid="right-pane-collapse-btn"
+                label="收起分屏"
+                icon={<Glyph name="PanelRightClose" size={14} />}
+                onClick={() => onToggleCollapsed?.()}
+              />
+            </Tooltip>
+          )}
           <Tooltip content={fullscreen ? '恢复分屏' : '铺满中右区'} placement="below" alignment="end" hasHoverIndication={false}>
             <IconButton
               size="xs"

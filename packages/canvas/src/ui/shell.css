@@ -447,21 +447,24 @@ html[data-input-modality="keyboard"] :is(.ui-button, .ui-icon-button)[data-varia
   cursor: not-allowed;
 }
 :is(.ui-button, .ui-icon-button):not(:disabled, [aria-disabled="true"], .workspace-pill):hover { box-shadow: none; }
-:is(.ui-input, .ui-input input, .ui-input textarea, .ui-input [role="combobox"]) {
+.canvas-inspector-field :is(.ui-input, .ui-input input, .ui-input textarea, .ui-input [role="combobox"]) {
   border-radius: var(--rounded-sm);
   color: var(--colors-text);
   font: var(--typography-body);
 }
-.ui-input { background: var(--fill-control); }
-.ui-input:has(:disabled, [aria-disabled="true"]) { background: var(--fill-hover); color: var(--colors-text-disabled); }
-:is(.ui-input input, .ui-input textarea, .ui-input [role="combobox"]) {
+.canvas-inspector-field .ui-input {
+  background: var(--fill-control);
+  border: 0;
+}
+.canvas-inspector-field .ui-input:has(:disabled, [aria-disabled="true"]) {
+  background: var(--fill-hover);
+  color: var(--colors-text-disabled);
+}
+.canvas-inspector-field :is(.ui-input input, .ui-input textarea, .ui-input [role="combobox"]) {
   background: transparent;
   min-block-size: var(--field-height);
 }
-.ui-input :is(input, textarea)::placeholder { color: var(--colors-text-secondary); }
-.ui-input .astryx-icon { color: var(--colors-text-secondary); }
-.ui-input :is(span, label):not(.astryx-icon, .astryx-icon *) { font: var(--typography-body); color: var(--colors-text); }
-.ui-input.astryx-selector { padding-block: 0; }
+.canvas-inspector-field .ui-input :is(input, textarea)::placeholder { color: var(--colors-text-secondary); }
 :is(.astryx-number-input, .astryx-selector) .astryx-icon { color: var(--colors-text-secondary); }
 .canvas-inspector-field :is(.astryx-text-input, .astryx-number-input, .astryx-selector) svg { color: var(--colors-text-secondary); }
 :is(.astryx-number-input, .astryx-selector) span:not(.astryx-icon, .astryx-icon *) {
@@ -779,13 +782,16 @@ dialog.ui-drawer .ui-panel {
   pointer-events: none;
 }
 
-:is(.ui-input, .ui-input :is(input, textarea, [role="combobox"]), .ui-button, .ui-icon-button,
+:is(.ui-button, .ui-icon-button,
   .ui-segmented, .ui-segmented button, .astryx-slider, .astryx-code-block) {
   border: 0;
 }
 html[data-input-modality="keyboard"] :is(.ui-field, .ui-input, .canvas-token-search, .canvas-comment-composer):has(:focus-visible) {
   outline: 2px solid var(--focus-ring);
   outline-offset: 2px;
+}
+html:not([data-input-modality="keyboard"]) :is(.ui-field, .ui-input, .canvas-token-search, .canvas-comment-composer):has(:focus-visible) {
+  outline: none;
 }
 html[data-input-modality="keyboard"] :is(.ui-field, .ui-input, .canvas-token-search, .canvas-comment-composer) :is(:focus, :focus-visible),
 :is(.ui-field, .ui-input, .canvas-token-search, .canvas-comment-composer) :is(:focus, :focus-visible) {
@@ -1665,26 +1671,6 @@ html[data-input-modality="keyboard"] .global-settings-bot-row:focus-visible {
   color: var(--colors-text);
 }
 .global-settings-panel .global-settings-section .review-author-popover { gap: var(--spacing-lg); }
-/* 设置/表单卡片内常规输入框统一消费 --fill-input / --fill-input-hover，与高密度属性微调槽 --fill-control 视觉分层，无外描边。 */
-:is(.global-settings-card, dialog[open]) .ui-input:not(.astryx-number-input) {
-  background-color: var(--fill-input);
-  box-shadow: none;
-}
-:is(.global-settings-card, dialog[open]) .ui-input:not(.astryx-number-input):hover {
-  background-color: var(--fill-input-hover);
-}
-.global-settings-card .ui-input {
-  min-block-size: 36px;
-  block-size: 36px;
-  padding-inline: var(--spacing-md);
-  border-radius: var(--rounded-md);
-  color: var(--colors-text);
-}
-html[data-input-modality="keyboard"] .global-settings-card .ui-input:focus-within {
-  box-shadow: 0 0 0 2px var(--focus-ring);
-}
-.global-settings-card .ui-input input { font: var(--typography-body); color: var(--colors-text); }
-.global-settings-card .ui-input input::placeholder { color: var(--colors-text-tertiary); }
 /* 头像：32px 圆，间距 12，选中环 2px + offset 2px 不被邻居压住。 */
 .global-settings-panel .review-portrait-grid {
   gap: 12px;
@@ -1799,7 +1785,8 @@ html[data-input-modality="keyboard"] .workspace-status-voice:focus-visible {
 .workspace-fullscreen-restore {
   transition: opacity var(--motion-fast) var(--ease-out);
 }
-.workspace-fullscreen-restore-btn {
+.workspace-fullscreen-restore-btn,
+.workspace-right-restore-btn {
   border-radius: var(--rounded-md);
   background: var(--glass-surface);
   box-shadow: var(--elevation-float);

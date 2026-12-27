@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 
 const WS_GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
-const DEFAULT_MAX_PAYLOAD_BYTES = 2 * 1024 * 1024;
+const DEFAULT_MAX_PAYLOAD_BYTES = 8 * 1024 * 1024;
 
 function computeAcceptKey(key) {
   return createHash('sha1').update(`${key}${WS_GUID}`, 'utf8').digest('base64');

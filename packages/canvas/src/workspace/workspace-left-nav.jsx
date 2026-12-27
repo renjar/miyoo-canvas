@@ -281,15 +281,13 @@ export function WorkspaceLeftNav({
     )
     : (
       <div className="workspace-left-header" data-testid="left-nav-header">
-        <div className="workspace-left-header-title">
-          <SideNavHeading heading={title} />
-        </div>
+        <SideNavHeading heading={title} />
       </div>
     );
 
   const hasTopSlot = !isPublicReview && Boolean(leftTopSlotRegistry?.has?.());
-  const topContentNode = !isPublicReview && (newMenuItems.length > 0 || hasTopSlot) ? (
-    <div className="workspace-left-top" data-collapsed={collapsed || undefined}>
+  const quickActionsNode = !isPublicReview && (newMenuItems.length > 0 || hasTopSlot) ? (
+    <>
       <SideNavSection title="快捷操作" isHeaderHidden>
         {newMenuItems.length > 0 && (
           <DropdownMenu
@@ -312,10 +310,8 @@ export function WorkspaceLeftNav({
         )}
         <LeftTopSlot registry={leftTopSlotRegistry} collapsed={collapsed} />
       </SideNavSection>
-      <div className="workspace-left-top-divider" aria-hidden="true">
-        <Divider />
-      </div>
-    </div>
+      <Divider />
+    </>
   ) : null;
 
   const collapseLabel = collapsed ? '展开侧边栏' : '收起侧边栏';
@@ -353,11 +349,11 @@ export function WorkspaceLeftNav({
     >
       <SideNav
         header={headerNode}
-        topContent={topContentNode}
         footerIcons={footerIconsNode}
         collapsible={collapsibleConfig}
         style={{ width: '100%' }}
       >
+        {quickActionsNode}
         {collapsed ? (
           <CollapsedSceneRail activeSceneTitle={activeSceneTitle}>
             {children}

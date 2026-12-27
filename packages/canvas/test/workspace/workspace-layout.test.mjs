@@ -20,6 +20,8 @@ import {
   resolveLeftBounds,
   resolveLeftRenderedWidth,
   resolveRightTabWidth,
+  setRightPaneCollapsed,
+  toggleRightPaneCollapsed,
   toggleRightPaneFullscreen,
   writeLeftCollapsedPref,
   writeLeftWidthPref,
@@ -140,20 +142,37 @@ test('[业务] 右栏多标签状态机：单例去重、多开独立、按类�
   assert.equal(resolveRightTabWidth(state.tabs[1], registry, widths), 360);
   assert.equal(resolveRightTabWidth(state.tabs[2], registry, widths), 520);
 
-  // 切换 Tab 与右栏全屏
+  // 切换 Tab、右栏全屏与保活暂收/自动展开
   state = activateRightTab(state, 'changes');
   assert.equal(state.activeTabId, 'changes');
   state = toggleRightPaneFullscreen(state);
   assert.equal(state.fullscreen, true);
 
-  // 关闭所有标签后自动复位 fullscreen=false
+  state = toggleRightPaneCollapsed(state);
+  assert.equal(state.collapsed, true, '暂收右栏后标记 collapsed=true');
+  assert.equal(state.fullscreen, false, '暂收右栏时自动退出右栏全屏以免遮挡画布');
+  assert.equal(state.tabs.length, 4, '暂收右栏保留全部已打开标签（后台保活）');
+
+  // 激活或打开任意标签自动恢复展开
+  state = activateRightTab(state, 'browser-1');
+  assert.equal(state.collapsed, false, '激活标签时自动恢复展开');
+  assert.equal(state.activeTabId, 'browser-1');
+
+  state = setRightPaneCollapsed(state, true);
+  assert.equal(state.collapsed, true);
+  state = openRightTab(state, registry, 'inspector');
+  assert.equal(state.collapsed, false, '打开标签时自动恢复展开');
+  assert.equal(state.activeTabId, 'inspector');
+
+  // 关闭所有标签后自动复位 fullscreen=false 与 collapsed=false
+  state = setRightPaneCollapsed(state, true);
   state = closeRightTabsByKind(state, 'browser');
   state = closeRightTab(state, 'changes');
   state = closeRightTab(state, 'inspector');
-  assert.deepEqual(state, { tabs: [], activeTabId: null, fullscreen: false });
+  assert.deepEqual(state, { tabs: [], activeTabId: null, fullscreen: false, collapsed: false });
 });
 
-test('[业务] WorkspaceRightPane 渲染 TabList、末尾 + 号、全屏切换与切 Tab 保活（hidden 不卸载）（#244）', async () => {
+test('[业务] WorkspaceRightPane 渲染 TabList、末尾 + 号、收起/全屏按钮与保活隐藏（hidden 不卸载）（#244）', async () => {
   const { WorkspaceRightPane } = await loadBundledModule('src/workspace/workspace-right-pane.jsx', {
     shimReactDom: true,
     jsx: 'automatic',
@@ -170,19 +189,35 @@ test('[业务] WorkspaceRightPane 渲染 TabList、末尾 + 号、全屏切换�
     ],
     activeTabId: 'inspector',
     fullscreen: false,
+    collapsed: false,
     width: 340,
     maxWidth: 560,
     registry,
     addableItems: [{ id: 'browser', kind: 'browser', label: '网页', icon: 'Globe' }],
+    onToggleCollapsed: () => {},
   }));
   assert.match(html, /data-testid="workspace-right-pane"/);
   assert.match(html, /data-testid="workspace-split-resizer"/);
   assert.match(html, /data-testid="right-pane-add-btn"/);
+  assert.match(html, /data-testid="right-pane-collapse-btn"/);
   assert.match(html, /data-testid="right-pane-fullscreen-btn"/);
   // 两个标签均保持挂载（保活），非激活标签使用 hidden
   assert.match(html, /INSPECTOR_BODY/);
   assert.match(html, /CHANGES_BODY/);
   assert.match(html, /data-testid="right-tabpanel-changes"[^>]*hidden/);
+
+  // 暂收态：整栏保持挂载（带 hidden 与 data-collapsed="true"），不卸载内部标签内容
+  const collapsedHtml = renderToStaticMarkup(React.createElement(WorkspaceRightPane, {
+    tabs: [{ id: 'browser-1', kind: 'browser', title: '飞书文档' }],
+    activeTabId: 'browser-1',
+    collapsed: true,
+    width: 560,
+    maxWidth: 960,
+    registry,
+    onToggleCollapsed: () => {},
+  }));
+  assert.match(collapsedHtml, /data-collapsed="true"[^>]*data-testid="workspace-right-pane"[^>]*hidden/);
+  assert.match(collapsedHtml, /BROWSER_BODY/);
 });
 
 test('[业务] WorkspaceLeftNav：topSlot 无挂载不占高度、有挂载适配展开/窄条，公网评审仅保留场景列表（#244）', async () => {

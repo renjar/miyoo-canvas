@@ -5,6 +5,7 @@ import { miyooHome } from './project-location.mjs';
 
 const DEFAULT_IDLE_TIMEOUT_MS = 120_000;
 const DEFAULT_COMMAND_TIMEOUT_MS = 15_000;
+const DEFAULT_CRISP_FRAME_DELAY_MS = 120;
 const DEFAULT_WIDTH = 960;
 const DEFAULT_HEIGHT = 720;
 const MAX_DPR = 2;
@@ -74,6 +75,7 @@ export async function detectChromeExecutable({
 export function buildChromeLaunchArgs({ profileDir, headless = true } = {}) {
   const args = [
     ...(headless ? ['--headless=new'] : []),
+    '--force-device-scale-factor=2',
     '--no-first-run',
     '--no-default-browser-check',
     '--disable-background-networking',
@@ -322,11 +324,55 @@ export function createDocsBrowserEngine({
     idleTimer.unref?.();
   }
 
+  function clearTabCrispTimer(tab) {
+    if (tab?.crispTimer) {
+      clearTimeout(tab.crispTimer);
+      tab.crispTimer = null;
+    }
+  }
+
+  function scheduleCrispFrame(tab, delayMs = DEFAULT_CRISP_FRAME_DELAY_MS) {
+    if (!tab || disposed) return;
+    clearTabCrispTimer(tab);
+    const timer = setTimeout(() => {
+      if (tab.crispTimer === timer) tab.crispTimer = null;
+      const session = browserSession;
+      if (disposed || !session || session.closed || !tabs.has(tab.tabId)) return;
+      void session.call('Page.captureScreenshot', {
+        format: 'png',
+        fromSurface: true,
+      }, tab.sessionId).then(result => {
+        if (disposed || !tabs.has(tab.tabId)) return;
+        const data = result?.data;
+        if (typeof data === 'string' && data.length > 0) {
+          notifyTab(tab, {
+            type: 'frame',
+            format: 'png',
+            data,
+            metadata: {
+              deviceWidth: tab.viewport.width,
+              deviceHeight: tab.viewport.height,
+              deviceScaleFactor: tab.viewport.dpr,
+              source: 'captureScreenshot',
+            },
+          });
+        }
+      }).catch(() => {
+        // 页面切换或目标已销毁时静默忽略补帧失败。
+      });
+    }, delayMs);
+    timer.unref?.();
+    tab.crispTimer = timer;
+  }
+
   async function stopBrowser() {
     clearIdleTimer();
     const session = browserSession;
     browserSession = null;
     browserLaunchPromise = null;
+    for (const tab of tabs.values()) {
+      clearTabCrispTimer(tab);
+    }
     tabs.clear();
     if (session) {
       await session.close().catch(() => {});
@@ -402,7 +448,7 @@ export function createDocsBrowserEngine({
         if (typeof data === 'string' && data.length > 0) {
           notifyTab(matchedTab, {
             type: 'frame',
-            format: 'jpeg',
+            format: 'png',
             data,
             metadata: metadata ?? null,
           });
@@ -412,10 +458,12 @@ export function createDocsBrowserEngine({
 
       if (msg.method === 'Page.frameNavigated' && !msg.params?.frame?.parentId) {
         void pushNavigationState(matchedTab);
+        scheduleCrispFrame(matchedTab);
         return;
       }
       if (msg.method === 'Page.navigatedWithinDocument' || msg.method === 'Page.loadEventFired') {
         void pushNavigationState(matchedTab);
+        scheduleCrispFrame(matchedTab);
       }
     });
   }
@@ -462,12 +510,12 @@ export function createDocsBrowserEngine({
       mobile: false,
     }, tab.sessionId);
     await session.call('Page.startScreencast', {
-      format: 'jpeg',
-      quality: 82,
+      format: 'png',
       maxWidth: Math.round(width * dpr),
       maxHeight: Math.round(height * dpr),
       everyNthFrame: 1,
     }, tab.sessionId);
+    scheduleCrispFrame(tab);
   }
 
   async function openTab({ tabId, url = '', width = DEFAULT_WIDTH, height = DEFAULT_HEIGHT, dpr = 1, onEvent = null }) {
@@ -500,6 +548,7 @@ export function createDocsBrowserEngine({
       title: '',
       canGoBack: false,
       canGoForward: false,
+      crispTimer: null,
       listeners: new Set(typeof onEvent === 'function' ? [onEvent] : []),
     };
     tabs.set(tabId, tab);
@@ -532,6 +581,7 @@ export function createDocsBrowserEngine({
     await session.call('Page.navigate', { url: safeUrl }, tab.sessionId);
     tab.url = safeUrl;
     void pushNavigationState(tab);
+    scheduleCrispFrame(tab);
     return { ok: true, url: safeUrl };
   }
 
@@ -544,6 +594,7 @@ export function createDocsBrowserEngine({
       await session.call('Page.navigateToHistoryEntry', { entryId: entries[idx - 1].id }, tab.sessionId);
     }
     void pushNavigationState(tab);
+    scheduleCrispFrame(tab);
   }
 
   async function goForward(tabId) {
@@ -555,11 +606,13 @@ export function createDocsBrowserEngine({
       await session.call('Page.navigateToHistoryEntry', { entryId: entries[idx + 1].id }, tab.sessionId);
     }
     void pushNavigationState(tab);
+    scheduleCrispFrame(tab);
   }
 
   async function reloadTab(tabId) {
     const { tab, session } = getTabOrThrow(tabId);
     await session.call('Page.reload', {}, tab.sessionId);
+    scheduleCrispFrame(tab);
   }
 
   async function resizeTab(tabId, { width, height, dpr }) {
@@ -594,6 +647,7 @@ export function createDocsBrowserEngine({
       params.clickCount = Math.max(1, Math.min(3, Math.round(Number(payload.clickCount) || 1)));
     }
     await session.call('Input.dispatchMouseEvent', params, tab.sessionId);
+    if (type !== 'mouseMoved') scheduleCrispFrame(tab);
   }
 
   async function dispatchKey(tabId, payload = {}) {
@@ -612,12 +666,14 @@ export function createDocsBrowserEngine({
       ...(Array.isArray(payload.commands) && payload.commands.length > 0 ? { commands: payload.commands } : {}),
     };
     await session.call('Input.dispatchKeyEvent', params, tab.sessionId);
+    scheduleCrispFrame(tab);
   }
 
   async function insertText(tabId, text) {
     if (typeof text !== 'string' || !text) return;
     const { tab, session } = getTabOrThrow(tabId);
     await session.call('Input.insertText', { text }, tab.sessionId);
+    scheduleCrispFrame(tab);
   }
 
   async function closeTab(tabId, listenerToRemove = null) {
@@ -627,6 +683,7 @@ export function createDocsBrowserEngine({
       tab.listeners.delete(listenerToRemove);
       if (tab.listeners.size > 0) return;
     }
+    clearTabCrispTimer(tab);
     tabs.delete(tabId);
     const session = browserSession;
     if (session && !session.closed) {

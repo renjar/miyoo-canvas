@@ -41,6 +41,9 @@ function createFakeCdpSession() {
           ],
         };
       }
+      if (method === 'Page.captureScreenshot') {
+        return { data: 'ZmFrZS1wbmctMng=' };
+      }
       return {};
     },
     onEvent(listener) {
@@ -84,6 +87,7 @@ test('独立 profile 目录隔离在 MIYOO_HOME/docs-browser-profile 且启动�
 
   const args = buildChromeLaunchArgs({ profileDir });
   assert.ok(args.includes('--headless=new'));
+  assert.ok(args.includes('--force-device-scale-factor=2'));
   assert.ok(args.includes('--remote-debugging-pipe'));
   assert.ok(args.includes(`--user-data-dir=${profileDir}`));
   assert.equal(normalizeAllowedHttpUrl('https://feishu.cn/docx/abc'), 'https://feishu.cn/docx/abc');
@@ -125,14 +129,25 @@ test('docs-browser 引擎支持按需冷启动、DPR 封顶 2、投屏帧 Ack、
   assert.equal(metricsCall.params.width, 600);
   assert.equal(metricsCall.params.height, 800);
 
-  // 模拟 CDP 推帧并验证自动回发 Page.screencastFrameAck
+  const screencastCall = fakeSession.calls.find(c => c.method === 'Page.startScreencast');
+  assert.ok(screencastCall);
+  assert.equal(screencastCall.params.format, 'png');
+  assert.equal(screencastCall.params.maxWidth, 1200);
+  assert.equal(screencastCall.params.maxHeight, 1600);
+
+  // 模拟 CDP 推帧并验证透传 PNG 格式与自动回发 Page.screencastFrameAck
   fakeSession.emit({
     sessionId: 'session-target-1',
     method: 'Page.screencastFrame',
-    params: { data: 'ZmFrZS1qcGVn', sessionId: 99, metadata: { deviceWidth: 600, deviceHeight: 800 } },
+    params: { data: 'ZmFrZS1wbmc=', sessionId: 99, metadata: { deviceWidth: 600, deviceHeight: 800 } },
   });
-  assert.ok(received.some(evt => evt.type === 'frame' && evt.data === 'ZmFrZS1qcGVn'));
+  assert.ok(received.some(evt => evt.type === 'frame' && evt.format === 'png' && evt.data === 'ZmFrZS1wbmc='));
   assert.ok(fakeSession.calls.some(c => c.method === 'Page.screencastFrameAck' && c.params.sessionId === 99));
+
+  // 停顿 120ms 后自动补发一帧 2x 无损 PNG 锐化截帧
+  await new Promise(resolve => setTimeout(resolve, 160));
+  assert.ok(fakeSession.calls.some(c => c.method === 'Page.captureScreenshot' && c.params.format === 'png' && c.params.fromSurface === true));
+  assert.ok(received.some(evt => evt.type === 'frame' && evt.format === 'png' && evt.data === 'ZmFrZS1wbmctMng='));
 
   // 转发滚轮与中文文本输入
   await engine.dispatchMouse('tab-1', { type: 'mouseWheel', x: 120, y: 200, deltaX: 0, deltaY: 84.5 });

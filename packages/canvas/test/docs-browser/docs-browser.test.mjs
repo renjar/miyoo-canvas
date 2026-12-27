@@ -189,6 +189,7 @@ function createViewportHookHarness() {
   let ei = 0;
 
   return {
+    refs,
     hooks: {
       createElement: (type, props, ...children) => ({ type, props: { ...props, children } }),
       Fragment: Symbol('Fragment'),
@@ -418,13 +419,37 @@ test('CdpScreencastViewport 在 CONNECTING 与 OPEN 期间父组件传入新回�
     assert.equal(sockets.length, 1);
     assert.equal(ws.closeCalls, 0);
 
-    // 接收 ready 与 nav 帧，回调准确路由到最新引用
-    ws.onmessage({ data: JSON.stringify({ type: 'ready' }) });
-    ws.onmessage({ data: JSON.stringify({ type: 'nav', url: 'https://feishu.cn/docx/123', title: '需求文档', canGoBack: false, canGoForward: false }) });
-    assert.deepEqual(statusesV3, [{ status: 'ready', error: '' }]);
-    assert.equal(navsV3.length, 1);
-    assert.equal(navsV3[0].title, '需求文档');
-    assert.equal(navsV1.length, 0);
+    // 接收 ready、PNG/JPEG 帧与 nav 帧，按 format 透传 MIME 且 2x 物理像素对齐渲染
+    const loadedSrcs = [];
+    const prevImage = globalThis.Image;
+    globalThis.Image = class FakeImage {
+      set src(val) {
+        loadedSrcs.push(val);
+        this.naturalWidth = 1120;
+        this.naturalHeight = 1400;
+        this.onload?.();
+      }
+    };
+    try {
+      const fakeCtx = { drawImage() {} };
+      const fakeCanvas = { width: 0, height: 0, getContext: () => fakeCtx };
+      harness.refs[1].current = fakeCanvas;
+      ws.onmessage({ data: JSON.stringify({ type: 'ready' }) });
+      ws.onmessage({ data: JSON.stringify({ type: 'frame', format: 'png', data: 'UE5HX0RBVEE=' }) });
+      ws.onmessage({ data: JSON.stringify({ type: 'frame', format: 'jpeg', data: 'SlBFR19EQVRB' }) });
+      ws.onmessage({ data: JSON.stringify({ type: 'nav', url: 'https://feishu.cn/docx/123', title: '需求文档', canGoBack: false, canGoForward: false }) });
+      assert.deepEqual(loadedSrcs, [
+        'data:image/png;base64,UE5HX0RBVEE=',
+        'data:image/jpeg;base64,SlBFR19EQVRB',
+      ]);
+      assert.equal(fakeCanvas.width, 1120);
+      assert.equal(fakeCanvas.height, 1400);
+      assert.equal(navsV3.length, 1);
+      assert.equal(navsV3[0].title, '需求文档');
+      assert.equal(navsV1.length, 0);
+    } finally {
+      globalThis.Image = prevImage;
+    }
 
     // 卸载时先置空事件监听再 close，不触发误报错误态
     harness.unmount();

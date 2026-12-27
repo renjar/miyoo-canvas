@@ -62,19 +62,13 @@ html:not([data-input-modality="keyboard"]) .astryx-selector:focus-within { outli
   gap: var(--spacing-xs);
   inline-size: 100%;
   min-inline-size: 0;
+  padding-block-start: var(--spacing-xs);
+  padding-inline: var(--spacing-xs);
+  box-sizing: border-box;
 }
 .workspace-left-header--rail {
   justify-content: center;
-}
-.workspace-left-header-avatar {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex: none;
-}
-.workspace-left-header-title {
-  flex: 1 1 0;
-  min-inline-size: 0;
+  padding-inline: 0;
 }
 .workspace-left-title-rail {
   display: inline-flex;
@@ -85,21 +79,6 @@ html:not([data-input-modality="keyboard"]) .astryx-selector:focus-within { outli
   font: var(--typography-title);
   color: var(--colors-text);
   user-select: none;
-}
-.workspace-left-top {
-  display: flex;
-  flex-direction: column;
-  gap: var(--spacing-xs);
-  padding-inline: 0;
-  padding-block-end: var(--spacing-xs);
-}
-.workspace-left-top-divider {
-  inline-size: 100%;
-  padding-block: var(--spacing-xxs);
-}
-.workspace-left-top[data-collapsed] {
-  align-items: center;
-  padding-inline: 0;
 }
 .workspace-left-top-slot {
   display: flex;
@@ -179,7 +158,7 @@ html:not([data-input-modality="keyboard"]) .astryx-selector:focus-within { outli
   position: relative;
   display: flex;
   justify-content: center;
-  padding-block: var(--spacing-xs);
+  padding-block: var(--spacing-xxs);
 }
 .workspace-rail-scenes-flyout {
   position: fixed;
@@ -203,6 +182,10 @@ html:not([data-input-modality="keyboard"]) .astryx-selector:focus-within { outli
   overflow-y: auto;
   padding: var(--spacing-xs);
   background: var(--glass-surface);
+}
+.workspace-rail-scenes-surface > .ui-panel-body {
+  margin-block-start: 0;
+  padding: 0;
 }
 .workspace-core {
   position: relative;
@@ -270,6 +253,15 @@ html:not([data-input-modality="keyboard"]) .astryx-selector:focus-within { outli
   flex: 1 1 0;
   inline-size: 100%;
   border-inline-start: 0;
+}
+.workspace-right-pane[hidden] {
+  display: none;
+}
+.workspace-right-restore {
+  position: absolute;
+  inset-block-start: var(--spacing-sm);
+  inset-inline-end: var(--spacing-sm);
+  z-index: 10;
 }
 .workspace-split-resizer {
   position: absolute;

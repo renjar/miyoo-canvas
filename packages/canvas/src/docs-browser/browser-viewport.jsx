@@ -82,7 +82,7 @@ export function CdpScreencastViewport({
     return { width, height, dpr };
   }, []);
 
-  const drawFrame = useCallback(base64Data => {
+  const drawFrame = useCallback((base64Data, format = 'jpeg') => {
     const canvas = canvasRef.current;
     if (!canvas || typeof Image === 'undefined') return;
     const img = new Image();
@@ -98,7 +98,8 @@ export function CdpScreencastViewport({
       ctx.drawImage(img, 0, 0, targetCanvas.width, targetCanvas.height);
       setHasFrame(true);
     };
-    img.src = `data:image/jpeg;base64,${base64Data}`;
+    const mime = format === 'png' ? 'image/png' : 'image/jpeg';
+    img.src = `data:${mime};base64,${base64Data}`;
   }, []);
 
   const ensureConnectedAndOpen = useCallback((targetUrl = '', { isRetry = false } = {}) => {
@@ -153,7 +154,7 @@ export function CdpScreencastViewport({
       }
       if (msg.type === 'frame' && typeof msg.data === 'string') {
         updateStatus('ready', '');
-        drawFrame(msg.data);
+        drawFrame(msg.data, msg.format);
         return;
       }
       if (msg.type === 'nav') {

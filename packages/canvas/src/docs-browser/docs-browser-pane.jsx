@@ -142,6 +142,7 @@ export function DocsBrowserPane({
             <TextInput
               type="url"
               size="sm"
+              width="100%"
               label="网页地址"
               isLabelHidden
               placeholder="输入飞书或网页链接，回车直达"

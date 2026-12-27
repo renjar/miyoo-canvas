@@ -1,5 +1,6 @@
 import React from 'react';
-import { Drawer } from '../ui/controls';
+import { Drawer, IconButton, Tooltip } from '../ui/controls';
+import { Glyph } from '../ui/icons';
 import { LiquidGlassDefs, PanelClose, PanelHeader, PanelShell, ToolButton } from '../ui';
 import { WorkspaceLeftNav } from './workspace-left-nav';
 import { WorkspaceRightPane } from './workspace-right-pane';
@@ -93,12 +94,16 @@ export function WorkspaceShell({
     : (layout.leftEffectiveCollapsed
       ? `calc(${LEFT_RAIL_WIDTH}px * var(--ui-font-scale, 1))`
       : `calc(${layout.leftWidthPref ?? LEFT_DEFAULT_WIDTH}px * var(--ui-font-scale, 1))`);
+  const rightHasTabs = layout.rightHasTabs ?? (Array.isArray(layout.rightPane?.tabs) && layout.rightPane.tabs.length > 0);
+  const rightCollapsed = Boolean(layout.rightCollapsed);
+  const rightRestoreTooltip = `展开分屏${layout.activeRightTab?.title ? ` · ${layout.activeRightTab.title}` : ''}${layout.rightPane?.tabs?.length > 1 ? ` (${layout.rightPane.tabs.length})` : ''}`;
   return (
     <div
       className="workspace"
       data-canvas-fullscreen={layout.canvasFullscreen ? 'true' : undefined}
       data-right-open={!drawerLayout && layout.rightOpen ? 'true' : undefined}
-      data-right-fullscreen={!drawerLayout && layout.rightPane.fullscreen ? 'true' : undefined}
+      data-right-collapsed={!drawerLayout && rightCollapsed ? 'true' : undefined}
+      data-right-fullscreen={!drawerLayout && layout.rightOpen && layout.rightPane.fullscreen ? 'true' : undefined}
       data-drawer={drawerLayout ? 'true' : undefined}
       data-testid="workspace-root"
       style={{ '--workspace-left-width': leftWidthCssVar }}
@@ -145,15 +150,31 @@ export function WorkspaceShell({
             className="canvas-scene-slot workspace-canvas-stage"
             id="workspace-panel-canvas"
             aria-label="画布"
-            data-hidden-by-right-fullscreen={!drawerLayout && layout.rightPane.fullscreen ? 'true' : undefined}
+            data-hidden-by-right-fullscreen={!drawerLayout && layout.rightOpen && layout.rightPane.fullscreen ? 'true' : undefined}
           >
             {children}
           </section>
-          {!drawerLayout && !layout.canvasFullscreen && layout.rightOpen && (
+          {!drawerLayout && !layout.canvasFullscreen && rightCollapsed && (
+            <div className="workspace-right-restore" data-testid="workspace-right-restore">
+              <Tooltip content={rightRestoreTooltip} placement="before" alignment="center" hasHoverIndication={false}>
+                <IconButton
+                  size="sm"
+                  variant="ghost"
+                  className="workspace-right-restore-btn"
+                  data-testid="workspace-right-restore-btn"
+                  label="展开分屏"
+                  icon={<Glyph name="PanelRightOpen" size={15} />}
+                  onClick={() => layout.setRightCollapsed?.(false)}
+                />
+              </Tooltip>
+            </div>
+          )}
+          {!drawerLayout && !layout.canvasFullscreen && rightHasTabs && (
             <WorkspaceRightPane
               tabs={layout.rightPane.tabs}
               activeTabId={layout.rightPane.activeTabId}
               fullscreen={layout.rightPane.fullscreen}
+              collapsed={rightCollapsed}
               width={layout.rightEffectiveWidth}
               maxWidth={layout.rightMaxWidth}
               registry={rightPaneRegistry}
@@ -161,6 +182,7 @@ export function WorkspaceShell({
               onActivateTab={layout.activateTab}
               onCloseTab={onCloseRightTab}
               onOpenTab={kind => layout.openTab(kind)}
+              onToggleCollapsed={layout.toggleRightCollapsed}
               onToggleFullscreen={layout.toggleRightFullscreen}
               onResizeWidth={layout.setActiveRightWidth}
               renderTabContent={renderRightTabContent}
