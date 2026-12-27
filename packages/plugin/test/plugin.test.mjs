@@ -386,26 +386,30 @@ test('panel.tsx 包含「安装插件」与「连接画布」双场景提示词�
   assert.ok(panelSource.includes('安装插件'), 'panel.tsx 应包含「安装插件」场景');
   assert.ok(panelSource.includes('已复制'), 'panel.tsx 应包含「已复制」反馈状态');
   assert.ok(panelSource.includes('PREPARE_SURFACES_PROMPT'), 'panel.tsx 应包含多端整备提示词');
-  assert.ok(panelSource.includes('体检本机多端环境'), 'panel.tsx 应包含多端环境体检入口');
+  assert.ok(panelSource.includes('复制整备'), 'panel.tsx 应包含多端整备复制入口');
+  assert.ok(panelSource.includes('体检'), 'panel.tsx 应包含多端环境体检入口');
+  assert.doesNotMatch(panelSource, /\bCallout\b/, 'panel.tsx 不再使用花哨的 Callout 提示盒');
+  assert.doesNotMatch(panelSource, /\bInput\b/, 'panel.tsx 不再使用占空间的只读 Input 框');
+  assert.doesNotMatch(panelSource, /\bCard\b/, 'panel.tsx 不再嵌套多余的 Card 容器');
   assert.match(mainSource, /panels\.handle\(\s*['"]miyoo\.copyText['"]/);
   assert.match(mainSource, /panels\.handle\(\s*['"]miyoo\.checkEnvironment['"]/);
 
-  const quickEntryIdx = panelSource.indexOf('<Card title="画布快捷入口">');
-  const connectAiIdx = panelSource.indexOf('<Card title="连接 AI 到画板">');
-  const doctorIdx = panelSource.indexOf('<Card title="多端环境与安全整备">');
-  const changelogIdx = panelSource.indexOf('<Card\n        title="版本更新日志"');
-  assert.ok(quickEntryIdx !== -1 && connectAiIdx !== -1 && doctorIdx !== -1 && changelogIdx !== -1);
+  const openEntryIdx = panelSource.indexOf('打开画布');
+  const guideStartIdx = panelSource.indexOf('>开始使用</Text>');
+  const changelogIdx = panelSource.indexOf('<Collapsible title={changelogTitle} defaultOpen={false}>');
+  assert.ok(openEntryIdx !== -1 && guideStartIdx !== -1 && changelogIdx !== -1);
   assert.ok(
-    quickEntryIdx < connectAiIdx && connectAiIdx < doctorIdx && doctorIdx < changelogIdx,
-    '「多端环境与安全整备」卡片应位于「连接 AI 到画板」与「版本更新日志」之间',
+    openEntryIdx < guideStartIdx && guideStartIdx < changelogIdx,
+    '结构顺序应为「顶部入口 → 开始使用 → 默认折叠更新日志」',
   );
 
-  const installHeadingIdx = panelSource.indexOf('>安装插件</Text>', connectAiIdx);
-  const connectHeadingIdx = panelSource.indexOf('>连接画布</Text>', connectAiIdx);
-  assert.ok(installHeadingIdx !== -1 && connectHeadingIdx !== -1);
+  const installHeadingIdx = panelSource.indexOf('>安装插件</Text>', guideStartIdx);
+  const connectHeadingIdx = panelSource.indexOf('>连接画布</Text>', guideStartIdx);
+  const surfaceHeadingIdx = panelSource.indexOf('>多端环境</Text>', guideStartIdx);
+  assert.ok(installHeadingIdx !== -1 && connectHeadingIdx !== -1 && surfaceHeadingIdx !== -1);
   assert.ok(
-    installHeadingIdx < connectHeadingIdx,
-    '「安装插件」引导应位于「连接画布」上方',
+    installHeadingIdx < connectHeadingIdx && connectHeadingIdx < surfaceHeadingIdx,
+    '「安装插件」引导应位于「连接画布」上方，「多端环境」位于其下',
   );
 });
 
