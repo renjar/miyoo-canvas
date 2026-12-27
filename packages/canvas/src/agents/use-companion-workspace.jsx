@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from 'react';
+import React, { startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { BRIDGE_PAGE_TYPES } from '@miyoo/schema/bridge-messages';
 import { deriveBoardPointFromAnchor } from '@miyoo/schema/element-anchor';
 import { subscribeAllBridgeInspections } from '../board/board-bridge';
@@ -123,8 +123,10 @@ export function useCompanionWorkspace({
         if (meta?.eventType === 'click') {
           outsideDismissSigRef.current = null;
           if (!isExpandedCompanionPhase(stateRef.current.phase)) {
-            setLastPointerPoint(pt);
-            if (!stateRef.current.anchor) syncAnchorRef.current?.();
+            startTransition(() => {
+              setLastPointerPoint(pt);
+              if (!stateRef.current.anchor) syncAnchorRef.current?.();
+            });
           }
         }
       },

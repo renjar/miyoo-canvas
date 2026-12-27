@@ -160,7 +160,7 @@ export function computePointerSpeed(prevSample, nextSample) {
   return dist / dt;
 }
 
-const PORTAL_IGNORE_SELECTOR = '[data-testid="companion-entry-portal"], [data-testid="companion-agent-popover"], [data-testid="slash-command-menu"], [data-testid="unified-avatar-pin"], [data-testid="free-canvas-parked-pin"], [data-testid="inline-parked-pin"], .companion-entry-portal, .companion-agent-popover, .companion-plus-popover, .slash-command-menu, .unified-avatar-pin';
+const PORTAL_IGNORE_SELECTOR = '[data-testid="companion-entry-portal"], [data-testid="companion-agent-popover"], [data-testid="slash-command-menu"], [data-testid="unified-avatar-pin"], [data-testid="free-canvas-parked-pin"], [data-testid="inline-parked-pin"], .companion-entry-portal, .companion-agent-popover, .companion-plus-popover, .slash-command-menu, .unified-avatar-pin, .global-settings-overlay, .global-settings-panel, [data-testid="global-settings-drawer"], [data-testid="global-settings-panel"], [role="dialog"], dialog, [popover]';
 const PORTAL_INSIDE_SELECTOR = '[data-testid="companion-entry-portal"], [data-testid="companion-morph-surface"], [data-testid="companion-hover-bridge"], [data-testid="companion-agent-popover"], [data-testid="slash-command-menu"], [data-pin-expanded="true"], [data-pin-morphed="true"], .companion-entry-portal, .companion-agent-popover, .companion-plus-popover, .slash-command-menu';
 const POPOVER_INNER_SELECTOR = '[data-testid="companion-agent-popover"], [data-testid="slash-command-menu"], .companion-agent-popover, .companion-plus-popover, .slash-command-menu';
 
@@ -738,7 +738,7 @@ export function bindCompanionPointerTracker({
   win.addEventListener('pointermove', updateCursor, { capture: true, passive: true });
   win.addEventListener('wheel', updateCursor, { capture: true, passive: true });
   win.addEventListener('pointerdown', onPointerAction, { capture: true, passive: true });
-  win.addEventListener('click', onPointerAction, { capture: true, passive: true });
+  win.addEventListener('click', onPointerAction, { capture: false, passive: true });
   win.addEventListener('pointerup', onPointerUp, { capture: true, passive: true });
   win.addEventListener('keydown', onKeyDown, { capture: true });
   win.addEventListener('keyup', onKeyUp, { capture: true });
@@ -747,7 +747,7 @@ export function bindCompanionPointerTracker({
     win.removeEventListener('pointermove', updateCursor, { capture: true });
     win.removeEventListener('wheel', updateCursor, { capture: true });
     win.removeEventListener('pointerdown', onPointerAction, { capture: true });
-    win.removeEventListener('click', onPointerAction, { capture: true });
+    win.removeEventListener('click', onPointerAction, { capture: false });
     win.removeEventListener('pointerup', onPointerUp, { capture: true });
     win.removeEventListener('keydown', onKeyDown, { capture: true });
     win.removeEventListener('keyup', onKeyUp, { capture: true });
