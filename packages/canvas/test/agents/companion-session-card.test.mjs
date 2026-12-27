@@ -113,7 +113,7 @@ test('[业务] companion-session-card：消息流、高亮轮次、长对话提�
   assert.match(html, /data-testid="companion-long-conversation-hint"/);
   assert.match(html, /csc-composer-stack/);
   assert.match(html, /data-testid="companion-card-context-drawer"/);
-  assert.match(html, /astryx-chat-composer-drawer/);
+  assert.match(html, /companion-context-drawer/);
   assert.match(html, /astryx-token/);
   assert.match(html, /csc-composer-shell/);
   assert.doesNotMatch(html, /data-testid="companion-hold-compare"/);
@@ -365,7 +365,7 @@ test('[业务] 胶囊与完整形态左侧按钮已链接显示当前 Agent 图�
     onSendFollowUp: () => true,
     store,
   }));
-  assert.match(cardLinkedHtml, /data-testid="companion-followup-agent-trigger"[^>]*>[\s\S]*data-agent-brand="claude"/);
+  assert.match(cardLinkedHtml, /data-testid="companion-followup-agent-trigger"[^>]*data-has-echo="true"[^>]*>[\s\S]*data-agent-brand="claude"/);
   assert.doesNotMatch(cardLinkedHtml, /data-testid="companion-session-switcher"/);
   assert.equal(cardFollowupPopover?.props?.matchAnchorWidth, true);
   assert.equal(cardHeaderPopover, null);
@@ -378,6 +378,7 @@ test('[业务] 胶囊与完整形态左侧按钮已链接显示当前 Agent 图�
     store,
   }));
   assert.match(cardUnlinkedHtml, /data-testid="companion-followup-agent-trigger"[^>]*>[\s\S]*data-glyph="Plus"/);
+  assert.doesNotMatch(cardUnlinkedHtml, /data-testid="companion-followup-agent-trigger"[^>]*data-has-echo=/);
 });
 
 test('[业务] 画板停泊草稿气泡支持 Hover 展开右侧胶囊输入框回填草稿内容，并贯通编辑、删除与直发闭环', async () => {
@@ -729,10 +730,10 @@ test('[业务] companion-session-card：底部抽屉仅承载待发样式/已选
     store,
   }));
   assert.match(styleHtml, /data-testid="companion-card-context-drawer"/);
-  assert.match(styleHtml, /astryx-chat-composer-drawer/);
-  assert.match(styleHtml, /data-collapsed="collapsed"/);
-  assert.match(styleHtml, /role="button"[^>]*aria-expanded="false"/);
-  assert.match(styleHtml, /astryx-badge[^>]*>[\s\S]*?2[\s\S]*?<\/span>/);
+  assert.match(styleHtml, /companion-context-drawer/);
+  assert.match(styleHtml, /data-collapsed="true"/);
+  assert.match(styleHtml, /<button type="button"[^>]*aria-expanded="false"/);
+  assert.match(styleHtml, /companion-context-drawer-count[^>]*>2<\/span>/);
   assert.match(styleHtml, /项样式改动/);
 
   // 3) 混合样式改动 + 已选 Skill：归类为「项上下文」且展开区 Token 不带冗余前置图标
@@ -745,7 +746,7 @@ test('[业务] companion-session-card：底部抽屉仅承载待发样式/已选
     onSendFollowUp: () => true,
     store,
   }));
-  assert.match(mixedHtml, /role="button"[^>]*aria-expanded="false"/);
+  assert.match(mixedHtml, /<button type="button"[^>]*aria-expanded="false"/);
   assert.match(mixedHtml, /项上下文/);
   assert.match(mixedHtml, /圆角: 4px → 12px/);
   assert.match(mixedHtml, /\/review/);

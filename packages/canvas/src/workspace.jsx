@@ -27,7 +27,7 @@ import { useFloatingPanel } from './workspace/floating-panel';
 import { WorkspaceInspector } from './workspace/workspace-inspector';
 import { Scenes } from './workspace/scene-nav';
 import { DesktopScenePanel, ScenePanelHeader, WorkspaceHeader } from './workspace/workspace-header';
-import { GlobalSettingsMenu, useGlobalSettingsSections } from './workspace/global-settings-menu';
+import { GlobalSettingsMenu } from './workspace/global-settings-menu';
 import { StatusBar } from './workspace/status-bar';
 import { themeStore } from './workspace/theme.mjs';
 import { installInputModalityListeners, preferencesStore } from './workspace/preferences.mjs';
@@ -480,7 +480,7 @@ function Workspace({ data, patchDocument, refreshData, fileError, connected, cha
   const scenes = <Scenes scope={data.scope} current={current} onSwitch={handleSwitchSceneNav} onPrewarmScene={target => { if (target?.id && target.id !== current.id) void bridges?.prewarmBoardSnapshots?.(model.scene(target.id)?.boards?.map(b => b.id)); }} onRenameGroup={capabilities.canEditCanvas ? sceneActions.renameScene : undefined} onUpdateGroupIcon={capabilities.canEditCanvas ? sceneActions.updateSceneIcon : undefined} onDeleteGroup={capabilities.canEditCanvas ? sceneActions.deleteScene : undefined} onReorderGroups={capabilities.canEditCanvas ? sceneActions.reorderScenes : undefined} onRenameCategory={capabilities.canEditCanvas ? sceneActions.renameCategory : undefined} onDeleteCategory={capabilities.canEditCanvas ? sceneActions.deleteCategory : undefined} onMoveSceneToCategory={capabilities.canEditCanvas ? sceneActions.moveSceneToCategory : undefined} groups={model.navigation} editingId={sceneActions.editingSceneId} onEditingIdChange={sceneActions.setEditingSceneId} sceneActivityById={workspaceActivity.sceneActivityById} categoryActivityById={workspaceActivity.categoryActivityById} settledSceneIds={workspaceActivity.settledSceneIds} canCollaborateAgent={capabilities.canCollaborateAgent} />;
   const inspectorClose = <ToolButton size={16} label="关闭检查器" icon="X" className="workspace-inspector-close" onClick={closeInspector} />;
   const inspectorActions = <>
-    {(mode === 'edit' || showingBoard) && <ToolButton size={16} label={inspectorPinned ? '取消固定' : '固定到右侧'} icon={inspectorPinned ? 'PinOff' : 'Pin'} morph="pin"
+    {(mode === 'edit' || showingBoard) && <ToolButton size={16} label={inspectorPinned ? '改为跟随画板' : '固定到右侧'} icon={inspectorPinned ? 'PinOff' : 'Pin'} morph="pin"
       selected={inspectorPinned} onClick={toggleInspectorPin} />}
     {inspectorClose}
   </>;
@@ -516,19 +516,25 @@ function Workspace({ data, patchDocument, refreshData, fileError, connected, cha
     <div className="workspace-scene-directory">{entries.length === 0 ? emptyGuide : scenes}</div>
     <WorkspaceSlot name="left-footer" registry={slots} />
   </>;
-  const globalSettingsSections = useGlobalSettingsSections({ serverMode: capabilities.serverMode, voiceSummarizeEnabled: Boolean(data?.runtime?.voiceSummarizeEnabled), voiceSummarizeSource: data?.runtime?.voiceSummarizeSource ?? 'none', voiceSttSource: data?.runtime?.voiceSttSource ?? 'none', browserStt: data?.runtime?.browserStt ?? null });
   return <div className="workspace">
     <main className="workspace-core" data-right-dock={capabilities.canCollaborateAgent && rightDockOpen && slots.has('right-dock') || undefined}
       style={{ '--workspace-scene-width': scenePanel.size + 'px' }}>
       <WorkspaceHeader title={title} scenesOpen={drawerLayout ? navigation : desktopScenesOpen || temporaryScenes}
         onToggleScenes={toggleScenePanel} narrow={drawerLayout} sceneId={current.id} onStatus={setBrowserStatus} serviceLogin={serviceLogin.headerAction}
-        globalSettings={<div className="workspace-top-action-chip" data-testid="comment-author-chip"
-          onClick={event => event.stopPropagation()}>
+        globalSettings={<div className="workspace-top-action-chip" data-testid="comment-author-chip">
           <GlobalSettingsMenu profile={review.authorProfile}
             onChangeName={review.changeAuthorName} onSelectPreset={review.selectAuthorPreset}
             onUploadFile={review.uploadAuthorAvatar} onResetAvatar={review.resetAuthorAvatar}
-            sections={globalSettingsSections}
-            placement="below" alignment="end" />
+            capabilities={capabilities}
+            serverMode={capabilities.serverMode}
+            voiceSummarizeEnabled={Boolean(data?.runtime?.voiceSummarizeEnabled)}
+            voiceSummarizeSource={data?.runtime?.voiceSummarizeSource ?? 'none'}
+            voiceSttSource={data?.runtime?.voiceSttSource ?? 'none'}
+            browserStt={data?.runtime?.browserStt ?? null}
+            appVersion={data?.runtime?.version ?? ''}
+            agentLaunch={agentLaunch}
+            projectId={data.scope}
+            storage={storage()} />
         </div>} />
       <WorkspaceTabs registry={TabRegistry} tabs={tabs} hidden />
       {/* 标签条暂时隐藏期间 #workspace-tab-canvas 不存在，aria-labelledby 会指向空 id，改为直接命名；标签条恢复后改回 aria-labelledby="workspace-tab-canvas"。 */}
@@ -543,12 +549,14 @@ function Workspace({ data, patchDocument, refreshData, fileError, connected, cha
           canCollaborateAgent={capabilities.canCollaborateAgent}
           isPublicReview={isPublicReview}
           agents={mergedAgents}
-          targetAgent={companion.sceneBoundAgent ?? inspectorTargetAgent ?? commentTargetAgent}
+          targetAgent={companion.selectedBot ?? companion.sceneBoundAgent ?? inspectorTargetAgent ?? commentTargetAgent}
+          selectedBot={companion.selectedBot}
           launchState={agentLaunch}
           storage={storage()}
           voice={voice}
           promptVoiceResult={companion.promptVoiceResult}
-          onSelectSession={agent => handleSelectTargetAgent?.(agent, null)}
+          onSelectBot={companion.handleSelectBot}
+          onSelectSession={agent => companion.handleSelectSession(agent, null)}
           onConfirmLaunch={agentLaunch?.launchSession ? async cfg => {
             const res = await agentLaunch.launchSession({ ...cfg, boardId: null, groupId: current?.id && !String(current.id).startsWith(':') ? current.id : null, groupTitle: current?.title ?? null });
             if (res?.ok) handleLaunchedSession?.(res, null);

@@ -35,7 +35,6 @@ export { Switch } from '@astryxdesign/core/Switch';
 export { Markdown } from '@astryxdesign/core/Markdown';
 export {
   ChatComposer,
-  ChatComposerDrawer,
   ChatComposerInput,
   ChatLayout,
   ChatLayoutScrollButton,

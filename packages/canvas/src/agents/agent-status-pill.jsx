@@ -40,10 +40,47 @@ function AgentAvatarFace({ agent, iconSize = 13 }) {
 }
 
 /**
- * 派单/发送入口按钮内的接单 Agent 图标；未知目标时回退到默认通用图标。
+ * 派单/发送入口按钮内的接单 Agent / Bot 图标；Bot 优先渲染圆形头像，失败或无图回退首字；未知目标时回退到默认通用图标。
  */
 export function AgentTargetIcon({ agent = null, size = 14, fallback = null }) {
+  const isBot = Boolean(agent && (agent.kind === 'bot' || agent.connectionMode === 'bot' || agent.botId));
+  const avatarUrl = isBot && typeof agent?.avatarUrl === 'string' && agent.avatarUrl.trim()
+    ? agent.avatarUrl.trim()
+    : null;
+  const [avatarFailed, setAvatarFailed] = useState(false);
+
+  useEffect(() => {
+    setAvatarFailed(false);
+  }, [avatarUrl]);
+
   if (!agent) return fallback;
+  if (isBot) {
+    const botId = agent.botId || agent.agentId || undefined;
+    const botSize = Math.max(16, size + 4);
+    const showImg = Boolean(avatarUrl && !avatarFailed);
+    return (
+      <span
+        className={`agent-target-icon agent-target-icon--bot${showImg ? '' : ' agent-target-icon--bot-initial'}`}
+        data-agent-kind="bot"
+        data-bot-id={botId}
+        data-agent-target-id={botId}
+        style={{ '--agent-target-size': `${botSize}px` }}
+        aria-hidden="true"
+      >
+        {showImg ? (
+          <img
+            src={avatarUrl}
+            alt=""
+            className="agent-target-bot-avatar"
+            referrerPolicy="no-referrer"
+            onError={() => setAvatarFailed(true)}
+          />
+        ) : (
+          agentAvatarInitial(agent)
+        )}
+      </span>
+    );
+  }
   const brand = agent.brand ?? resolveAgentBrand(agent).brand;
   if (brand) {
     return <span className="agent-target-icon" data-agent-brand={brand}

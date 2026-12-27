@@ -19,6 +19,7 @@ import {
   handleSlashKeyDown,
   parseSlashTrigger,
   prepareSlashCandidates,
+  shouldHideEmptySlashMenu,
   SLASH_ITEM_KINDS,
 } from './slash-command-model.mjs';
 import { scrollListActiveItemIntoView, shouldJumpHighlightPill } from './agent-launch-model.mjs';
@@ -150,16 +151,17 @@ export function useSlashCommandTrigger({
     [hasSlashChar, text, caret],
   );
   const slashSig = slashTrigger ? `${slashTrigger.start}:${slashTrigger.query}` : '';
-  const slashOpen = Boolean(slashTrigger && slashSig !== dismissedSig);
+  const slashCandidateOpen = Boolean(slashTrigger && slashSig !== dismissedSig);
 
   const preparedCandidates = useMemo(
     () => (slashCandidates || (hasSlashChar ? prepareSlashCandidates({ skills, mcps }) : null)),
     [slashCandidates, hasSlashChar, skills, mcps],
   );
   const slashItems = useMemo(
-    () => (slashOpen ? filterSlashItems({ skills, mcps, candidates: preparedCandidates, query: slashTrigger.query }) : EMPTY),
-    [slashOpen, skills, mcps, preparedCandidates, slashTrigger?.query],
+    () => (slashCandidateOpen ? filterSlashItems({ skills, mcps, candidates: preparedCandidates, query: slashTrigger.query }) : EMPTY),
+    [slashCandidateOpen, skills, mcps, preparedCandidates, slashTrigger?.query],
   );
+  const slashOpen = slashCandidateOpen && !shouldHideEmptySlashMenu(text, slashTrigger, slashItems.length);
 
   const onOpenChangeRef = useRef(onOpenChange);
   onOpenChangeRef.current = onOpenChange;
@@ -461,6 +463,7 @@ export const SlashCommandMenu = forwardRef(function SlashCommandMenu({
       return undefined;
     }
     listEl.dataset.hasPill = 'true';
+    const onSelectedRow = activeEl.getAttribute?.('data-selected') === 'true' || activeEl.dataset?.selected === 'true';
     const nextTop = activeEl.offsetTop;
     const nextHeight = activeEl.offsetHeight;
     const prev = highlightTrackRef.current;
@@ -475,7 +478,7 @@ export const SlashCommandMenu = forwardRef(function SlashCommandMenu({
     });
     highlightTrackRef.current = { index: safeActiveIndex, top: nextTop, scrollTop: nextScrollTop };
     highlightH.jump(nextHeight);
-    highlightOpacity.jump(1);
+    highlightOpacity.jump(onSelectedRow ? 0 : 1);
     if (shouldJump) {
       highlightY.jump(nextTop);
       return undefined;
@@ -523,6 +526,10 @@ export const SlashCommandMenu = forwardRef(function SlashCommandMenu({
       onClose: () => liveRef.current.onClose?.(),
     });
   }, [onClose, inputRef]);
+
+  if (items.length === 0 && Boolean(query)) {
+    return null;
+  }
 
   const menuNode = (
     <motion.div

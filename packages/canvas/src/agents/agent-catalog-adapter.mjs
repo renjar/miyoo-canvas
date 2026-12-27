@@ -14,6 +14,8 @@ export function createOrcaAgentCatalogAdapter({
   resolveUrl = projectUrl,
   getHeaders = readPageAuthHeaders,
 } = {}) {
+  let cachedBotsResult = null;
+  let botsInflight = null;
   return {
     id: 'orca',
     async fetchCatalog({ force = false } = {}) {
@@ -115,6 +117,95 @@ export function createOrcaAgentCatalogAdapter({
           retryable: false,
           operationId: null,
           message: '网络异常，未能启动新会话',
+        };
+      }
+    },
+
+    async fetchBots({ force = false } = {}) {
+      if (!force && cachedBotsResult) return cachedBotsResult;
+      if (!force && botsInflight) return botsInflight;
+      const run = (async () => {
+        try {
+          const qs = force ? '?force=1' : '';
+          const response = await fetchImpl(resolveUrl(`/api/agents/bots${qs}`), {
+            headers: getHeaders(),
+          });
+          const data = await response.json().catch(() => ({}));
+          const bots = Array.isArray(data?.bots)
+            ? data.bots
+              .filter(item => item && typeof item.id === 'string')
+              .map(item => (
+                typeof item.avatarUrl === 'string' && item.avatarUrl.startsWith('/api/')
+                  ? { ...item, avatarUrl: resolveUrl(item.avatarUrl) }
+                  : item
+              ))
+            : [];
+          const result = {
+            loaded: true,
+            ok: Boolean(response.ok && data?.ok !== false),
+            supported: Boolean(data?.supported),
+            host: typeof data?.host === 'string' ? data.host : null,
+            bots,
+            selectedBot: data?.selectedBot ?? null,
+            sceneBots: data?.sceneBots && typeof data.sceneBots === 'object' ? data.sceneBots : {},
+            message: data?.message ?? '',
+          };
+          if (result.ok) cachedBotsResult = result;
+          return result;
+        } catch {
+          return {
+            loaded: true,
+            ok: false,
+            supported: false,
+            host: null,
+            bots: [],
+            selectedBot: null,
+            sceneBots: {},
+            message: '无法读取可用总管列表',
+          };
+        } finally {
+          botsInflight = null;
+        }
+      })();
+      botsInflight = run;
+      return run;
+    },
+
+    async selectBot(payload = {}) {
+      try {
+        const response = await fetchImpl(resolveUrl('/api/agents/bots/select'), {
+          method: 'POST',
+          headers: getHeaders({ 'Content-Type': 'application/json' }),
+          body: JSON.stringify(payload),
+        });
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok || data?.ok === false) {
+          return {
+            ok: false,
+            code: data?.code ?? null,
+            message: data?.message || '保存总管选择失败',
+          };
+        }
+        const nextSelectedBot = data?.selectedBot ?? null;
+        const nextSceneBots = data?.sceneBots && typeof data.sceneBots === 'object' ? data.sceneBots : {};
+        if (cachedBotsResult) {
+          cachedBotsResult = {
+            ...cachedBotsResult,
+            selectedBot: nextSelectedBot ?? cachedBotsResult.selectedBot,
+            sceneBots: { ...(cachedBotsResult.sceneBots ?? {}), ...nextSceneBots },
+          };
+        }
+        return {
+          ok: true,
+          selection: data?.selection ?? null,
+          selectedBot: nextSelectedBot,
+          sceneBots: nextSceneBots,
+        };
+      } catch {
+        return {
+          ok: false,
+          code: 'NETWORK_ERROR',
+          message: '网络异常，未能保存总管选择',
         };
       }
     },

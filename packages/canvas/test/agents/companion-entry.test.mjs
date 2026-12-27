@@ -718,12 +718,14 @@ test('[业务] companion-entry（#130N）：待发样式明细前后值渲染（
   assert.deepEqual(plan.styleDiffs, diffs);
   assert.deepEqual(plan.pendingStyleItemIds, ['s1', 's2', 's3']);
 
-  // 2) CompanionCapsule 统一复用原生 ChatComposerDrawer + Token 展示样式明细 + 撤销按钮，无生硬「回车直发」；无 before 项仅渲染 label: after
+  // 2) CompanionCapsule 统一复用原生语义 CompanionContextDrawer + Token 展示样式明细 + 撤销按钮（默认收起），无生硬「回车直发」；无 before 项仅渲染 label: after
   let undoCalled = 0;
   let capturedUndoBtn = null;
+  let capturedDrawerProps = null;
   function CapsuleProbe(props) {
     const tree = CompanionCapsule(props);
     const drawerEl = findElementInTree(tree, el => typeof el?.type === 'function' && el?.props?.testId === 'companion-style-summary');
+    capturedDrawerProps = drawerEl?.props ?? null;
     const drawerTree = drawerEl ? drawerEl.type(drawerEl.props) : tree;
     capturedUndoBtn = findElementInTree(drawerTree, el => el?.props?.['data-testid'] === 'companion-style-undo');
     return tree;
@@ -734,7 +736,11 @@ test('[业务] companion-entry（#130N）：待发样式明细前后值渲染（
     styleDiffs: diffs,
     onUndoPendingStyles: () => { undoCalled += 1; },
   }));
+  assert.equal(capturedDrawerProps?.defaultIsCollapsed, true);
   assert.match(capsuleHtml, /data-testid="companion-style-summary"/);
+  assert.match(capsuleHtml, /data-collapsed="true"/);
+  assert.match(capsuleHtml, /aria-expanded="false"/);
+  assert.doesNotMatch(capsuleHtml, /astryx-chat-composer-drawer/);
   assert.match(capsuleHtml, /data-testid="companion-style-diffs"/);
   assert.match(capsuleHtml, /对齐: start → center/);
   assert.match(capsuleHtml, /圆角: 8px → 16px/);

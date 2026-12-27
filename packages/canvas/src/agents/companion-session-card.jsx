@@ -14,7 +14,9 @@ import {
   Text,
 } from '../ui/controls';
 import { Glyph } from '../ui/icons';
-import { VoicePill } from '../ui/voice-pill';
+import { VoiceInlineTextEditor } from '../ui/voice-inline-editor';
+import { VoiceMicIcon, VoicePill, VoiceWaveStrip } from '../ui/voice-pill';
+import { shouldAutoPauseOnKeyDown } from '../review/voice-companion-model.mjs';
 import {
   CAPSULE_SINGLE_LINE_HEIGHT,
   CompanionContextDrawer,
@@ -28,7 +30,7 @@ import { AgentPickerPopover } from './agent-picker-popover';
 import { isSameLaunchConfig, resolveInitialPickerView } from './agent-launch-model.mjs';
 import { AgentTargetIcon } from './agent-status-pill';
 import { CompanionAskUserCard } from './companion-ask-user-card';
-import { ChangeItemActionRow, CompanionInlineError, buildPendingLaunchDisplayAgent, launchPendingConfigIfNeeded } from './companion-inline-error';
+import { ChangeItemActionRow, CompanionInlineError, buildPendingLaunchDisplayAgent, buildSelectedBotDisplayAgent, launchPendingConfigIfNeeded, useDefaultBotTarget } from './companion-inline-error';
 import { SlashCommandMenu, useSlashCommandTrigger } from './slash-command-menu';
 import { companionStreamStore, isAskVisibleForScene, useCompanionStreamStore } from './companion-stream-store.mjs';
 import {
@@ -145,6 +147,8 @@ export function CompanionSessionCard({
   slashMenu = null, renderSlashMenu = null, onInputKeyDown = null, inputCaretChange = null,
   submitError = '', submitErrorCode = null, onRetrySubmit = null, onClearSubmitError = null,
   onAskUserAnswered = null,
+  selectedBot = undefined,
+  onSelectBot = null,
   store = companionStreamStore,
 }) {
   const [followUpText, setFollowUpText] = useState(() => String(initialFollowUpText ?? ''));
@@ -154,6 +158,8 @@ export function CompanionSessionCard({
   const [composerPickerOpen, setComposerPickerOpen] = useState(false);
   const [composerPickerView, setComposerPickerView] = useState('sessions');
   const [pendingLaunchConfig, setPendingLaunchConfig] = useState(null);
+  const [localSelectedBot, setLocalSelectedBot] = useState(null);
+  const [preferSessionTarget, setPreferSessionTarget] = useState(false);
   const [verifiedItemIds, setVerifiedItemIds] = useState(() => new Set());
   const layoutRef = useRef(null);
   const inputRef = useRef(null);
@@ -201,6 +207,14 @@ export function CompanionSessionCard({
       return merged;
     });
   }, [promptVoiceResult, onChangeFollowUpText]);
+  useEffect(() => {
+    if (!voice?.inlineVoiceEnabled || !voice?.live?.isListening) return;
+    const synced = voice.live.finalText;
+    if (typeof synced === 'string' && synced !== followUpText && !voice.live.hasDraft) {
+      setFollowUpText(synced);
+      onChangeFollowUpText?.(synced);
+    }
+  }, [voice?.inlineVoiceEnabled, voice?.live?.isListening, voice?.live?.finalText, voice?.live?.hasDraft, followUpText, onChangeFollowUpText]);
 
   const sceneTurnIds = useMemo(
     () => new Set(turns.map(t => t?.turnId).filter(Boolean)),
@@ -315,31 +329,33 @@ export function CompanionSessionCard({
       && !initialStreamingTurnIdsRef.current?.has(lastTurn.turnId);
   }, [turns, streamingByTurn]);
 
-  const hasVoiceTrigger = Boolean(voiceVisible && onToggleVoice && voicePhase !== 'recording');
-  // 完整会话卡输入框默认常驻多行态（操作栏独占底行），同时保留自动测高以随输入行数平滑伸缩
-  useComposerMultiline({
-    inputRef,
-    text: followUpText,
-    singleLineBudgetPx: hasVoiceTrigger ? 256 : 288,
-    singleLineHeight: CAPSULE_SINGLE_LINE_HEIGHT,
-    maxHeight: COMPOSER_MAX_HEIGHT,
-    resetKey: initialFollowUpKey,
-  });
+  const isInlineVoice = Boolean(voice?.inlineVoiceEnabled);
+  const isInlineListening = Boolean(isInlineVoice && voicePhase === 'recording');
+  const displayFollowUpText = isInlineListening && voice?.live?.hasDraft ? voice.live.combinedText : followUpText;
+  const hasVoiceTrigger = Boolean(voiceVisible && onToggleVoice && (isInlineVoice || voicePhase !== 'recording'));
+  useComposerMultiline({ inputRef, text: displayFollowUpText, singleLineBudgetPx: hasVoiceTrigger ? 256 : 288, singleLineHeight: CAPSULE_SINGLE_LINE_HEIGHT, maxHeight: COMPOSER_MAX_HEIGHT, resetKey: initialFollowUpKey });
   const composerMultiline = true;
 
   const hasPendingStyles = Array.isArray(pendingStyleItemIds) && pendingStyleItemIds.length > 0;
 
-  const handleSend = async (submittedValue = followUpText) => {
-    const trimmed = String(submittedValue ?? followUpText ?? '').trim();
-    if ((!trimmed && !hasPendingStyles) || sending || !onSendFollowUp) return;
+  const isBotControlled = selectedBot !== undefined;
+  const { defaultBot, onlineBotCount } = useDefaultBotTarget({ launchState, storage, sceneId, enabled: !isBotControlled });
+  const activeBotTarget = pendingLaunchConfig?.agent
+    ? null
+    : (isBotControlled ? selectedBot : (preferSessionTarget ? null : (localSelectedBot ?? (activeSession?.kind === 'bot' ? activeSession : defaultBot))));
+
+  const handleSend = async (submittedValue = displayFollowUpText) => {
+    const trimmed = String(submittedValue ?? displayFollowUpText ?? '').trim();
+    if ((!trimmed && !hasPendingStyles && !isInlineListening) || sending || !onSendFollowUp) return;
     setSending(true);
     try {
-      let targetAgentId = null;
+      let targetAgentId = activeBotTarget?.agentId ?? null;
       if (pendingLaunchConfig?.agent && onCreateSession) {
         const launched = await launchPendingConfigIfNeeded({ pendingLaunchConfig, onConfirmLaunch: onCreateSession, groupId: sceneId, groupTitle: sceneTitle });
         if (!launched.ok) return;
         targetAgentId = launched.agentId;
         setPendingLaunchConfig(null);
+        setLocalSelectedBot(null);
         setComposerPickerOpen(false);
       }
       const ok = await onSendFollowUp(trimmed, targetAgentId ? { targetAgentId } : undefined);
@@ -363,11 +379,13 @@ export function CompanionSessionCard({
   const handleInputKeyDown = event => {
     if (isImeComposingKeyEvent(event)) return;
     if (!hasCustomSlashSlot && slash.handleKeyDown(event)) return;
+    if (isInlineListening && shouldAutoPauseOnKeyDown(event)) {
+      voice?.pauseForManualEdit?.(event.currentTarget?.value ?? displayFollowUpText, event.currentTarget?.selectionStart ?? null);
+    }
     onInputKeyDown?.(event);
     if (event.defaultPrevented) return;
     if (event.key === 'Enter' && !event.shiftKey && !event.metaKey && !event.ctrlKey && !event.altKey) {
-      event.preventDefault();
-      void handleSend(followUpText);
+      event.preventDefault(); void handleSend(displayFollowUpText);
     }
   };
 
@@ -410,19 +428,36 @@ export function CompanionSessionCard({
 
   const handleLaunchSelectionChange = useCallback(cfg => {
     if (!cfg?.agent) return;
+    setPreferSessionTarget(true);
+    setLocalSelectedBot(null);
     setPendingLaunchConfig(prev => (isSameLaunchConfig(prev, cfg) ? prev : cfg));
   }, []);
 
+  const handleSelectBot = useCallback(bot => {
+    setPendingLaunchConfig(null);
+    setPreferSessionTarget(false);
+    setLocalSelectedBot(buildSelectedBotDisplayAgent(bot));
+    onSelectBot?.(bot);
+    setComposerPickerOpen(false);
+  }, [onSelectBot]);
+
   const linkedSession = pendingLaunchConfig?.agent
     ? buildPendingLaunchDisplayAgent(pendingLaunchConfig, launchState)
-    : (activeSession && (activeSession.agentId || activeSession.brand || activeSession.name || activeSession.displayName)
-      ? activeSession
-      : null);
+    : (activeBotTarget
+      || (activeSession && (activeSession.agentId || activeSession.botId || activeSession.brand || activeSession.name || activeSession.displayName)
+        ? activeSession
+        : null));
+  const isBotLinked = Boolean(linkedSession && (linkedSession.kind === 'bot' || linkedSession.connectionMode === 'bot' || linkedSession.botId));
+  const followUpTriggerLabel = linkedSession
+    ? (isBotLinked
+      ? `当前 Bot：${linkedSession.displayName || linkedSession.name || linkedSession.botId || 'Bot'}`
+      : `当前会话：${sessionLabel}`)
+    : '选择会话与模型';
 
   const followUpComposer = canCollaborateAgent && onSendFollowUp ? (
     <div
       className="csc-footer"
-      onCompositionStart={() => setComposing(true)}
+      onCompositionStart={() => { setComposing(true); if (isInlineListening) voice?.pauseForManualEdit?.(inputRef.current?.value ?? displayFollowUpText, inputRef.current?.selectionStart ?? null); }}
       onCompositionEnd={() => setComposing(false)}
     >
       {resolvedSlashMenu}
@@ -465,11 +500,12 @@ export function CompanionSessionCard({
           open={composerPickerOpen} anchorRef={composerShellRef} triggerSelector='[data-testid="companion-followup-agent-trigger"]' showSubmitButton={false} placement="above" alignment="start" matchAnchorWidth
           testId="companion-followup-agent-popover" popoverClassName="companion-agent-popover"
           view={composerPickerView} onViewChange={handleComposerPickerViewChange} launchState={launchState}
-          agents={agents} selectedAgentId={activeSession?.agentId ?? null} selectedLaunchConfig={pendingLaunchConfig} currentGroupId={sceneId} currentGroupTitle={sceneTitle}
+          agents={agents} selectedAgentId={isBotLinked ? null : (activeSession?.agentId ?? null)} selectedBotId={activeBotTarget?.botId ?? null} selectedLaunchConfig={pendingLaunchConfig} currentGroupId={sceneId} currentGroupTitle={sceneTitle}
           storage={storage} confirmLabel="开本场景新会话"
           onSelectionChange={handleLaunchSelectionChange}
-          onSelectSession={agent => { setPendingLaunchConfig(null); onSelectSession?.(agent); setComposerPickerOpen(false); }}
-          onConfirmLaunch={onCreateSession ? async cfg => { const res = await onCreateSession(cfg); if (res?.ok) setComposerPickerOpen(false); return res; } : null}
+          onSelectBot={handleSelectBot}
+          onSelectSession={agent => { setPendingLaunchConfig(null); setPreferSessionTarget(true); setLocalSelectedBot(null); onSelectSession?.(agent); setComposerPickerOpen(false); }}
+          onConfirmLaunch={onCreateSession ? async cfg => { const res = await onCreateSession(cfg); if (res?.ok) { setPreferSessionTarget(true); setLocalSelectedBot(null); setComposerPickerOpen(false); } return res; } : null}
           onClose={reason => {
             setComposerPickerOpen(false);
             if (reason === 'confirmed' && typeof requestAnimationFrame === 'function') {
@@ -489,9 +525,10 @@ export function CompanionSessionCard({
               size="sm"
               variant="ghost"
               className="companion-capsule-icon-btn csc-composer-icon-btn"
-              label="选择会话与模型"
-              tooltip={linkedSession ? `当前会话：${sessionLabel}` : '选择会话与模型'}
+              label={followUpTriggerLabel}
+              tooltip={followUpTriggerLabel}
               data-testid="companion-followup-agent-trigger"
+              data-has-echo={linkedSession ? 'true' : undefined}
               aria-haspopup="dialog"
               aria-expanded={composerPickerOpen}
               icon={linkedSession ? <AgentTargetIcon agent={linkedSession} size={16} fallback={<Glyph name="Plus" size={18} />} /> : <Glyph name="Plus" size={18} />}
@@ -501,7 +538,12 @@ export function CompanionSessionCard({
                 if (event.detail > 0) event.currentTarget?.blur?.();
                 setComposerPickerOpen(prev => {
                   const next = !prev;
-                  if (next) setComposerPickerView(resolveInitialPickerView({ agents, launchAvailable: Boolean(launchState?.available), pendingLaunchConfig }));
+                  if (next) setComposerPickerView(resolveInitialPickerView({
+                    agents,
+                    launchAvailable: Boolean(launchState?.available),
+                    pendingLaunchConfig,
+                    hasBots: onlineBotCount > 0,
+                  }));
                   return next;
                 });
               }}
@@ -510,44 +552,47 @@ export function CompanionSessionCard({
           actions: (
             <>
               {hasVoiceTrigger ? (
-                <IconButton
-                  size="sm"
-                  variant="ghost"
-                  className="companion-capsule-icon-btn csc-composer-icon-btn"
-                  label="语音追问"
-                  tooltip="中文语音追问"
-                  data-testid="companion-followup-voice-trigger"
-                  icon={<Glyph name="Mic" size={18} />}
-                  isDisabled={sending || voicePhase === 'summarizing'}
-                  onClick={onToggleVoice}
-                />
+                <IconButton size="sm" variant="ghost" className="companion-capsule-icon-btn csc-composer-icon-btn"
+                  label={isInlineListening ? '暂停语音输入' : '语音追问'} tooltip={isInlineListening ? '暂停语音输入（可随时改字续录）' : '中文语音追问'}
+                  data-testid="companion-followup-voice-trigger" data-recording={isInlineListening ? 'true' : undefined}
+                  icon={<VoiceMicIcon active={isInlineListening} size={18} />} isDisabled={sending || voicePhase === 'summarizing'} onClick={onToggleVoice} />
               ) : null}
-              <ChatSendButton
-                size="sm"
-                className="companion-send-btn"
-                data-testid="companion-followup-send"
-                sendIcon={<Glyph name="ArrowUp" size={18} />}
-                isDisabled={(!followUpText.trim() && !hasPendingStyles) || sending}
-                onSend={() => { void handleSend(followUpText); }}
-              />
+              <ChatSendButton size="sm" className="companion-send-btn" data-testid="companion-followup-send"
+                sendIcon={<Glyph name="ArrowUp" size={18} />} isDisabled={(!displayFollowUpText.trim() && !hasPendingStyles && !isInlineListening) || sending}
+                onSend={() => { void handleSend(displayFollowUpText); }} />
             </>
           ),
-          children: voicePhase === 'recording' ? (
-            <VoicePill
-              className="csc-voice-pill"
-              testId="companion-followup-voice-pill"
-              elapsedMs={voice?.state?.elapsedMs ?? voiceElapsedMs}
-              levels={voice?.levels}
-              warned={Boolean(voice?.state?.warned)}
-              confirmCancel={Boolean(voice?.state?.confirmCancel)}
-              onStop={() => { void voice?.stopAndSummarize?.(); }}
-              onCancel={() => voice?.requestCancel?.()}
-              onConfirmCancel={() => voice?.confirmCancel?.()}
-              onKeepRecording={() => voice?.keepRecording?.()}
-              onCollapse={() => { void voice?.stopAndSummarize?.(); }}
-            />
+          children: voicePhase === 'recording' && !isInlineVoice ? (
+            <VoicePill className="csc-voice-pill" testId="companion-followup-voice-pill" elapsedMs={voice?.state?.elapsedMs ?? voiceElapsedMs}
+              levels={voice?.levels} warned={Boolean(voice?.state?.warned)} confirmCancel={Boolean(voice?.state?.confirmCancel)}
+              onStop={() => { void voice?.stopAndSummarize?.(); }} onCancel={() => voice?.requestCancel?.()}
+              onConfirmCancel={() => voice?.confirmCancel?.()} onKeepRecording={() => voice?.keepRecording?.()} onCollapse={() => { void voice?.stopAndSummarize?.(); }} />
           ) : voicePhase === 'summarizing' ? (
             <Text type="caption" color="secondary" className="csc-voice-summarizing">正在转写语音…</Text>
+          ) : isInlineVoice ? (
+            <div className="csc-voice-inline-stack" data-testid="companion-followup-voice-inline">
+              <VoiceInlineTextEditor inputRef={inputRef} className="csc-composer-input" testId="companion-followup-input" rows={1}
+                value={followUpText} finalText={voice?.live?.finalText ?? followUpText} activeClause={voice?.live?.activeClause ?? ''}
+                insertOffset={voice?.live?.insertOffset ?? null} listening={isInlineListening}
+                placeholder={isInlineListening ? '正在听写…随时改字即暂停' : (hasStyleContext ? '补充说明，或回车直发' : '继续追问或补充要求…')}
+                ariaLabel="继续追问" disabled={sending}
+                onChange={event => {
+                  const nextValue = event.target.value; const nextCaret = event.target.selectionStart ?? nextValue.length;
+                  if (isInlineListening) voice?.pauseForManualEdit?.(nextValue, nextCaret); else voice?.setInsertOffset?.(nextCaret);
+                  updateFollowUpText(nextValue);
+                  if (hasCustomSlashSlot) { if (typeof inputCaretChange === 'function') inputCaretChange(nextCaret, nextValue); }
+                  else slash.handleInputChange(nextValue, nextCaret);
+                }}
+                onKeyDown={handleInputKeyDown} onKeyUp={inputCaretChange ? emitCaretChange : undefined}
+                onPointerDown={event => { if (composerPickerOpen) setComposerPickerOpen(false); if (isInlineListening && String(displayFollowUpText).trim()) voice?.pauseForManualEdit?.(event.currentTarget?.value ?? displayFollowUpText, event.currentTarget?.selectionStart ?? null); }}
+                onPaste={event => { if (isInlineListening) voice?.pauseForManualEdit?.(event.currentTarget?.value ?? displayFollowUpText, event.currentTarget?.selectionStart ?? null); }}
+                onCut={event => { if (isInlineListening) voice?.pauseForManualEdit?.(event.currentTarget?.value ?? displayFollowUpText, event.currentTarget?.selectionStart ?? null); }}
+                onClick={inputCaretChange ? emitCaretChange : undefined}
+                onFocus={event => { setInputFocused(true); if (composerPickerOpen) setComposerPickerOpen(false); if (inputCaretChange) emitCaretChange(event); }}
+                onBlur={() => setInputFocused(false)}
+                onSelect={event => { if (!isInlineListening) voice?.setInsertOffset?.(event.currentTarget?.selectionStart ?? null); if (inputCaretChange) emitCaretChange(event); else slash.handleInputSelect(event); }} />
+              {isInlineListening && <VoiceWaveStrip elapsedMs={voice?.state?.elapsedMs ?? voiceElapsedMs} levels={voice?.levels} warned={Boolean(voice?.state?.warned)} />}
+            </div>
           ) : (
             <textarea
               ref={inputRef}

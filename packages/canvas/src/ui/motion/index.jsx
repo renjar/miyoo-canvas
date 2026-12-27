@@ -4,6 +4,13 @@ import { animate as animateMotionValue, AnimatePresence, LayoutGroup, motion, us
 import { BOARD_SWAP_SPRING, createWorldSpringController } from './spring-world.mjs';
 import './motion.css';
 
+export {
+  SETTINGS_MOTION_SPEC,
+  getSettingsPanelMotionProps,
+  SettingsPanelSurface,
+  SettingsNavItem,
+  SettingsCategoryStage,
+} from './settings-stack.jsx';
 export { animateMotionValue, AnimatePresence, BOARD_SWAP_SPRING, createWorldSpringController, LayoutGroup, motion, useMotionValue, useReducedMotion, useSpring, useTransform };
 
 export const SHARED_LAYOUT_SPRING = {

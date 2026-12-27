@@ -148,7 +148,7 @@
   min-block-size: 44px;
   padding: var(--spacing-sm) var(--spacing-sm) var(--spacing-sm) var(--spacing-md);
   border: 0;
-  border-radius: var(--rounded-md);
+  border-radius: var(--rounded-hover-card-item);
   background: color-mix(in srgb, var(--colors-warning) 11%, var(--colors-surface));
   color: color-mix(in srgb, var(--colors-warning) 82%, var(--colors-text));
   font: var(--typography-body-sm);
@@ -231,7 +231,7 @@
 .csc-aux-stack .companion-ask-option {
   padding: var(--spacing-xs) var(--spacing-sm);
   border: 1px solid transparent;
-  border-radius: var(--rounded-md);
+  border-radius: var(--rounded-hover-card-item);
   background: var(--fill-hover);
 }
 
@@ -274,13 +274,164 @@
 /* 叠加态输入栈：弱化后层抽屉灰阶，突出前层输入框视觉层级，并通过 --_chat-composer-radius 同心圆角无缝叠合 */
 .csc-composer-stack {
   --_chat-composer-radius: var(--rounded-composer-multiline);
-  --color-background-muted: color-mix(in srgb, var(--colors-text) 4%, transparent);
   display: flex;
   flex-direction: column;
 }
 
 .csc-composer-stack[data-multiline="true"] {
   --_chat-composer-radius: var(--rounded-composer-multiline);
+}
+
+.companion-context-drawer {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border: 0;
+  border-start-start-radius: var(--_chat-composer-radius, var(--rounded-composer-multiline));
+  border-start-end-radius: var(--_chat-composer-radius, var(--rounded-composer-multiline));
+  padding-inline: var(--spacing-md);
+  padding-block-start: var(--spacing-xxs);
+  padding-block-end: calc(var(--spacing-sm) + var(--_chat-composer-radius, var(--rounded-composer-multiline)));
+  margin-block-end: calc(-1 * var(--_chat-composer-radius, var(--rounded-composer-multiline)));
+  background: color-mix(in srgb, var(--colors-surface) 96%, var(--colors-text) 4%);
+  transition:
+    padding-block var(--motion-fast) var(--ease-out),
+    background-color var(--motion-fast) var(--ease-out);
+}
+
+.companion-context-drawer[data-collapsed="true"] {
+  padding-block-start: 5px;
+  padding-block-end: calc(5px + var(--_chat-composer-radius, var(--rounded-composer-multiline)));
+}
+
+:root[data-theme="dark"] .companion-context-drawer {
+  background: color-mix(in srgb, var(--colors-surface) 94%, var(--colors-text) 6%);
+}
+
+.companion-context-drawer-toggle {
+  position: relative;
+  display: grid;
+  grid-template-columns: 1fr;
+  align-items: center;
+  inline-size: calc(100% + var(--spacing-md) * 2);
+  margin-inline: calc(-1 * var(--spacing-md));
+  padding-inline: var(--spacing-md);
+  padding-block: 0;
+  block-size: 14px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  user-select: none;
+  outline: none;
+  transition: block-size var(--motion-fast) var(--ease-out);
+}
+
+.companion-context-drawer[data-collapsed="true"] .companion-context-drawer-toggle {
+  block-size: 18px;
+}
+
+.companion-context-drawer-summary {
+  grid-row: 1;
+  grid-column: 1;
+  justify-self: start;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  opacity: 1;
+  pointer-events: none;
+  transition: opacity var(--motion-fast) var(--ease-out);
+}
+
+.companion-context-drawer:not([data-collapsed="true"]) .companion-context-drawer-summary {
+  opacity: 0;
+}
+
+.companion-context-drawer-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-inline-size: 16px;
+  block-size: 16px;
+  padding-inline: var(--spacing-xs);
+  border-radius: var(--rounded-full);
+  background: color-mix(in srgb, var(--colors-text) 8%, transparent);
+  color: var(--colors-text-secondary);
+  font: var(--typography-caption);
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+
+:root[data-theme="dark"] .companion-context-drawer-count {
+  background: color-mix(in srgb, var(--colors-text) 12%, transparent);
+}
+
+.companion-context-drawer-label {
+  color: var(--colors-text-secondary);
+  font: var(--typography-label);
+  line-height: 18px;
+  transition: color var(--motion-fast) var(--ease-out);
+}
+
+.companion-context-drawer-toggle:hover .companion-context-drawer-label {
+  color: var(--colors-text);
+}
+
+.companion-context-drawer-handle {
+  grid-row: 1;
+  grid-column: 1;
+  justify-self: center;
+  align-self: center;
+  inline-size: 22px;
+  block-size: 2px;
+  border-radius: var(--rounded-full);
+  background: color-mix(in srgb, var(--colors-text) 14%, transparent);
+  opacity: 1;
+  transition:
+    opacity var(--motion-fast) var(--ease-out),
+    background-color var(--motion-fast) var(--ease-out);
+}
+
+:root[data-theme="dark"] .companion-context-drawer-handle {
+  background: color-mix(in srgb, var(--colors-text) 18%, transparent);
+}
+
+.companion-context-drawer-toggle:hover .companion-context-drawer-handle {
+  background: color-mix(in srgb, var(--colors-text) 32%, transparent);
+}
+
+.companion-context-drawer[data-collapsed="true"] .companion-context-drawer-handle {
+  opacity: 0;
+}
+
+.companion-context-drawer-grid {
+  display: grid;
+  grid-template-rows: 1fr;
+  transition: grid-template-rows var(--motion-base) var(--ease-out);
+}
+
+.companion-context-drawer[data-collapsed="true"] .companion-context-drawer-grid {
+  grid-template-rows: 0fr;
+}
+
+.companion-context-drawer-content {
+  min-block-size: 0;
+  overflow: hidden;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--spacing-xs);
+  align-items: flex-start;
+  padding-block-start: var(--spacing-xxs);
+  opacity: 1;
+  transition: opacity var(--motion-fast) var(--ease-out);
+}
+
+.companion-context-drawer[data-collapsed="true"] .companion-context-drawer-content {
+  padding-block-start: 0;
+  opacity: 0;
 }
 
 .csc-drawer-group {
@@ -456,6 +607,13 @@
 
 .csc-voice-pill {
   inline-size: 100%;
+}
+
+.csc-voice-inline-stack {
+  display: flex;
+  flex-direction: column;
+  inline-size: 100%;
+  min-inline-size: 0;
 }
 
 .csc-voice-summarizing {

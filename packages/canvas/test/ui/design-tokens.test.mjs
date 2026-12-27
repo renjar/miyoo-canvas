@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import test from 'node:test';
 
 const css = file => readFileSync(new URL('../../src/' + file, import.meta.url), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
@@ -49,7 +49,13 @@ function checkTokens(text) {
       assert.match(theme.get('--colors-' + key) ?? '', /^#[a-f0-9]{6}$/i, key);
     }
     assert.match(theme.get('--glass-surface') ?? '', /\/\s*88%\)/);
-    for (const [key, light, night] of [['hover', 8, 16], ['selected', 12, 24], ['control', 16, 28]]) {
+    assert.equal(theme.get('--glass-drawer-surface'), theme === base ? 'rgb(242 242 246 / 74%)' : 'rgb(24 24 28 / 74%)', 'glass-drawer-surface');
+    assert.equal(theme.get('--glass-card-surface'), theme === base ? 'rgb(255 255 255 / 88%)' : 'rgb(255 255 255 / 8.5%)', 'glass-card-surface');
+    assert.equal(theme.get('--glass-card-border'), theme === base ? 'rgb(24 24 27 / 6%)' : 'rgb(255 255 255 / 9%)', 'glass-card-border');
+    if (theme === base) {
+      assert.equal(theme.get('--glass-drawer-filter'), 'blur(28px) saturate(1.65)', 'glass-drawer-filter');
+    }
+    for (const [key, light, night] of [['hover', 7, 14], ['selected', 14, 24], ['control', 18, 28]]) {
       assert.equal(theme.get('--fill-' + key), 'rgb(120 120 128 / ' + (theme === base ? light : night) + '%)', key);
     }
   }
@@ -58,7 +64,7 @@ function checkTokens(text) {
 test('检查双主题、字阶、间距、动效和尺寸，拒绝实际样式中的数值漂移', () => {
   checkTokens(source);
   for (const value of ['--motion-base: 180ms', '--rounded-md: 8px', '--spacing-sm: 8px', '600 15px/22px',
-    '--tool-button-size: 32px', '--colors-text: #F4F4F5', '120 120 128 / 8%', '250 250 251 / 88%']) {
+    '--tool-button-size: 32px', '--colors-text: #F4F4F5', '120 120 128 / 7%', '250 250 251 / 88%']) {
     assert.throws(() => checkTokens(source.replace(value, 'invalid')), assert.AssertionError, value);
   }
 });
@@ -101,7 +107,7 @@ const pairedThemeTokens = [
   '--colors-success', '--colors-warning', '--colors-danger',
   '--colors-cursor-outline', '--colors-pin-summary-border', '--colors-pin-summary-text',
   '--flow-link-color', '--flow-link-label-bg',
-  '--fill-hover', '--fill-selected', '--fill-control', '--fill-thumb',
+  '--fill-hover', '--fill-selected', '--fill-control', '--fill-input', '--fill-input-hover', '--edge-input', '--fill-thumb',
   '--glass-surface-opaque', '--glass-surface', '--glass-card-surface', '--glass-card-border',
   '--liquid-glass-surface', '--liquid-glass-shadow', '--liquid-glass-bubble-bg', '--liquid-glass-bubble-shadow',
   '--edge-weak', '--edge-highlight', '--edge-scroll', '--glass-shadow-popup', '--pin-elevation',
@@ -239,8 +245,11 @@ test('世界锚点层层级低于左右侧栏、Chat 圆角继承裁切与 14px 
   assert.equal(cscFooter.get('background'), 'var(--colors-surface)');
   assert.equal(cscFooter.get('padding'), 'var(--spacing-sm) var(--spacing-lg) var(--spacing-lg)');
   assert.equal(cscFooter.get('border-block-start'), undefined);
-  const cscStack = declarations(cardCss, '.csc-composer-stack');
-  assert.equal(cscStack.get('--color-background-muted'), 'color-mix(in srgb, var(--colors-text) 4%, transparent)');
+  const cscDrawer = declarations(cardCss, '.companion-context-drawer');
+  assert.equal(cscDrawer.get('border'), '0');
+  assert.equal(cscDrawer.get('padding-inline'), 'var(--spacing-md)');
+  const cscDrawerToggle = declarations(cardCss, '.companion-context-drawer-toggle');
+  assert.equal(cscDrawerToggle.get('block-size'), '14px');
   const cscComposer = declarations(cardCss, '.csc-composer-shell');
   assert.equal(cscComposer.get('background'), 'color-mix(in srgb, var(--colors-surface) 92%, var(--colors-text) 8%)');
   assert.equal(cscComposer.get('border'), '0');
@@ -259,4 +268,124 @@ test('世界锚点层层级低于左右侧栏、Chat 圆角继承裁切与 14px 
   const cardMorph = declarations(entryCss, '.companion-morph-surface[data-stage="session-card"]');
   assert.equal(cardMorph.get('background-color'), 'var(--colors-surface)');
   assert.equal(cardMorph.get('backdrop-filter'), 'none');
+});
+
+test('hover / 选中背景圆角按场景统一语义令牌化，禁止散落手写 calc 与混用旧圆角变量', () => {
+  const rootTokens = declarations(source.split('@supports')[0], ':root');
+  for (const [token, expected] of [
+    ['--rounded-hover-popover-item', 'calc(var(--rounded-panel) - 10px)'],
+    ['--rounded-hover-panel-item', 'var(--rounded-lg)'],
+    ['--rounded-hover-card-item', 'var(--rounded-md)'],
+    ['--rounded-hover-compact', 'var(--rounded-md)'],
+  ]) {
+    assert.equal(rootTokens.get(token), expected, `${token} 必须在 tokens.css :root 中定义且为合法语义值`);
+  }
+
+  const uiDir = new URL('../../src/ui/', import.meta.url);
+  const uiCssFiles = readdirSync(uiDir).filter(name => name.endsWith('.css'));
+  assert.ok(uiCssFiles.length > 0, 'packages/canvas/src/ui/ 应包含样式文件');
+  for (const file of uiCssFiles) {
+    const content = css('ui/' + file);
+    assert.doesNotMatch(
+      content,
+      /calc\(\s*var\(--rounded-panel\)\s*-/,
+      `${file} 禁止散落手写 calc(var(--rounded-panel) - ...)，请改用 --rounded-hover-* 语义令牌`,
+    );
+    assert.doesNotMatch(
+      content,
+      /var\(--radius-full\)/,
+      `${file} 禁止混用 var(--radius-full)，请统一使用 var(--rounded-full)`,
+    );
+    assert.doesNotMatch(
+      content,
+      /var\(--radius-inner\)/,
+      `${file} 禁止混用 var(--radius-inner)，请统一使用 --rounded-* 语义令牌`,
+    );
+    assert.doesNotMatch(
+      content,
+      /border-radius\s*:\s*50%\s*;/,
+      `${file} 禁止手写 border-radius: 50%，请统一使用 var(--rounded-full)`,
+    );
+  }
+
+  const agentCss = css('ui/agent-presence.css');
+  const slashCss = css('ui/slash-command-menu.css');
+  const branchedCss = css('ui/branched-menu.css');
+  const shellCss = css('ui/shell.css');
+  for (const [text, selector, token] of [
+    [agentCss, '.agent-picker-bot-item', '--rounded-hover-popover-item'],
+    [agentCss, '.agent-picker-session-row', '--rounded-hover-popover-item'],
+    [agentCss, '.agent-picker-model-item', '--rounded-hover-popover-item'],
+    [slashCss, '.slash-command-item', '--rounded-hover-popover-item'],
+    [slashCss, '.slash-command-active-pill', '--rounded-hover-popover-item'],
+    [branchedCss, '.bm-hover-pill', '--rounded-hover-panel-item'],
+    [branchedCss, '.bm-item-row', '--rounded-hover-panel-item'],
+    [shellCss, '.global-settings-nav-item', '--rounded-hover-panel-item'],
+    [primitives, '.ui-list-row', '--rounded-hover-card-item'],
+    [shellCss, '.global-settings-bot-row', '--rounded-hover-card-item'],
+    [shellCss, '.canvas-token-option', '--rounded-hover-card-item'],
+    [agentCss, '.agent-picker-provider-btn', '--rounded-hover-popover-item'],
+    [agentCss, '.agent-picker-rail-back', '--rounded-hover-popover-item'],
+    [agentCss, '.agent-picker-rail-indicator', '--rounded-hover-popover-item'],
+    [shellCss, '.scene-nav-icon-trigger', '--rounded-hover-compact'],
+  ]) {
+    assert.equal(declarations(text, selector).get('border-radius'), `var(${token})`, `${selector} 应使用 ${token}`);
+  }
+
+  // Hover 与 Select 分离并存守卫：严禁在 data-has-pill 下清空已选中行底色，严禁将 hover pill 变色冒充选中态
+  assert.doesNotMatch(agentCss, /\.agent-picker-active-pill\[data-selected="true"\]/);
+  assert.doesNotMatch(agentCss, /\.agent-picker-model-pill\[data-selected="true"\]/);
+  assert.doesNotMatch(agentCss, /\[data-has-pill="true"\]\s+\.agent-picker-models-list|\[data-has-pill="true"\]\s+\.agent-picker-model-item\[data-selected="true"\]/);
+  assert.doesNotMatch(agentCss, /\[data-has-pill="true"\]\s+\.agent-picker-session-row-wrap\[data-target-selected="true"\]/);
+  assert.doesNotMatch(agentCss, /\[data-has-pill="true"\]\s+\.agent-picker-bot-item\[data-selected="true"\]/);
+  assert.doesNotMatch(slashCss, /\[data-has-pill="true"\]\s+\.slash-command-item:is\(\[data-active="true"\],\s*\[data-selected="true"\]\)/);
+  assert.match(slashCss, /\[data-has-pill="true"\]\s+\.slash-command-item\[data-active="true"\]:not\(\[data-selected="true"\]\)/);
+  assert.match(branchedCss, /\.bm-nav\[data-has-pill="true"\]\s+\.bm-item-row:not\(\[data-active="true"\]\):hover::before/);
+
+  // 悬浮弹层容器 22px 外圆角 + 10px 均匀内边距 → 12px 同心内圆角与左栏对称尺寸守卫
+  assert.equal(declarations(agentCss, '.agent-picker-sessions').get('padding'), '10px');
+  assert.equal(declarations(agentCss, '.agent-picker-models-list').get('padding'), '10px');
+  assert.equal(declarations(agentCss, '.agent-picker-rail-column').get('inline-size'), '52px');
+  assert.equal(declarations(agentCss, '.agent-picker-rail-top').get('padding'), '10px 10px 0');
+  assert.equal(declarations(agentCss, '.agent-picker-rail').get('padding'), '10px');
+  assert.equal(declarations(agentCss, '.agent-picker-rail-back').get('inline-size'), '32px');
+  assert.equal(declarations(agentCss, '.agent-picker-rail-back').get('block-size'), '32px');
+  assert.equal(declarations(slashCss, '.slash-command-list').get('padding'), '10px');
+  assert.equal(declarations(slashCss, '.slash-command-active-pill').get('inset'), '0 10px auto 10px');
+  assert.equal(declarations(agentCss, '.agent-link-panel-list').get('padding'), '10px');
+  assert.equal(declarations(shellCss.split('@media (max-width: 600px)')[0], '.global-settings-nav').get('padding'), 'var(--spacing-xs) var(--spacing-sm) var(--spacing-md) var(--spacing-md)');
+});
+
+test('shell.css 禁止出现无容器作用域的裸 [role="menuitem"] / [role="option"] 全局覆写规则', () => {
+  const shellCss = css('ui/shell.css');
+  const splitTopLevel = str => {
+    const out = [];
+    let depth = 0;
+    let start = 0;
+    for (let i = 0; i < str.length; i += 1) {
+      if (str[i] === '(') depth += 1;
+      else if (str[i] === ')') depth = Math.max(0, depth - 1);
+      else if (str[i] === ',' && depth === 0) {
+        out.push(str.slice(start, i));
+        start = i + 1;
+      }
+    }
+    out.push(str.slice(start));
+    return out;
+  };
+  for (const [, selectors] of shellCss.matchAll(/([^{}]+)\{[^{}]*\}/g)) {
+    for (const raw of splitTopLevel(selectors)) {
+      const sel = raw.trim();
+      assert.doesNotMatch(
+        sel,
+        /^\[role="(?:menuitem|option)"\]$/,
+        `shell.css 禁止无容器作用域的裸 ${sel} 全局规则`,
+      );
+      assert.doesNotMatch(
+        sel,
+        /^:is\(\s*\[role="(?:menuitem|option)"\]/,
+        `shell.css 禁止无容器作用域的裸 ${sel} 全局规则`,
+      );
+    }
+  }
 });

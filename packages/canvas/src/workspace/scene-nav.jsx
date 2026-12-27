@@ -467,7 +467,8 @@ export function Scenes({
     const jump = shouldJumpHighlightPill({ prevIndex: prev.index, nextIndex: activeNavIdx, prevTop: prev.top, nextTop, prevScrollTop, nextScrollTop, reduced: isReduced });
     pillTrackRef.current = { index: activeNavIdx, top: nextTop, scrollTop: nextScrollTop };
     nav.dataset.hasPill = 'true';
-    pillX.jump(nextX); pillW.jump(rowRect.width); pillH.jump(rowRect.height); pillOpacity.jump(1);
+    const onSelectedRow = Boolean(current?.id && activeNavSceneId === current.id);
+    pillX.jump(nextX); pillW.jump(rowRect.width); pillH.jump(rowRect.height); pillOpacity.jump(onSelectedRow ? 0 : 1);
     if (jump) { pillY.jump(nextTop); return undefined; }
     const anim = animateMotionValue(pillY, nextTop, { type: 'spring', stiffness: 580, damping: 42, mass: 0.45 });
     return () => anim?.stop?.();

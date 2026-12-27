@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { copyFile, cp, lstat, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { copyFile, cp, chmod, lstat, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import http from 'node:http';
 import net from 'node:net';
 import { tmpdir } from 'node:os';
@@ -196,19 +196,38 @@ test('[持久化] Issue #43 遗留 a/c：多进程并发写登记表不丢更新
 test('[隔离] Issue #43 多项目同开与隔离：列表页、双项目互不顶掉、在场/预览/页面令牌防串、三种重启恢复', { timeout: 30000 }, async t => {
   const tmp = await mkdtemp(path.join(tmpdir(), 'miyoo-multiproj-'));
   const miyooHome = path.join(tmp, 'home');
+  const fakeHome = path.join(tmp, 'fake-home');
+  const fakeBin = path.join(tmp, 'fake-bin');
   const projA = path.join(tmp, 'alpha-shop');
   const projB = path.join(tmp, 'beta-admin');
-  await Promise.all([projA, projB].map(dir => cp(exampleDir, dir, { recursive: true })));
+  await Promise.all([
+    mkdir(fakeHome, { recursive: true }),
+    mkdir(fakeBin, { recursive: true }),
+    projA,
+    projB,
+  ].map(entry => (typeof entry === 'string' ? cp(exampleDir, entry, { recursive: true }) : entry)));
+  const fakeOrcaBin = path.join(fakeBin, 'orca');
+  await writeFile(fakeOrcaBin, '#!/bin/sh\nexit 127\n');
+  await chmod(fakeOrcaBin, 0o755);
 
   const port = await getFreePort();
   const origin = canvasOriginFor(port);
   const prevHome = process.env.MIYOO_HOME;
+  const prevOsHome = process.env.HOME;
+  const prevPath = process.env.PATH;
   const prevIdle = process.env.MIYOO_IDLE_MS;
+  const isolatedPath = `${fakeBin}${path.delimiter}${prevPath ?? ''}`;
   process.env.MIYOO_HOME = miyooHome;
+  process.env.HOME = fakeHome;
+  process.env.PATH = isolatedPath;
   t.after(async () => {
     await stopRunningServer({ origin, port, miyooHomeDir: miyooHome }).catch(() => {});
     if (prevHome === undefined) delete process.env.MIYOO_HOME;
     else process.env.MIYOO_HOME = prevHome;
+    if (prevOsHome === undefined) delete process.env.HOME;
+    else process.env.HOME = prevOsHome;
+    if (prevPath === undefined) delete process.env.PATH;
+    else process.env.PATH = prevPath;
     if (prevIdle === undefined) delete process.env.MIYOO_IDLE_MS;
     else process.env.MIYOO_IDLE_MS = prevIdle;
     await rm(tmp, { recursive: true, force: true });
@@ -274,7 +293,7 @@ test('[隔离] Issue #43 多项目同开与隔离：列表页、双项目互不�
   const sameWrite = await fetch(`${origin}/beta-admin/api/changes/notify`, {
     method: 'POST',
     headers: { Origin: origin, 'Content-Type': 'application/json', 'X-Miyoo-Page-Token': tokenB },
-    body: JSON.stringify({}),
+    body: JSON.stringify({ itemIds: ['__token-check__'] }),
   });
   assert.notEqual(sameWrite.status, 403);
 
@@ -291,7 +310,7 @@ test('[隔离] Issue #43 多项目同开与隔离：列表页、双项目互不�
     port,
     serverScript,
     canvasDist,
-    extraEnv: { MIYOO_HOME: miyooHome, MIYOO_IDLE_MS: '60000' },
+    extraEnv: { MIYOO_HOME: miyooHome, MIYOO_IDLE_MS: '60000', HOME: fakeHome, PATH: isolatedPath },
   });
   await controller.checkAndRestartIfNeeded();
   const statusStillBoth = await fetchServerStatus(origin);

@@ -108,12 +108,17 @@ export function collectVisibleNavSceneIds(groups = [], collapsed = []) {
 }
 
 /**
- * 处理 `create` 视图模型列表键盘上下循环切换及左右键推理等级切换（不拦截滑杆焦点与 `Enter` 表单提交）。
+ * 处理 `create` 视图模型列表键盘上下循环移动 hover 光标、Enter 提交选中或确认关闭，以及左右键推理等级切换。
+ * - ArrowUp / ArrowDown 仅通过 onMove 移动 hover 光标，不直接修改已选模型；
+ * - Enter：若 hoveredIndex 指向非当前已选模型且提供 onSelectModel，则先提交选中并保持面板打开；否则执行原有确认/关闭。
  */
 export function handleModelListKeyDown(event, {
   models = [],
   activeIndex = 0,
+  hoveredIndex = null,
+  selectedIndex = -1,
   onMove = null,
+  onSelectModel = null,
   busy = false,
   effortOptions = [],
   effortValue = null,
@@ -126,9 +131,24 @@ export function handleModelListKeyDown(event, {
 } = {}) {
   if (!event || event.defaultPrevented || event.isComposing || event.nativeEvent?.isComposing || event.keyCode === 229) return false;
   if (event.metaKey || event.ctrlKey || event.altKey) return false;
+  if (event.target?.closest?.('.agent-picker-rail')) return false;
   if (event.key === 'Enter' && !event.shiftKey) {
     if (event.target?.closest?.('[data-testid="agent-picker-switch-sessions"], [data-testid="agent-link-existing-trigger"], [data-testid="agent-launch-retry"], [data-testid="agent-launch-models-error"]')) return false;
     if (event.target?.closest?.('input, textarea, select') && !onConfirm && !onConfirmClose) return false;
+    if (
+      hoveredIndex !== null
+      && Number.isInteger(hoveredIndex)
+      && hoveredIndex >= 0
+      && hoveredIndex < models.length
+      && hoveredIndex !== selectedIndex
+      && typeof onSelectModel === 'function'
+    ) {
+      if (busy) return false;
+      event.preventDefault?.();
+      event.stopPropagation?.();
+      onSelectModel(models[hoveredIndex], hoveredIndex);
+      return true;
+    }
     if (showSubmitButton || hasPendingSubmit) {
       if (!canConfirm || busy || typeof onConfirm !== 'function') return false;
       event.preventDefault?.();

@@ -125,7 +125,8 @@ export function usePanelToggles({
   }
 
   function closeInspector() {
-    const next = closeInspectorState();
+    const next = closeInspectorState({ pinned: inspectorPinned, open: inspectorOpen, showingBoard });
+    setInspectorPinned(next.pinned);
     setInspectorOpen(next.open);
     setShowingBoard(next.showingBoard);
     setTitleFocusRequest(null);

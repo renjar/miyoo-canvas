@@ -3,8 +3,10 @@ import { Tooltip } from '../ui/controls';
 import { AgentBrandGlyph } from '../ui/icons';
 import { MiyooAvatar } from '../ui/miyoo-avatar';
 import { AgentAuroraGlow } from './agent-aurora-glow';
+import { filterOnlineBots, normalizeBotDescriptors } from './agent-launch-model.mjs';
 import { agentDisplayColor } from './agent-palette.mjs';
 import { AgentPickerPopover } from './agent-picker-popover';
+import { buildSelectedBotDisplayAgent } from './companion-inline-error';
 import { agentAvatarInitial, formatAgentSessionLabels } from './agent-target.mjs';
 import { selectRecentAgent } from '../inspector/change-sheet-trigger';
 import '../ui/agent-presence.css';
@@ -38,6 +40,11 @@ export function AgentToolbarEntry({
   const isConnected = Boolean(connected);
   const labeledAgents = useMemo(() => formatAgentSessionLabels(agents), [agents]);
   const agentCount = labeledAgents.length;
+  const hasOnlineBots = useMemo(
+    () => filterOnlineBots(normalizeBotDescriptors(launchState?.bots)).length > 0,
+    [launchState?.bots],
+  );
+  const hasUnifiedTargets = agentCount > 0 || hasOnlineBots;
   const recentAgent = useMemo(
     () => selectRecentAgent(labeledAgents, recentAgentId),
     [labeledAgents, recentAgentId],
@@ -60,7 +67,7 @@ export function AgentToolbarEntry({
       setOpen(false);
       return;
     }
-    if (agentCount > 0) {
+    if (hasUnifiedTargets) {
       setView('sessions');
       setFromSessions(false);
     } else {
@@ -72,7 +79,7 @@ export function AgentToolbarEntry({
 
   const handleViewChange = nextView => {
     if (nextView === 'create') {
-      setFromSessions(agentCount > 0);
+      setFromSessions(hasUnifiedTargets);
     } else {
       setFromSessions(false);
     }
@@ -160,10 +167,11 @@ export function AgentToolbarEntry({
         view={view}
         onViewChange={handleViewChange}
         fromSessions={fromSessions}
-        allowSessionSwitch={agentCount > 0}
+        allowSessionSwitch={hasUnifiedTargets}
         launchState={launchState}
         agents={labeledAgents}
-        selectedAgentId={recentAgent?.agentId ?? null}
+        selectedAgentId={recentAgent?.kind === 'bot' ? null : (recentAgent?.agentId ?? null)}
+        selectedBotId={recentAgent?.kind === 'bot' ? (recentAgent.botId ?? recentAgent.agentId ?? null) : null}
         currentGroupId={currentGroupId}
         currentGroupTitle={currentGroupTitle}
         storage={storage}
@@ -174,6 +182,11 @@ export function AgentToolbarEntry({
         showSessionMeta
         sessionItemTestId="agent-toolbar-session-item"
         createTriggerTestId="agent-create-session-trigger"
+        onSelectBot={bot => {
+          const botTarget = buildSelectedBotDisplayAgent(bot);
+          if (botTarget) onSelectSession?.(botTarget);
+          setOpen(false);
+        }}
         onSelectSession={agent => {
           onSelectSession?.(agent);
           setOpen(false);

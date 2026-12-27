@@ -1,3 +1,4 @@
+import { handleAgentsBotsRoute } from './agents-bots-api.mjs';
 import { handleAssetsRoute, serveAsset } from './assets.mjs';
 import { boardSnapshot } from './board-snapshots.mjs';
 import { handleChangesRequest } from './changes.mjs';
@@ -27,6 +28,8 @@ import {
   readOptionalJsonFile as readOptionalJson,
 } from './v14-routes.mjs';
 import { RUNTIME_VERSION } from './version.mjs';
+import { createVoiceLocalAsrService, handleVoiceStreamRequest } from './voice-local-asr.mjs';
+import { createLocalPolishManager, handleVoicePolishRequest } from './voice-local-polish.mjs';
 import { getServerVoiceRuntimeInfo } from './voice-summarize.mjs';
 
 const surfaceServicesByRt = new WeakMap();
@@ -71,6 +74,16 @@ export function createProjectRequestHandler({
   options,
 }) {
   const sharedNativeLive = network?.isPublicReview ? null : createNativeLiveSessionManager();
+  let localAsrService = null;
+  let localPolishManager = null;
+  const getLocalAsrService = () => (localAsrService ??= createVoiceLocalAsrService({
+    miyooHomeDir: capturedMiyooHome,
+    ...options.voiceLocalAsrOptions,
+  }));
+  const getLocalPolishManager = () => (localPolishManager ??= createLocalPolishManager({
+    miyooHomeDir: capturedMiyooHome,
+    ...options.voiceLocalPolishOptions,
+  }));
   const handleProjectRequest = async function handleProjectRequest(request, response, meta, subpath, rawSearch = '') {
     const boundNetwork = getBoundNetwork();
     const origin = boundNetwork.origin;
@@ -194,6 +207,31 @@ export function createProjectRequestHandler({
         isPublicReview: network.isPublicReview,
       });
     }
+    if (subpath === '/api/voice/stream' || subpath.startsWith('/api/voice/stream/')) {
+      if (network.isPublicReview) {
+        return json(response, 403, { code: 'PUBLIC_ROUTE_FORBIDDEN', message: '公网评审模式禁止访问本地流式语音接口' });
+      }
+      return await handleVoiceStreamRequest(request, response, {
+        origin,
+        subpath,
+        verifyPageToken: rt.verifyPageToken,
+        isPublicReview: network.isPublicReview,
+        miyooHomeDir: capturedMiyooHome,
+        service: getLocalAsrService(),
+      });
+    }
+    if (subpath === '/api/voice/polish' || subpath.startsWith('/api/voice/polish/')) {
+      if (network.isPublicReview) {
+        return json(response, 403, { code: 'PUBLIC_ROUTE_FORBIDDEN', message: '公网评审模式禁止访问本地顺句接口' });
+      }
+      return await handleVoicePolishRequest(request, response, {
+        origin,
+        subpath,
+        verifyPageToken: rt.verifyPageToken,
+        isPublicReview: network.isPublicReview,
+        manager: getLocalPolishManager(),
+      });
+    }
     if (subpath === '/api/assets' || subpath === '/api/assets/cleanup') {
       const { status, body, headers } = await handleAssetsRoute(request, subpath, {
         projectDir: meta.projectDir,
@@ -224,6 +262,21 @@ export function createProjectRequestHandler({
         });
       }
       return json(response, status, body, headers);
+    }
+    if (subpath === '/api/agents/bots' || subpath === '/api/agents/bots/select' || subpath === '/api/agents/bots/avatar') {
+      const botsRes = await handleAgentsBotsRoute(request, subpath, origin, {
+        projectDir: meta.projectDir,
+        profileDir: resolveEffectiveProfileDir(meta),
+        projectId: meta.projectId,
+        hostAdapter,
+        isPublicReview: network.isPublicReview,
+        verifyPageToken: rt.verifyPageToken,
+      });
+      if (botsRes) {
+        return botsRes.raw
+          ? send(response, botsRes.status, botsRes.body, botsRes.headers)
+          : json(response, botsRes.status, botsRes.body, botsRes.headers);
+      }
     }
     if (subpath === '/api/agents' || subpath.startsWith('/api/agents/')) {
       const { status, body, headers } = await rt.events.sessionsBridge.handleAgentsRoute(request, subpath, origin, {
@@ -269,6 +322,8 @@ export function createProjectRequestHandler({
         media: rt.media,
         connectedAgents,
         presenceHub: rt.events.presence,
+        askUserHub: rt.events.askUser,
+        miyooHomeDir: capturedMiyooHome,
       });
       return json(response, status, body, headers);
     }
@@ -461,6 +516,8 @@ export function createProjectRequestHandler({
   };
   handleProjectRequest.dispose = () => {
     sharedNativeLive?.dispose?.();
+    void localAsrService?.dispose?.();
+    localPolishManager?.dispose?.();
   };
   return handleProjectRequest;
 }

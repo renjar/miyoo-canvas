@@ -4,6 +4,8 @@ export const AGENT_BRAND_RULES = Object.freeze([
   Object.freeze({ brand: 'codex', label: 'Codex', pattern: /codex|openai/i }),
   Object.freeze({ brand: 'cursor', label: 'Cursor', pattern: /cursor/i }),
   Object.freeze({ brand: 'copilot', label: 'Copilot', pattern: /copilot/i }),
+  Object.freeze({ brand: 'grok', label: 'Grok', pattern: /grok|\bxai\b/i }),
+  Object.freeze({ brand: 'pi', label: 'Pi', pattern: /(?:^|[\s/:_-])pi(?:$|[\s/:_-])/i }),
 ]);
 
 const BRAND_RULES = AGENT_BRAND_RULES;

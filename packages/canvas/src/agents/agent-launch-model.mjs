@@ -1,6 +1,205 @@
+import { projectUrl } from '../canvas/project-path.mjs';
 import { resolveAgentBrand } from './agent-target.mjs';
 
 export const AGENT_LAUNCH_PREF_KEY = 'miyoo:agent-launch-pref:v1';
+export const BOT_PICKER_PREF_KEY = 'miyoo:bot-picker-pref:v1';
+
+const BOT_STATUS_META = Object.freeze({
+  available: { status: 'available', variant: 'success', label: '在线' },
+  online: { status: 'online', variant: 'success', label: '在线' },
+  ready: { status: 'online', variant: 'success', label: '在线' },
+  active: { status: 'online', variant: 'success', label: '在线' },
+  idle: { status: 'idle', variant: 'neutral', label: '空闲' },
+  busy: { status: 'busy', variant: 'accent', label: '忙碌' },
+  working: { status: 'busy', variant: 'accent', label: '工作中' },
+  away: { status: 'away', variant: 'warning', label: '离开' },
+  paused: { status: 'away', variant: 'warning', label: '暂停' },
+  error: { status: 'error', variant: 'error', label: '异常' },
+  offline: { status: 'offline', variant: 'neutral', label: '离线' },
+  unavailable: { status: 'offline', variant: 'neutral', label: '不可用' },
+});
+
+const SAFE_DATA_IMAGE_RE = /^data:image\/(?:png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=]+$/i;
+
+/**
+ * 校验 Bot 头像地址，仅放行同源相对路径（/api/ 自动补全项目 slug）、http(s) URL 与安全的位图 data URL。
+ */
+export function sanitizeBotAvatarUrl(rawUrl, pathname) {
+  if (typeof rawUrl !== 'string') return null;
+  const trimmed = rawUrl.trim();
+  if (!trimmed || /[\u0000-\u001f\u007f]/.test(trimmed)) return null;
+  if (trimmed.startsWith('/api/')) return projectUrl(trimmed, pathname);
+  if (trimmed.startsWith('/') && !trimmed.startsWith('//')) return trimmed;
+  if (SAFE_DATA_IMAGE_RE.test(trimmed)) return trimmed;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') return trimmed;
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+/**
+ * 规整 adapter.fetchBots() 返回载荷，兼容数组与 { ok, bots, selectedBot, sceneBots } 结构。
+ */
+export function normalizeFetchBotsResult(result) {
+  if (Array.isArray(result)) return { bots: result, selectedBot: null, sceneBots: null };
+  if (!result || result.ok === false) return { bots: [], selectedBot: null, sceneBots: null };
+  return {
+    bots: Array.isArray(result.bots) ? result.bots : [],
+    selectedBot: result.selectedBot && typeof result.selectedBot === 'object' ? result.selectedBot : null,
+    sceneBots: result.sceneBots && typeof result.sceneBots === 'object' && !Array.isArray(result.sceneBots)
+      ? result.sceneBots
+      : null,
+  };
+}
+
+/**
+ * 从服务端返回的 sceneBots / selectedBot 解析当前场景默认 Bot ID。
+ */
+export function resolveServerBotId({ sceneBots = null, selectedBot = null, groupId = null } = {}) {
+  const sceneEntry = groupId && sceneBots ? sceneBots[groupId] : null;
+  const sceneId = typeof sceneEntry === 'string'
+    ? sceneEntry.trim()
+    : (typeof sceneEntry?.botId === 'string' ? sceneEntry.botId.trim() : '');
+  if (sceneId) return sceneId;
+  const defaultId = typeof selectedBot === 'string'
+    ? selectedBot.trim()
+    : (typeof selectedBot?.botId === 'string' ? selectedBot.botId.trim() : '');
+  return defaultId || null;
+}
+
+/**
+ * 构造调用 adapter.selectBot() 时的标准请求载荷。
+ */
+export function buildSelectBotPayload(bot, groupId = null) {
+  return {
+    host: bot?.host ?? '',
+    botId: bot?.id ?? '',
+    targetAddress: bot?.targetAddress ?? null,
+    ...(groupId ? { groupId } : {}),
+  };
+}
+
+/**
+ * 将宿主无关的 Bot 状态映射为语义 StatusDot 变体与无障碍文案。
+ */
+export function resolveBotStatusMeta(status) {
+  const key = typeof status === 'string' ? status.trim().toLowerCase() : '';
+  return BOT_STATUS_META[key] ?? { status: 'offline', variant: 'neutral', label: '未知' };
+}
+
+/**
+ * 规整宿主无关的 BotDescriptor 列表并去重。
+ */
+export function normalizeBotDescriptors(bots = [], { pathname } = {}) {
+  if (!Array.isArray(bots)) return [];
+  const seen = new Set();
+  const normalized = [];
+  for (const raw of bots) {
+    if (!raw || typeof raw !== 'object') continue;
+    const id = typeof raw.id === 'string' ? raw.id.trim() : '';
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    const name = typeof raw.name === 'string' && raw.name.trim() ? raw.name.trim() : id;
+    const host = typeof raw.host === 'string' ? raw.host.trim() : '';
+    const description = typeof raw.description === 'string' ? raw.description.trim() : '';
+    const avatarUrl = sanitizeBotAvatarUrl(raw.avatarUrl, pathname);
+    const statusMeta = resolveBotStatusMeta(raw.status);
+    const initialMatch = /[A-Za-z0-9\u4e00-\u9fa5]/.exec(name);
+    normalized.push({
+      id,
+      host,
+      name,
+      avatarUrl,
+      description,
+      status: statusMeta.status,
+      statusMeta,
+      targetAddress: raw.targetAddress ?? null,
+      initial: initialMatch ? initialMatch[0].toUpperCase() : 'B',
+      raw,
+    });
+  }
+  return normalized;
+}
+
+/**
+ * 解析 Bot 选中偏好的项目/场景作用域键。
+ */
+export function resolveBotScopeKey(projectId = null, currentGroupId = null) {
+  const proj = typeof projectId === 'string' && projectId.trim() ? projectId.trim() : ':default';
+  const group = !currentGroupId || currentGroupId === ':overview' || currentGroupId === ':ungrouped'
+    ? ':project'
+    : String(currentGroupId).trim();
+  return `${proj}::${group || ':project'}`;
+}
+
+/**
+ * 读取指定项目/场景下上次选中的 Bot ID。
+ */
+export function loadSelectedBotPreference(storage, scopeKey = ':default:::project') {
+  if (!storage || typeof storage.getItem !== 'function') return null;
+  try {
+    const raw = storage.getItem(BOT_PICKER_PREF_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+    const value = parsed[scopeKey];
+    return typeof value === 'string' && value.trim() ? value.trim() : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * 记住指定项目/场景下用户选中的 Bot ID。
+ */
+export function saveSelectedBotPreference(storage, scopeKey = ':default:::project', botId = null) {
+  if (!storage || typeof storage.setItem !== 'function' || !botId) return null;
+  let prev = {};
+  try {
+    const raw = typeof storage.getItem === 'function' ? storage.getItem(BOT_PICKER_PREF_KEY) : null;
+    const parsed = raw ? JSON.parse(raw) : null;
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) prev = parsed;
+  } catch { /* 损坏缓存忽略并覆写 */ }
+  const next = { ...prev, [scopeKey]: botId };
+  try {
+    storage.setItem(BOT_PICKER_PREF_KEY, JSON.stringify(next));
+  } catch { /* 存储不可用时静默忽略 */ }
+  return botId;
+}
+
+export function isOnlineBot(bot) {
+  if (!bot || typeof bot !== 'object' || bot.paused === true || bot.raw?.paused === true) return false;
+  const raw = String(bot.raw?.status ?? bot.status ?? '').trim().toLowerCase();
+  const norm = String(bot.status ?? '').trim().toLowerCase();
+  return raw !== 'offline' && raw !== 'paused' && raw !== 'unavailable'
+    && norm !== 'offline' && norm !== 'paused' && norm !== 'unavailable';
+}
+
+export function filterOnlineBots(bots = []) {
+  return Array.isArray(bots) ? bots.filter(isOnlineBot) : [];
+}
+
+/** 按与后端 wakeup-message.mjs 一致的优先级解析当前默认在线 Bot：受控 > 本地记忆 > 服务端记忆 > 首个在线可用 Bot。 */
+export function resolveDefaultBot({ bots = [], controlledBotId = null, storedBotId = null, sceneBots = null, selectedBot = null, groupId = null, pathname } = {}) {
+  const onlineBots = filterOnlineBots(normalizeBotDescriptors(bots, { pathname }));
+  if (!onlineBots.length) return null;
+  const matchedId = resolveSelectedBotId(onlineBots, controlledBotId, storedBotId, resolveServerBotId({ sceneBots, selectedBot, groupId }));
+  return (matchedId ? onlineBots.find(bot => bot.id === matchedId) : null) ?? onlineBots[0];
+}
+
+/** 解析当前生效的选中 Bot ID（受控 selectedBotId > 当前项目/场景本地记忆 > 服务端默认）。 */
+export function resolveSelectedBotId(bots = [], controlledBotId = null, storedBotId = null, serverBotId = null) {
+  if (!Array.isArray(bots) || !bots.length) return null;
+  for (const candidate of [controlledBotId, storedBotId, serverBotId]) {
+    const id = typeof candidate === 'string' ? candidate.trim() : '';
+    const match = id ? bots.find(bot => bot.id === id) : null;
+    if (match) return match.id;
+  }
+  return null;
+}
 
 const EFFORT_LABELS = Object.freeze({
   off: '关闭',
@@ -398,7 +597,12 @@ export function bindAgentPickerDismissListeners({
  */
 export function resolveNextListIndex(currentIndex, key, count) {
   if (!Number.isFinite(count) || count <= 0) return 0;
-  const safe = Number.isFinite(currentIndex) && currentIndex >= 0 && currentIndex < count ? currentIndex : 0;
+  if (!Number.isFinite(currentIndex) || currentIndex < 0) {
+    if (key === 'ArrowDown') return 0;
+    if (key === 'ArrowUp') return count - 1;
+    return 0;
+  }
+  const safe = currentIndex < count ? currentIndex : 0;
   if (key === 'ArrowDown') return (safe + 1) % count;
   if (key === 'ArrowUp') return (safe - 1 + count) % count;
   return safe;
@@ -483,125 +687,66 @@ export function scrollListActiveItemIntoView(listEl, activeIndex = 0, { selector
   return { scrolled: scrolled || Math.abs(nextScrollTop - prevScrollTop) > 0.5, prevScrollTop, nextScrollTop };
 }
 
-/**
- * 统一解析 AgentPickerPopover / AgentPickerPanel 的实际生效视图：
- * 0 会话且允许新建时自动直进 `create`，避免原始 `view="sessions"` 与 `activeView="create"` 失配。
- */
-export function resolveEffectivePickerView({
-  view = 'create',
-  linkOpen = false,
-  hasActions = false,
-  sessionCount = 0,
-  canCreate = true,
-} = {}) {
+/** 统一解析 AgentPickerPopover / AgentPickerPanel 的实际生效视图。 */
+export function resolveEffectivePickerView({ view = 'create', linkOpen = false, hasActions = false, sessionCount = 0, botCount = 0, hasBots = false, canCreate = true } = {}) {
   if (view === 'link' || (linkOpen && hasActions)) return 'link';
-  if (view === 'sessions' && sessionCount === 0 && canCreate) return 'create';
+  const hasTargets = sessionCount > 0 || Boolean(hasBots) || Number(botCount) > 0;
+  if (view === 'sessions' && !hasTargets && canCreate) return 'create';
   return view;
 }
 
-/**
- * 统一解析打开 Agent 选择面板时的初始视图：
- * 0 会话且支持新建、或已暂存待拉起配置时进入 `create`，其余默认进入 `sessions`。
- */
-export function resolveInitialPickerView({
-  agents = [],
-  launchAvailable = false,
-  pendingLaunchConfig = null,
-} = {}) {
+/** 统一解析打开面板的初始视图：暂存新建配置进 create；存在在线 Bot 或会话永远进 sessions；全空且可新建进 create。 */
+export function resolveInitialPickerView({ agents = [], launchAvailable = false, pendingLaunchConfig = null, hasBots = false } = {}) {
   if (pendingLaunchConfig?.agent) return 'create';
-  if ((!Array.isArray(agents) || agents.length === 0) && launchAvailable) return 'create';
-  return 'sessions';
+  if (Boolean(hasBots) || (Array.isArray(agents) && agents.length > 0)) return 'sessions';
+  return launchAvailable ? 'create' : 'sessions';
 }
 
-/**
- * 值语义比较两份新建会话配置是否一致，避免重复写入引起无意义重渲染。
- */
 export function isSameLaunchConfig(a, b) {
-  return (a?.agent ?? null) === (b?.agent ?? null)
-    && (a?.model ?? null) === (b?.model ?? null)
-    && (a?.effort ?? null) === (b?.effort ?? null);
+  return (a?.agent ?? null) === (b?.agent ?? null) && (a?.model ?? null) === (b?.model ?? null) && (a?.effort ?? null) === (b?.effort ?? null);
 }
 
-/**
- * 统一解析某 Agent 下的生效模型与思考深度（兼顾显式选中、已暂存配置与本地偏好）。
- */
-export function resolveCommittedLaunchSelection({
-  agentId = null,
-  modelId = null,
-  effort = null,
-  models = [],
-  preference = null,
-} = {}) {
+/** 统一解析某 Agent 下的生效模型与思考深度（兼顾显式选中、已暂存配置与本地偏好）。 */
+export function resolveCommittedLaunchSelection({ agentId = null, modelId = null, effort = null, models = [], preference = null } = {}) {
   const list = Array.isArray(models) ? models.filter(item => item?.id) : [];
-  const resolvedModel = (modelId ? list.find(item => item.id === modelId) : null)
-    ?? resolveSelectedLaunchModel(list, preference, agentId);
-  const activeModelId = resolvedModel?.id ?? null;
-  const effortOptions = (resolvedModel?.efforts ?? []).map(item => ({
-    value: item.value,
-    label: formatEffortLabel(item),
-  }));
-  let resolvedEffort = null;
-  if (effortOptions.length > 0) {
-    resolvedEffort = effort && effortOptions.some(item => item.value === effort)
-      ? effort
-      : resolveSelectedLaunchEffort(resolvedModel, preference, agentId);
-  }
-  return {
-    agent: agentId ?? null,
-    model: activeModelId,
-    effort: resolvedEffort,
-    resolvedModel: resolvedModel ?? null,
-    effortOptions,
-  };
+  const resolvedModel = (modelId ? list.find(item => item.id === modelId) : null) ?? resolveSelectedLaunchModel(list, preference, agentId);
+  const effortOptions = (resolvedModel?.efforts ?? []).map(item => ({ value: item.value, label: formatEffortLabel(item) }));
+  const resolvedEffort = effortOptions.length > 0
+    ? (effort && effortOptions.some(item => item.value === effort) ? effort : resolveSelectedLaunchEffort(resolvedModel, preference, agentId))
+    : null;
+  return { agent: agentId ?? null, model: resolvedModel?.id ?? null, effort: resolvedEffort, resolvedModel: resolvedModel ?? null, effortOptions };
 }
 
-/**
- * 处理列表鼠标悬停与键盘导航交接去重：
- * 忽略键盘滚屏在静止指针下合成的同坐标 mousemove，仅在真实指针移动时接管 hover。
- */
+/** 处理列表鼠标悬停与键盘导航交接去重。 */
 export function resolveListPointerHover(prevPtr, nextPtr, kbNav = false) {
-  const x = nextPtr?.x ?? null;
-  const y = nextPtr?.y ?? null;
-  if (prevPtr && prevPtr.x === x && prevPtr.y === y) {
-    return { ignore: true, nextPtr: prevPtr, clearKbNav: false };
-  }
+  const x = nextPtr?.x ?? null, y = nextPtr?.y ?? null;
+  if (prevPtr && prevPtr.x === x && prevPtr.y === y) return { ignore: true, nextPtr: prevPtr, clearKbNav: false };
   const hadPrev = Boolean(prevPtr && prevPtr.x !== null && prevPtr.y !== null);
   const updated = { x, y };
-  if (kbNav && !hadPrev) {
-    return { ignore: true, nextPtr: updated, clearKbNav: false };
-  }
+  if (kbNav && !hadPrev) return { ignore: true, nextPtr: updated, clearKbNav: false };
   return { ignore: false, nextPtr: updated, clearKbNav: true };
 }
 
-/**
- * 统一处理 Agent 会话选择列表的键盘导航（ArrowDown / ArrowUp 循环切换，Enter 确认当前高亮项）。
- */
-export function handleSessionListKeyDown(event, {
-  activeIndex = 0,
-  sessions = [],
-  canCreate = false,
-  hasActions = false,
-  onMove = null,
-  onSelectSession = null,
-  onCreate = null,
-  onOpenLink = null,
-} = {}) {
+/** 统一处理第一层对话目标列表（在线 Bot + 已连接会话 + 底部动作）的键盘导航。 */
+export function handleSessionListKeyDown(event, { activeIndex = 0, bots = [], sessions = [], canCreate = false, hasActions = false, onMove = null, onSelectBot = null, onSelectSession = null, onCreate = null, onOpenLink = null } = {}) {
   if (!event || event.defaultPrevented || event.isComposing || event.nativeEvent?.isComposing || event.keyCode === 229) return false;
   if (event.metaKey || event.ctrlKey || event.altKey) return false;
-  const navCount = sessions.length + (canCreate ? 1 : 0) + (hasActions ? 1 : 0);
+  const botCount = Array.isArray(bots) ? bots.length : 0;
+  const sessionCount = Array.isArray(sessions) ? sessions.length : 0;
+  const targetCount = botCount + sessionCount;
+  const navCount = targetCount + (canCreate ? 1 : 0) + (hasActions ? 1 : 0);
   if (navCount <= 0) return false;
   if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
-    event.preventDefault?.();
-    event.stopPropagation?.();
+    event.preventDefault?.(); event.stopPropagation?.();
     onMove?.(resolveNextListIndex(activeIndex, event.key, navCount));
     return true;
   }
   if (event.key === 'Enter' && !event.shiftKey) {
-    event.preventDefault?.();
-    event.stopPropagation?.();
+    event.preventDefault?.(); event.stopPropagation?.();
     const safeIdx = Math.max(0, Math.min(activeIndex, navCount - 1));
-    if (safeIdx < sessions.length) onSelectSession?.(sessions[safeIdx]);
-    else if (canCreate && safeIdx === sessions.length) onCreate?.();
+    if (safeIdx < botCount) onSelectBot?.(bots[safeIdx]);
+    else if (safeIdx < targetCount) onSelectSession?.(sessions[safeIdx - botCount]);
+    else if (canCreate && safeIdx === targetCount) onCreate?.();
     else if (hasActions) onOpenLink?.();
     return true;
   }

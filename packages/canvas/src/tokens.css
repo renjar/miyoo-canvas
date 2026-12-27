@@ -1,9 +1,12 @@
 :root {
   --colors-canvas: #F2F2F4;
   --colors-surface: #FFFFFF;
-  --fill-hover: rgb(120 120 128 / 8%);
-  --fill-selected: rgb(120 120 128 / 12%);
-  --fill-control: rgb(120 120 128 / 16%);
+  --fill-hover: rgb(120 120 128 / 7%);
+  --fill-selected: rgb(120 120 128 / 14%);
+  --fill-control: rgb(120 120 128 / 18%);
+  --fill-input: rgb(120 120 128 / 7%);
+  --fill-input-hover: rgb(120 120 128 / 11%);
+  --edge-input: rgb(24 24 27 / 8%);
   --fill-thumb: #FFFFFF;
   --colors-surface-sunken: var(--fill-control);
   --colors-surface-hover: var(--fill-hover);
@@ -33,8 +36,10 @@
 
   --glass-surface-opaque: #FAFAFB;
   --glass-surface: rgb(250 250 251 / 88%);
-  --glass-card-surface: rgb(255 255 255 / 72%);
-  --glass-card-border: rgb(24 24 27 / 8%);
+  --glass-drawer-surface: rgb(242 242 246 / 74%);
+  --glass-drawer-filter: blur(28px) saturate(1.65);
+  --glass-card-surface: rgb(255 255 255 / 88%);
+  --glass-card-border: rgb(24 24 27 / 6%);
   --glass-filter: blur(24px) saturate(1.5);
   --liquid-glass-surface: rgb(255 255 255 / 66%);
   --liquid-glass-filter: blur(32px) saturate(1.75);
@@ -88,6 +93,11 @@
   --rounded-composer-multiline: 18px;
   --rounded-capsule: 22px;
   --rounded-full: 9999px;
+  /* 按外层容器与交互场景划分的 hover / 选中背景语义圆角（同心圆角：内圆角 = 外圆角 - 间距） */
+  --rounded-hover-popover-item: calc(var(--rounded-panel) - 10px);
+  --rounded-hover-panel-item: var(--rounded-lg);
+  --rounded-hover-card-item: var(--rounded-md);
+  --rounded-hover-compact: var(--rounded-md);
   --spacing-xxs: 2px;
   --spacing-xs: 4px;
   --spacing-sm: 8px;
@@ -185,9 +195,12 @@
 :root[data-theme="dark"] {
   --colors-canvas: #0E0E10;
   --colors-surface: #1A1A1D;
-  --fill-hover: rgb(120 120 128 / 16%);
+  --fill-hover: rgb(120 120 128 / 14%);
   --fill-selected: rgb(120 120 128 / 24%);
   --fill-control: rgb(120 120 128 / 28%);
+  --fill-input: rgb(255 255 255 / 7%);
+  --fill-input-hover: rgb(255 255 255 / 11%);
+  --edge-input: rgb(255 255 255 / 10%);
   --fill-thumb: #4A4A50;
   --colors-surface-sunken: var(--fill-control);
   --colors-surface-hover: var(--fill-hover);
@@ -212,8 +225,9 @@
   --colors-pin-summary-text: var(--colors-text);
   --glass-surface-opaque: var(--colors-surface);
   --glass-surface: rgb(26 26 29 / 88%);
-  --glass-card-surface: rgb(255 255 255 / 5%);
-  --glass-card-border: rgb(255 255 255 / 8%);
+  --glass-drawer-surface: rgb(24 24 28 / 74%);
+  --glass-card-surface: rgb(255 255 255 / 8.5%);
+  --glass-card-border: rgb(255 255 255 / 9%);
   --liquid-glass-surface: rgb(32 32 38 / 64%);
   --liquid-glass-shadow: 0 0 0 1px rgb(255 255 255 / 8%), inset 0 1px 0 rgb(255 255 255 / 10%),
     0 10px 28px rgb(0 0 0 / 36%), 0 2px 8px rgb(0 0 0 / 20%);
@@ -275,23 +289,85 @@
   --flow-link-label-bg: #7E32DB;
 }
 
-[data-canvas-bg-swatch="default"] { --canvas-swatch: #F2F2F4; }
-[data-canvas-bg-swatch="pure"] { --canvas-swatch: #FFFFFF; }
-[data-canvas-bg-swatch="soft"] { --canvas-swatch: #E5E7EB; }
-[data-canvas-bg-swatch="warm"] { --canvas-swatch: #F3EFE8; }
-[data-canvas-bg-swatch="cool"] { --canvas-swatch: #E8EEF5; }
-[data-canvas-bg-swatch="charcoal"] { --canvas-swatch: #27272A; }
+[data-canvas-bg-swatch="default"] {
+  --canvas-swatch: #F2F2F4;
+  --canvas-swatch-label: rgb(24 24 27 / 58%);
+  --canvas-swatch-label-active: rgb(24 24 27 / 90%);
+  --canvas-swatch-ring: rgb(24 24 27 / 24%);
+}
+[data-canvas-bg-swatch="pure"] {
+  --canvas-swatch: #FFFFFF;
+  --canvas-swatch-label: rgb(24 24 27 / 58%);
+  --canvas-swatch-label-active: rgb(24 24 27 / 90%);
+  --canvas-swatch-ring: rgb(24 24 27 / 24%);
+}
+[data-canvas-bg-swatch="soft"] {
+  --canvas-swatch: #E5E7EB;
+  --canvas-swatch-label: rgb(24 24 27 / 58%);
+  --canvas-swatch-label-active: rgb(24 24 27 / 90%);
+  --canvas-swatch-ring: rgb(24 24 27 / 24%);
+}
+[data-canvas-bg-swatch="warm"] {
+  --canvas-swatch: #F3EFE8;
+  --canvas-swatch-label: rgb(24 24 27 / 58%);
+  --canvas-swatch-label-active: rgb(24 24 27 / 90%);
+  --canvas-swatch-ring: rgb(24 24 27 / 24%);
+}
+[data-canvas-bg-swatch="cool"] {
+  --canvas-swatch: #E8EEF5;
+  --canvas-swatch-label: rgb(24 24 27 / 58%);
+  --canvas-swatch-label-active: rgb(24 24 27 / 90%);
+  --canvas-swatch-ring: rgb(24 24 27 / 24%);
+}
+[data-canvas-bg-swatch="charcoal"] {
+  --canvas-swatch: #27272A;
+  --canvas-swatch-label: rgb(244 244 245 / 72%);
+  --canvas-swatch-label-active: rgb(244 244 245 / 95%);
+  --canvas-swatch-ring: rgb(244 244 245 / 34%);
+}
 
-:root[data-theme="dark"] [data-canvas-bg-swatch="default"] { --canvas-swatch: #0E0E10; }
-:root[data-theme="dark"] [data-canvas-bg-swatch="pure"] { --canvas-swatch: #09090B; }
-:root[data-theme="dark"] [data-canvas-bg-swatch="soft"] { --canvas-swatch: #18181C; }
-:root[data-theme="dark"] [data-canvas-bg-swatch="warm"] { --canvas-swatch: #1C1917; }
-:root[data-theme="dark"] [data-canvas-bg-swatch="cool"] { --canvas-swatch: #141923; }
-:root[data-theme="dark"] [data-canvas-bg-swatch="charcoal"] { --canvas-swatch: #27272A; }
+:root[data-theme="dark"] [data-canvas-bg-swatch="default"] {
+  --canvas-swatch: #0E0E10;
+  --canvas-swatch-label: rgb(244 244 245 / 68%);
+  --canvas-swatch-label-active: rgb(244 244 245 / 95%);
+  --canvas-swatch-ring: rgb(244 244 245 / 32%);
+}
+:root[data-theme="dark"] [data-canvas-bg-swatch="pure"] {
+  --canvas-swatch: #09090B;
+  --canvas-swatch-label: rgb(244 244 245 / 68%);
+  --canvas-swatch-label-active: rgb(244 244 245 / 95%);
+  --canvas-swatch-ring: rgb(244 244 245 / 32%);
+}
+:root[data-theme="dark"] [data-canvas-bg-swatch="soft"] {
+  --canvas-swatch: #18181C;
+  --canvas-swatch-label: rgb(244 244 245 / 68%);
+  --canvas-swatch-label-active: rgb(244 244 245 / 95%);
+  --canvas-swatch-ring: rgb(244 244 245 / 32%);
+}
+:root[data-theme="dark"] [data-canvas-bg-swatch="warm"] {
+  --canvas-swatch: #1C1917;
+  --canvas-swatch-label: rgb(244 244 245 / 68%);
+  --canvas-swatch-label-active: rgb(244 244 245 / 95%);
+  --canvas-swatch-ring: rgb(244 244 245 / 32%);
+}
+:root[data-theme="dark"] [data-canvas-bg-swatch="cool"] {
+  --canvas-swatch: #141923;
+  --canvas-swatch-label: rgb(244 244 245 / 68%);
+  --canvas-swatch-label-active: rgb(244 244 245 / 95%);
+  --canvas-swatch-ring: rgb(244 244 245 / 32%);
+}
+:root[data-theme="dark"] [data-canvas-bg-swatch="charcoal"] {
+  --canvas-swatch: #27272A;
+  --canvas-swatch-label: rgb(244 244 245 / 72%);
+  --canvas-swatch-label-active: rgb(244 244 245 / 95%);
+  --canvas-swatch-ring: rgb(244 244 245 / 34%);
+}
 
 @supports not ((backdrop-filter: blur(24px)) or (-webkit-backdrop-filter: blur(24px))) {
   :root, :root[data-theme="dark"] {
     --glass-surface: var(--glass-surface-opaque);
+    --glass-drawer-surface: var(--glass-surface-opaque);
+    --glass-drawer-filter: none;
     --glass-filter: none;
     --liquid-glass-surface: var(--glass-surface-opaque);
     --liquid-glass-filter: none;
@@ -302,6 +378,8 @@
 @media (prefers-reduced-transparency: reduce) {
   :root, :root[data-theme="dark"] {
     --glass-surface: var(--glass-surface-opaque);
+    --glass-drawer-surface: var(--glass-surface-opaque);
+    --glass-drawer-filter: none;
     --glass-filter: none;
     --liquid-glass-surface: var(--glass-surface-opaque);
     --liquid-glass-filter: none;

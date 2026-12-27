@@ -87,7 +87,7 @@ describe('ui/motion 统一出口与浮层/面板动效预设（#179）', () => {
     assert.match(shortcutHtml, /class="ui-shortcut-grid"/);
     assert.doesNotMatch(shortcutHtml, /<div class="ui-shortcut-grid" style="/, '网格不再包裹内层 motion.div 行内动画样式');
 
-    const { GlobalSettingsMenu } = await loadBundledModule('src/workspace/global-settings-menu.jsx', {
+    const { GlobalSettingsMenu, GlobalSettingsDrawerBody } = await loadBundledModule('src/workspace/global-settings-menu.jsx', {
       shimReactDom: true,
       jsx: 'automatic',
     });
@@ -95,7 +95,137 @@ describe('ui/motion 统一出口与浮层/面板动效预设（#179）', () => {
       profile: { name: '阿杰', avatar: { kind: 'preset', id: 'miyoo-1' } },
       sections: [],
     }));
-    assert.match(closedDrawerHtml, /data-state="closing"/);
-    assert.match(closedDrawerHtml, /global-settings-drawer/);
+    assert.match(closedDrawerHtml, /global-settings-trigger/);
+    assert.doesNotMatch(closedDrawerHtml, /global-settings-drawer/, '关闭态不再渲染废弃 Drawer 空壳');
+
+    const openOverlayHtml = renderToStaticMarkup(React.createElement(GlobalSettingsDrawerBody, {
+      drawerId: 'settings-motion-test',
+      open: true,
+      onClose: () => {},
+      onExited: () => {},
+      triggerLabel: '全局设置',
+      profile: { name: '阿杰', avatar: { kind: 'preset', id: 'miyoo-1' } },
+      sections: [],
+    }));
+    assert.match(openOverlayHtml, /class="global-settings-overlay"[^>]*data-state="open"/);
+    assert.match(openOverlayHtml, /class="global-settings-panel"/);
+    assert.doesNotMatch(openOverlayHtml, /<dialog\b/, '全局设置面板不再使用原生 dialog / Astryx Drawer');
+  });
+
+  test('[业务] getSettingsPanelMotionProps / SettingsPanelSurface / SettingsCategoryStage：毛玻璃首帧直出、无遮罩渐变且首次打开不淡入闪烁', async () => {
+    const motionModule = await loadBundledModule('src/ui/motion/index.jsx', {
+      shimReactDom: true,
+      jsx: 'automatic',
+    });
+    const {
+      getSettingsPanelMotionProps,
+      MOTION_PRESETS,
+      SETTINGS_MOTION_SPEC,
+      SettingsCategoryStage,
+      SettingsPanelSurface,
+    } = motionModule;
+
+    assert.equal(motionModule.getSettingsBackdropMotionProps, undefined, '废弃的遮罩透明度渐变动画导出必须已删除');
+    assert.equal(SETTINGS_MOTION_SPEC.panelOffsetX, MOTION_PRESETS.panelRight.from.x, '设置面板入场位移对齐 panelRight 轻量 8px');
+
+    const panel = getSettingsPanelMotionProps({ reduced: false });
+    assert.equal(panel.initial.opacity, 1, '毛玻璃面板入场首帧必须 opacity: 1');
+    assert.equal(panel.initial.x, SETTINGS_MOTION_SPEC.panelOffsetX);
+    assert.equal(panel.animate.x, 0);
+    assert.equal(panel.animate.transition.opacity.duration, 0);
+    assert.equal(panel.animate.transition.x.duration, SETTINGS_MOTION_SPEC.panelEnterDuration);
+    assert.equal(panel.exit.opacity, 0);
+    assert.equal(panel.exit.transition.duration, SETTINGS_MOTION_SPEC.panelExitDuration);
+
+    const reducedPanel = getSettingsPanelMotionProps({ reduced: true });
+    assert.equal(reducedPanel.initial.x, undefined, '减敏模式下关闭水平位移');
+    assert.equal(reducedPanel.exit.x, undefined, '减敏模式下关闭退场位移');
+    assert.equal(reducedPanel.animate.transition.duration, SETTINGS_MOTION_SPEC.reducedDuration);
+
+    // 静态渲染验证：遮罩层无透明度动画内联 style，且 SettingsCategoryStage 首帧直出无 opacity:0
+    const surfaceHtml = renderToStaticMarkup(React.createElement(SettingsPanelSurface, {
+      id: 'settings-glass-surface',
+      open: true,
+      onClose: () => {},
+      onExited: () => {},
+      label: '全局设置',
+    }, React.createElement(SettingsCategoryStage, {
+      categoryKey: 'appearance',
+    }, React.createElement('span', null, '外观内容'))));
+    assert.match(surfaceHtml, /class="global-settings-backdrop" data-testid="global-settings-backdrop" aria-hidden="true"><\/div>/);
+    assert.match(surfaceHtml, /class="global-settings-panel"/);
+    assert.match(surfaceHtml, /class="global-settings-stage"[^>]*><span>外观内容<\/span>/);
+    assert.doesNotMatch(surfaceHtml, /class="global-settings-stage"[^>]*opacity:\s*0/, '首次打开内容舞台不得从 opacity: 0 闪烁');
+
+    // 行为验证：SettingsCategoryStage 首次挂载 initial === false，切换 categoryKey 后才做 opacity: 0 → 1 极轻淡入
+    const { buildAndStop, canvasRoot } = await import('../helpers/esbuild-test-helper.mjs');
+    const builtStage = await buildAndStop({
+      absWorkingDir: canvasRoot,
+      entryPoints: ['src/ui/motion/settings-stack.jsx'],
+      bundle: true,
+      write: false,
+      format: 'esm',
+      platform: 'node',
+      jsx: 'automatic',
+      plugins: [{
+        name: 'stage-behavior-harness',
+        setup(plugin) {
+          plugin.onResolve({ filter: /^react$/ }, () => ({ path: 'mock-react', namespace: 'mock-react' }));
+          plugin.onLoad({ filter: /.*/, namespace: 'mock-react' }, () => ({
+            contents: `
+              const g = () => globalThis.__miyooStageReact;
+              export const useRef = (...a) => g().useRef(...a);
+              export const useEffect = (...a) => g().useEffect(...a);
+              export default { useRef, useEffect };
+            `,
+            loader: 'js',
+          }));
+          plugin.onResolve({ filter: /^react\/jsx-runtime$/ }, () => ({ path: 'mock-jsx', namespace: 'mock-jsx' }));
+          plugin.onLoad({ filter: /.*/, namespace: 'mock-jsx' }, () => ({
+            contents: `
+              export const jsx = (type, props, key) => ({ type, props, key });
+              export const jsxs = jsx;
+              export const Fragment = Symbol('Fragment');
+            `,
+            loader: 'js',
+          }));
+          plugin.onResolve({ filter: /^motion\/react$/ }, () => ({ path: 'mock-motion', namespace: 'mock-motion' }));
+          plugin.onLoad({ filter: /.*/, namespace: 'mock-motion' }, () => ({
+            contents: `
+              export const useReducedMotion = () => false;
+              export const AnimatePresence = ({ children }) => children;
+              export const motion = { div: 'motion.div', section: 'motion.section' };
+            `,
+            loader: 'js',
+          }));
+        },
+      }],
+    });
+    const stageMod = await import(`data:text/javascript;base64,${Buffer.from(builtStage.outputFiles[0].text, 'utf8').toString('base64')}`);
+    const refs = [];
+    const renderStage = categoryKey => {
+      let rIdx = 0;
+      const prev = globalThis.__miyooStageReact;
+      globalThis.__miyooStageReact = {
+        useRef: init => {
+          const i = rIdx++;
+          if (!(i in refs)) refs[i] = { current: init };
+          return refs[i];
+        },
+        useEffect: () => {},
+      };
+      try {
+        return stageMod.SettingsCategoryStage({ categoryKey, children: null });
+      } finally {
+        globalThis.__miyooStageReact = prev;
+      }
+    };
+    const firstRender = renderStage('appearance');
+    assert.equal(firstRender.props.initial, false, '面板首次打开时 SettingsCategoryStage 必须 initial={false}');
+    assert.equal(firstRender.props.transition.duration, 0);
+
+    const switchedRender = renderStage('ai-voice');
+    assert.deepEqual(switchedRender.props.initial, { opacity: 0 }, '用户手动切换 Tab 时才执行轻量淡入');
+    assert.equal(switchedRender.props.transition.duration, SETTINGS_MOTION_SPEC.stageEnterDuration);
   });
 });

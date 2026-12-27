@@ -161,6 +161,7 @@ async function loadStatefulPickerModule() {
             export const useEffect = (...a) => H().useEffect(...a);
             export const useLayoutEffect = (...a) => H().useLayoutEffect(...a);
             export const useSyncExternalStore = (...a) => H().useSyncExternalStore(...a);
+            export const useId = () => ':test-id:';
             export const createContext = v => ({ Provider: ({ children }) => children, _v: v });
             export const useContext = c => c._v;
             export const forwardRef = fn => props => fn(props, null);
@@ -199,8 +200,10 @@ async function loadStatefulPickerModule() {
             const span = props => ({ type: 'span', props });
             export const motion = { div, span, button: props => ({ type: 'button', props }) };
             export const AnimatePresence = ({ children }) => children;
+            export const LayoutGroup = ({ children }) => children;
             export const Presence = ({ show, children }) => (show ? children : null);
             export const MotionList = ({ children }) => children;
+            export const SHARED_LAYOUT_SPRING = { type: 'spring', stiffness: 380, damping: 32, mass: 0.8 };
             export const useReducedMotion = () => true;
             export const useMotionValue = init => {
               const r = globalThis.__FAKE_PICKER_HOOKS__.useRef(null);
@@ -218,6 +221,7 @@ async function loadStatefulPickerModule() {
           contents: `
             export const Button = props => ({ type: 'button', props });
             export const IconButton = props => ({ type: 'button', props });
+            export const StatusDot = props => ({ type: 'span', props });
             export const Text = props => ({ type: 'span', props });
             export const Tooltip = ({ children }) => children;
             export const MiYooProvider = ({ children }) => children;
@@ -375,10 +379,11 @@ test('[业务] AgentPickerPanel hover 绝不改 selectedModelId、移出列表�
 
     let models = getModels(tree);
     assert.equal(models[0].props['data-selected'], 'true');
-    assert.equal(models[0].props['data-model-active'], 'true');
+    assert.equal(models[0].props['data-model-active'], undefined, '初始未 hover/未按方向键时不预先显示 hover 胶囊');
     assert.equal(hasGlyph(models[0], 'Check'), true, '首帧已选行必须显示 ✓');
     assert.equal(hasGlyph(models[1], 'Check'), false);
-    assert.equal(getPill(tree).props['data-selected'], 'true');
+    assert.equal(getPill(tree).props['data-selected'], undefined, 'hover 胶囊不再通过 data-selected 冒充选中态');
+    assert.equal(getPill(tree).props.style.opacity.get(), 0, '初始未 hover/未按方向键时 hover 胶囊必须隐藏');
     assert.equal(hasGlyph(getPill(tree), 'Check'), false, '滑动胶囊内绝不能放 ✓');
     assert.deepEqual(getEffort(tree).props.options.map(o => o.value), ['low', 'medium', 'high']);
 
@@ -386,26 +391,26 @@ test('[业务] AgentPickerPanel hover 绝不改 selectedModelId、移出列表�
     models[1].props.onMouseMove({ clientX: 120, clientY: 64 });
     tree = render();
     models = getModels(tree);
-    assert.equal(models[0].props['data-selected'], 'true', 'hover 别的模型后原已选模型 sonnet-4 必须保持 selected');
+    assert.equal(models[0].props['data-selected'], 'true', 'hover 别的模型后原已选模型 sonnet-4 必须保持 selected 深底');
     assert.equal(models[0].props['data-model-active'], undefined, '悬停胶囊应移到 opus-4');
     assert.equal(hasGlyph(models[0], 'Check'), true, '✓ 必须留在原已选行 sonnet-4 上');
     assert.equal(models[1].props['data-selected'], undefined, '仅 hover 的 opus-4 绝不能被标为 selected');
-    assert.equal(models[1].props['data-model-active'], 'true', 'hover 行由滑动胶囊高亮承托');
+    assert.equal(models[1].props['data-model-active'], 'true', 'hover 行由浅色滑动胶囊高亮承托');
     assert.equal(hasGlyph(models[1], 'Check'), false, '绝不把 ✓ 错移到仅 hover 的行上');
     assert.equal(getPill(tree).props['data-selected'], undefined);
     assert.deepEqual(getEffort(tree).props.options.map(o => o.value), ['low', 'medium', 'high'], 'hover 绝不改动底部推理等级选项');
     assert.equal(selectionEvents.length, 0, 'hover 绝不触发 onSelectionChange');
     assert.equal(loadAgentLaunchPreference(storage).modelId, null, 'hover 绝不写本地偏好');
 
-    // 3) 鼠标移出模型列表（如向下拖底部推理等级滑杆）：hover 清除，高亮胶囊与选中态稳稳回到 sonnet-4
+    // 3) 鼠标移出模型列表（如向下拖底部推理等级滑杆）：hover 清除，不残留多余胶囊，已选行保持自身深底
     const modelList = findElements(tree, el => el?.props?.['data-testid'] === 'agent-launch-models')[0];
     modelList.props.onMouseLeave();
     tree = render();
     models = getModels(tree);
     assert.equal(models[0].props['data-selected'], 'true');
-    assert.equal(models[0].props['data-model-active'], 'true', '鼠标移出列表后选中态背景必须稳稳停留于已选行');
+    assert.equal(models[0].props['data-model-active'], undefined, '鼠标移出列表后清除临时 hover 态');
+    assert.equal(getPill(tree).props.style.opacity.get(), 0, '鼠标移出列表后 hover 胶囊隐藏');
     assert.equal(hasGlyph(models[0], 'Check'), true);
-    assert.equal(getPill(tree).props['data-selected'], 'true');
     assert.equal(selectionEvents.length, 0);
 
     // 4) 鼠标明确点击 opus-4：立即切换 selectedModelId、✓、effort 选项、通知 onSelectionChange 并持久化偏好
@@ -415,9 +420,10 @@ test('[业务] AgentPickerPanel hover 绝不改 selectedModelId、移出列表�
     assert.equal(models[0].props['data-selected'], undefined);
     assert.equal(hasGlyph(models[0], 'Check'), false);
     assert.equal(models[1].props['data-selected'], 'true');
-    assert.equal(models[1].props['data-model-active'], 'true');
+    assert.equal(models[1].props['data-model-active'], undefined);
+    assert.equal(getPill(tree).props.style.opacity.get(), 0, '选中完成后胶囊隐藏，避免叠黑');
     assert.equal(hasGlyph(models[1], 'Check'), true);
-    assert.equal(getPill(tree).props['data-selected'], 'true');
+    assert.equal(getPill(tree).props['data-selected'], undefined);
     assert.deepEqual(getEffort(tree).props.options.map(o => o.value), ['medium', 'xhigh']);
     assert.equal(getEffort(tree).props.value, 'medium');
     assert.deepEqual(selectionEvents, [{ agent: 'claude', model: 'opus-4', effort: 'medium' }]);
@@ -494,7 +500,7 @@ test('[业务] AgentPickerPanel 键盘 ↑/↓ + ←/→ + Enter 全闭环，且
     assert.equal(ensured.length, 0, 'open=false 不应触发 ensureModels');
     assert.equal(selectionEvents.length, 0);
 
-    // 2) open=true：键盘 ↓ 切到 opus-4 → → 切推理等级到 xhigh → Enter（带宿主发送钮且无待发消息）确认配置并关闭
+    // 2) open=true：键盘 ↓ 仅移动 hover 光标到 opus-4，绝不改 selected/对勾/storage/onSelectionChange
     render({ open: true });
     assert.equal(mockDoc.listenerCount('keydown'), 1);
 
@@ -502,9 +508,23 @@ test('[业务] AgentPickerPanel 键盘 ↑/↓ + ←/→ + Enter 全闭环，且
     assert.equal(downRes.prevented, true);
     let tree = render({ open: true });
     let models = findElements(tree, el => el?.props?.['data-testid'] === 'agent-launch-model');
-    assert.equal(models[1].props['data-selected'], 'true');
-    assert.equal(models[1].props['data-model-active'], 'true');
+    assert.equal(models[0].props['data-selected'], 'true', '按 ↓ 后原已选 sonnet-4 必须保持选中深底');
+    assert.equal(hasGlyph(models[0], 'Check'), true, '按 ↓ 后 ✓ 必须留在 sonnet-4');
+    assert.equal(models[1].props['data-selected'], undefined, '按 ↓ 绝不得直接修改已选模型');
+    assert.equal(models[1].props['data-model-active'], 'true', '按 ↓ 仅将浅色 hover 光标移到 opus-4');
+    assert.equal(selectionEvents.length, 0, '按 ↓ 绝不得触发 onSelectionChange');
+    assert.equal(loadAgentLaunchPreference(storage).modelId, null, '按 ↓ 绝不得写入 storage');
+
+    // 2b) 首次 Enter 提交选中当前 hover 的 opus-4，并保留面板打开（便于继续调思考深度或再按 Enter 确认）
+    const enterSelectRes = mockDoc.dispatchKeyDown({ key: 'Enter' });
+    assert.equal(enterSelectRes.prevented, true);
+    tree = render({ open: true });
+    models = findElements(tree, el => el?.props?.['data-testid'] === 'agent-launch-model');
+    assert.equal(models[1].props['data-selected'], 'true', '首次 Enter 后 opus-4 应被正式选中');
+    assert.equal(models[1].props['data-model-active'], undefined, '选中后临时 hover 光标清除');
     assert.equal(hasGlyph(models[1], 'Check'), true);
+    assert.equal(closeReasons.length, 0, '首次 Enter 切换模型后保留面板不关闭');
+    assert.equal(confirmCalls.length, 0);
     assert.deepEqual(selectionEvents.at(-1), { agent: 'claude', model: 'opus-4', effort: 'medium' });
 
     const rightRes = mockDoc.dispatchKeyDown({ key: 'ArrowRight' });
@@ -512,10 +532,11 @@ test('[业务] AgentPickerPanel 键盘 ↑/↓ + ←/→ + Enter 全闭环，且
     render({ open: true });
     assert.deepEqual(selectionEvents.at(-1), { agent: 'claude', model: 'opus-4', effort: 'xhigh' });
 
+    // 2c) 再次 Enter（无待提交的非已选 hover）确认配置并关闭
     const enterCloseRes = mockDoc.dispatchKeyDown({ key: 'Enter' });
     assert.equal(enterCloseRes.prevented, true);
     assert.deepEqual(closeReasons, ['confirmed']);
-    assert.equal(confirmCalls.length, 0, '带宿主发送钮且无 pendingSubmit 时按 Enter 仅确认关闭不直发');
+    assert.equal(confirmCalls.length, 0, '带宿主发送钮且无 pendingSubmit 时第二次 Enter 仅确认关闭不直发');
 
     // 3) hasPendingSubmit=true 时按 Enter 直接按所选 model/effort 拉起新会话
     render({ open: true, hasPendingSubmit: true });
@@ -577,22 +598,36 @@ test('[业务] 已有活跃会话打开看一眼/进 create 未操作就返回�
   };
 
   try {
-    // 1) 打开已有会话列表：首帧即高亮已绑定会话 sess-2，且绝不触发 onSelectionChange
+    // 1) 打开已有会话列表：仅已绑定会话 sess-2 保留 selected 深底，初始不预先显示 hover 胶囊，且绝不触发 onSelectionChange
     let tree = render({ view: 'sessions' });
     let entries = findElements(tree, el => el?.props?.['data-agent-session-entry']);
-    assert.equal(entries[1].props['data-active'], 'true', '首次打开 sessions 必须立刻高亮当前 selectedAgentId');
+    let wraps = findElements(tree, el => el?.props?.className === 'agent-picker-session-row-wrap');
+    assert.equal(wraps[1].props['data-target-selected'], 'true', '首次打开 sessions 已选会话 sess-2 保持深色选中底');
+    assert.equal(entries[1].props['data-active'], undefined, '初始未 hover/未按方向键时不预先标记 data-active hover 态');
     assert.equal(selectionEvents.length, 0);
 
-    // 2) 悬停底部「新建会话」后鼠标移出整个面板：高亮自动回到已选会话 sess-2
+    // 2) 悬停底部「新建会话」时 hover 转移到底部动作，原已选 sess-2 保持深底；移出后 hover 清除
     const createBtn = findElements(tree, el => el?.props?.['data-testid'] === 'agent-create-session-trigger')[0];
     createBtn.props.onMouseMove({ clientX: 80, clientY: 160 });
     tree = render({ view: 'sessions' });
     assert.equal(findElements(tree, el => el?.props?.['data-testid'] === 'agent-create-session-trigger')[0].props['data-active'], 'true');
+    wraps = findElements(tree, el => el?.props?.className === 'agent-picker-session-row-wrap');
+    assert.equal(wraps[1].props['data-target-selected'], 'true', '悬停其他行时已选 sess-2 必须保持选中深底');
     const sessionsRoot = findElements(tree, el => el?.props?.['data-testid'] === 'agent-session-list')[0];
     sessionsRoot.props.onMouseLeave();
     tree = render({ view: 'sessions' });
     entries = findElements(tree, el => el?.props?.['data-agent-session-entry']);
-    assert.equal(entries[1].props['data-active'], 'true', '鼠标移出 sessions 面板后高亮应回归已选会话');
+    wraps = findElements(tree, el => el?.props?.className === 'agent-picker-session-row-wrap');
+    assert.equal(entries[1].props['data-active'], undefined, '鼠标移出 sessions 面板后清除临时 hover 态');
+    assert.equal(wraps[1].props['data-target-selected'], 'true', '鼠标移出后已选会话保持深底');
+
+    // 2b) 键盘 ↓ 从已选 sess-2(index 1) 移到底部「新建会话」(index 2) 贯通且不改变选中项
+    const sDown = mockDoc.dispatchKeyDown({ key: 'ArrowDown' });
+    assert.equal(sDown.prevented, true);
+    tree = render({ view: 'sessions' });
+    assert.equal(findElements(tree, el => el?.props?.['data-testid'] === 'agent-create-session-trigger')[0].props['data-active'], 'true');
+    wraps = findElements(tree, el => el?.props?.className === 'agent-picker-session-row-wrap');
+    assert.equal(wraps[1].props['data-target-selected'], 'true', '方向键移动到新建会话时已选 sess-2 仍保持深底');
 
     // 3) 切进 create 视图仅查看（甚至 hover 扫过模型列表），不点击直接点 ← 返回 sessions：绝不污染 pendingLaunchConfig
     tree = render({ view: 'create' });
@@ -618,9 +653,31 @@ test('[业务] 已有活跃会话打开看一眼/进 create 未操作就返回�
     assert.equal(handled, true);
     assert.equal(picked, 'sess-2');
 
+    // 4b) 第一层统一列表（在线 Bot + 已连接会话 + 新建会话）共用键盘 Enter 路由
+    const bots = [{ id: 'bot-1', name: '设计助手', status: 'available' }];
+    let pickedBot = null;
+    let pickedSessionFromUnified = null;
+    let openedCreateFromUnified = false;
+    handleSessionListKeyDown(
+      { key: 'Enter', preventDefault() {}, stopPropagation() {} },
+      { activeIndex: 0, bots, sessions, canCreate: true, onSelectBot: b => { pickedBot = b.id; } },
+    );
+    handleSessionListKeyDown(
+      { key: 'Enter', preventDefault() {}, stopPropagation() {} },
+      { activeIndex: 2, bots, sessions, canCreate: true, onSelectSession: s => { pickedSessionFromUnified = s.agentId; } },
+    );
+    handleSessionListKeyDown(
+      { key: 'Enter', preventDefault() {}, stopPropagation() {} },
+      { activeIndex: 3, bots, sessions, canCreate: true, onCreate: () => { openedCreateFromUnified = true; } },
+    );
+    assert.equal(pickedBot, 'bot-1');
+    assert.equal(pickedSessionFromUnified, 'sess-2');
+    assert.equal(openedCreateFromUnified, true);
+
     // 5) resolveInitialPickerView 与 isSameLaunchConfig 契约
     assert.equal(resolveInitialPickerView({ agents: sessions, launchAvailable: true, pendingLaunchConfig: null }), 'sessions');
-    assert.equal(resolveInitialPickerView({ agents: [], launchAvailable: true, pendingLaunchConfig: null }), 'create');
+    assert.equal(resolveInitialPickerView({ agents: [], launchAvailable: true, pendingLaunchConfig: null, hasBots: true }), 'sessions');
+    assert.equal(resolveInitialPickerView({ agents: [], launchAvailable: true, pendingLaunchConfig: null, hasBots: false }), 'create');
     assert.equal(resolveInitialPickerView({ agents: sessions, launchAvailable: true, pendingLaunchConfig: { agent: 'codex', model: 'gpt-5', effort: 'high' } }), 'create');
     assert.equal(isSameLaunchConfig({ agent: 'claude', model: 'opus-4', effort: 'high' }, { agent: 'claude', model: 'opus-4', effort: 'high' }), true);
     assert.equal(isSameLaunchConfig({ agent: 'claude', model: 'opus-4', effort: 'high' }, { agent: 'claude', model: 'sonnet-4', effort: 'high' }), false);

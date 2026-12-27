@@ -6,6 +6,19 @@ import { loadBundledModule } from '../helpers/esbuild-test-helper.mjs';
 import { measureDomAnchor } from '../../src/agents/companion-anchor-dom.mjs';
 import { createCompanionStreamStore } from '../../src/agents/companion-stream-store.mjs';
 
+function findElementInTree(node, predicate) {
+  if (!node || typeof node !== 'object') return null;
+  if (Array.isArray(node)) {
+    for (const item of node) {
+      const hit = findElementInTree(item, predicate);
+      if (hit) return hit;
+    }
+    return null;
+  }
+  if (predicate(node)) return node;
+  return findElementInTree(node.props?.children, predicate);
+}
+
 test('[业务] #241 空画布全局 Chat 入口：0 场景/空画板唯一居中展示且不与 EMPTY_SCENE 随行球双显，有画板即退场、只读隐藏', async () => {
   const { EmptyCanvasChatLanding, shouldShowEmptyCanvasChat } = await loadBundledModule('src/agents/empty-canvas-chat.jsx', {
     shimReactDom: true,
@@ -68,12 +81,16 @@ test('[业务] #241 空画布全局 Chat 入口：0 场景/空画板唯一居中
   assert.equal(readonlyHtml, '');
 });
 
-test('[业务] #241 胶囊态与会话卡共享原生 ChatComposerDrawer 渲染样式改动与已选能力 Token', async () => {
+test('[业务] #241 胶囊态与会话卡共享原生语义 CompanionContextDrawer 默认收起并渲染样式改动与已选能力 Token', async () => {
   const { CompanionCapsule } = await loadBundledModule('src/agents/companion-capsule.jsx', {
     shimReactDom: true,
     jsx: 'automatic',
   });
   const { CompanionSessionCard } = await loadBundledModule('src/agents/companion-session-card.jsx', {
+    shimReactDom: true,
+    jsx: 'automatic',
+  });
+  const { CompanionContextDrawer } = await loadBundledModule('src/ui/companion-composer.jsx', {
     shimReactDom: true,
     jsx: 'automatic',
   });
@@ -97,8 +114,14 @@ test('[业务] #241 胶囊态与会话卡共享原生 ChatComposerDrawer 渲染�
     store,
   }));
 
-  // 两者均通过原生 ChatComposerDrawer 输出相同结构（companion-style-diffs + Token 文案）
+  // 两者均默认收起且通过统一 CompanionContextDrawer 输出相同结构（无 ChatComposerDrawer 套壳）
   for (const html of [capsuleHtml, cardHtml]) {
+    assert.match(html, /class="companion-context-drawer /);
+    assert.match(html, /data-collapsed="true"/);
+    assert.match(html, /aria-expanded="false"/);
+    assert.match(html, /aria-controls="[^"]+"/);
+    assert.match(html, /inert=""/);
+    assert.doesNotMatch(html, /astryx-chat-composer-drawer/);
     assert.match(html, /data-testid="companion-style-diffs"/);
     assert.match(html, /圆角: 8px → 16px/);
     assert.match(html, /\/design-review/);
@@ -110,4 +133,48 @@ test('[业务] #241 胶囊态与会话卡共享原生 ChatComposerDrawer 渲染�
   assert.match(capsuleHtml, /data-testid="companion-active-chips"/);
   assert.match(cardHtml, /data-testid="companion-card-context-drawer"/);
   assert.match(cardHtml, /data-testid="companion-card-active-chips"/);
+
+  // 验证展开/收起（点击与 Enter / Space 键盘触发）及移除 Skill / MCP / 撤销样式回调
+  const collapseChanges = [];
+  const removedSkills = [];
+  const removedMcps = [];
+  let undoCount = 0;
+  let capturedToggle = null;
+  let capturedRemoveSkill = null;
+  let capturedRemoveMcp = null;
+  let capturedUndo = null;
+  function DrawerProbe(props) {
+    const tree = CompanionContextDrawer(props);
+    capturedToggle = findElementInTree(tree, el => el?.props?.className === 'companion-context-drawer-toggle');
+    capturedRemoveSkill = findElementInTree(tree, el => el?.props?.label === '/design-review');
+    capturedRemoveMcp = findElementInTree(tree, el => el?.props?.label === 'MCP: figma');
+    capturedUndo = findElementInTree(tree, el => el?.props?.['data-testid'] === 'companion-style-undo');
+    return tree;
+  }
+  const expandedHtml = renderToStaticMarkup(React.createElement(DrawerProbe, {
+    styleDiffs,
+    selectedSkills: ['design-review'],
+    selectedMcps: ['figma'],
+    isCollapsed: false,
+    onCollapsedChange: next => collapseChanges.push(next),
+    onRemoveSkill: id => removedSkills.push(id),
+    onRemoveMcp: id => removedMcps.push(id),
+    onUndoPendingStyles: () => { undoCount += 1; },
+  }));
+  assert.match(expandedHtml, /aria-expanded="true"/);
+  assert.doesNotMatch(expandedHtml, /data-collapsed="true"/);
+  assert.doesNotMatch(expandedHtml, /inert=""/);
+  assert.ok(capturedToggle);
+  capturedToggle.props.onClick();
+  let prevented = 0;
+  capturedToggle.props.onKeyDown({ key: 'Enter', preventDefault: () => { prevented += 1; } });
+  capturedToggle.props.onKeyDown({ key: ' ', preventDefault: () => { prevented += 1; } });
+  assert.deepEqual(collapseChanges, [true, true, true]);
+  assert.equal(prevented, 2);
+  capturedRemoveSkill.props.onRemove();
+  capturedRemoveMcp.props.onRemove();
+  capturedUndo.props.onRemove();
+  assert.deepEqual(removedSkills, ['design-review']);
+  assert.deepEqual(removedMcps, ['figma']);
+  assert.equal(undoCount, 1);
 });

@@ -7,8 +7,10 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { buildAndStop, loadBundledModule } from '../helpers/esbuild-test-helper.mjs';
 import {
   COMPANION_ANCHOR_KINDS,
+  bindCompanionPointerTracker,
   createCompanionEntryState,
   reduceCompanionEntry,
+  shouldRecordCompanionPointerEvent,
 } from '../../src/agents/companion-entry-model.mjs';
 import { createCompanionStreamStore } from '../../src/agents/companion-stream-store.mjs';
 
@@ -108,7 +110,8 @@ test('[业务] #130 P1 回归：retractingPinId 260ms 兜底定时器不被自�
               export const useLayoutEffect = (...a) => H().useLayoutEffect(...a);
               export const useSyncExternalStore = (...a) => H().useSyncExternalStore(...a);
               export const useId = () => 'test-id';
-              export default { useState, useReducer, useRef, useMemo, useCallback, useEffect, useLayoutEffect, useSyncExternalStore, useId };
+              export const startTransition = fn => fn();
+              export default { startTransition, useState, useReducer, useRef, useMemo, useCallback, useEffect, useLayoutEffect, useSyncExternalStore, useId };
             `,
             loader: 'js',
           }));
@@ -557,7 +560,7 @@ test('[业务] 单调实例计数防残影复活、Escape 卸载失焦防护与�
         }));
         plugin.onResolve({ filter: /^\.\.\/ui\// }, () => ({ path: 'uin', namespace: 'uin' }));
         plugin.onLoad({ filter: /.*/, namespace: 'uin' }, () => ({
-          contents: 'export const motion = { button: "button" }; export const useMotionValue = () => ({}); export const AVATAR_LOOK_RADIUS_PX = 3; export const MiyooAvatar = () => null; export const computeAvatarLookOffset = () => ({ x: 0, y: 0 }); export const resolveTabIcon = () => null;',
+          contents: 'export const motion = { button: "button" }; export const useMotionValue = () => ({}); export const AVATAR_LOOK_RADIUS_PX = 3; export const MiyooAvatar = () => null; export const computeAvatarLookOffset = () => ({ x: 0, y: 0 }); export const resolveTabIcon = () => null; export const Glyph = () => null;',
           loader: 'js',
         }));
       },
@@ -582,5 +585,50 @@ test('[业务] 单调实例计数防残影复活、Escape 卸载失焦防护与�
   } finally {
     delete globalThis.__NONCE_REFS__;
   }
+});
+
+test('[回归] shouldRecordCompanionPointerEvent 排除设置面板/弹层且 bindCompanionPointerTracker 严禁捕获期监听 click', () => {
+  const makeTarget = matched => ({
+    closest(selector) {
+      return selector.split(',').map(s => s.trim()).includes(matched) ? {} : null;
+    },
+  });
+  for (const selector of [
+    '.global-settings-overlay',
+    '.global-settings-panel',
+    '[data-testid="global-settings-drawer"]',
+    '[data-testid="global-settings-panel"]',
+    '[role="dialog"]',
+    'dialog',
+    '[popover]',
+  ]) {
+    for (const type of ['click', 'pointerdown']) {
+      assert.equal(
+        shouldRecordCompanionPointerEvent({ type, clientX: 120, clientY: 240, target: makeTarget(selector) }),
+        false,
+        `${type} inside ${selector} must be ignored`,
+      );
+    }
+  }
+
+  assert.equal(
+    shouldRecordCompanionPointerEvent({ type: 'click', clientX: 120, clientY: 240, target: makeTarget('.canvas-plane') }),
+    true,
+  );
+
+  const added = [];
+  const removed = [];
+  const fakeWin = {
+    addEventListener(type, fn, opts) { added.push({ type, fn, opts }); },
+    removeEventListener(type, fn, opts) { removed.push({ type, fn, opts }); },
+  };
+  const dispose = bindCompanionPointerTracker({ win: fakeWin, doc: null, onCommitPoint: () => {} });
+  const clickAdd = added.find(item => item.type === 'click');
+  assert.ok(clickAdd, 'click listener must be registered');
+  assert.equal(clickAdd.opts?.capture, false, 'click listener must use bubble phase (capture: false)');
+  dispose();
+  const clickRemove = removed.find(item => item.type === 'click');
+  assert.ok(clickRemove, 'click listener must be removed on dispose');
+  assert.equal(clickRemove.opts?.capture, false, 'click listener removal must match capture: false');
 });
 

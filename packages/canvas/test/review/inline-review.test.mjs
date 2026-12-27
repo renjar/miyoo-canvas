@@ -342,15 +342,15 @@ test('右上角全局设置入口仅保留头像，点击直接打开统一右�
 
   const menuSource = readFileSync(path.join(canvasRoot, 'src/workspace/global-settings-menu.jsx'), 'utf8');
   assert.doesNotMatch(menuSource, /<DropdownMenu/);
-  assert.match(menuSource, /<Drawer[\s\S]*global-settings-drawer[\s\S]*side="end"/);
-  assert.doesNotMatch(menuSource, /<Dialog/);
+  assert.doesNotMatch(menuSource, /<(?:Drawer|Collapsible|Dialog)\b/);
+  assert.match(menuSource, /createPortal\(/);
 
   const workspaceSource = readFileSync(path.join(canvasRoot, 'src/workspace.jsx'), 'utf8');
-  assert.match(workspaceSource, /data-testid="comment-author-chip"[\s\S]*<GlobalSettingsMenu[\s\S]*sections=\{globalSettingsSections\}/);
-  assert.doesNotMatch(menuSource, /global-settings-theme/);
+  assert.match(workspaceSource, /data-testid="comment-author-chip"[\s\S]*<GlobalSettingsMenu[\s\S]*capabilities=\{capabilities\}/);
+  assert.match(menuSource, /id:\s*'theme'[\s\S]*global-settings-theme/);
   assert.doesNotMatch(menuSource, /global-settings-a11y/);
   assert.match(menuSource, /id:\s*'font-size'[\s\S]*label:\s*'字体大小'[\s\S]*global-settings-font-size/);
-  assert.doesNotMatch(menuSource, /hide-device-notch|global-settings-hide-device-notch/);
+  assert.match(menuSource, /<SettingsPanelSurface[\s\S]*global-settings-panel/);
 
   const headerSource = readFileSync(path.join(canvasRoot, 'src/workspace/workspace-header.jsx'), 'utf8');
   assert.match(headerSource, /<ThemeToggle\s+inCapsule\s*\/>/);
@@ -370,9 +370,9 @@ test('右上角全局设置入口仅保留头像，点击直接打开统一右�
 
   const shellCss = readFileSync(path.join(canvasRoot, 'src/ui/shell.css'), 'utf8');
   const motionCss = readFileSync(path.join(canvasRoot, 'src/ui/motion/motion.css'), 'utf8');
-  assert.match(shellCss, /global-settings-drawer[\s\S]*inset-block-start:\s*var\(--spacing-sm\)[\s\S]*inset-inline-end:\s*var\(--spacing-sm\)[\s\S]*block-size:\s*calc\(100dvh - 2 \* var\(--spacing-sm\)\)/);
-  assert.match(motionCss, /global-settings-drawer[\s\S]*translateX\(calc\(100% \+ var\(--spacing-sm\)\)\)/);
-  assert.match(motionCss, /@media \(prefers-reduced-motion: reduce\)[\s\S]*global-settings-drawer[\s\S]*transform:\s*none/);
+  assert.doesNotMatch(shellCss, /dialog\.ui-drawer\.global-settings-drawer/, '废弃的 Drawer 覆盖补丁已彻底清除');
+  assert.doesNotMatch(motionCss, /dialog\.ui-drawer\.global-settings-drawer/, '废弃的 Drawer 动效补丁已彻底清除');
+  assert.match(shellCss, /\.global-settings-panel\s*\{[\s\S]*inset-block:\s*var\(--spacing-sm\)[\s\S]*inset-inline-end:\s*var\(--spacing-sm\)[\s\S]*block-size:\s*calc\(100dvh - 2 \* var\(--spacing-sm\)\)[\s\S]*background-color:\s*var\(--glass-drawer-surface\);[\s\S]*backdrop-filter:\s*var\(--glass-drawer-filter\);/);
 
   const { ReviewAuthorEditor } = await loadBundledModule('src/review/review-author-popover.jsx');
   const editorMarkup = renderToStaticMarkup(React.createElement(ReviewAuthorEditor, {

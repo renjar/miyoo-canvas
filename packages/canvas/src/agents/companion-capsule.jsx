@@ -3,7 +3,9 @@ import { ChatSendButton, IconButton, Text } from '../ui/controls';
 import { CompanionInlineError } from './companion-inline-error';
 import { Glyph } from '../ui/icons';
 import { MiyooAvatar } from '../ui/miyoo-avatar';
-import { VoicePill } from '../ui/voice-pill';
+import { VoiceInlineTextEditor } from '../ui/voice-inline-editor';
+import { VoiceMicIcon, VoicePill } from '../ui/voice-pill';
+import { shouldAutoPauseOnKeyDown } from '../review/voice-companion-model.mjs';
 import {
   CAPSULE_COLLAPSE_HYSTERESIS_PX,
   CAPSULE_COLLAPSE_HYSTERESIS_RATIO,
@@ -115,6 +117,8 @@ export function CompanionCapsule({
   onMultilineChange = null,
   onComposingChange = null,
   onInputFocusChange = null,
+  selectedBotId = null,
+  onSelectBot = null,
   onSelectSession = null,
   onConfirmLaunch = null,
   onExpandSession = null,
@@ -145,7 +149,10 @@ export function CompanionCapsule({
   const frameHeightRef = useRef(null);
 
   const isSessionFollowUp = Boolean(pinContext && onExpandSession);
-  const hasVoiceTrigger = Boolean(voice?.availability?.visible && promptVoicePhase !== 'recording');
+  const isInlineVoice = Boolean(voice?.inlineVoiceEnabled);
+  const isInlineListening = Boolean(isInlineVoice && promptVoicePhase === 'recording');
+  const displayComposerText = isInlineListening && voice?.live?.hasDraft ? voice.live.combinedText : text;
+  const hasVoiceTrigger = Boolean(voice?.availability?.visible && (isInlineVoice || promptVoicePhase !== 'recording'));
   const singleLineBudgetPx = Math.max(
     116,
     276
@@ -155,7 +162,7 @@ export function CompanionCapsule({
 
   const multiline = useComposerMultiline({
     inputRef,
-    text,
+    text: displayComposerText,
     singleLineBudgetPx,
     singleLineHeight: CAPSULE_SINGLE_LINE_HEIGHT,
     maxHeight: CAPSULE_MAX_HEIGHT,
@@ -177,11 +184,11 @@ export function CompanionCapsule({
 
   useLayoutEffect(() => {
     const el = inputRef.current;
-    if (!el || !autoFocus || promptVoicePhase === 'recording') return;
+    if (!el || !autoFocus || (promptVoicePhase === 'recording' && !isInlineVoice)) return;
     if (typeof document !== 'undefined' && document.activeElement !== el) {
       el.focus?.({ preventScroll: true });
     }
-  }, [activeDraftId, autoFocus, promptVoicePhase]);
+  }, [activeDraftId, autoFocus, promptVoicePhase, isInlineVoice]);
 
   useLayoutEffect(() => {
     const inner = innerRef.current;
@@ -220,6 +227,10 @@ export function CompanionCapsule({
   const handleKeyDown = event => {
     if (isImeComposingKeyEvent(event)) return;
     if (slash.handleKeyDown(event)) return;
+    if (isInlineListening && shouldAutoPauseOnKeyDown(event)) {
+      const el = event.currentTarget;
+      voice?.pauseForManualEdit?.(el?.value ?? displayComposerText, el?.selectionStart ?? null);
+    }
     if (event.key === 'Escape' && !event.shiftKey && !event.metaKey && !event.ctrlKey) {
       event.preventDefault();
       onDismiss?.();
@@ -227,8 +238,8 @@ export function CompanionCapsule({
     }
     if (event.key === 'Enter' && !event.shiftKey && !event.metaKey && !event.ctrlKey && !event.altKey) {
       event.preventDefault();
-      if (canSubmit) {
-        onSubmit?.(text);
+      if (canSubmit || isInlineListening) {
+        onSubmit?.(displayComposerText);
       }
     }
   };
@@ -240,9 +251,16 @@ export function CompanionCapsule({
       ? { opacity: { delay: 0.05, duration: 0.14, ease: MOTION_EASE.out }, layout: SHARED_LAYOUT_SPRING }
       : { duration: MOTION_DURATION.fast, ease: MOTION_EASE.out };
   const morphRevealTransition = { delay: 0.04, duration: 0.15, ease: MOTION_EASE.out };
-  const linkedAgent = targetAgent && (targetAgent.agentId || targetAgent.brand || targetAgent.name || targetAgent.displayName)
+  const linkedAgent = targetAgent && (targetAgent.agentId || targetAgent.botId || targetAgent.brand || targetAgent.name || targetAgent.displayName)
     ? targetAgent
     : null;
+  const isBotTarget = Boolean(linkedAgent && (linkedAgent.kind === 'bot' || linkedAgent.connectionMode === 'bot' || linkedAgent.botId));
+  const resolvedSelectedBotId = selectedBotId ?? (isBotTarget ? (linkedAgent.botId ?? linkedAgent.agentId ?? null) : null);
+  const triggerTargetLabel = linkedAgent
+    ? (isBotTarget
+      ? `当前 Bot：${linkedAgent.displayName || linkedAgent.name || linkedAgent.botId || 'Bot'}`
+      : `当前会话：${linkedAgent.displayName || linkedAgent.name || linkedAgent.brandLabel || 'AI'}`)
+    : '选择会话与模型';
 
   const layoutSpring = reduced
     ? { duration: MOTION_DURATION.reduced }
@@ -299,8 +317,10 @@ export function CompanionCapsule({
       size="sm"
       variant="ghost"
       className="companion-agent-trigger companion-capsule-icon-btn"
-      label={linkedAgent ? `当前会话：${linkedAgent.displayName || linkedAgent.name || linkedAgent.brandLabel || 'AI'}` : '选择会话与模型'}
+      label={triggerTargetLabel}
+      tooltip={triggerTargetLabel}
       data-testid="companion-agent-trigger"
+      data-has-echo={linkedAgent ? 'true' : undefined}
       aria-haspopup="dialog"
       aria-expanded={agentPickerOpen}
       icon={triggerIconNode}
@@ -339,10 +359,11 @@ export function CompanionCapsule({
           size="sm"
           variant="ghost"
           className="companion-capsule-icon-btn"
-          label="中文语音输入"
-          tooltip="语音输入"
+          label={isInlineListening ? '暂停语音输入' : '中文语音输入'}
+          tooltip={isInlineListening ? '暂停语音输入（可随时改字续录）' : '语音输入'}
           data-testid="companion-voice-trigger"
-          icon={<Glyph name="Mic" size={18} />}
+          data-recording={isInlineListening ? 'true' : undefined}
+          icon={<VoiceMicIcon active={isInlineListening} size={18} />}
           isDisabled={submitting || promptVoicePhase === 'summarizing'}
           onClick={onToggleVoice}
         />
@@ -352,8 +373,8 @@ export function CompanionCapsule({
         className="companion-send-btn"
         data-testid="companion-composer-send"
         sendIcon={<Glyph name="ArrowUp" size={18} />}
-        isDisabled={!canSubmit}
-        onSend={() => { onSubmit?.(text); }}
+        isDisabled={!canSubmit && !isInlineListening}
+        onSend={() => { onSubmit?.(displayComposerText); }}
       />
     </>
   );
@@ -368,7 +389,13 @@ export function CompanionCapsule({
       initial={reduced || isMorphEntry ? false : { opacity: 0 }}
       animate={{ opacity: 1 }}
       transition={contentFadeTransition}
-      onCompositionStart={() => onComposingChange?.(true)}
+      onCompositionStart={() => {
+        onComposingChange?.(true);
+        if (isInlineListening) {
+          const el = inputRef.current;
+          voice?.pauseForManualEdit?.(el?.value ?? displayComposerText, el?.selectionStart ?? null);
+        }
+      }}
       onCompositionEnd={() => onComposingChange?.(false)}
     >
       <AnimatePresence>
@@ -406,12 +433,16 @@ export function CompanionCapsule({
           onViewChange={setAgentPickerView}
           launchState={launchState}
           agents={sceneSessions.length ? sceneSessions : agents}
-          selectedAgentId={targetAgent?.agentId ?? null}
+          selectedAgentId={isBotTarget ? null : (targetAgent?.agentId ?? null)}
+          selectedBotId={resolvedSelectedBotId}
           currentGroupId={sceneId}
           currentGroupTitle={sceneTitle}
           storage={storage}
           confirmLabel="新建并设为当前"
           onSelectionChange={onSelectionChange}
+          onSelectBot={onSelectBot ? bot => {
+            onSelectBot(bot);
+          } : null}
           onSelectSession={agent => {
             onSelectSession?.(agent);
             onAgentPickerOpenChange?.(false);
@@ -457,7 +488,7 @@ export function CompanionCapsule({
                 selectedSkills={selectedSkills}
                 selectedMcps={selectedMcps}
                 disabled={submitting}
-                defaultIsCollapsed={false}
+                defaultIsCollapsed={true}
                 onUndoPendingStyles={onUndoPendingStyles}
                 onRemoveSkill={onToggleSkill}
                 onRemoveMcp={onToggleMcp}
@@ -477,7 +508,7 @@ export function CompanionCapsule({
             morphRevealTransition,
             leading: leadingNodes,
             actions: actionNodes,
-            children: promptVoicePhase === 'recording' ? (
+            children: promptVoicePhase === 'recording' && !isInlineVoice ? (
               <VoicePill
                 className="companion-voice-pill"
                 testId="companion-voice-pill"
@@ -495,6 +526,55 @@ export function CompanionCapsule({
               <Text type="caption" color="secondary" className="companion-voice-summarizing" data-testid="companion-voice-summarizing">
                 正在转写语音…
               </Text>
+            ) : isInlineVoice ? (
+              <VoiceInlineTextEditor
+                inputRef={inputRef}
+                className="companion-capsule-input"
+                testId="companion-capsule-input"
+                rows={1}
+                maxLength={4000}
+                ariaLabel="告诉 MiYoo AI 想要做什么"
+                placeholder={isInlineListening ? '正在听写…随时改字即暂停' : placeholder}
+                disabled={submitting}
+                value={text}
+                finalText={voice?.live?.finalText ?? text}
+                activeClause={voice?.live?.activeClause ?? ''}
+                insertOffset={voice?.live?.insertOffset ?? null}
+                listening={isInlineListening}
+                onFocus={() => onInputFocusChange?.(true)}
+                onBlur={event => onInputFocusChange?.(false, event)}
+                onPointerDown={event => {
+                  if (isInlineListening && String(displayComposerText).trim()) {
+                    const el = event.currentTarget;
+                    voice?.pauseForManualEdit?.(el?.value ?? displayComposerText, el?.selectionStart ?? null);
+                  }
+                }}
+                onPaste={event => {
+                  if (isInlineListening) {
+                    const el = event.currentTarget;
+                    voice?.pauseForManualEdit?.(el?.value ?? displayComposerText, el?.selectionStart ?? null);
+                  }
+                }}
+                onCut={event => {
+                  if (isInlineListening) {
+                    const el = event.currentTarget;
+                    voice?.pauseForManualEdit?.(el?.value ?? displayComposerText, el?.selectionStart ?? null);
+                  }
+                }}
+                onChange={event => {
+                  const nextVal = event.target.value;
+                  const nextCaret = event.target.selectionStart ?? nextVal.length;
+                  if (isInlineListening) voice?.pauseForManualEdit?.(nextVal, nextCaret);
+                  else voice?.setInsertOffset?.(nextCaret);
+                  onChangeText?.(nextVal);
+                  slash.handleInputChange(nextVal, nextCaret);
+                }}
+                onSelect={event => {
+                  if (!isInlineListening) voice?.setInsertOffset?.(event.currentTarget?.selectionStart ?? null);
+                  slash.handleInputSelect(event);
+                }}
+                onKeyDown={handleKeyDown}
+              />
             ) : (
               <textarea
                 ref={inputRef}

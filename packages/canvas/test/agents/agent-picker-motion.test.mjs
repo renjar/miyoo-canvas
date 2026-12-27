@@ -11,7 +11,16 @@ test('AgentPickerPanel 使用 popLayout 与平滑尺寸过渡容器，在会话�
   const agentCss = readFileSync(path.join(canvasRoot, 'src/ui/agent-presence.css'), 'utf8');
   assert.match(pickerSource, /<AnimatePresence\s+mode="popLayout"/, '应使用 AnimatePresence mode="popLayout" 避免切换硬切顿挫');
   assert.match(pickerSource, /className="agent-picker-viewport"/, '应保留外层尺寸过渡容器');
+  assert.doesNotMatch(pickerSource, /!viewChanged/, '不应因 !viewChanged 锁死 create 视图内 Bot/Agent 切换时的高度过渡时长');
+  assert.match(pickerSource, /viewportSize\?\.animate/, '首帧测量后容器高度变化应启用平滑过渡');
+  const viewsSource = readFileSync(path.join(canvasRoot, 'src/agents/agent-picker-views.jsx'), 'utf8');
+  assert.match(viewsSource, /LayoutGroup/, '左侧 Rail 应使用 Motion LayoutGroup 管理共享选中指示器');
+  assert.match(viewsSource, /agent-picker-rail-indicator/, '左侧本机 Agent 切换应渲染共享 layoutId 选中指示胶囊');
+  assert.doesNotMatch(viewsSource, /agent-picker-bot-tab|agent-picker-bot-rail-top|agent-picker-bot-desc|agent-picker-bot-status/, '第二层 create 视图不含 Bot 入口，第一层 Bot 行不含副标题与状态点');
+  assert.doesNotMatch(pickerSource, /railSection|handleSelectBotRail|agent-picker-bot-tab/, 'AgentPickerPanel 不应保留旧 Bot rail 分支死代码');
   assert.match(agentCss, /\.agent-picker-viewport\s*\{[^}]*position:\s*relative/, 'viewport 需相对定位以承载 popLayout 退出视图');
+  assert.match(agentCss, /\.agent-picker-rail-indicator\s*\{/, 'CSS 需定义左侧 Rail 滑动选中指示器样式');
+  assert.match(agentCss, /\.agent-picker-bot-item\s*\{[^}]*min-block-size:\s*44px[^}]*padding:\s*var\(--spacing-sm\)/, '第一层 Bot 行需舒展行高且头像四周等距留白');
 
   const { AgentPickerPanel } = await loadBundledModule('src/agents/agent-picker-popover.jsx', {
     shimReactDom: true,
