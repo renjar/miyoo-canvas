@@ -233,10 +233,15 @@ export function useGlobalSettingsSections({
                 return (
                   <button key={preset.id} type="button" role="radio" aria-checked={selected}
                     data-selected={selected || undefined} data-bg={preset.id}
-                    className="global-settings-bg-option"
+                    className="global-settings-choice-card global-settings-bg-option"
                     onClick={() => preferencesStore?.setCanvasBg(preset.id)}>
-                    <span className="canvas-bg-swatch" data-canvas-bg-swatch={preset.id} aria-hidden="true" />
-                    <span className="global-settings-bg-label">{preset.label}</span>
+                    <span className="global-settings-bg-preview" data-canvas-bg-swatch={preset.id} aria-hidden="true" />
+                    <span className="global-settings-choice-footer">
+                      <span className="global-settings-choice-label">{preset.label}</span>
+                      <span className="global-settings-choice-check" aria-hidden="true">
+                        {selected && <Glyph name="Check" size={11} />}
+                      </span>
+                    </span>
                   </button>
                 );
               })}

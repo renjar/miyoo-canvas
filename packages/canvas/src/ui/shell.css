@@ -1273,9 +1273,10 @@ html[data-input-modality="keyboard"] .global-settings-nav-item:focus-visible {
 .global-settings-legacy-stt {
   padding-block-start: var(--spacing-sm);
 }
-/* 3 列可视化选择卡（主题预览卡 + Aa 字阶卡）：无边框无线条，靠表面色阶与选中徽标区分。 */
+/* 3 列可视化选择卡（主题预览卡 + Aa 字阶卡 + 画布背景色块卡）：无边框无线条，靠表面色阶与选中徽标区分。 */
 .global-settings-theme-grid,
-.global-settings-font-grid {
+.global-settings-font-grid,
+.global-settings-bg-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: var(--spacing-sm);
@@ -1428,42 +1429,14 @@ html[data-input-modality="keyboard"] .global-settings-choice-card:focus-visible 
 .global-settings-font-sample--standard { font-size: 1.05em; }
 .global-settings-font-sample--large { font-size: 1.38em; }
 .global-settings-font-sample--xlarge { font-size: 1.72em; }
-/* 画布背景 6 预设网格 */
-.global-settings-bg-grid {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: var(--spacing-sm);
-}
-.global-settings-bg-option {
-  display: flex;
-  align-items: center;
-  gap: var(--spacing-sm);
-  min-block-size: 36px;
-  padding: var(--spacing-xs) var(--spacing-sm);
+/* 画布背景 6 预设大面积无边框色块预览（卡片本体复用 .global-settings-choice-card） */
+.global-settings-bg-preview {
+  display: block;
+  inline-size: 100%;
+  block-size: 32px;
   border: 0;
   border-radius: var(--rounded-md);
-  background: var(--glass-card-surface);
-  color: var(--colors-text-secondary);
-  font: var(--typography-label);
-  cursor: pointer;
-}
-.global-settings-bg-option:hover {
-  background: var(--fill-hover);
-  color: var(--colors-text);
-}
-.global-settings-bg-option[data-selected="true"] {
-  background: var(--fill-selected);
-  color: var(--colors-text);
-  font-weight: 600;
-}
-html[data-input-modality="keyboard"] .global-settings-bg-option:focus-visible {
-  outline: 2px solid var(--focus-ring);
-  outline-offset: 2px;
-}
-.global-settings-bg-label {
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
+  background-color: var(--canvas-swatch);
 }
 .global-settings-bot-list {
   display: flex;
@@ -1538,7 +1511,32 @@ html[data-input-modality="keyboard"] .global-settings-bot-row:focus-visible {
 .global-settings-shortcuts {
   display: flex;
   flex-direction: column;
-  gap: var(--spacing-lg);
+  gap: var(--spacing-xl);
+}
+.global-settings-shortcuts .ui-shortcut-group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-sm);
+}
+.global-settings-shortcuts .ui-shortcut-group .ui-section-header {
+  margin: 0;
+  padding-inline: var(--spacing-xs);
+  color: var(--colors-text-tertiary);
+  font: var(--typography-caption);
+  letter-spacing: var(--typography-caption-letter-spacing);
+}
+.global-settings-shortcuts .ui-shortcut-list {
+  gap: 0;
+  padding: var(--spacing-xs) var(--spacing-md);
+  border: 0;
+  border-radius: var(--rounded-lg);
+  background: var(--glass-card-surface);
+}
+.global-settings-shortcuts .ui-shortcut-row {
+  min-block-size: 36px;
+}
+.global-settings-shortcuts .ui-shortcut-row + .ui-shortcut-row {
+  border-top: var(--divider-height) solid var(--fill-hover);
 }
 .global-settings-version-row {
   display: flex;
@@ -1663,10 +1661,10 @@ html[data-input-modality="keyboard"] .global-settings-panel .review-portrait-opt
 }
 .canvas-bg-swatch {
   display: inline-block;
-  inline-size: 14px;
-  block-size: 14px;
+  inline-size: 16px;
+  block-size: 16px;
+  border: 0;
   border-radius: var(--rounded-sm);
-  border: 1px solid var(--colors-border-strong);
   background-color: var(--canvas-swatch);
   flex: none;
 }
