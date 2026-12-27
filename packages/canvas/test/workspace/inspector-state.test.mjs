@@ -42,31 +42,49 @@ test('默认未固定时：选中画板不自动打开，点击入口打开，�
   assert.equal(state.open, false);
 });
 
-test('已固定时：切换画板保持打开，点空白暂时隐藏，下次选中任意画板自动展开，点×或取消固定重置', () => {
+test('默认固定右侧但初始收起：单点画板不自动弹出，主动打开后切画板保持打开并刷新，点空白或关闭后不再自动弹出', () => {
   let state = initialInspectorState({ pinned: true, hasBoard: true });
-  assert.deepEqual(state, { pinned: true, open: true, showingBoard: true });
-
-  // 切换画板保持打开
-  state = selectBoardInspectorState(state, { id: 'b2', mode: 'preview', user: true });
-  assert.deepEqual(state, { pinned: true, open: true, showingBoard: true });
-
-  // 点空白取消选中时暂时隐藏，保留 pinned 状态
-  state = selectBoardInspectorState(state, { id: null, mode: 'preview', user: true });
   assert.deepEqual(state, { pinned: true, open: false, showingBoard: false });
 
-  // 下次选中任意画板自动展开
+  // 初始收起时单击画板（无论用户点击还是程序选中）绝不自动弹出
+  state = selectBoardInspectorState(state, { id: 'b1', mode: 'preview', user: true });
+  assert.deepEqual(state, { pinned: true, open: false, showingBoard: false });
+  state = selectBoardInspectorState(state, { id: 'b2', mode: 'preview', user: false });
+  assert.deepEqual(state, { pinned: true, open: false, showingBoard: false });
+
+  // 主动点击画板信息入口打开
+  state = inspectBoardInspectorState(state, { id: 'b2', prevSelected: 'b2' });
+  assert.deepEqual(state, { pinned: true, open: true, showingBoard: true });
+
+  // 已打开时切换画板保持打开并刷新内容
   state = selectBoardInspectorState(state, { id: 'b3', mode: 'preview', user: true });
   assert.deepEqual(state, { pinned: true, open: true, showingBoard: true });
 
-  // 点右上角 × 取消固定并关闭
-  state = closeInspectorState();
-  assert.deepEqual(state, { pinned: false, open: false, showingBoard: false });
+  // 已打开时点空白取消选中则收起，保留右侧固定偏好
+  state = selectBoardInspectorState(state, { id: null, mode: 'preview', user: true });
+  assert.deepEqual(state, { pinned: true, open: false, showingBoard: false });
 
-  // 再次固定后点击钉住按钮可取消固定
-  state = togglePinInspectorState({ pinned: false, open: true, showingBoard: true });
-  assert.equal(state.pinned, true);
+  // 收起后再次单点画板不再自动弹出
+  state = selectBoardInspectorState(state, { id: 'b4', mode: 'preview', user: true });
+  assert.deepEqual(state, { pinned: true, open: false, showingBoard: false });
+
+  // 再次主动打开后点击关闭（×）：保留 pinned=true，收起面板
+  state = inspectBoardInspectorState(state, { id: 'b4', prevSelected: 'b4' });
+  assert.deepEqual(state, { pinned: true, open: true, showingBoard: true });
+  state = closeInspectorState(state);
+  assert.deepEqual(state, { pinned: true, open: false, showingBoard: false });
+
+  // 关闭后单点画板不再自动弹出
+  state = selectBoardInspectorState(state, { id: 'b5', mode: 'preview', user: true });
+  assert.deepEqual(state, { pinned: true, open: false, showingBoard: false });
+
+  // 切换位置偏好为跟随画板，关闭时同样保留 pinned=false
+  state = togglePinInspectorState({ pinned: true, open: true, showingBoard: true });
+  assert.deepEqual(state, { pinned: false, open: true, showingBoard: true });
+  state = closeInspectorState(state);
+  assert.deepEqual(state, { pinned: false, open: false, showingBoard: false });
   state = togglePinInspectorState(state);
-  assert.equal(state.pinned, false);
+  assert.equal(state.pinned, true);
 });
 
 test('双击标题传入 keepOpen 时：面板已打开保持打开，不因 toggle 误关', () => {
@@ -198,9 +216,9 @@ test('#156 v 模式未选中元素或元素失焦时绝不自动弹出画板属�
   assert.match(selectionSource, /if \(!nextOrId && styles\?\.dismissSelection\(\) && mode === 'edit'\) \{\s*setShowingBoard\?\.\(false\);\s*setInspectorOpen\?\.\(false\);\s*return;/);
 });
 
-test('[业务] #130L 属性面板默认固定右侧、加大与右上角工具栏间距，且样式检查器标题固定为「直接修改样式」', async () => {
-  // 1) 未手动取消固定时默认固定右侧，升级存储键避免老缓存 'miyoo-inspector-pinned=false' 污染，仅显式存储 v2='false' 时取消固定
-  assert.deepEqual(initialInspectorState({ hasBoard: true }), { pinned: true, open: true, showingBoard: true });
+test('[业务] #130L 属性面板默认固定右侧且初始收起、加大与右上角工具栏间距，位置按钮清晰表达切换语义，且样式检查器标题固定为「直接修改样式」', async () => {
+  // 1) 未手动取消固定时默认固定右侧但初始收起，升级存储键避免老缓存 'miyoo-inspector-pinned=false' 污染，仅显式存储 v2='false' 时取消固定
+  assert.deepEqual(initialInspectorState({ hasBoard: true }), { pinned: true, open: false, showingBoard: false });
   const floatingSource = readFileSync(path.join(canvasRoot, 'src/workspace/floating-panel.jsx'), 'utf8');
   assert.ok(floatingSource.includes("export const inspectorPinKey = 'miyoo-inspector-pinned-v2';"));
   const store = new Map([['miyoo-inspector-pinned', 'false']]);
@@ -217,6 +235,9 @@ test('[业务] #130L 属性面板默认固定右侧、加大与右上角工具�
   assert.ok(togglesSource.includes('readInspectorPinned(storage, inspectorPinKey)'));
   const closeBody = togglesSource.match(/function closeInspector\(\) \{([\s\S]*?)\n  \}/)?.[1] ?? '';
   assert.equal(closeBody.includes('inspectorPinKey'), false, '关闭面板不应覆盖已固定的偏好');
+  assert.ok(closeBody.includes('closeInspectorState({ pinned: inspectorPinned'), '关闭面板应保留当前位置偏好');
+  const workspaceSource = readFileSync(path.join(canvasRoot, 'src/workspace.jsx'), 'utf8');
+  assert.ok(workspaceSource.includes("inspectorPinned ? '改为跟随画板' : '固定到右侧'"), '位置切换按钮文案应清晰表达固定右侧与跟随画板切换');
 
   // 2) 右侧固定属性面板顶边与右侧均相对工具栏加大留白（--spacing-lg）
   const workspaceCss = readFileSync(path.join(canvasRoot, 'src/workspace.css'), 'utf8');

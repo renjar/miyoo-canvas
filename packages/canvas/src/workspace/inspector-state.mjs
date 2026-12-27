@@ -1,5 +1,6 @@
 /**
- * 画板信息面板的收起 / 展开 / 钉住状态机。
+ * 画板信息面板的收起 / 展开 / 停靠位置状态机。
+ * `pinned` 仅控制位置偏好（默认 true 固定右侧，false 跟随画板），不控制显隐时机。
  */
 
 export function readInspectorPinned(storage, key) {
@@ -10,10 +11,8 @@ export function readInspectorPinned(storage, key) {
   }
 }
 
-export function initialInspectorState({ pinned = true, hasBoard = false } = {}) {
-  const isPinned = Boolean(pinned);
-  const open = isPinned && Boolean(hasBoard);
-  return { pinned: isPinned, open, showingBoard: open };
+export function initialInspectorState({ pinned = true } = {}) {
+  return { pinned: Boolean(pinned), open: false, showingBoard: false };
 }
 
 export function selectBoardInspectorState(state, { id, count, mode = 'preview', user = true } = {}) {
@@ -23,7 +22,7 @@ export function selectBoardInspectorState(state, { id, count, mode = 'preview', 
     return { ...state, open: true, showingBoard: true };
   }
   if (!user && !state.pinned) return state;
-  if (state.pinned) {
+  if (state.pinned && state.open) {
     const open = Boolean(id);
     return { ...state, open, showingBoard: open };
   }
@@ -39,8 +38,8 @@ export function inspectBoardInspectorState(state, { id, prevSelected, keepOpen =
   return { ...state, open: nextOpen, showingBoard: nextOpen };
 }
 
-export function closeInspectorState() {
-  return { pinned: false, open: false, showingBoard: false };
+export function closeInspectorState(state) {
+  return { pinned: Boolean(state?.pinned), open: false, showingBoard: false };
 }
 
 export function togglePinInspectorState(state) {
