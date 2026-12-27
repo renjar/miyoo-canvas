@@ -556,7 +556,7 @@ function Workspace({
     agentLaunch, storage: storage(), voice, selectedBoardIds, selectedSection,
     editingSceneId: sceneActions.editingSceneId, isSceneWorking: Boolean(workspaceActivity.sceneActivityById[current.id]?.active),
     suppressEmptySceneEntry: showEmptyCanvasChat,
-    settledSceneIds: workspaceActivity.settledSceneIds,
+    settledSceneIds: workspaceActivity.settledSceneIds, expandBoard,
     dispatchTargetItems, handleSelectTargetAgent, handleLaunchedSession, handleVerifyItem, locateBoard, cameraControlRef, showTransientStatus,
   });
   companionRef.current = companion;
@@ -736,6 +736,7 @@ function Workspace({
         onRefreshAll={refreshData}
         onOpenExternal={showOpenExternal ? handleOpenExternal : null}
         onExpandElement={capabilities.canEditCanvas ? expandBoard.expandSelectedElement : null}
+        onExpandBranches={capabilities.canEditCanvas ? expandBoard.expandElementBranches : null}
         expandingElement={expandBoard.expanding}
         onResumeInterruptedBoard={capabilities.canCollaborateAgent ? companion.handleResumeInterruptedBoard : null}
         onFreeCanvasChat={capabilities.canCollaborateAgent && !isPublicReview ? companion.openFreeCanvasChat : null}

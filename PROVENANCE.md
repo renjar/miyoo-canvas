@@ -413,6 +413,7 @@
 - `packages/canvas/src/canvas/use-sections-helpers.mjs`
 - `packages/canvas/src/flow/edge-label-layout.mjs`
 - `packages/canvas/src/flow/edge-routing-cache.mjs`
+- `packages/canvas/src/flow/expand-board-intent.mjs`
 - `packages/canvas/src/flow/expand-board-ops.mjs`
 - `packages/canvas/src/flow/orthogonal-astar.mjs`
 - `packages/canvas/src/inspector/change-sheet-trackers.mjs`

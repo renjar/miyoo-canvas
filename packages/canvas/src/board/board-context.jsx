@@ -40,6 +40,7 @@ export function buildBoardContextItems({
   onOpenExternal = null,
   onFocusBoard,
   onExpandElement,
+  onExpandBranches = null,
   expandingElement = false,
   onCreateGroup,
   onAutoArrange,
@@ -100,22 +101,30 @@ export function buildBoardContextItems({
       && frame?.request
       && onExpandElement,
     );
-    const expandGroup = canExpandTarget ? [{
-      id: 'expand-board-element',
-      label: '展开为新画板',
-      icon: 'Sparkles',
-      isDisabled: expandingElement,
-      onClick: () => {
-        void onExpandElement({
-          frame,
-          element: menu.expandableElement,
-          selectedPage: {
-            sceneId: menu.boardId,
-            route: frame?.state?.route ?? sources?.get(menu.boardId)?.path ?? '/',
-          },
-        });
+    const expandTargetPayload = canExpandTarget ? {
+      frame,
+      element: menu.expandableElement,
+      selectedPage: {
+        sceneId: menu.boardId,
+        route: frame?.state?.route ?? sources?.get(menu.boardId)?.path ?? '/',
       },
-    }] : [];
+    } : null;
+    const expandGroup = canExpandTarget ? [
+      {
+        id: 'expand-board-element',
+        label: '展开为新画板',
+        icon: 'Sparkles',
+        isDisabled: expandingElement,
+        onClick: () => { void onExpandElement(expandTargetPayload); },
+      },
+      ...(onExpandBranches ? [{
+        id: 'expand-board-branches',
+        label: '展开全部条件分支',
+        icon: 'GitBranch',
+        isDisabled: expandingElement,
+        onClick: () => { void onExpandBranches(expandTargetPayload); },
+      }] : []),
+    ] : [];
     const navGroup = [
       { label: '返回上一页', icon: 'ArrowLeft', isDisabled: stackBackDisabled, onClick: () => navigate('back') },
       { label: '前进', icon: 'ArrowRight', isDisabled: !frame?.ready, onClick: () => navigate('forward') },
@@ -263,6 +272,7 @@ export function BoardContext({
   onRefreshAll,
   onOpenExternal = null,
   onExpandElement,
+  onExpandBranches = null,
   expandingElement = false,
   onCreateGroup,
   onAutoArrange,

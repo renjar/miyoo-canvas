@@ -334,6 +334,43 @@ function mergeContext(rawCtx, boardCtx) {
   return merged;
 }
 
+export function inheritExpandedSceneProps({ rawSourceScene, viewSourceScene = null, sourceBoard }) {
+  const props = {};
+  const hasViewScene = isPlainObject(viewSourceScene);
+  const parent = rawSourceScene?.parent || viewSourceScene?.parent || sourceBoard?.parent;
+  if (parent) props.parent = parent;
+
+  const inheritedDevice = hasViewScene && viewSourceScene.device !== undefined
+    ? structuredClone(viewSourceScene.device)
+    : rawSourceScene?.device !== undefined
+      ? structuredClone(rawSourceScene.device)
+      : (!hasViewScene ? pickSchemaDevice(sourceBoard?.device) : undefined);
+  if (inheritedDevice !== undefined) props.device = inheritedDevice;
+
+  const inheritedRadius = hasViewScene && viewSourceScene.radius !== undefined
+    ? viewSourceScene.radius
+    : rawSourceScene?.radius !== undefined
+      ? rawSourceScene.radius
+      : (!hasViewScene && Number.isFinite(sourceBoard?.radius) && sourceBoard.radius >= 0 ? sourceBoard.radius : undefined);
+  if (inheritedRadius !== undefined) props.radius = inheritedRadius;
+
+  const inheritedTheme = hasViewScene && viewSourceScene.theme !== undefined
+    ? viewSourceScene.theme
+    : rawSourceScene?.theme !== undefined
+      ? rawSourceScene.theme
+      : (!hasViewScene && typeof sourceBoard?.theme === 'string' && sourceBoard.theme ? sourceBoard.theme : undefined);
+  if (inheritedTheme !== undefined) props.theme = inheritedTheme;
+
+  if (hasViewScene) {
+    const viewContext = viewSourceScene.context !== undefined ? viewSourceScene.context : rawSourceScene?.context;
+    if (viewContext !== undefined) props.context = structuredClone(viewContext);
+  } else {
+    const mergedContext = mergeContext(rawSourceScene?.context, sourceBoard?.context);
+    if (mergedContext !== undefined) props.context = mergedContext;
+  }
+  return props;
+}
+
 export function buildExpandedSceneAndLink({
   rawSourceScene,
   viewSourceScene = null,
@@ -375,39 +412,8 @@ export function buildExpandedSceneAndLink({
     id: sceneId,
     title: deriveExpandedBoardTitle({ elementText: element?.text, targetPath: normalized.cleanPath }),
     source,
+    ...inheritExpandedSceneProps({ rawSourceScene, viewSourceScene, sourceBoard }),
   };
-  const hasViewScene = isPlainObject(viewSourceScene);
-  const parent = rawSourceScene?.parent || viewSourceScene?.parent || sourceBoard.parent;
-  if (parent) scene.parent = parent;
-
-  const inheritedDevice = hasViewScene && viewSourceScene.device !== undefined
-    ? structuredClone(viewSourceScene.device)
-    : rawSourceScene?.device !== undefined
-      ? structuredClone(rawSourceScene.device)
-      : (!hasViewScene ? pickSchemaDevice(sourceBoard?.device) : undefined);
-  if (inheritedDevice !== undefined) scene.device = inheritedDevice;
-
-  const inheritedRadius = hasViewScene && viewSourceScene.radius !== undefined
-    ? viewSourceScene.radius
-    : rawSourceScene?.radius !== undefined
-      ? rawSourceScene.radius
-      : (!hasViewScene && Number.isFinite(sourceBoard?.radius) && sourceBoard.radius >= 0 ? sourceBoard.radius : undefined);
-  if (inheritedRadius !== undefined) scene.radius = inheritedRadius;
-
-  const inheritedTheme = hasViewScene && viewSourceScene.theme !== undefined
-    ? viewSourceScene.theme
-    : rawSourceScene?.theme !== undefined
-      ? rawSourceScene.theme
-      : (!hasViewScene && typeof sourceBoard?.theme === 'string' && sourceBoard.theme ? sourceBoard.theme : undefined);
-  if (inheritedTheme !== undefined) scene.theme = inheritedTheme;
-
-  if (hasViewScene) {
-    const viewContext = viewSourceScene.context !== undefined ? viewSourceScene.context : rawSourceScene?.context;
-    if (viewContext !== undefined) scene.context = structuredClone(viewContext);
-  } else {
-    const mergedContext = mergeContext(rawSourceScene?.context, sourceBoard?.context);
-    if (mergedContext !== undefined) scene.context = mergedContext;
-  }
 
   const link = buildExpandedLink({
     fromId: sourceBoard.id,
