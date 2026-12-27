@@ -363,7 +363,7 @@ export function CompanionCapsule({
           tooltip={isInlineListening ? '暂停语音输入（可随时改字续录）' : '语音输入'}
           data-testid="companion-voice-trigger"
           data-recording={isInlineListening ? 'true' : undefined}
-          icon={<VoiceMicIcon active={isInlineListening} size={18} />}
+          icon={<VoiceMicIcon active={isInlineListening} size={18} levels={voice?.levels} />}
           isDisabled={submitting || promptVoicePhase === 'summarizing'}
           onClick={onToggleVoice}
         />

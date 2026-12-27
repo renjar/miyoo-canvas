@@ -490,7 +490,7 @@
   color: var(--colors-warning);
 }
 
-/* 随行麦克风轻量律动波纹 */
+/* 随行麦克风录音态音量驱动 SVG 竖条变形 */
 .ui-voice-mic-wrap {
   position: relative;
   display: inline-flex;
@@ -499,45 +499,22 @@
   color: inherit;
 }
 
+.ui-voice-mic-glyph,
+.ui-voice-mic-bars {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+}
+
 .ui-voice-mic-wrap[data-active="true"] {
-  color: var(--colors-danger);
-}
-
-.ui-voice-mic-ring {
-  position: absolute;
-  inset: -4px;
-  border-radius: var(--rounded-full);
-  border: 1.5px solid var(--colors-danger);
-  opacity: 0.45;
-  pointer-events: none;
-  animation: ui-voice-mic-pulse 1.35s var(--ease-out) infinite;
-}
-
-@keyframes ui-voice-mic-pulse {
-  0% {
-    transform: scale(0.86);
-    opacity: 0.55;
-  }
-  70% {
-    transform: scale(1.22);
-    opacity: 0;
-  }
-  100% {
-    transform: scale(1.22);
-    opacity: 0;
-  }
+  color: var(--colors-text);
 }
 
 @media (prefers-reduced-motion: reduce) {
   .ui-voice-text-final,
   .ui-voice-text-draft {
     transition: none;
-  }
-
-  .ui-voice-mic-ring {
-    animation: none;
-    transform: none;
-    opacity: 0.4;
   }
 }
 

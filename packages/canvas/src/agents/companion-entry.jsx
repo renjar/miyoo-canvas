@@ -558,7 +558,7 @@ export function CompanionEntrySurface({
 
   const targetRadius = COMPANION_PANEL_RADIUS;
   const isPillVisualHover = Boolean(isPill && !pillInteraction.isDragging && (state.phase === COMPANION_STATES.HOVER_ARMING || pillHovered));
-  const pillAvatarStatus = resolveCompanionPillAvatarStatus({ pendingAskCount, isSceneWorking, isHovering: isPillVisualHover, isDragging: pillInteraction.isDragging });
+  const pillAvatarStatus = resolveCompanionPillAvatarStatus({ pendingAskCount, isSceneWorking, isHovering: isPillVisualHover, isDragging: pillInteraction.isDragging, voiceReady, isVoiceRecording });
   const ringStatus = resolveCompanionRingStatus({ connected, pendingAskCount, isSceneWorking, isHovering: isPillVisualHover, isDragging: pillInteraction.isDragging });
   const ringVariant = isPill ? 'pill' : 'expanded';
 
@@ -610,6 +610,7 @@ export function CompanionEntrySurface({
           >
             <CompanionPillButton
               pendingAskCount={pendingAskCount} connected={connected} voiceReady={voiceReady}
+              isVoiceRecording={isVoiceRecording} voiceLevels={voice?.levels ?? null}
               pillAvatarStatus={pillAvatarStatus} lookOffset={pillInteraction.lookOffset}
               dragTilt={pillInteraction.dragTilt} settleBlinkNonce={pillInteraction.settleBlinkNonce}
               contentFadeTransition={contentFadeTransition}

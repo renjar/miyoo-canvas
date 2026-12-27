@@ -8,7 +8,6 @@ import { PIN_LIFECYCLES, derivePinVisualState } from '../review/unified-avatar-p
 import { undoPendingStyleItems } from '../review/world-avatar-pins';
 import { selectElementDeliverableItemIds } from '../workspace/agent-selection-model.mjs';
 import { motion, useMotionValue } from '../ui/motion';
-import { Glyph } from '../ui/icons';
 import { AVATAR_LOOK_RADIUS_PX, MiyooAvatar, computeAvatarLookOffset } from '../ui/miyoo-avatar';
 import {
   COMPANION_ANCHOR_KINDS,
@@ -42,11 +41,13 @@ const ZERO_LOOK = Object.freeze({ x: 0, y: 0 });
 const clamp = (value, min, max) => (max < min ? min : Math.max(min, Math.min(value, max)));
 
 /** 推导随行入口阶段 ① 悬浮球的 MiYoo IP 实时状态。 */
-export function resolveCompanionPillAvatarStatus({ pendingAskCount = 0, isSceneWorking = false, isHovering = false, isDragging = false } = {}) {
+export function resolveCompanionPillAvatarStatus({ pendingAskCount = 0, isSceneWorking = false, isHovering = false, isDragging = false, voiceReady = false, isVoiceRecording = false } = {}) {
   if (isDragging) return 'dragging';
+  if (isVoiceRecording) return 'voice-recording';
   if (pendingAskCount > 0) return 'needs-you';
   if (isSceneWorking) return 'working';
   if (isHovering) return 'hover';
+  if (voiceReady) return 'voice-ready';
   return 'idle';
 }
 
@@ -109,12 +110,19 @@ export function useCompanionEntryNonce({
   return trackRef.current.nonce;
 }
 
-/** 阶段 ① 44×44 品牌微光悬浮球内层按钮（统一由外层 MiyooStatusRing 驱动光效 + 28px MiYoo IP 表情/视线互动）。 */
+/** 阶段 ① 44×44 品牌微光悬浮球内层按钮（统一由外层 MiyooStatusRing 驱动光效 + 28px MiYoo IP / 原生声纹竖条变形）。 */
 export function CompanionPillButton({
   pendingAskCount, connected, pillAvatarStatus, voiceReady = false,
+  isVoiceRecording = false, voiceLevels = null,
   lookOffset, dragTilt, settleBlinkNonce, contentFadeTransition,
   onPointerEnter, onPointerMove, onPointerLeave, onClick,
 }) {
+  const ariaLabel = isVoiceRecording
+    ? 'MiYoo 正在语音收音'
+    : voiceReady
+      ? 'MiYoo 语音随行入口（点击开麦，悬停打字）'
+      : 'MiYoo 随行 AI 入口';
+
   return (
     <motion.button
       type="button"
@@ -122,7 +130,8 @@ export function CompanionPillButton({
       data-testid="companion-entry-pill"
       data-has-ask={pendingAskCount > 0 || undefined}
       data-voice-ready={voiceReady ? 'true' : undefined}
-      aria-label={voiceReady ? 'MiYoo 语音随行入口（点击开麦，悬停打字）' : 'MiYoo 随行 AI 入口'}
+      data-recording={isVoiceRecording ? 'true' : undefined}
+      aria-label={ariaLabel}
       initial={false}
       animate={{ opacity: 1 }}
       transition={contentFadeTransition}
@@ -138,15 +147,10 @@ export function CompanionPillButton({
         lookOffset={lookOffset}
         dragTilt={dragTilt}
         settleBlinkNonce={settleBlinkNonce}
+        voiceLevels={voiceLevels}
         label="MiYoo AI"
       />
-      {pendingAskCount > 0
-        ? <span className="companion-pill-ask-dot" aria-hidden="true" />
-        : voiceReady && (
-          <span className="companion-pill-voice-dot" data-testid="companion-pill-voice-dot" aria-hidden="true">
-            <Glyph name="Mic" size={9} />
-          </span>
-        )}
+      {pendingAskCount > 0 && <span className="companion-pill-ask-dot" aria-hidden="true" />}
     </motion.button>
   );
 }
