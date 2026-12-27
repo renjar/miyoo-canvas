@@ -3,6 +3,7 @@ const MAX_BUCKETS = 4096;
 
 const DEFAULT_LIMITS = {
   auth: { max: 20, windowMs: 60_000 },
+  adminAuth: { max: 10, windowMs: 60_000 },
   annotations: { max: 30, windowMs: 60_000 },
   media: { max: 10, windowMs: 60_000 },
   voice: { max: 6, windowMs: 60_000 },
@@ -38,6 +39,7 @@ export function extractClientIp(request, { trustProxy = false } = {}) {
 export function createRateLimiter(overrides = {}) {
   const limits = {
     auth: { ...DEFAULT_LIMITS.auth, ...(overrides.auth ?? {}) },
+    adminAuth: { ...DEFAULT_LIMITS.adminAuth, ...(overrides.adminAuth ?? {}) },
     annotations: { ...DEFAULT_LIMITS.annotations, ...(overrides.annotations ?? {}) },
     media: { ...DEFAULT_LIMITS.media, ...(overrides.media ?? {}) },
     voice: { ...DEFAULT_LIMITS.voice, ...(overrides.voice ?? {}) },

@@ -446,6 +446,9 @@ async function validateCloudConfigObject(raw, baseDir = null, env = process.env)
   const syncToken = raw.syncToken !== undefined
     ? normalizeToken(raw.syncToken, 'syncToken', env)
     : null;
+  const adminToken = raw.adminToken !== undefined
+    ? normalizeToken(raw.adminToken, 'adminToken', env)
+    : null;
   const maxMediaBytes = raw.maxMediaBytes !== undefined
     ? normalizePositiveBytes(raw.maxMediaBytes, 'maxMediaBytes')
     : null;
@@ -535,7 +538,7 @@ async function validateCloudConfigObject(raw, baseDir = null, env = process.env)
       });
     }
   }
-  return { configured: true, sessionSecret, syncToken, maxMediaBytes, projects };
+  return { configured: true, sessionSecret, syncToken, adminToken, maxMediaBytes, projects, configPath: null };
 }
 
 /**
@@ -544,10 +547,12 @@ async function validateCloudConfigObject(raw, baseDir = null, env = process.env)
 export async function loadCloudConfig(options = {}, env = process.env) {
   const envSessionSecret = env.MIYOO_SESSION_SECRET?.trim() || null;
   const envSyncToken = env.MIYOO_SYNC_TOKEN?.trim() || null;
+  const envAdminToken = env.MIYOO_PUBLIC_ADMIN_TOKEN?.trim() || null;
   if (options.cloudConfig && typeof options.cloudConfig === 'object') {
     const cfg = await validateCloudConfigObject(options.cloudConfig, null, env);
     if (!cfg.sessionSecret && envSessionSecret) cfg.sessionSecret = envSessionSecret;
     if (!cfg.syncToken && envSyncToken) cfg.syncToken = envSyncToken;
+    if (!cfg.adminToken && envAdminToken) cfg.adminToken = envAdminToken;
     return cfg;
   }
   const configPath = typeof options.cloudConfig === 'string' && options.cloudConfig.trim()
@@ -558,15 +563,19 @@ export async function loadCloudConfig(options = {}, env = process.env) {
       configured: false,
       sessionSecret: envSessionSecret,
       syncToken: envSyncToken,
+      adminToken: envAdminToken,
       maxMediaBytes: null,
       projects: new Map(),
+      configPath: null,
     };
   }
   const resolvedPath = path.resolve(configPath);
   const parsed = await readSecureJsonFile(resolvedPath, 'MIYOO_CLOUD_CONFIG');
   const cfg = await validateCloudConfigObject(parsed, path.dirname(resolvedPath), env);
+  cfg.configPath = resolvedPath;
   if (!cfg.sessionSecret && envSessionSecret) cfg.sessionSecret = envSessionSecret;
   if (!cfg.syncToken && envSyncToken) cfg.syncToken = envSyncToken;
+  if (!cfg.adminToken && envAdminToken) cfg.adminToken = envAdminToken;
   return cfg;
 }
 
