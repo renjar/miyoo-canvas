@@ -12,6 +12,7 @@ export const LOCAL_CAPABILITIES = Object.freeze([
   'agent:collaborate',
   'changes:manage',
   'scenarios:manage',
+  'docs:browser',
 ]);
 
 export const PUBLIC_VIEWER_CAPABILITIES = Object.freeze([
@@ -127,6 +128,9 @@ export function checkPublicProjectRoute(method, subpath) {
       : { allowed: false, status: 403 };
   }
   if (subpath === '/api/voice/stt-browser' || subpath.startsWith('/api/voice/stt-browser/')) {
+    return { allowed: false, status: 403 };
+  }
+  if (subpath === '/api/docs-browser' || subpath.startsWith('/api/docs-browser/')) {
     return { allowed: false, status: 403 };
   }
   if (subpath === '/api/agent-capabilities' || subpath.startsWith('/api/agent-capabilities/')) {

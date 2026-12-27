@@ -14,6 +14,7 @@ export const CANVAS_MIN_WIDTH = 360;
 export const RIGHT_DEFAULT_WIDTH = 340;
 export const RIGHT_MIN_WIDTH = 260;
 export const RIGHT_MAX_WIDTH = 640;
+export const RIGHT_STORED_MAX_WIDTH = 960;
 export const CARD_OUTER_GUTTER = 8;
 export const STATUS_BAR_HEIGHT = 28;
 
@@ -58,7 +59,7 @@ export function readWorkspaceLayoutPrefs(storage) {
         const sanitized = {};
         for (const [kind, width] of Object.entries(parsed)) {
           if (typeof kind === 'string' && kind && Number.isFinite(Number(width)) && Number(width) > 0) {
-            sanitized[kind] = clamp(Number(width), RIGHT_MIN_WIDTH, RIGHT_MAX_WIDTH);
+            sanitized[kind] = clamp(Number(width), RIGHT_MIN_WIDTH, RIGHT_STORED_MAX_WIDTH);
           }
         }
         prefs.rightWidthsByKind = sanitized;

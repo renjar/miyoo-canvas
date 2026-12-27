@@ -27,6 +27,7 @@ import { useFloatingPanel } from './workspace/floating-panel';
 import { WorkspaceInspector } from './workspace/workspace-inspector';
 import { Scenes } from './workspace/scene-nav';
 import { WorkspaceShell, createBuiltinRightPaneRegistry } from './workspace/workspace-shell';
+import { registerDocsBrowserExtension, resolveAddablePaneItems } from './docs-browser/register-docs-browser';
 import { useWorkspaceLayout } from './workspace/use-workspace-layout';
 import { GlobalSettingsMenu } from './workspace/global-settings-menu';
 import { themeStore } from './workspace/theme.mjs';
@@ -120,7 +121,12 @@ function Workspace({
     }
   }, [clearBrowserStatus]);
 
-  const rightPaneRegistry = useMemo(() => createBuiltinRightPaneRegistry(rightPanes), [rightPanes]);
+  const renameRightTabRef = useRef(null);
+  const rightPaneRegistry = useMemo(() => {
+    const registry = createBuiltinRightPaneRegistry(rightPanes);
+    registerDocsBrowserExtension({ rightPanes: registry, enabled: capabilities.canUseDocsBrowser, projectSlug: data.scope, storage: storage(), onRenameTab: (id, nextTitle) => renameRightTabRef.current?.(id, nextTitle), onNotify: showTransientStatus });
+    return registry;
+  }, [rightPanes, capabilities.canUseDocsBrowser, data.scope, showTransientStatus]);
   const canvasActive = true;
   const bridges = useBoardBridges({ isPublicReview });
   // 首层页面请求返回但无可退历史：原地不动，仅用状态栏轻提示。
@@ -225,6 +231,7 @@ function Workspace({
     rightPaneRegistry,
     drawerLayout,
   });
+  renameRightTabRef.current = layout.renameTab;
   activateCanvasRef.current = () => {
     if (layout.rightPane.fullscreen) layout.toggleRightFullscreen();
   };
@@ -569,14 +576,10 @@ function Workspace({
     }
   }, [current.id, showTransientStatus]);
 
-  const addablePaneItems = useMemo(() => {
-    const fromMenu = newMenu?.paneItems?.() ?? [];
-    const registeredIds = new Set(fromMenu.map(item => item.paneKind ?? item.kind ?? item.id));
-    const fromPanes = rightPaneRegistry.addable()
-      .filter(type => !registeredIds.has(type.kind))
-      .map(type => ({ id: type.kind, kind: type.kind, paneKind: type.kind, label: type.label, icon: type.icon }));
-    return [...fromMenu, ...fromPanes];
-  }, [newMenu, rightPaneRegistry]);
+  const addablePaneItems = useMemo(
+    () => resolveAddablePaneItems({ newMenu, rightPaneRegistry, canUseDocsBrowser: capabilities.canUseDocsBrowser }),
+    [newMenu, rightPaneRegistry, capabilities.canUseDocsBrowser],
+  );
 
   const handleCloseRightTab = useCallback(tabId => {
     const target = layout.rightPane.tabs.find(tab => tab.id === tabId);

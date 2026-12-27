@@ -3,6 +3,7 @@ import { handleAssetsRoute, serveAsset } from './assets.mjs';
 import { boardSnapshot } from './board-snapshots.mjs';
 import { handleChangesRequest } from './changes.mjs';
 import { handleConnectProxyRequest, matchConnectProxyRoute } from './connect-proxy.mjs';
+import { handleDocsBrowserRoute } from './docs-browser-routes.mjs';
 import { editDocument } from './edits.mjs';
 import { handleLayoutGuardRoute } from './layout-guard.mjs';
 import { handleMcpFastpath } from './mcp-fastpath.mjs';
@@ -59,6 +60,7 @@ export function createProjectRequestHandler({
   directManager,
   voiceSummarizer,
   browserSttManager,
+  docsBrowserEngine,
   frames,
   wsRegistry,
   runtimes,
@@ -188,6 +190,15 @@ export function createProjectRequestHandler({
     if (subpath === '/api/open-external') {
       const { status, body, headers } = await handleOpenExternal(request, origin, { basePath: projectBase });
       return json(response, status, body, headers);
+    }
+    if (subpath === '/api/docs-browser' || subpath.startsWith('/api/docs-browser/')) {
+      const result = await handleDocsBrowserRoute(request, subpath, {
+        origin,
+        isPublicReview: network.isPublicReview,
+        verifyPageToken: rt.verifyPageToken,
+        engine: docsBrowserEngine,
+      });
+      return json(response, result.status, result.body, result.headers);
     }
     if (subpath === '/api/annotations/media') {
       return await rt.media.handle(request, response, origin, { verifyPageToken: rt.verifyPageToken, requirePageToken: network.isPublicReview });

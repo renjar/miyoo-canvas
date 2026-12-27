@@ -6,6 +6,7 @@ export const ALL_CAPABILITIES = Object.freeze([
   'agent:collaborate',
   'changes:manage',
   'scenarios:manage',
+  'docs:browser',
 ]);
 
 export const VIEWER_CAPABILITIES = Object.freeze(['canvas:view']);
@@ -35,6 +36,7 @@ export function createCapabilityGate(runtime = null) {
   const canCollaborateAgent = has('agent:collaborate');
   const canManageChanges = has('changes:manage');
   const canManageScenarios = has('scenarios:manage');
+  const canUseDocsBrowser = serverMode !== 'public-review' && has('docs:browser');
 
   const isOwnAnnotation = entry => Boolean(
     viewerAuthorId && typeof entry?.['x-reviewer-id'] === 'string' && entry['x-reviewer-id'] === viewerAuthorId,
@@ -75,6 +77,7 @@ export function createCapabilityGate(runtime = null) {
     canCollaborateAgent,
     canManageChanges,
     canManageScenarios,
+    canUseDocsBrowser,
     canResolveAnnotation: canManageAnnotation,
     canEditAnnotation,
     canDeleteAnnotation,
