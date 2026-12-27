@@ -1408,7 +1408,7 @@ html[data-input-modality="keyboard"] .agent-picker-model-item:focus-visible {
 .agent-picker-session-row {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--spacing-sm);
   flex: 1 1 auto;
   min-inline-size: 0;
   min-block-size: 34px;
@@ -1420,6 +1420,15 @@ html[data-input-modality="keyboard"] .agent-picker-model-item:focus-visible {
   font: var(--typography-body-sm);
   text-align: start;
   cursor: pointer;
+}
+.agent-picker-session-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  inline-size: 20px;
+  block-size: 20px;
+  flex: none;
+  line-height: 0;
 }
 .agent-picker-session-row-wrap .agent-picker-session-row:is(:hover, :focus-visible, [data-highlighted], [data-target-selected="true"]) {
   background: transparent;
@@ -1502,9 +1511,9 @@ html[data-input-modality="keyboard"] .agent-picker-session-row:focus-visible {
 .agent-picker-footer-action {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--spacing-sm);
   inline-size: 100%;
-  min-block-size: 32px;
+  min-block-size: 34px;
   padding: 6px var(--spacing-sm);
   border: 0;
   border-radius: var(--rounded-hover-popover-item);
@@ -1528,8 +1537,8 @@ html[data-input-modality="keyboard"] .agent-picker-footer-action:focus-visible {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  inline-size: 16px;
-  block-size: 16px;
+  inline-size: 20px;
+  block-size: 20px;
   flex: none;
   color: var(--colors-text-secondary);
   line-height: 0;
@@ -1561,8 +1570,8 @@ html[data-input-modality="keyboard"] .agent-picker-footer-action:focus-visible {
   align-items: center;
   gap: var(--spacing-sm);
   inline-size: 100%;
-  min-block-size: 44px;
-  padding: var(--spacing-sm);
+  min-block-size: 34px;
+  padding: 6px var(--spacing-sm);
   border: 0;
   border-radius: var(--rounded-hover-popover-item);
   background: transparent;
@@ -1590,8 +1599,8 @@ html[data-input-modality="keyboard"] .agent-picker-bot-item:focus-visible {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  inline-size: 28px;
-  block-size: 28px;
+  inline-size: 20px;
+  block-size: 20px;
   flex: none;
   border-radius: var(--rounded-full);
   background: var(--fill-control);
@@ -1605,7 +1614,7 @@ html[data-input-modality="keyboard"] .agent-picker-bot-item:focus-visible {
   display: block;
 }
 .agent-picker-bot-avatar-initial {
-  font: var(--typography-label);
+  font-size: calc(11px * var(--ui-font-scale, 1));
   font-weight: 600;
   line-height: 1;
 }
