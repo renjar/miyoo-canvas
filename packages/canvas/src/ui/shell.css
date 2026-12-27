@@ -1864,7 +1864,7 @@ html[data-input-modality="keyboard"] .global-settings-panel .review-portrait-opt
   box-shadow: none;
 }
 
-/* 新分栏工作台外观：顶角圆角底角直角紧贴状态栏、无外圈边框阴影、窄条悬浮场景菜单与隐形分割线指示器（圆角/阴影/过渡统一归 ui/shell.css） */
+/* 新分栏工作台外观：顶角圆角底角直角紧贴状态栏、克制浅色 1px 细外边框无阴影、窄条悬浮场景菜单与隐形分割线指示器（圆角/阴影/过渡统一归 ui/shell.css） */
 .workspace-unified-card {
   border-radius: var(--rounded-lg);
   box-shadow: none;
@@ -1912,7 +1912,7 @@ html[data-input-modality="keyboard"] .workspace-status-voice:focus-visible {
 .change-sheet-popover--embedded {
   border-radius: 0;
   box-shadow: none;
-  background-color: var(--workspace-stage-bg);
+  background-color: var(--workspace-canvas-background);
   background-image: none;
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
@@ -1921,7 +1921,7 @@ html[data-input-modality="keyboard"] .workspace-status-voice:focus-visible {
 .workspace-right-inspector > .ui-inspector .ui-panel {
   border-radius: 0;
   box-shadow: none;
-  background-color: var(--workspace-stage-bg);
+  background-color: var(--workspace-canvas-background);
   background-image: none;
   -webkit-backdrop-filter: none;
   backdrop-filter: none;

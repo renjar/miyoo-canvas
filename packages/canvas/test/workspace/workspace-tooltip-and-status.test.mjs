@@ -34,7 +34,7 @@ test('右列底部状态栏收窄至 22px、垂直居中、已连接移至右侧
   assert.doesNotMatch(workspaceShellSource, /className="workspace-upper"/);
 
   const cardBlock = blockFor(workspaceCss, '.workspace-unified-card');
-  assert.equal(cardBlock.get('border'), '0', '去掉画布四周外框线');
+  assert.equal(cardBlock.get('border'), '1px solid var(--edge-weak)', '主工作区圆角卡片保留克制浅色 1px 细外边框');
   assert.equal(cardBlock.get('margin'), 'var(--spacing-xs) var(--spacing-xs) 0 0', '画布上右收紧至 4px 且底部 0 间距紧挨状态栏');
   const cardShellBlock = blockFor(shellCss, '.workspace-unified-card');
   assert.equal(cardShellBlock.get('box-shadow'), 'none', '去掉画布四周外阴影');

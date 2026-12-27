@@ -1,7 +1,7 @@
 :root {
   --colors-canvas: #F2F2F4;
   --colors-surface: #FFFFFF;
-  --workspace-shell-bg: color-mix(in srgb, var(--colors-canvas) 93%, var(--colors-text) 7%);
+  --workspace-shell-bg: var(--colors-canvas);
   --workspace-stage-bg: color-mix(in srgb, var(--colors-surface) 78%, var(--colors-canvas) 22%);
   --fill-hover: rgb(120 120 128 / 7%);
   --fill-selected: rgb(120 120 128 / 14%);
@@ -292,6 +292,14 @@
   --canvas-bg: #27272A;
   --canvas-dot: #3F3F46;
   --canvas-text: #F4F4F5;
+  --canvas-text-secondary: #A8A8B3;
+  --canvas-text-tertiary: #8E8E99;
+  --canvas-border: #3F3F46;
+  --canvas-fill-input: rgb(255 255 255 / 7%);
+  --canvas-fill-input-hover: rgb(255 255 255 / 11%);
+  --canvas-fill-hover: rgb(255 255 255 / 8%);
+  --canvas-fill-selected: rgb(255 255 255 / 14%);
+  --canvas-edge-weak: rgb(255 255 255 / 10%);
   --canvas-highlight: #B684FF;
   --flow-link-color: #9352F5;
   --flow-link-label-bg: #7E32DB;
