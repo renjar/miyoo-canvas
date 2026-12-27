@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import { writeFile } from 'node:fs/promises';
 import { test } from 'node:test';
-import { createNativeLiveSessionManager } from '../src/native-live-session.mjs';
+import { createNativeLiveSessionManager, isMostlyBlankLiveFrame } from '../src/native-live-session.mjs';
 import { handleSurfaceProjectRoutes } from '../src/server-surfaces-routes.mjs';
 
 function makePng(width = 1179, height = 2556, byte = 0x10) {
@@ -447,4 +448,93 @@ test('[Server] native-live 启动/跳转命令使用独立超时 (>=30s) 且状�
   assert.equal(res.body.platforms.ios.state, 'booted');
   assert.equal(res.body.platforms.ios.activeDeviceName, 'iPhone 18 Pro');
   assert.equal(res.body.platforms.android.state, 'booting');
+});
+
+test('[Server] iOS 冷启动首帧为纯黑极小 JPEG 时自动轮询等待真实页面帧就绪', async () => {
+  const blankJpeg = Buffer.alloc(12 * 1024, 0x01);
+  const readyJpeg = Buffer.alloc(36 * 1024, 0x22);
+  assert.equal(isMostlyBlankLiveFrame(blankJpeg, 'image/jpeg'), true);
+  assert.equal(isMostlyBlankLiveFrame(readyJpeg, 'image/jpeg'), false);
+  assert.equal(isMostlyBlankLiveFrame(Buffer.alloc(0), 'image/jpeg'), true);
+  assert.equal(isMostlyBlankLiveFrame(makePng(), 'image/png'), false);
+
+  let shotCount = 0;
+  const fakeExec = async (cmd, args) => {
+    if (cmd === 'xcrun' && args.includes('available')) {
+      return {
+        stdout: JSON.stringify({
+          devices: { 'iOS 18': [{ udid: 'IOS-COLD', name: 'iPhone 18 Pro', state: 'Booted', isAvailable: true }] },
+        }),
+      };
+    }
+    if (cmd === 'xcrun' && args.includes('screenshot')) {
+      shotCount += 1;
+      const outFile = args[args.length - 1];
+      await writeFile(outFile, shotCount < 3 ? blankJpeg : readyJpeg);
+      return { stdout: '' };
+    }
+    return { stdout: '' };
+  };
+
+  const mgr = createNativeLiveSessionManager({
+    execFileImpl: fakeExec,
+    idleHibernateMs: 0,
+    waitReadyTimeoutMs: 1000,
+    waitReadyPollMs: 15,
+  });
+  try {
+    const res = await mgr.attach({
+      board: { id: 'ios-cold-ready', w: 402, h: 874, source: { kind: 'native-app', platform: 'ios', bundleId: 'com.demo.app' } },
+    });
+    const expectedEtag = createHash('sha1').update(readyJpeg).digest('hex').slice(0, 16);
+    assert.equal(res.ok, true);
+    assert.equal(res.hasFrame, true);
+    assert.equal(shotCount, 3);
+    assert.equal(res.frameEtag, expectedEtag);
+  } finally {
+    mgr.dispose();
+  }
+});
+
+test('[Server] iOS 冷启动首帧轮询到达等待上限后兜底放行不卡死', async () => {
+  const blankJpeg = Buffer.alloc(10 * 1024, 0x03);
+  let shotCount = 0;
+  const fakeExec = async (cmd, args) => {
+    if (cmd === 'xcrun' && args.includes('available')) {
+      return {
+        stdout: JSON.stringify({
+          devices: { 'iOS 18': [{ udid: 'IOS-SLOW', name: 'iPhone 18 Pro', state: 'Booted', isAvailable: true }] },
+        }),
+      };
+    }
+    if (cmd === 'xcrun' && args.includes('screenshot')) {
+      shotCount += 1;
+      const outFile = args[args.length - 1];
+      await writeFile(outFile, blankJpeg);
+      return { stdout: '' };
+    }
+    return { stdout: '' };
+  };
+
+  const mgr = createNativeLiveSessionManager({
+    execFileImpl: fakeExec,
+    idleHibernateMs: 0,
+    waitReadyTimeoutMs: 60,
+    waitReadyPollMs: 20,
+  });
+  try {
+    const start = Date.now();
+    const res = await mgr.attach({
+      board: { id: 'ios-cold-timeout', w: 402, h: 874, source: { kind: 'native-app', platform: 'ios', bundleId: 'com.demo.app' } },
+    });
+    const elapsed = Date.now() - start;
+    const expectedEtag = createHash('sha1').update(blankJpeg).digest('hex').slice(0, 16);
+    assert.equal(res.ok, true);
+    assert.equal(res.hasFrame, true);
+    assert.equal(res.frameEtag, expectedEtag);
+    assert.ok(shotCount >= 2, `期望超时前至少重试抓帧 2 次，实际为 ${shotCount}`);
+    assert.ok(elapsed < 1000, `期望超时后及时兜底放行，实际耗时 ${elapsed}ms`);
+  } finally {
+    mgr.dispose();
+  }
 });

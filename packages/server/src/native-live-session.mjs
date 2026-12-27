@@ -37,6 +37,9 @@ const IOS_LAUNCH_BACKOFF_MS = 1200;
 const IOS_FRESH_BOOT_LAUNCH_RETRIES = 4;
 const IOS_FRESH_BOOT_LAUNCH_BACKOFF_MS = 2000;
 const IOS_POST_LAUNCH_SETTLE_MS = 350;
+const IOS_LAUNCH_READY_MAX_WAIT_MS = 6000;
+const IOS_LAUNCH_READY_POLL_MS = 500;
+const IOS_MIN_READY_JPEG_BYTES = 28 * 1024;
 const MAX_FRAME_BYTES = 16 * 1024 * 1024;
 const DEFAULT_IDLE_HIBERNATE_MS = 300_000;
 const FRAME_COALESCE_TTL_MS = 70;
@@ -95,6 +98,35 @@ function sanitizeLaunchArgs(raw) {
 
 const computeFrameEtag = buffer => createHash('sha1').update(buffer).digest('hex').slice(0, 16);
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+/**
+ * 轻量判断实时帧是否仍为冷启动纯黑/极简过渡帧（零外部依赖）。
+ * 实测 604x1312 纯黑+状态栏 JPEG 通常 < 18KB，真实有 UI 页面通常 > 30KB；
+ * 仅对 JPEG 启用字节阈值判定，非 JPEG 默认视为非空白以避免误判。
+ */
+export function isMostlyBlankLiveFrame(buffer, mime = 'image/jpeg') {
+  if (!Buffer.isBuffer(buffer) || buffer.length === 0) return true;
+  if (typeof mime === 'string' && mime.toLowerCase().includes('jpeg')) {
+    return buffer.length < IOS_MIN_READY_JPEG_BYTES;
+  }
+  return false;
+}
+
+function isIosAppTreeReady(raw, viewport) {
+  try {
+    const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
+    const rootList = Array.isArray(parsed) ? parsed : (parsed ? [parsed] : []);
+    const root = rootList[0];
+    if (!root || typeof root !== 'object') return false;
+    const rootName = String(root.AXLabel || root.AXValue || root.label || root.name || root.title || '').trim();
+    if (/^SpringBoard$/i.test(rootName)) return false;
+    const tree = parseIosAccessibilityTree(raw, { viewport });
+    return (tree?.nodes?.length ?? 0) >= 3;
+  } catch {
+    return false;
+  }
+}
+
 const makeDeviceError = (message, manualGuides = [], extra = {}) => Object.assign(new Error(message), {
   code: extra.code ?? 'DEVICE_UNAVAILABLE',
   status: extra.status ?? 503,
@@ -115,11 +147,9 @@ function makeNotAttachedError(boardId) {
  * - 空闲超过 `idleHibernateMs` 自动断开并关闭模拟器（绝不关闭物理 USB 真机）。
  */
 export function createNativeLiveSessionManager({
-  execFileImpl,
-  spawnImpl = spawn,
-  companionPool,
-  idleHibernateMs = DEFAULT_IDLE_HIBERNATE_MS,
-  checkIntervalMs = 60_000,
+  execFileImpl, spawnImpl = spawn, companionPool,
+  idleHibernateMs = DEFAULT_IDLE_HIBERNATE_MS, checkIntervalMs = 60_000,
+  waitReadyTimeoutMs, waitReadyPollMs = IOS_LAUNCH_READY_POLL_MS, frameReadyCheck,
 } = {}) {
   const sessionsByPlatform = new Map();
   const lastLaunchedSignatureByDevice = new Map();
@@ -323,8 +353,10 @@ export function createNativeLiveSessionManager({
             { code: missing ? 'APP_NOT_INSTALLED' : 'APP_LAUNCH_FAILED', status: missing ? 422 : 500, detail },
           );
         }
+        const needsReadyWait = Boolean(freshlyBooted || shouldTerminate || previousSig === undefined);
         lastLaunchedSignatureByDevice.set(session.deviceId, session.targetSignature);
-        if (!execFileImpl && (freshlyBooted || shouldTerminate || previousSig === undefined)) await delay(IOS_POST_LAUNCH_SETTLE_MS);
+        if (!execFileImpl && needsReadyWait) await delay(IOS_POST_LAUNCH_SETTLE_MS);
+        return { needsReadyWait };
       }
       return;
     }
@@ -425,6 +457,30 @@ export function createNativeLiveSessionManager({
     }
   }
 
+  async function checkIosAppTreeReady(session) {
+    if (session.platform !== 'ios' || !iosCompanion?.isAvailable?.() || typeof iosCompanion.accessibilityInfo !== 'function') return false;
+    try { return isIosAppTreeReady(await iosCompanion.accessibilityInfo(session.deviceId), session.logicalViewport); } catch { return false; }
+  }
+
+  async function waitForReadyLaunchFrame(session) {
+    const maxWaitMs = Number.isFinite(waitReadyTimeoutMs) && waitReadyTimeoutMs > 0 ? waitReadyTimeoutMs : IOS_LAUNCH_READY_MAX_WAIT_MS;
+    const pollMs = Number.isFinite(waitReadyPollMs) && waitReadyPollMs >= 0 ? waitReadyPollMs : IOS_LAUNCH_READY_POLL_MS;
+    const deadline = Date.now() + maxWaitMs;
+    let lastFrame = null;
+    while (true) {
+      const frame = await captureFrame({ boardId: session.boardId, force: true }).catch(() => null);
+      if (frame) {
+        lastFrame = frame;
+        const ready = typeof frameReadyCheck === 'function'
+          ? Boolean(await Promise.resolve(frameReadyCheck(frame, session)).catch(() => false))
+          : !isMostlyBlankLiveFrame(frame.buffer, frame.mime);
+        if (ready || await checkIosAppTreeReady(session)) return frame;
+      }
+      if (Date.now() >= deadline) return lastFrame;
+      if (pollMs > 0) await delay(Math.min(pollMs, Math.max(0, deadline - Date.now())));
+    }
+  }
+
   async function attach({ board, viewport } = {}) {
     const boardId = typeof board?.id === 'string' ? board.id.trim() : '';
     if (!boardId) throw new TypeError('attach 缺少 board.id');
@@ -458,12 +514,13 @@ export function createNativeLiveSessionManager({
       };
       Object.assign(session, { boardId, targetSignature, logicalViewport, lastActivityAt: Date.now(), dirty: true });
       sessionsByPlatform.set(platform, session);
-      await navigateOrLaunch(session, board, isTargetChanged, { freshlyBooted: Boolean(device.freshlyBooted) }).catch(err => {
+      const launchMeta = await navigateOrLaunch(session, board, isTargetChanged, { freshlyBooted: Boolean(device.freshlyBooted) }).catch(err => {
         const msg = err?.message || '打开目标应用失败';
         setPlatformState(platform, { phase: 'error', deviceId: session.deviceId, deviceName: session.deviceName, bundleId: bundleOrApp, message: msg, error: msg });
         throw err;
       });
-      const frame = await captureFrame({ boardId, force: true }).catch(() => null);
+      const shouldWaitReady = Boolean(session.platform === 'ios' && launchMeta?.needsReadyWait && (!execFileImpl || waitReadyTimeoutMs !== undefined || typeof frameReadyCheck === 'function'));
+      const frame = shouldWaitReady ? await waitForReadyLaunchFrame(session) : await captureFrame({ boardId, force: true }).catch(() => null);
       setPlatformState(platform, { phase: 'streaming', deviceId: session.deviceId, deviceName: session.deviceName, bundleId: bundleOrApp, message: '', error: '' });
       return {
         ok: true, phase: 'streaming', boardId, platform, deviceId: session.deviceId, deviceName: session.deviceName,
@@ -686,17 +743,9 @@ export function createNativeLiveSessionManager({
     if (platform !== 'ios' && platform !== 'android') {
       throw makeLaunchError(`不支持启动的平台：${String(platform)}`, { code: 'INVALID_PLATFORM', status: 400 });
     }
-    const device = await runSharedBoot(platform, {
-      preferredDeviceId: deviceId && DEVICE_ID_RE.test(deviceId) ? deviceId : undefined,
-      bundleId,
-    });
-    setPlatformState(platform, {
-      phase: 'idle',
-      deviceId: device.id,
-      deviceName: device.name,
-      message: '',
-      error: '',
-    });
+    const preferredDeviceId = deviceId && DEVICE_ID_RE.test(deviceId) ? deviceId : undefined;
+    const device = await runSharedBoot(platform, { preferredDeviceId, bundleId });
+    setPlatformState(platform, { phase: 'idle', deviceId: device.id, deviceName: device.name, message: '', error: '' });
     return { ok: true, platform, device };
   }
 
@@ -707,13 +756,8 @@ export function createNativeLiveSessionManager({
     const res = await cleanupSurfaceResources({ surface: platform, deviceId, execFileImpl });
     for (const stopped of res.stopped ?? []) {
       lastLaunchedSignatureByDevice.delete(stopped.id);
-      const current = sessionsByPlatform.get(platform);
-      if (current && current.deviceId === stopped.id) {
-        sessionsByPlatform.delete(platform);
-      }
-      if (platform === 'ios') {
-        await iosCompanion?.resetTarget?.(stopped.id)?.catch?.(() => {});
-      }
+      if (sessionsByPlatform.get(platform)?.deviceId === stopped.id) sessionsByPlatform.delete(platform);
+      if (platform === 'ios') await iosCompanion?.resetTarget?.(stopped.id)?.catch?.(() => {});
     }
     setPlatformState(platform, { phase: 'idle', message: '', error: '' });
     return res;
@@ -725,50 +769,23 @@ export function createNativeLiveSessionManager({
     if (!platform) return { boardId, attached: false, phase: 'idle', message: '', deviceId: '', deviceName: '', error: '' };
     const st = getPlatformState(platform);
     return {
-      boardId,
-      attached: Boolean(active),
-      platform,
-      phase: st.phase,
-      message: st.message,
-      deviceId: st.deviceId || active?.deviceId || '',
-      deviceName: st.deviceName || active?.deviceName || '',
-      bundleId: st.bundleId || '',
-      error: st.error,
-      updatedAt: st.updatedAt,
+      boardId, attached: Boolean(active), platform, phase: st.phase, message: st.message,
+      deviceId: st.deviceId || active?.deviceId || '', deviceName: st.deviceName || active?.deviceName || '',
+      bundleId: st.bundleId || '', error: st.error, updatedAt: st.updatedAt,
     };
   }
 
   return {
-    attach,
-    captureFrame,
-    subscribeFrames,
-    sendInput,
-    syncTree,
-    detach,
-    startSimulator,
-    stopSimulator,
-    getPlatformState,
-    getAllPlatformStates,
-    getBoardStatus,
+    attach, captureFrame, subscribeFrames, sendInput, syncTree, detach,
+    startSimulator, stopSimulator, getPlatformState, getAllPlatformStates, getBoardStatus,
     getActiveSessions: () => [...sessionsByPlatform.values()].map(s => ({
-      boardId: s.boardId,
-      platform: s.platform,
-      deviceId: s.deviceId,
-      deviceName: s.deviceName,
-      lastActivityAt: s.lastActivityAt,
+      boardId: s.boardId, platform: s.platform, deviceId: s.deviceId, deviceName: s.deviceName, lastActivityAt: s.lastActivityAt,
     })),
     dispose() {
       disposed = true;
-      if (hibernateTimer) {
-        clearInterval(hibernateTimer);
-        hibernateTimer = null;
-      }
-      sessionsByPlatform.clear();
-      lastLaunchedSignatureByDevice.clear();
-      platformStates.clear();
-      inflightBootByPlatform.clear();
-      inflightAttachByPlatform.clear();
-      boardTargetState.clear();
+      if (hibernateTimer) { clearInterval(hibernateTimer); hibernateTimer = null; }
+      sessionsByPlatform.clear(); lastLaunchedSignatureByDevice.clear(); platformStates.clear();
+      inflightBootByPlatform.clear(); inflightAttachByPlatform.clear(); boardTargetState.clear();
       iosCompanion?.dispose?.();
     },
   };
