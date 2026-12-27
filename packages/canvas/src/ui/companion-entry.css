@@ -632,17 +632,50 @@ html[data-input-modality="keyboard"] .companion-delete-draft-btn:focus-visible {
 }
 
 .companion-capsule-drawer-wrap {
-  --_chat-composer-radius: var(--rounded-lg);
-  --color-background-muted: color-mix(in srgb, var(--colors-text) 5%, transparent);
   display: flex;
   flex-direction: column;
 }
 
 .companion-capsule-drawer-wrap > .companion-capsule-drawer {
   margin-block-end: 0;
-  padding-block-end: var(--spacing-sm);
   border-radius: var(--rounded-lg);
-  background-color: transparent;
+  padding-inline: var(--spacing-sm);
+  padding-block-start: 1px;
+  padding-block-end: 6px;
+  background: color-mix(in srgb, var(--colors-text) 4.5%, transparent);
+}
+
+:root[data-theme="dark"] .companion-capsule-drawer-wrap > .companion-capsule-drawer {
+  background: color-mix(in srgb, var(--colors-text) 7%, transparent);
+}
+
+.companion-capsule-drawer-wrap > .companion-capsule-drawer[data-collapsed="true"] {
+  padding-block: var(--spacing-xs);
+  padding-inline: var(--spacing-sm);
+}
+
+.companion-capsule-drawer-wrap > .companion-capsule-drawer[data-collapsed="true"]:hover {
+  background: color-mix(in srgb, var(--colors-text) 7%, transparent);
+}
+
+:root[data-theme="dark"] .companion-capsule-drawer-wrap > .companion-capsule-drawer[data-collapsed="true"]:hover {
+  background: color-mix(in srgb, var(--colors-text) 10%, transparent);
+}
+
+.companion-capsule-drawer-wrap > .companion-capsule-drawer .companion-context-drawer-toggle {
+  inline-size: calc(100% + var(--spacing-sm) * 2);
+  margin-inline: calc(-1 * var(--spacing-sm));
+  padding-inline: var(--spacing-sm);
+}
+
+.companion-capsule[data-multiline="true"] .companion-capsule-drawer-wrap > .companion-capsule-drawer {
+  padding-inline: var(--spacing-xs);
+}
+
+.companion-capsule[data-multiline="true"] .companion-capsule-drawer-wrap > .companion-capsule-drawer .companion-context-drawer-toggle {
+  inline-size: calc(100% + var(--spacing-xs) * 2);
+  margin-inline: calc(-1 * var(--spacing-xs));
+  padding-inline: var(--spacing-xs);
 }
 
 .empty-canvas-chat-layer {

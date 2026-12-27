@@ -245,8 +245,11 @@ test('世界锚点层层级低于左右侧栏、Chat 圆角继承裁切与 14px 
   assert.equal(cscFooter.get('background'), 'var(--colors-surface)');
   assert.equal(cscFooter.get('padding'), 'var(--spacing-sm) var(--spacing-lg) var(--spacing-lg)');
   assert.equal(cscFooter.get('border-block-start'), undefined);
-  const cscStack = declarations(cardCss, '.csc-composer-stack');
-  assert.equal(cscStack.get('--color-background-muted'), 'color-mix(in srgb, var(--colors-text) 4%, transparent)');
+  const cscDrawer = declarations(cardCss, '.companion-context-drawer');
+  assert.equal(cscDrawer.get('border'), '0');
+  assert.equal(cscDrawer.get('padding-inline'), 'var(--spacing-md)');
+  const cscDrawerToggle = declarations(cardCss, '.companion-context-drawer-toggle');
+  assert.equal(cscDrawerToggle.get('block-size'), '14px');
   const cscComposer = declarations(cardCss, '.csc-composer-shell');
   assert.equal(cscComposer.get('background'), 'color-mix(in srgb, var(--colors-surface) 92%, var(--colors-text) 8%)');
   assert.equal(cscComposer.get('border'), '0');
