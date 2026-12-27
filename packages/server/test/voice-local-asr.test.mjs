@@ -161,7 +161,12 @@ describe('voice-runtime-manager 白名单、SSRF、SHA-256 校验与离线复用
   test('[业务] VOICE_ASR_MANIFEST：全量 Apache-2.0 且 URL/字节数/SHA-256 格式合法', () => {
     assert.equal(VOICE_ASR_DEFAULT_IDLE_MS, 8 * 60 * 1000);
     assert.equal(DEFAULT_VOICE_RUNTIME_IDLE_MS, 8 * 60 * 1000);
-    assert.equal(VOICE_ASR_MANIFEST_VERSION, 'v1-sherpa-onnx-2.0.4-zipformer-bilingual-zh-en-int8');
+    assert.equal(VOICE_ASR_MANIFEST_VERSION, 'v2-sherpa-onnx-2.0.4-zipformer-bilingual-zh-en-fp32dec');
+    const decoderItem = VOICE_ASR_MANIFEST.find(item => item.key === 'model/decoder-epoch-99-avg-1.onnx');
+    assert.ok(decoderItem, '清单必须包含 fp32 decoder-epoch-99-avg-1.onnx');
+    assert.equal(decoderItem.size, 13876452);
+    assert.equal(decoderItem.sha256, '2e3b5ec371f8899ee6acd829fd753ba45772df57a91bdf37cde3136354e7db7d');
+    assert.equal(VOICE_ASR_MANIFEST.some(item => item.key.includes('decoder-epoch-99-avg-1.int8.onnx')), false);
     let sum = 0;
     const keys = new Set();
     for (const item of VOICE_ASR_MANIFEST) {
@@ -701,7 +706,7 @@ describe('voice-local-asr 静音拦截、闲置休眠、HTTP 鉴权与前端流�
     for (const file of [
       path.join(binDir, 'sherpa-onnx-online-websocket-server'),
       path.join(modelDir, 'encoder-epoch-99-avg-1.int8.onnx'),
-      path.join(modelDir, 'decoder-epoch-99-avg-1.int8.onnx'),
+      path.join(modelDir, 'decoder-epoch-99-avg-1.onnx'),
       path.join(modelDir, 'joiner-epoch-99-avg-1.int8.onnx'),
       path.join(modelDir, 'tokens.txt'),
     ]) {

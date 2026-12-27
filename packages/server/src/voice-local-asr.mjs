@@ -17,7 +17,7 @@ import {
 
 const execFileAsync = promisify(execFile);
 
-export const VOICE_ASR_MANIFEST_VERSION = 'v1-sherpa-onnx-2.0.4-zipformer-bilingual-zh-en-int8';
+export const VOICE_ASR_MANIFEST_VERSION = 'v2-sherpa-onnx-2.0.4-zipformer-bilingual-zh-en-fp32dec';
 export const VOICE_ASR_RUNTIME_VERSION = '2.0.4';
 export const VOICE_ASR_MODEL_ID = 'sherpa-onnx-streaming-zipformer-bilingual-zh-en-2023-02-20';
 export const VOICE_ASR_DEFAULT_SAMPLE_RATE = 16_000;
@@ -62,11 +62,11 @@ export const VOICE_ASR_MANIFEST = Object.freeze([
     urls: hfModelUrls('encoder-epoch-99-avg-1.int8.onnx'),
   }),
   Object.freeze({
-    key: 'model/decoder-epoch-99-avg-1.int8.onnx',
-    size: 13091040,
-    sha256: '1a70c593d71e53f023f5f55b0b4cfff5055abb786ee3992e5f63dc2e273cc4fa',
+    key: 'model/decoder-epoch-99-avg-1.onnx',
+    size: 13876452,
+    sha256: '2e3b5ec371f8899ee6acd829fd753ba45772df57a91bdf37cde3136354e7db7d',
     license: 'Apache-2.0',
-    urls: hfModelUrls('decoder-epoch-99-avg-1.int8.onnx'),
+    urls: hfModelUrls('decoder-epoch-99-avg-1.onnx'),
   }),
   Object.freeze({
     key: 'model/joiner-epoch-99-avg-1.int8.onnx',
@@ -216,7 +216,7 @@ async function extractSherpaArchive({ versionDir, entries }) {
 function resolveSherpaPaths(versionDir) {
   const serverBin = assertNoSymlinkSegments(versionDir, ['runtime', 'extracted', 'bin', 'sherpa-onnx-online-websocket-server']);
   const encoder = assertNoSymlinkSegments(versionDir, ['model', 'encoder-epoch-99-avg-1.int8.onnx']);
-  const decoder = assertNoSymlinkSegments(versionDir, ['model', 'decoder-epoch-99-avg-1.int8.onnx']);
+  const decoder = assertNoSymlinkSegments(versionDir, ['model', 'decoder-epoch-99-avg-1.onnx']);
   const joiner = assertNoSymlinkSegments(versionDir, ['model', 'joiner-epoch-99-avg-1.int8.onnx']);
   const tokens = assertNoSymlinkSegments(versionDir, ['model', 'tokens.txt']);
   for (const file of [serverBin, encoder, decoder, joiner, tokens]) {
