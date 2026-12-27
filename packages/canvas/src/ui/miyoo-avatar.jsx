@@ -82,10 +82,11 @@ const BLINK_GAP_MS = 135;
 const blinkMorphTransition = { duration: 0.11, ease: [0.4, 0, 0.2, 1] };
 
 export const AVATAR_STATUSES = Object.freeze(['idle', 'hover', 'dragging', 'working', 'needs-you', 'done', 'voice-ready', 'voice-recording']);
-const AVATAR_VOICE_BAR_WIDTH = 26;
-const AVATAR_VOICE_BAR_GAP = 18;
+const AVATAR_VOICE_BAR_WIDTH = 24;
+const AVATAR_VOICE_BAR_GAP = 15;
+const AVATAR_VOICE_MAX_HEIGHT = 176;
 const AVATAR_VOICE_CENTER_X = 113.5;
-const AVATAR_VOICE_CENTER_Y = 116;
+const AVATAR_VOICE_CENTER_Y = 111.5;
 const AVATAR_VOICE_ACCENT_FILL = 'var(--colors-inspect)';
 const AVATAR_FACE_HIDDEN_ANIMATE = { opacity: 0, scale: 0.42 };
 const AVATAR_FACE_SHOWN_ANIMATE = { opacity: 1, scale: 1 };
@@ -156,7 +157,7 @@ export function resolveMiyooAvatarMotion(status = 'idle', { breathing = true, re
       mode: normalizedStatus === 'voice-ready' ? 'ready' : 'recording',
       levels: voiceLevels,
       minHeight: AVATAR_VOICE_BAR_WIDTH,
-      maxHeight: 164,
+      maxHeight: AVATAR_VOICE_MAX_HEIGHT,
       barWidth: AVATAR_VOICE_BAR_WIDTH,
       reduced: isStatic,
     })
@@ -691,7 +692,7 @@ export function MiyooAvatar({
 
       {/* 脸部重心追随层（纯 MotionValue 弹簧，不与 animate 抢通道；语音态缩退让位给原生 5 柱声纹） */}
       <motion.g
-        style={{ transformOrigin: '113.5px 116px', pointerEvents: stateMotion.showVoiceBars ? 'none' : undefined }}
+        style={{ transformOrigin: '113.5px 111.5px', pointerEvents: stateMotion.showVoiceBars ? 'none' : undefined }}
         initial={false}
         animate={stateMotion.faceAnimate}
         transition={stateMotion.faceTransition}
@@ -771,7 +772,7 @@ export function MiyooAvatar({
           <motion.g
             key="miyoo-voice-bars"
             data-miyoo-layer="voice-bars"
-            style={{ transformOrigin: '113.5px 116px' }}
+            style={{ transformOrigin: '113.5px 111.5px' }}
             initial={prefersReduced ? false : { opacity: 0, scale: 0.56 }}
             animate={{ opacity: 1, scale: 1 }}
             exit={prefersReduced ? { opacity: 0 } : { opacity: 0, scale: 0.56 }}

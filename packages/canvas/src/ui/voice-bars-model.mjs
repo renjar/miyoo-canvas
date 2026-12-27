@@ -13,12 +13,12 @@ export const VOICE_BAR_WEIGHTS = Object.freeze({
 
 export const VOICE_READY_RATIOS = Object.freeze({
   4: Object.freeze([0.38, 0.76, 0.62, 0.34]),
-  5: Object.freeze([0.28, 0.52, 0.78, 0.52, 0.28]),
+  5: Object.freeze([0.26, 0.49, 0.64, 0.44, 0.24]),
 });
 
 export const VOICE_READY_OPACITIES = Object.freeze({
-  4: Object.freeze([0.62, 1.0, 0.84, 0.62]),
-  5: Object.freeze([0.52, 0.78, 1.0, 0.78, 0.52]),
+  4: Object.freeze([1, 1, 1, 1]),
+  5: Object.freeze([1, 1, 1, 1, 1]),
 });
 
 export const VOICE_BAR_TRANSITIONS = Object.freeze({
@@ -194,12 +194,12 @@ export function computeVoiceBars({
     if (energyInfo.isSilent) {
       if (isStatic) {
         height = round2(safeMin + span * getReadyRatio(safeCount, index) * 0.52);
-        opacity = getReadyOpacity(safeCount, index);
+        opacity = 1;
         breatheMin = height;
         breatheMax = height;
       } else {
         height = safeMin;
-        opacity = 0.62 + (index === Math.floor(safeCount / 2) ? 0.18 : 0);
+        opacity = 1;
         breatheMin = safeMin;
         breatheMax = round2(safeMin + Math.max(1.2, span * 0.08));
       }
@@ -213,7 +213,7 @@ export function computeVoiceBars({
       height = round2(safeMin + span * ratio);
       breatheMin = height;
       breatheMax = height;
-      opacity = energyInfo.isHigh ? 1 : round2(0.76 + weight * 0.22);
+      opacity = 1;
     }
 
     const accent = isBarAccented({ barCount: safeCount, index, mode: energyInfo.mode });
