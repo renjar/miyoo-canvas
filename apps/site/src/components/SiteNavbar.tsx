@@ -1,9 +1,9 @@
 import { useEffect, useState, type MouseEvent } from 'react';
-import { motion, useReducedMotion } from 'motion/react';
-import { ArrowUpRight, Globe, Languages, Monitor, Moon, Sun } from 'lucide-react';
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
+import { ArrowUpRight, Globe, Languages, Menu, Monitor, Moon, Sun, X } from 'lucide-react';
 import { useLocale } from '../i18n/LocaleContext';
 import { useRouter, type SiteRoute } from '../router/RouterContext';
-import { SITE_URLS, SPRING_SNAPPY } from '../data/siteData';
+import { EASE_PRECISE, SITE_URLS, SPRING_SNAPPY } from '../data/siteData';
 
 interface SiteNavbarProps {
   isDark: boolean;
@@ -21,6 +21,7 @@ export function SiteNavbar({ isDark, onToggleTheme }: SiteNavbarProps) {
   const { route, navigate } = useRouter();
   const prefersReduced = useReducedMotion();
   const [scrolled, setScrolled] = useState(false);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
   useEffect(() => {
     const onScroll = () => setScrolled(window.scrollY > 18);
@@ -29,13 +30,25 @@ export function SiteNavbar({ isDark, onToggleTheme }: SiteNavbarProps) {
     return () => window.removeEventListener('scroll', onScroll);
   }, []);
 
+  useEffect(() => {
+    if (!mobileMenuOpen) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setMobileMenuOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [mobileMenuOpen]);
+
   const handleNav = (event: MouseEvent<HTMLAnchorElement>, target: SiteRoute) => {
     event.preventDefault();
+    setMobileMenuOpen(false);
     navigate(target);
   };
 
   return (
-    <header className="site-header" data-scrolled={scrolled}>
+    <header className="site-header" data-scrolled={scrolled} data-menu-open={mobileMenuOpen}>
       <div className="site-header-inner">
         <div className="site-nav-left">
           <a
@@ -97,7 +110,7 @@ export function SiteNavbar({ isDark, onToggleTheme }: SiteNavbarProps) {
               aria-label={
                 isZh
                   ? isDark
-                    ? '切换为浅色宣纸主题'
+                    ? '切换为浅色暖白主题'
                     : '切换为深色暗夜主题'
                   : isDark
                     ? 'Switch to light theme'
@@ -106,7 +119,7 @@ export function SiteNavbar({ isDark, onToggleTheme }: SiteNavbarProps) {
               title={
                 isZh
                   ? isDark
-                    ? '切换为浅色宣纸主题'
+                    ? '切换为浅色暖白主题'
                     : '切换为深色暗夜主题'
                   : isDark
                     ? 'Switch to light theme'
@@ -117,6 +130,29 @@ export function SiteNavbar({ isDark, onToggleTheme }: SiteNavbarProps) {
                 <Sun size={15} strokeWidth={1.8} aria-hidden="true" />
               ) : (
                 <Moon size={15} strokeWidth={1.8} aria-hidden="true" />
+              )}
+            </button>
+
+            <button
+              type="button"
+              className="site-icon-btn site-mobile-menu-btn"
+              onClick={() => setMobileMenuOpen(prev => !prev)}
+              aria-expanded={mobileMenuOpen}
+              aria-controls="site-mobile-nav-panel"
+              aria-label={
+                isZh
+                  ? mobileMenuOpen
+                    ? '关闭导航菜单'
+                    : '打开导航菜单'
+                  : mobileMenuOpen
+                    ? 'Close navigation menu'
+                    : 'Open navigation menu'
+              }
+            >
+              {mobileMenuOpen ? (
+                <X size={16} strokeWidth={1.9} aria-hidden="true" />
+              ) : (
+                <Menu size={16} strokeWidth={1.9} aria-hidden="true" />
               )}
             </button>
           </div>
@@ -145,6 +181,65 @@ export function SiteNavbar({ isDark, onToggleTheme }: SiteNavbarProps) {
           </div>
         </div>
       </div>
+
+      {/* Compact mobile navigation drawer */}
+      <AnimatePresence>
+        {mobileMenuOpen ? (
+          <motion.nav
+            id="site-mobile-nav-panel"
+            className="site-mobile-drawer"
+            aria-label={isZh ? '移动导航' : 'Mobile navigation'}
+            initial={prefersReduced ? false : { opacity: 0, y: -8 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={prefersReduced ? undefined : { opacity: 0, y: -8 }}
+            transition={{ duration: 0.2, ease: EASE_PRECISE }}
+          >
+            <div className="site-mobile-drawer-links">
+              {NAV_ITEMS.map(item => {
+                const active = route === item.route;
+                return (
+                  <a
+                    key={item.route}
+                    href={item.route}
+                    className="site-mobile-nav-link"
+                    data-active={active}
+                    aria-current={active ? 'page' : undefined}
+                    onClick={event => handleNav(event, item.route)}
+                  >
+                    <span>{isZh ? item.labelZh : item.labelEn}</span>
+                    {active ? <span className="site-mobile-active-dot" aria-hidden="true" /> : null}
+                  </a>
+                );
+              })}
+            </div>
+            <div className="site-mobile-drawer-divider" />
+            <div className="site-mobile-drawer-actions">
+              <a
+                href={SITE_URLS.publicReview}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="site-mobile-nav-ext"
+                onClick={() => setMobileMenuOpen(false)}
+              >
+                <Globe size={14} strokeWidth={1.8} aria-hidden="true" />
+                <span>{isZh ? '公网评审台' : 'Review Hub'}</span>
+                <ArrowUpRight size={13} aria-hidden="true" />
+              </a>
+              <a
+                href={SITE_URLS.localCanvas}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="site-btn site-btn-primary site-mobile-primary-cta"
+                onClick={() => setMobileMenuOpen(false)}
+              >
+                <Monitor size={14} strokeWidth={1.9} aria-hidden="true" />
+                <span>{isZh ? '打开本地画布' : 'Open Local Canvas'}</span>
+                <ArrowUpRight size={13} strokeWidth={2} aria-hidden="true" />
+              </a>
+            </div>
+          </motion.nav>
+        ) : null}
+      </AnimatePresence>
     </header>
   );
 }

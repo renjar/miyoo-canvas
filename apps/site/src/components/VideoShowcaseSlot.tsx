@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { motion, useReducedMotion } from 'motion/react';
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { Clock, Film, Play } from 'lucide-react';
 import { useLocale } from '../i18n/LocaleContext';
 import { EASE_PRECISE, VIDEO_CHAPTERS } from '../data/siteData';
@@ -32,7 +32,7 @@ export function VideoShowcaseSlot() {
           initial={prefersReduced ? false : { opacity: 0, y: 20 }}
           whileInView={prefersReduced ? undefined : { opacity: 1, y: 0 }}
           viewport={{ once: true, amount: 0.2 }}
-          transition={{ duration: 0.6, ease: EASE_PRECISE }}
+          transition={{ duration: 0.55, ease: EASE_PRECISE }}
         >
           {/* Poster / Video swap container */}
           <div
@@ -42,16 +42,26 @@ export function VideoShowcaseSlot() {
             aria-label={pick(activeChapter.title)}
           >
             <div className="video-slot-backdrop" aria-hidden="true">
-              <div className="vs-grid-line" />
+              {/* Restrained v0.16.0 3-column silhouette watermark (hidden on narrow screens) */}
               <div className="vs-preview-card">
                 <div className="vs-preview-top">
                   <span className="wb-live-dot" />
                   <span>{pick(activeChapter.badge)}</span>
                 </div>
-                <div className="vs-preview-bars">
-                  <div className="vs-bar wide" />
-                  <div className="vs-bar" />
-                  <div className="vs-bar short" />
+                <div className="vs-mini-shell">
+                  <div className="vs-mini-rail">
+                    <span />
+                    <span />
+                    <span />
+                  </div>
+                  <div className="vs-mini-canvas">
+                    <div className="vs-bar wide" />
+                    <div className="vs-bar short" />
+                  </div>
+                  <div className="vs-mini-pane">
+                    <div className="vs-bar" />
+                    <div className="vs-bar short" />
+                  </div>
                 </div>
               </div>
             </div>
@@ -71,8 +81,19 @@ export function VideoShowcaseSlot() {
               <div className="video-play-ring" aria-hidden="true">
                 <Play size={22} fill="currentColor" strokeWidth={1.6} />
               </div>
-              <p className="video-slot-title">{pick(activeChapter.title)}</p>
-              <p className="video-slot-desc">{pick(activeChapter.summary)}</p>
+              <AnimatePresence mode="wait">
+                <motion.div
+                  key={activeChapter.id}
+                  className="video-slot-copy"
+                  initial={prefersReduced ? false : { opacity: 0, y: 6 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={prefersReduced ? undefined : { opacity: 0, y: -6 }}
+                  transition={{ duration: 0.22, ease: EASE_PRECISE }}
+                >
+                  <p className="video-slot-title">{pick(activeChapter.title)}</p>
+                  <p className="video-slot-desc">{pick(activeChapter.summary)}</p>
+                </motion.div>
+              </AnimatePresence>
             </div>
           </div>
 

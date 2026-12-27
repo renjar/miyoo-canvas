@@ -31,54 +31,65 @@ export function ChangelogPage() {
         </header>
 
         <div className="timeline-list">
-          {CHANGELOG_RELEASES.map((release, index) => (
-            <motion.article
-              key={release.version}
-              className="timeline-item"
-              initial={prefersReduced ? false : { opacity: 0, y: 18 }}
-              whileInView={prefersReduced ? undefined : { opacity: 1, y: 0 }}
-              viewport={{ once: true, amount: 0.15 }}
-              transition={{ duration: 0.45, delay: Math.min(index * 0.04, 0.2), ease: EASE_PRECISE }}
-            >
-              <div className="timeline-rail">
-                <span className="timeline-version">{release.version}</span>
-                <time className="timeline-date">{release.date}</time>
-              </div>
+          {CHANGELOG_RELEASES.map((release, index) => {
+            const isLatest = index === 0;
+            return (
+              <motion.article
+                key={release.version}
+                className="timeline-item"
+                data-latest={isLatest}
+                initial={prefersReduced ? false : { opacity: 0, y: 18 }}
+                whileInView={prefersReduced ? undefined : { opacity: 1, y: 0 }}
+                viewport={{ once: true, amount: 0.15 }}
+                transition={{ duration: 0.45, delay: Math.min(index * 0.04, 0.2), ease: EASE_PRECISE }}
+              >
+                <div className="timeline-rail">
+                  <div className="timeline-version-row">
+                    <span className="timeline-version">{release.version}</span>
+                    {isLatest ? (
+                      <span className="timeline-latest-pill">{isZh ? '最新' : 'Latest'}</span>
+                    ) : null}
+                  </div>
+                  <time className="timeline-date">{release.date}</time>
+                </div>
 
-              <div className="timeline-card">
-                <h2>{pick(release.headline)}</h2>
-                <ul className="timeline-entries">
-                  {release.entries.map(entry => (
-                    <li key={entry.title.en} className="timeline-entry">
-                      <span className="timeline-badge" data-kind={entry.kind}>
-                        {entry.kind === 'feature' ? (
-                          <Sparkles size={11} aria-hidden="true" />
-                        ) : (
-                          <Wrench size={11} aria-hidden="true" />
-                        )}
-                        <span>
-                          {entry.kind === 'feature'
-                            ? isZh
-                              ? '新增'
-                              : 'Feature'
-                            : isZh
-                              ? '优化'
-                              : 'Fix'}
+                <div className="timeline-spine" aria-hidden="true">
+                  <span className="timeline-node" data-latest={isLatest} />
+                  {index < CHANGELOG_RELEASES.length - 1 ? <span className="timeline-line" /> : null}
+                </div>
+
+                <div className="timeline-card">
+                  <h2>{pick(release.headline)}</h2>
+                  <ul className="timeline-entries">
+                    {release.entries.map(entry => (
+                      <li key={entry.title.en} className="timeline-entry">
+                        <span className="timeline-badge" data-kind={entry.kind}>
+                          {entry.kind === 'feature' ? (
+                            <Sparkles size={11} aria-hidden="true" />
+                          ) : (
+                            <Wrench size={11} aria-hidden="true" />
+                          )}
+                          <span>
+                            {entry.kind === 'feature'
+                              ? isZh
+                                ? '新增'
+                                : 'Feature'
+                              : isZh
+                                ? '优化'
+                                : 'Fix'}
+                          </span>
                         </span>
-                      </span>
-                      <div className="timeline-entry-body">
-                        <strong>
-                          {pick(entry.title)}
-                          {entry.ref ? <span className="timeline-ref">{entry.ref}</span> : null}
-                        </strong>
-                        <p>{pick(entry.detail)}</p>
-                      </div>
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            </motion.article>
-          ))}
+                        <div className="timeline-entry-body">
+                          <strong>{pick(entry.title)}</strong>
+                          <p>{pick(entry.detail)}</p>
+                        </div>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              </motion.article>
+            );
+          })}
         </div>
       </div>
     </main>

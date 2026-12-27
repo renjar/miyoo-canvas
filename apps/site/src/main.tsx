@@ -2,7 +2,7 @@ import { StrictMode, useEffect, useState, type MouseEvent } from 'react';
 import { createRoot } from 'react-dom/client';
 import { flushSync } from 'react-dom';
 import { MotionConfig } from 'motion/react';
-import { Theme } from '@astryxdesign/core/theme';
+import { MiYooProvider } from '@zhoujieh/miyoo-design';
 import { canvasTheme } from '@zhoujieh/miyoo-design/themes/canvas';
 import '@astryxdesign/core/reset.css';
 import '@astryxdesign/core/astryx.css';
@@ -79,7 +79,7 @@ function Root() {
 
   return (
     <MotionConfig reducedMotion="user">
-      <Theme theme={canvasTheme} mode={isDark ? 'dark' : 'light'}>
+      <MiYooProvider theme={canvasTheme} mode={isDark ? 'dark' : 'light'}>
         <LocaleProvider>
           <SmoothScrollProvider>
             <RouterProvider>
@@ -87,7 +87,7 @@ function Root() {
             </RouterProvider>
           </SmoothScrollProvider>
         </LocaleProvider>
-      </Theme>
+      </MiYooProvider>
     </MotionConfig>
   );
 }

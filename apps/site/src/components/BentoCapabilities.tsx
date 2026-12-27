@@ -1,11 +1,15 @@
 import { motion, useReducedMotion } from 'motion/react';
-import { Keyboard, Mic, MonitorSmartphone, Plug } from 'lucide-react';
+import { Keyboard, Mic, MonitorSmartphone, Plug, Sparkles } from 'lucide-react';
 import { useLocale } from '../i18n/LocaleContext';
 import { EASE_PRECISE } from '../data/siteData';
 
 export function BentoCapabilities() {
   const { isZh } = useLocale();
   const prefersReduced = useReducedMotion();
+
+  const surfaces = isZh
+    ? ['Web 热更新', '微信小程序', 'iOS 模拟器', 'Android 模拟器', '鸿蒙模拟器', '内置浏览器分屏']
+    : ['Web · HMR', 'Mini-App', 'iOS Simulator', 'Android', 'HarmonyOS', 'Built-in Split Browser'];
 
   return (
     <section className="site-section site-section-alt" aria-labelledby="bento-heading">
@@ -26,8 +30,11 @@ export function BentoCapabilities() {
             viewport={{ once: true, amount: 0.2 }}
             transition={{ duration: 0.5, ease: EASE_PRECISE }}
           >
-            <div className="bento-icon-wrap">
-              <Mic size={18} strokeWidth={1.7} aria-hidden="true" />
+            <div className="bento-card-head">
+              <div className="bento-icon-wrap">
+                <Mic size={17} strokeWidth={1.75} aria-hidden="true" />
+              </div>
+              <span className="bento-meta-pill">{isZh ? '本地离线' : 'On-Device'}</span>
             </div>
             <h3>{isZh ? '语音随行听写' : 'Local Voice Companion'}</h3>
             <p>
@@ -36,6 +43,9 @@ export function BentoCapabilities() {
                 : 'On-device streaming dictation for macOS with live transcription and hotword correction right inside the floating orb.'}
             </p>
             <div className="bento-ui-voice" aria-hidden="true">
+              <span className="voice-orb">
+                <Sparkles size={12} strokeWidth={1.9} />
+              </span>
               <div className="voice-wave">
                 <span />
                 <span />
@@ -58,8 +68,11 @@ export function BentoCapabilities() {
             viewport={{ once: true, amount: 0.2 }}
             transition={{ duration: 0.5, delay: 0.06, ease: EASE_PRECISE }}
           >
-            <div className="bento-icon-wrap">
-              <Plug size={18} strokeWidth={1.7} aria-hidden="true" />
+            <div className="bento-card-head">
+              <div className="bento-icon-wrap">
+                <Plug size={17} strokeWidth={1.75} aria-hidden="true" />
+              </div>
+              <span className="bento-meta-pill">{isZh ? '20+ 工具' : '20+ tools'}</span>
             </div>
             <h3>{isZh ? 'MCP 标准协议接入' : 'Standard MCP Tools'}</h3>
             <p>
@@ -82,8 +95,10 @@ export function BentoCapabilities() {
             viewport={{ once: true, amount: 0.2 }}
             transition={{ duration: 0.5, delay: 0.12, ease: EASE_PRECISE }}
           >
-            <div className="bento-icon-wrap">
-              <Keyboard size={18} strokeWidth={1.7} aria-hidden="true" />
+            <div className="bento-card-head">
+              <div className="bento-icon-wrap">
+                <Keyboard size={17} strokeWidth={1.75} aria-hidden="true" />
+              </div>
             </div>
             <h3>{isZh ? '全键盘快捷键面板' : 'Keyboard-First Flow'}</h3>
             <p>
@@ -107,21 +122,24 @@ export function BentoCapabilities() {
             viewport={{ once: true, amount: 0.2 }}
             transition={{ duration: 0.5, delay: 0.18, ease: EASE_PRECISE }}
           >
-            <div className="bento-icon-wrap">
-              <MonitorSmartphone size={18} strokeWidth={1.7} aria-hidden="true" />
+            <div className="bento-card-head">
+              <div className="bento-icon-wrap">
+                <MonitorSmartphone size={17} strokeWidth={1.75} aria-hidden="true" />
+              </div>
+              <span className="bento-meta-pill">{isZh ? '全端同屏' : 'All Surfaces'}</span>
             </div>
             <h3>{isZh ? '多端实时预览容器' : 'Multi-Surface Live Previews'}</h3>
             <p>
               {isZh
-                ? 'Web 活页代理、微信小程序池与 iOS / Android / HarmonyOS 模拟器统一纳管，一处核对全端体验'
-                : 'Web live proxies, mini-app pools, and iOS/Android/HarmonyOS simulators unified inside a single review canvas.'}
+                ? 'Web 活页代理、微信小程序池、原生模拟器与内置浏览器分屏统一纳管，一处核对全端体验'
+                : 'Web live proxies, mini-app pools, native simulators, and built-in split browsers unified inside a single review canvas.'}
             </p>
             <div className="bento-ui-surfaces">
-              <span className="surface-tag">Web · HMR</span>
-              <span className="surface-tag">Mini-App</span>
-              <span className="surface-tag">iOS Simulator</span>
-              <span className="surface-tag">Android adb</span>
-              <span className="surface-tag">HarmonyOS hdc</span>
+              {surfaces.map(label => (
+                <span key={label} className="surface-tag">
+                  {label}
+                </span>
+              ))}
             </div>
           </motion.article>
         </div>

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
-import { Terminal } from 'lucide-react';
+import { Check, Copy, Terminal } from 'lucide-react';
 import { useLocale } from '../i18n/LocaleContext';
+import { useScrollNavigator } from '../components/SmoothScrollProvider';
 import { CLI_COMMANDS, MCP_TOOLS, SHORTCUT_GROUPS } from '../data/siteData';
 
 const DOC_SECTIONS = [
@@ -11,9 +12,15 @@ const DOC_SECTIONS = [
   { id: 'deploy', zh: '公网评审部署指引', en: 'Public Review Deploy' },
 ] as const;
 
+const INSTALL_SNIPPET = `orca plugin install zhoujieh/miyoo-canvas\norca plugin list`;
+
+const CADDY_SNIPPET = `canvas.example.com, *.canvas.example.com {\n  encode zstd gzip\n  request_body {\n    max_size 60MB\n  }\n  reverse_proxy 127.0.0.1:47631 {\n    header_up Host {host}\n    header_up X-Forwarded-Proto {scheme}\n    header_up X-Real-IP {remote_host}\n  }\n}`;
+
 export function DocsPage() {
   const { isZh, pick } = useLocale();
+  const { scrollToTarget } = useScrollNavigator();
   const [activeId, setActiveId] = useState<string>(DOC_SECTIONS[0].id);
+  const [copiedKey, setCopiedKey] = useState<'install' | 'caddy' | null>(null);
 
   useEffect(() => {
     const onScroll = () => {
@@ -21,7 +28,7 @@ export function DocsPage() {
       for (const sec of DOC_SECTIONS) {
         const el = document.getElementById(sec.id);
         if (!el) continue;
-        if (el.getBoundingClientRect().top <= 140) {
+        if (el.getBoundingClientRect().top <= 148) {
           current = sec.id;
         }
       }
@@ -34,10 +41,16 @@ export function DocsPage() {
 
   const jumpTo = (id: string) => {
     setActiveId(id);
-    const el = document.getElementById(id);
-    if (el) {
-      const top = el.getBoundingClientRect().top + window.scrollY - 96;
-      window.scrollTo({ top, behavior: 'smooth' });
+    scrollToTarget(`#${id}`, -96);
+  };
+
+  const handleCopySnippet = async (key: 'install' | 'caddy', text: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedKey(key);
+      window.setTimeout(() => setCopiedKey(prev => (prev === key ? null : prev)), 1800);
+    } catch {
+      // Clipboard API unavailable
     }
   };
 
@@ -54,6 +67,7 @@ export function DocsPage() {
                 href={`#${sec.id}`}
                 className="docs-toc-link"
                 data-active={activeId === sec.id}
+                aria-current={activeId === sec.id ? 'location' : undefined}
                 onClick={event => {
                   event.preventDefault();
                   jumpTo(sec.id);
@@ -88,10 +102,30 @@ export function DocsPage() {
 
             <div className="docs-code-block">
               <div className="docs-code-head">
-                <Terminal size={13} aria-hidden="true" />
-                <span>{isZh ? '安装插件' : 'Install plugin'}</span>
+                <div className="docs-code-head-label">
+                  <Terminal size={13} aria-hidden="true" />
+                  <span>{isZh ? '安装插件' : 'Install plugin'}</span>
+                </div>
+                <button
+                  type="button"
+                  className="docs-copy-btn"
+                  onClick={() => handleCopySnippet('install', INSTALL_SNIPPET)}
+                  aria-label={isZh ? '复制安装命令' : 'Copy install commands'}
+                >
+                  {copiedKey === 'install' ? (
+                    <>
+                      <Check size={12} aria-hidden="true" />
+                      <span>{isZh ? '已复制' : 'Copied'}</span>
+                    </>
+                  ) : (
+                    <>
+                      <Copy size={12} aria-hidden="true" />
+                      <span>{isZh ? '复制' : 'Copy'}</span>
+                    </>
+                  )}
+                </button>
               </div>
-              <pre><code>{`orca plugin install zhoujieh/miyoo-canvas\norca plugin list`}</code></pre>
+              <pre><code>{INSTALL_SNIPPET}</code></pre>
             </div>
 
             <ol className="docs-steps">
@@ -104,21 +138,21 @@ export function DocsPage() {
               <li>
                 <strong>{isZh ? '说：' : 'Prompt: '}</strong>
                 {isZh
-                  ? '新开一个 Orca Agent 会话加载 MCP 工具，直接发送「用 MiYoo 画布看看我的项目」'
-                  : 'Open a fresh Orca Agent session to load MCP tools and ask it to inspect your project on MiYoo Canvas.'}
+                  ? '新开一个 Orca Agent 会话加载 MCP 工具，直接发送「用米由设计看看我的项目」'
+                  : 'Open a fresh Orca Agent session to load MCP tools and ask it to inspect your project with MiYoo Canvas.'}
               </li>
               <li>
                 <strong>{isZh ? '点：' : 'Review: '}</strong>
                 {isZh
                   ? '在浏览器打开本地画布地址，按 V 点选改样式、按 C 落钉留评并直发当前会话'
-                  : 'Open the local canvas URL, press V to inspect styles, or C to drop anchored comments directly to your agent.'}
+                  : 'Open the local canvas URL in your browser, press V to tweak styles or C to pin notes straight back to the session.'}
               </li>
             </ol>
           </section>
 
           {/* 2. CLI */}
           <section id="cli" className="docs-section">
-            <h2>{isZh ? '2. CLI 与常用命令' : '2. CLI Commands'}</h2>
+            <h2>{isZh ? '2. CLI 与常用命令' : '2. CLI & Common Commands'}</h2>
             <div className="docs-table-wrap">
               <table className="docs-table">
                 <thead>
@@ -206,10 +240,30 @@ export function DocsPage() {
             </p>
             <div className="docs-code-block">
               <div className="docs-code-head">
-                <Terminal size={13} aria-hidden="true" />
-                <span>{isZh ? 'Caddy 反向代理模板（示例域名）' : 'Caddy reverse proxy example'}</span>
+                <div className="docs-code-head-label">
+                  <Terminal size={13} aria-hidden="true" />
+                  <span>{isZh ? 'Caddy 反向代理模板（示例域名）' : 'Caddy reverse proxy example'}</span>
+                </div>
+                <button
+                  type="button"
+                  className="docs-copy-btn"
+                  onClick={() => handleCopySnippet('caddy', CADDY_SNIPPET)}
+                  aria-label={isZh ? '复制反向代理配置' : 'Copy Caddy configuration'}
+                >
+                  {copiedKey === 'caddy' ? (
+                    <>
+                      <Check size={12} aria-hidden="true" />
+                      <span>{isZh ? '已复制' : 'Copied'}</span>
+                    </>
+                  ) : (
+                    <>
+                      <Copy size={12} aria-hidden="true" />
+                      <span>{isZh ? '复制' : 'Copy'}</span>
+                    </>
+                  )}
+                </button>
               </div>
-              <pre><code>{`canvas.example.com, *.canvas.example.com {\n  encode zstd gzip\n  request_body {\n    max_size 60MB\n  }\n  reverse_proxy 127.0.0.1:47631 {\n    header_up Host {host}\n    header_up X-Forwarded-Proto {scheme}\n    header_up X-Real-IP {remote_host}\n  }\n}`}</code></pre>
+              <pre><code>{CADDY_SNIPPET}</code></pre>
             </div>
             <p className="docs-note">
               {isZh

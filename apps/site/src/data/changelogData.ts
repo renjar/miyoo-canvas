@@ -192,7 +192,7 @@ export const CHANGELOG_RELEASES: ChangelogRelease[] = [
         kind: 'fix',
         title: { 'zh-CN': '统一品牌命名体系', en: 'Unified brand naming' },
         detail: {
-          'zh-CN': '仓内与插件统一更名为 MiYoo Canvas，兼容旧版平滑迁移',
+          'zh-CN': '仓内与插件统一更名为米由设计，兼容旧版平滑迁移',
           en: 'Standardized repository and plugin identity with smooth migration',
         },
         ref: '#199',
