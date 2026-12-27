@@ -447,6 +447,45 @@ html[data-input-modality="keyboard"] :is(.ui-button, .ui-icon-button)[data-varia
   cursor: not-allowed;
 }
 :is(.ui-button, .ui-icon-button):not(:disabled, [aria-disabled="true"], .workspace-pill):hover { box-shadow: none; }
+/* 全局常规输入框：统一无描边柔和填充表面（--fill-input / --fill-input-hover），排除属性微调槽与画布透明内嵌框。 */
+.ui-input:not(:has([role="spinbutton"])):not(:is(.canvas-inspector-field, .canvas-annotation-overlay) .ui-input) {
+  border: 0;
+  border-radius: var(--rounded-md);
+  background-color: var(--fill-input);
+  box-shadow: none;
+  color: var(--colors-text);
+  font: var(--typography-body);
+}
+.ui-input:not(:has([role="spinbutton"])):not(:is(.canvas-inspector-field, .canvas-annotation-overlay) .ui-input):hover {
+  background-color: var(--fill-input-hover);
+}
+.ui-input:not(:has([role="spinbutton"])):not(:is(.canvas-inspector-field, .canvas-annotation-overlay) .ui-input) :is(input, textarea, [role="combobox"]) {
+  border: 0;
+  background-color: transparent;
+  box-shadow: none;
+  color: var(--colors-text);
+  font: var(--typography-body);
+}
+.ui-input:not(:has([role="spinbutton"])):not(:is(.canvas-inspector-field, .canvas-annotation-overlay) .ui-input) :is(input, textarea)::placeholder {
+  color: var(--colors-text-tertiary);
+}
+.ui-input:not(:has([role="spinbutton"])):not(:is(.canvas-inspector-field, .canvas-annotation-overlay) .ui-input):has(:disabled, [aria-disabled="true"]) {
+  background-color: var(--fill-hover);
+  color: var(--colors-text-disabled);
+}
+html[data-input-modality="keyboard"] .ui-input:not(:has([role="spinbutton"])):not(:is(.canvas-inspector-field, .canvas-annotation-overlay) .ui-input):focus-within {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--focus-ring);
+}
+html:not([data-input-modality="keyboard"]) .ui-input:not(:has([role="spinbutton"])):not(:is(.canvas-inspector-field, .canvas-annotation-overlay) .ui-input):focus-within {
+  outline: none;
+  box-shadow: none;
+}
+.docs-browser-url-field .ui-input {
+  min-block-size: calc(30px * var(--ui-font-scale, 1));
+  block-size: calc(30px * var(--ui-font-scale, 1));
+  border-radius: var(--rounded-md);
+}
 .canvas-inspector-field :is(.ui-input, .ui-input input, .ui-input textarea, .ui-input [role="combobox"]) {
   border-radius: var(--rounded-sm);
   color: var(--colors-text);
@@ -1286,16 +1325,28 @@ html[data-input-modality="keyboard"] .global-settings-nav-item:focus-visible {
 .global-settings-card {
   display: flex;
   flex-direction: column;
-  gap: var(--spacing-lg);
-  padding: 0;
+  gap: var(--spacing-md);
+  padding: var(--spacing-md);
   border: 0;
-  border-radius: 0;
-  background: transparent;
+  border-radius: var(--rounded-lg);
+  background: var(--glass-card-surface);
   box-shadow: none;
 }
 .global-settings-card--compact {
-  padding: 0;
+  padding: var(--spacing-xs) var(--spacing-md);
   gap: var(--spacing-xxs);
+}
+.global-settings-card-part + .global-settings-card-part {
+  border-top: var(--divider-height) solid var(--fill-hover);
+  padding-block-start: var(--spacing-md);
+}
+.global-settings-card--compact .global-settings-card-part + .global-settings-card-part {
+  padding-block-start: 0;
+}
+.global-settings-card .ui-input:not(:has([role="spinbutton"])) {
+  min-block-size: calc(36px * var(--ui-font-scale, 1));
+  block-size: calc(36px * var(--ui-font-scale, 1));
+  padding-inline: var(--spacing-md);
 }
 .global-settings-switch-stack {
   display: flex;
@@ -1364,13 +1415,13 @@ html[data-input-modality="keyboard"] .global-settings-nav-item:focus-visible {
   padding: var(--spacing-xs);
   border: 0;
   border-radius: var(--rounded-hover-card-item);
-  background: color-mix(in srgb, var(--fill-hover) 72%, transparent);
+  background: var(--fill-hover);
   color: var(--colors-text-secondary);
   cursor: pointer;
   text-align: start;
 }
 .global-settings-choice-card:not([data-selected="true"]):hover {
-  background: color-mix(in srgb, var(--fill-selected) 72%, transparent);
+  background: color-mix(in srgb, var(--fill-selected) 78%, transparent);
   color: var(--colors-text);
 }
 .global-settings-choice-card[data-selected="true"] {
