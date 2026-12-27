@@ -1,3 +1,6 @@
+import { existsSync } from 'node:fs';
+import { readFile, realpath } from 'node:fs/promises';
+import path from 'node:path';
 import { resolveBoardRuntimeContext } from '@miyoo/schema/container';
 import {
   DEFAULT_LOGICAL_VIEWPORT_WIDTH,
@@ -7,8 +10,134 @@ import {
   normalizeBoardSurface,
 } from '@miyoo/schema/surface-model';
 import { detectCapsuleCollisions } from '@miyoo/schema/ui-node-tree';
+import { miyooHome, within } from './project-location.mjs';
+import { parseMiniappProjectConfigs } from './surface-capture-parsers.mjs';
 
 export { DEFAULT_MINIAPP_CAPSULE, DEFAULT_MINIAPP_DESIGN_WIDTH };
+
+export const MINIAPP_RUNTIME_PACKAGE = '@open-wxa/wxa-runner-core';
+export const MINIAPP_RUNTIME_VERSION = '0.12.3';
+export const MINIAPP_LOCAL_SERVICE_ID = 'miniapp-local';
+export const MINIAPP_RUNTIME_MARKER = '.miyoo-runtime.json';
+export const NO_LOGIN_SETUP_FILENAME = 'no-login-setup.mjs';
+
+const RUNTIME_DIR_NAME = 'miniapp-runtime';
+const UNSAFE_CHARS_RE = /[\s\p{Cc}\\]/u;
+
+function normalizeEntryPage(raw) {
+  const cleaned = String(raw ?? '').trim().replaceAll('\\', '/').replace(/^\/+/, '')
+    .replace(/\.(?:html|wxml|json|js|ts|axml|swan|ttml)$/i, '');
+  if (!cleaned) return '';
+  if (UNSAFE_CHARS_RE.test(cleaned)) throw new Error(`小程序页面路径包含非法字符：${raw}`);
+  const segments = cleaned.split('/');
+  if (segments.some(seg => !seg || seg === '.' || seg === '..')) throw new Error(`小程序页面路径不得包含越界段：${raw}`);
+  return segments.join('/');
+}
+
+/**
+ * 构造 `@open-wxa/wxa-runner-core@0.12.3` 页面直达路径（实测 `host.js` 读取 `location.search` 的 `path` 参数）。
+ */
+export function buildMiniappBoardPath(entryPath, query = null) {
+  const page = normalizeEntryPage(entryPath || 'pages/index/index') || 'pages/index/index';
+  const parts = [`path=${page.split('/').map(encodeURIComponent).join('/')}`];
+  if (query && typeof query === 'object' && !Array.isArray(query)) {
+    for (const [key, value] of Object.entries(query)) {
+      if (!key || key === 'path' || value === undefined || value === null) continue;
+      parts.push(`${encodeURIComponent(key)}=${encodeURIComponent(String(value))}`);
+    }
+  }
+  return `/?${parts.join('&')}`;
+}
+
+/**
+ * 解析独立缓存目录 `<miyooHome>/miniapp-runtime/<version>`。
+ */
+export function resolveMiniappRuntimePaths({ miyooHomeDir, runtimeDir, version = MINIAPP_RUNTIME_VERSION } = {}) {
+  const safeVersion = String(version || MINIAPP_RUNTIME_VERSION).trim();
+  if (!/^[0-9A-Za-z._-]+$/.test(safeVersion) || safeVersion.includes('..')) {
+    throw new Error(`非法的运行时版本号：${safeVersion}`);
+  }
+  const baseHome = typeof miyooHomeDir === 'string' && miyooHomeDir.trim() ? path.resolve(miyooHomeDir.trim()) : miyooHome();
+  const rootDir = runtimeDir ? path.resolve(runtimeDir) : path.join(baseHome, RUNTIME_DIR_NAME);
+  const versionDir = path.join(rootDir, safeVersion);
+  return {
+    rootDir,
+    versionDir,
+    markerFile: path.join(versionDir, MINIAPP_RUNTIME_MARKER),
+    packageJsonFile: path.join(versionDir, 'package.json'),
+    setupFile: path.join(versionDir, NO_LOGIN_SETUP_FILENAME),
+    entryFile: path.join(versionDir, 'node_modules', ...MINIAPP_RUNTIME_PACKAGE.split('/'), 'dist', 'index.mjs'),
+    version: safeVersion,
+  };
+}
+
+/**
+ * 同步检查独立运行时缓存是否已安装且含受管标记文件（不触发网络安装）。
+ */
+export function isMiniappRuntimeInstalled(options = {}) {
+  try {
+    const paths = resolveMiniappRuntimePaths(options);
+    return existsSync(paths.markerFile) && existsSync(paths.entryFile);
+  } catch {
+    return false;
+  }
+}
+
+export async function resolveSafeMiniappProjectRoot(baseDir, miniappDir) {
+  if (!baseDir || typeof baseDir !== 'string') throw new Error('缺少项目目录 projectDir');
+  const baseReal = await realpath(baseDir);
+  if (!miniappDir || miniappDir === '.') return { projectPath: baseReal, relDir: '' };
+  if (path.isAbsolute(miniappDir)) throw new Error('miniappDir 必须是项目内相对路径');
+  const candidate = path.resolve(baseReal, miniappDir);
+  if (candidate !== baseReal && !within(baseReal, candidate)) throw new Error('miniappDir 不得越出项目目录');
+  const candReal = await realpath(candidate);
+  if (candReal !== baseReal && !within(baseReal, candReal)) throw new Error('miniappDir 不得越出项目目录');
+  return { projectPath: candReal, relDir: path.relative(baseReal, candReal).replaceAll('\\', '/') };
+}
+
+async function readJsonOptional(filePath) {
+  try { return JSON.parse(await readFile(filePath, 'utf8')); } catch (error) {
+    if (error?.code === 'ENOENT') return null;
+    throw error;
+  }
+}
+
+/**
+ * 只读识别小程序工程结构（`project.config.json`、`miniprogramRoot`、`app.json` 主包与分包页面）。
+ */
+export async function inspectMiniappProject({ projectDir, codeRoot, miniappDir } = {}) {
+  const { projectPath, relDir } = await resolveSafeMiniappProjectRoot(codeRoot || projectDir, miniappDir);
+  const projectConfig = await readJsonOptional(path.join(projectPath, 'project.config.json'));
+  const rawRoot = typeof projectConfig?.miniprogramRoot === 'string' ? projectConfig.miniprogramRoot.trim().replace(/^\/+/, '') : '';
+  const candidateAppRoot = rawRoot ? path.resolve(projectPath, rawRoot) : projectPath;
+  const appRoot = (candidateAppRoot === projectPath || within(projectPath, candidateAppRoot)) ? candidateAppRoot : projectPath;
+  const appConfig = await readJsonOptional(path.join(appRoot, 'app.json'));
+  const parsed = parseMiniappProjectConfigs({ projectConfig, appConfig });
+  const subPackages = [...(Array.isArray(appConfig?.subPackages) ? appConfig.subPackages : []), ...(Array.isArray(appConfig?.subpackages) ? appConfig.subpackages : [])]
+    .filter(sub => sub && typeof sub === 'object')
+    .map(sub => {
+      const root = typeof sub.root === 'string' ? sub.root.replace(/^\/+|\/+$/g, '') : '';
+      const pages = (Array.isArray(sub.pages) ? sub.pages : []).filter(p => typeof p === 'string' && p.trim())
+        .map(p => (root ? `${root}/${String(p).replace(/^\/+/, '')}` : String(p).replace(/^\/+/, '')));
+      return { root, ...(typeof sub.name === 'string' && sub.name ? { name: sub.name } : {}), ...(sub.independent === true ? { independent: true } : {}), pages };
+    });
+  return {
+    hasConfig: Boolean(projectConfig || appConfig),
+    projectPath,
+    appRoot,
+    relDir: relDir || '.',
+    appId: parsed.appId,
+    miniprogramRoot: parsed.miniprogramRoot,
+    pages: parsed.pages,
+    subPackages,
+    entryPagePath: parsed.entryPath,
+    title: parsed.title,
+    statusBarColor: parsed.statusBarColor,
+    tabBar: parsed.tabBar ?? null,
+    pageStack: parsed.pageStack,
+    boardPaths: Object.fromEntries(parsed.pages.map(page => [page, buildMiniappBoardPath(page)])),
+  };
+}
 
 function positiveOr(value, fallback) {
   const num = Number(value);

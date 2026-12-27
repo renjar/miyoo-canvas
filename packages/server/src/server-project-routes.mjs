@@ -7,6 +7,7 @@ import { handleDocsBrowserRoute } from './docs-browser-routes.mjs';
 import { editDocument } from './edits.mjs';
 import { handleLayoutGuardRoute } from './layout-guard.mjs';
 import { handleMcpFastpath } from './mcp-fastpath.mjs';
+import { createMiniappRuntimeManager } from './miniapp-runtime.mjs';
 import { createMockGateway } from './mock-gateway.mjs';
 import { createNativeLiveSessionManager } from './native-live-session.mjs';
 import { createNativeSurfaceRegistry } from './native-surfaces.mjs';
@@ -77,6 +78,10 @@ export function createProjectRequestHandler({
   options,
 }) {
   const sharedNativeLive = network?.isPublicReview ? null : createNativeLiveSessionManager();
+  const sharedMiniappRuntime = network?.isPublicReview ? null : createMiniappRuntimeManager({
+    miyooHomeDir: capturedMiyooHome,
+    ...options.miniappRuntimeOptions,
+  });
   const projectIconResolver = options.projectIconResolver ?? createProjectIconResolver(options.projectIconOptions);
   let localAsrService = null;
   let localPolishManager = null;
@@ -389,6 +394,22 @@ export function createProjectRequestHandler({
     });
     if (v14Result) return json(response, v14Result.status, v14Result.body, v14Result.headers);
 
+    if (subpath === '/api/miniapp-runtime' || subpath === '/miniapp-runtime/health') {
+      if (network.isPublicReview || !sharedMiniappRuntime) {
+        return json(response, 403, { ok: false, code: 'PUBLIC_ROUTE_FORBIDDEN', message: '公网评审模式禁止访问本地小程序运行时接口' });
+      }
+      const miniappResult = await sharedMiniappRuntime.handleRoute(request, subpath, {
+        origin,
+        meta,
+        rt,
+        profileDir: resolveEffectiveProfileDir(meta),
+        isPublicReview: network.isPublicReview,
+        readJsonBody,
+        verifyControlToken: token => validControlToken(token, controlToken),
+        verifyAgentToken: token => Boolean(typeof token === 'string' && token && rt.events.agents.getByLeaseToken(token)),
+      });
+      if (miniappResult) return json(response, miniappResult.status, miniappResult.body, miniappResult.headers);
+    }
     const surfaceServices = getOrCreateSurfaceServices(rt, sharedNativeLive);
     const surfaceResult = await handleSurfaceProjectRoutes(request, subpath, {
       origin,
@@ -543,6 +564,7 @@ export function createProjectRequestHandler({
   };
   handleProjectRequest.dispose = () => {
     sharedNativeLive?.dispose?.();
+    void sharedMiniappRuntime?.dispose?.();
     void localAsrService?.dispose?.();
     localPolishManager?.dispose?.();
   };
