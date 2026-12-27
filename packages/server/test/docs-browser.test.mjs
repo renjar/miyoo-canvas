@@ -189,6 +189,7 @@ test('同源本机 WebSocket 升级与引擎双向通信正常，公网与跨源
   });
 
   let isPublicMode = false;
+  const VALID_TOKEN = 'valid-page-token-204';
   const server = http.createServer((_req, res) => {
     res.writeHead(404);
     res.end();
@@ -201,6 +202,7 @@ test('同源本机 WebSocket 升级与引擎双向通信正常，公网与跨源
       head,
       origin,
       isPublicReview: isPublicMode,
+      verifyPageToken: token => token === VALID_TOKEN,
       engine,
     });
   });
@@ -210,8 +212,24 @@ test('同源本机 WebSocket 升级与引擎双向通信正常，公网与跨源
   origin = `http://127.0.0.1:${port}`;
 
   try {
-    // 1. 本机同源连接成功并能完成 open + insertText
-    const ws = new WebSocket(`ws://127.0.0.1:${port}/demo/api/docs-browser/ws`, {
+    // 0. 缺失或非法 pageToken 必须被 403 严格拒绝
+    for (const badUrl of [
+      `ws://127.0.0.1:${port}/demo/api/docs-browser/ws`,
+      `ws://127.0.0.1:${port}/demo/api/docs-browser/ws?pageToken=wrong-token`,
+    ]) {
+      const rejected = await new Promise(resolve => {
+        const badWs = new WebSocket(badUrl, { headers: { Origin: origin } });
+        badWs.addEventListener('open', () => {
+          badWs.close();
+          resolve(false);
+        });
+        badWs.addEventListener('error', () => resolve(true));
+      });
+      assert.equal(rejected, true, `无效或缺失 pageToken 必须拒绝升级：${badUrl}`);
+    }
+
+    // 1. 本机同源且携带合法 pageToken 连接成功并能完成 open + insertText
+    const ws = new WebSocket(`ws://127.0.0.1:${port}/demo/api/docs-browser/ws?pageToken=${VALID_TOKEN}`, {
       headers: { Origin: origin },
     });
     const readyMsg = await new Promise((resolve, reject) => {

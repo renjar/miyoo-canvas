@@ -135,7 +135,7 @@ export function handleDocsBrowserWsUpgrade({
   if (typeof verifyPageToken === 'function') {
     const parsedUrl = new URL(request.url, origin);
     const queryToken = parsedUrl.searchParams.get('pageToken') || '';
-    if (queryToken && !verifyPageToken(queryToken)) {
+    if (!queryToken || !verifyPageToken(queryToken)) {
       return rejectUpgradeSocket(socket, 403, 'Forbidden');
     }
   }

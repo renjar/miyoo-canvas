@@ -16,6 +16,8 @@ import {
 const VOICE_POLL_INTERVAL_MS = 1500;
 const RUNTIME_CACHE_TTL_MS = 30_000;
 const runtimeCache = new Map();
+const voiceStatusListeners = new Set();
+const voiceInFlightByScope = new Map();
 
 function readRuntimeCache(scopeKey) {
   const entry = runtimeCache.get(scopeKey);
@@ -33,15 +35,22 @@ function writeRuntimeCache(scopeKey, patch) {
     polishStatus: null,
     botState: { bots: [], selectedBot: null, sceneBots: null, loaded: false },
   };
-  runtimeCache.set(scopeKey, {
+  const next = {
     ...prev,
     ...patch,
     updatedAt: Date.now(),
-  });
+  };
+  runtimeCache.set(scopeKey, next);
+  if ('streamStatus' in patch || 'polishStatus' in patch) {
+    for (const listener of voiceStatusListeners) {
+      listener(scopeKey, next);
+    }
+  }
 }
 
 export function resetGlobalSettingsRuntimeCache() {
   runtimeCache.clear();
+  voiceInFlightByScope.clear();
 }
 
 function calcCombinedDownloadPercent(streamStatus, polishStatus) {
@@ -166,6 +175,104 @@ async function requestRuntimeJson(subpath, { method = 'GET', body, fetchImpl = g
   return payload;
 }
 
+async function fetchVoiceStatusesShared(scopeKey, { fetchImpl = undefined, useDefaultCache = true } = {}) {
+  if (useDefaultCache && voiceInFlightByScope.has(scopeKey)) {
+    return voiceInFlightByScope.get(scopeKey);
+  }
+  const reqFetch = fetchImpl ?? globalThis.fetch;
+  const task = Promise.all([
+    requestRuntimeJson('/api/voice/stream/status', { fetchImpl: reqFetch }).catch(() => null),
+    requestRuntimeJson('/api/voice/polish/status', { fetchImpl: reqFetch }).catch(() => null),
+  ]).then(([nextStream, nextPolish]) => {
+    const cachePatch = {};
+    if (nextStream && typeof nextStream === 'object') cachePatch.streamStatus = nextStream;
+    if (nextPolish && typeof nextPolish === 'object') cachePatch.polishStatus = nextPolish;
+    if (useDefaultCache && Object.keys(cachePatch).length > 0) {
+      writeRuntimeCache(scopeKey, cachePatch);
+    }
+    return { nextStream, nextPolish };
+  }).finally(() => {
+    if (useDefaultCache) voiceInFlightByScope.delete(scopeKey);
+  });
+  if (useDefaultCache) voiceInFlightByScope.set(scopeKey, task);
+  return task;
+}
+
+/**
+ * 底部状态栏轻量订阅本地语音模型状态：
+ * - 与全局设置共享同一份 runtimeCache 与在途请求去重，杜绝重复轮询；
+ * - 仅在下载中按 1.5s 轮询，就绪/空闲/不支持/错误或关闭时零后台轮询。
+ */
+export function useLocalVoiceStatus({
+  enabled = true,
+  isPublicReview = false,
+  projectId = null,
+  fetchImpl = undefined,
+} = {}) {
+  const scopeKey = useMemo(() => resolveBotScopeKey(projectId, null), [projectId]);
+  const useDefaultCache = !isPublicReview && fetchImpl === undefined;
+  const cached = useDefaultCache ? readRuntimeCache(scopeKey) : null;
+  const [streamStatus, setStreamStatus] = useState(() => cached?.streamStatus ?? null);
+  const [polishStatus, setPolishStatus] = useState(() => cached?.polishStatus ?? null);
+  const [loaded, setLoaded] = useState(() => Boolean(cached?.streamStatus || cached?.polishStatus));
+  const activeRef = useRef(Boolean(enabled && !isPublicReview));
+  activeRef.current = Boolean(enabled && !isPublicReview);
+
+  useEffect(() => {
+    if (!useDefaultCache) return undefined;
+    const listener = (changedScope, entry) => {
+      if (changedScope !== scopeKey) return;
+      if (entry.streamStatus) setStreamStatus(entry.streamStatus);
+      if (entry.polishStatus) setPolishStatus(entry.polishStatus);
+      if (entry.streamStatus || entry.polishStatus) setLoaded(true);
+    };
+    voiceStatusListeners.add(listener);
+    return () => voiceStatusListeners.delete(listener);
+  }, [useDefaultCache, scopeKey]);
+
+  const refresh = useCallback(async () => {
+    if (!activeRef.current) return;
+    const { nextStream, nextPolish } = await fetchVoiceStatusesShared(scopeKey, { fetchImpl, useDefaultCache });
+    if (!activeRef.current) return;
+    if (nextStream && typeof nextStream === 'object') setStreamStatus(nextStream);
+    if (nextPolish && typeof nextPolish === 'object') setPolishStatus(nextPolish);
+    if (nextStream || nextPolish) setLoaded(true);
+  }, [scopeKey, fetchImpl, useDefaultCache]);
+
+  useEffect(() => {
+    if (!enabled || isPublicReview) return;
+    const entry = useDefaultCache ? readRuntimeCache(scopeKey) : null;
+    if (entry?.streamStatus || entry?.polishStatus) {
+      if (entry.streamStatus) setStreamStatus(entry.streamStatus);
+      if (entry.polishStatus) setPolishStatus(entry.polishStatus);
+      setLoaded(true);
+      return;
+    }
+    void refresh();
+  }, [enabled, isPublicReview, useDefaultCache, scopeKey, refresh]);
+
+  const isDownloading = streamStatus?.state === 'downloading' || polishStatus?.state === 'downloading';
+  useEffect(() => {
+    if (!enabled || isPublicReview || !isDownloading) return undefined;
+    const timer = setInterval(() => {
+      void refresh();
+    }, VOICE_POLL_INTERVAL_MS);
+    return () => clearInterval(timer);
+  }, [enabled, isPublicReview, isDownloading, refresh]);
+
+  const voiceSummary = useMemo(
+    () => summarizeLocalVoiceRuntime(streamStatus, polishStatus),
+    [streamStatus, polishStatus],
+  );
+
+  return {
+    loaded,
+    streamStatus,
+    polishStatus,
+    voiceSummary,
+  };
+}
+
 /**
  * 订阅全局设置面板「AI 与语音」分类激活时的本地语音模型状态与默认协作 Bot 列表。
  * 公网评审模式下完全禁用；默认停留在其他分类时不发起网络请求，避免打断面板入场动画。
@@ -200,24 +307,13 @@ export function useGlobalSettingsRuntime({
 
   const refreshVoiceStatuses = useCallback(async () => {
     if (isPublicReview) return;
-    const reqFetch = fetchImpl ?? globalThis.fetch;
-    const [nextStream, nextPolish] = await Promise.all([
-      requestRuntimeJson('/api/voice/stream/status', { fetchImpl: reqFetch }).catch(() => null),
-      requestRuntimeJson('/api/voice/polish/status', { fetchImpl: reqFetch }).catch(() => null),
-    ]);
+    const { nextStream, nextPolish } = await fetchVoiceStatusesShared(botScopeKey, {
+      fetchImpl,
+      useDefaultCache,
+    });
     if (!openRef.current) return;
-    const cachePatch = {};
-    if (nextStream && typeof nextStream === 'object') {
-      setStreamStatus(nextStream);
-      cachePatch.streamStatus = nextStream;
-    }
-    if (nextPolish && typeof nextPolish === 'object') {
-      setPolishStatus(nextPolish);
-      cachePatch.polishStatus = nextPolish;
-    }
-    if (useDefaultCache && Object.keys(cachePatch).length > 0) {
-      writeRuntimeCache(botScopeKey, cachePatch);
-    }
+    if (nextStream && typeof nextStream === 'object') setStreamStatus(nextStream);
+    if (nextPolish && typeof nextPolish === 'object') setPolishStatus(nextPolish);
   }, [isPublicReview, fetchImpl, useDefaultCache, botScopeKey]);
 
   const refreshBots = useCallback(async () => {

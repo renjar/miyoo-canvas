@@ -22,13 +22,60 @@ function loadComponent(entry) {
   return loadBundledModule(entry, { shimReactDom: true, jsx: 'automatic' });
 }
 
-test('底部通栏状态条为 28px 极细通栏、仅分左右两段且保留 >= 16px 安全间距（#244）', () => {
+test('右列底部状态栏收窄至 22px、垂直居中、已连接移至右侧并展示本地语音模型状态（#244）', async () => {
   const workspaceCss = readFileSync(path.join(canvasRoot, 'src/workspace.css'), 'utf8');
+  const shellCss = readFileSync(path.join(canvasRoot, 'src/ui/shell.css'), 'utf8');
+  const workspaceShellSource = readFileSync(path.join(canvasRoot, 'src/workspace/workspace-shell.jsx'), 'utf8');
+  const docsBrowserCss = readFileSync(path.join(canvasRoot, 'src/docs-browser/docs-browser.css'), 'utf8');
+
+  assert.match(workspaceCss, /--workspace-status-height:\s*22px;/);
+  const workspaceBlock = blockFor(workspaceCss, '.workspace');
+  assert.equal(workspaceBlock.get('flex-direction'), 'row', '主骨架改为左列全高 + 右列纵向两段');
+  assert.doesNotMatch(workspaceShellSource, /className="workspace-upper"/);
+
+  const cardBlock = blockFor(workspaceCss, '.workspace-unified-card');
+  assert.equal(cardBlock.get('border'), '0', '去掉画布四周外框线');
+  assert.equal(cardBlock.get('margin'), 'var(--spacing-xs) var(--spacing-xs) 0 0', '画布上右收紧至 4px 且底部 0 间距紧挨状态栏');
+  const cardShellBlock = blockFor(shellCss, '.workspace-unified-card');
+  assert.equal(cardShellBlock.get('box-shadow'), 'none', '去掉画布四周外阴影');
+  assert.equal(cardShellBlock.get('border-radius'), 'var(--rounded-lg) var(--rounded-lg) 0 0', '顶角圆角、底角直角紧贴状态栏');
+
+  assert.match(docsBrowserCss, /\.docs-browser-viewport-host > div\s*\{[^}]*flex:\s*1 1 0;[^}]*block-size:\s*100%;/s, '网页文档视口应撑满整个右栏高度');
+
   const statusbar = blockFor(workspaceCss, '.workspace-statusbar');
   assert.equal(statusbar.get('block-size'), 'var(--workspace-status-height)');
   assert.equal(statusbar.get('gap'), 'var(--spacing-lg)');
   assert.equal(statusbar.get('display'), 'flex');
+  assert.equal(statusbar.get('align-items'), 'center');
   assert.equal(statusbar.get('justify-content'), 'space-between');
+
+  const { StatusBar, formatVoiceStatusBarSummary } = await loadComponent('src/workspace/status-bar.jsx');
+  assert.equal(formatVoiceStatusBarSummary({ state: 'ready', detail: 'ok' }, { localVoiceEnabled: true, loaded: true })?.text, '语音就绪');
+  assert.equal(formatVoiceStatusBarSummary({ state: 'downloading', progressPercent: 45 }, { localVoiceEnabled: true, loaded: true })?.text, '语音模型准备中 45%');
+  assert.equal(formatVoiceStatusBarSummary({ state: 'idle' }, { localVoiceEnabled: true, loaded: true })?.text, '语音待准备');
+  assert.equal(formatVoiceStatusBarSummary({ state: 'unsupported', isUnsupported: true }, { localVoiceEnabled: true, loaded: true }), null);
+  assert.equal(formatVoiceStatusBarSummary({ state: 'ready' }, { localVoiceEnabled: false, loaded: true }), null);
+
+  const markup = renderToStaticMarkup(React.createElement(StatusBar, {
+    connected: true,
+    hasAgents: true,
+    agents: [{ agentId: 'a1', displayName: 'Claude', status: 'working' }],
+    voiceStatus: { state: 'downloading', variant: 'accent', pulsing: true, text: '语音模型准备中 45%', title: '下载进度 45%' },
+    registry: { entries: () => [] },
+    message: { text: '已存到修改单', action: { label: '去连接', onClick: () => {} } },
+  }));
+  assert.match(markup, /data-slot="status-left"/);
+  assert.match(markup, /data-slot="status-right"[\s\S]*Claude 正在处理…[\s\S]*data-testid="workspace-status-voice"[\s\S]*语音模型准备中 45%[\s\S]*workspace-status-connection[\s\S]*已连接/);
+  assert.doesNotMatch(markup, /data-slot="status-left"[^>]*>[\s\S]*workspace-status-connection[\s\S]*data-slot="status-right"/, '已连接必须位于右侧段而非左侧段');
+  assert.match(markup, /data-testid="workspace-toast"/);
+
+  const publicMarkup = renderToStaticMarkup(React.createElement(StatusBar, {
+    connected: true,
+    isPublicReview: true,
+    voiceStatus: { state: 'ready', variant: 'success', pulsing: false, text: '语音就绪', title: '就绪' },
+    registry: { entries: () => [] },
+  }));
+  assert.doesNotMatch(publicMarkup, /workspace-status-voice/, '公网评审模式不展示本地语音模型状态');
 });
 
 test('右下角提示条位于画布安全底部间距之上且层级高于画布元素', () => {
@@ -283,20 +330,33 @@ test('Issue #95: 悬停头像与多 Agent 摘要展示 sessionTitle，无标题�
   assert.match(interactiveHtml, /aria-label="Antigravity #3"/);
 });
 
-test('全局设置与主题切换迁入左栏底部 footerIcons，并与折叠按钮同组对齐（#244）', async () => {
+test('全局设置头像入口置顶于左栏顶部（展开态与 48px 窄条态），左栏底部保留主题切换与折叠按钮（#244）', async () => {
   const { WorkspaceLeftNav } = await loadComponent('src/workspace/workspace-left-nav.jsx');
   const { GlobalSettingsMenu } = await loadComponent('src/workspace/global-settings-menu.jsx');
-  const markup = renderToStaticMarkup(React.createElement(WorkspaceLeftNav, {
+  const avatarChip = React.createElement(
+    'div',
+    { className: 'workspace-top-action-chip', 'data-testid': 'comment-author-chip' },
+    React.createElement(GlobalSettingsMenu, {
+      profile: { name: '阿杰', avatar: { kind: 'preset', id: 'p1' } },
+    }),
+  );
+
+  const expandedMarkup = renderToStaticMarkup(React.createElement(WorkspaceLeftNav, {
     title: '测试场景',
-    globalSettings: React.createElement(
-      'div',
-      { className: 'workspace-top-action-chip', 'data-testid': 'comment-author-chip' },
-      React.createElement(GlobalSettingsMenu, {
-        profile: { name: '阿杰', avatar: { kind: 'preset', id: 'p1' } },
-      }),
-    ),
+    collapsed: false,
+    globalSettings: avatarChip,
   }, React.createElement('div', null, '场景')));
-  assert.match(markup, /data-testid="left-nav-footer-icons"[\s\S]*workspace-theme-toggle[\s\S]*data-testid="comment-author-chip"[\s\S]*global-settings-trigger/);
+  assert.match(expandedMarkup, /data-testid="left-nav-header"[\s\S]*data-testid="comment-author-chip"[\s\S]*global-settings-trigger/);
+  const [, footerPart] = expandedMarkup.split('data-testid="left-nav-footer-icons"');
+  assert.match(footerPart, /workspace-theme-toggle/);
+  assert.doesNotMatch(footerPart, /global-settings-trigger/, '头像入口已置顶，不应残留在左栏底部');
+
+  const railMarkup = renderToStaticMarkup(React.createElement(WorkspaceLeftNav, {
+    title: '测试场景',
+    collapsed: true,
+    globalSettings: avatarChip,
+  }, React.createElement('div', null, '场景')));
+  assert.match(railMarkup, /data-testid="left-nav-header"[\s\S]*global-settings-trigger/);
 
   const shellCss = readFileSync(path.join(canvasRoot, 'src/ui/shell.css'), 'utf8');
   const avatar = blockFor(shellCss, '.review-avatar');

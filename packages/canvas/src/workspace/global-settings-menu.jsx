@@ -1,4 +1,4 @@
-import React, { memo, useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import React, { memo, useCallback, useEffect, useId, useImperativeHandle, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
 import { Glyph } from '../ui/icons';
 import {
@@ -441,12 +441,20 @@ export function GlobalSettingsDrawerBody({
   voiceSummarizeEnabled, voiceSummarizeSource, voiceSttSource, browserStt,
   appVersion, agentLaunch, projectId, storage,
   initialCategory = SETTINGS_CATEGORIES[0].id,
+  categoryRequest = null,
+  leftOffset = undefined,
 }) {
   const [error, setError] = useState('');
   const [activeCategory, setActiveCategory] = useState(initialCategory);
   const [failedAvatars, setFailedAvatars] = useState(() => new Set());
   const localVoiceInputRef = useRef(null);
   const isPublicReview = serverMode === 'public-review';
+
+  useEffect(() => {
+    if (categoryRequest?.categoryId) {
+      setActiveCategory(categoryRequest.categoryId);
+    }
+  }, [categoryRequest]);
 
   const runtime = useGlobalSettingsRuntime({
     open,
@@ -693,6 +701,7 @@ export function GlobalSettingsDrawerBody({
       onClose={onClose}
       onExited={onExited}
       label={triggerLabel}
+      style={typeof leftOffset === 'number' ? { '--global-settings-left': `${leftOffset}px` } : undefined}
       data-testid="global-settings-panel"
     >
       <PanelHeader title={triggerLabel} onClose={onClose} />
@@ -726,32 +735,26 @@ export const GlobalSettingsMenu = memo(function GlobalSettingsMenu({
   serverMode = 'local', capabilities = null,
   voiceSummarizeEnabled = false, voiceSummarizeSource = 'none', voiceSttSource = 'none', browserStt = null,
   appVersion = '', agentLaunch = null, projectId = null, storage = null,
+  leftOffset = undefined, controllerRef = null,
 }) {
   const [open, setOpen] = useState(false);
   const [mounted, setMounted] = useState(false);
+  const [categoryRequest, setCategoryRequest] = useState(null);
   const openRef = useRef(open);
   openRef.current = open;
   const drawerId = useId();
   const name = normalizeAuthorName(profile?.name);
   const avatar = profile?.avatar;
 
-  const openDrawer = useCallback(() => {
+  const openDrawer = useCallback((categoryId = null) => {
+    if (typeof categoryId === 'string' && categoryId) setCategoryRequest({ categoryId, seq: Date.now() });
     setMounted(true);
     setOpen(true);
   }, []);
-
-  const closeDrawer = useCallback(() => {
-    setOpen(false);
-  }, []);
-
-  const handlePanelExited = useCallback(() => {
-    if (!openRef.current) setMounted(false);
-  }, []);
-
-  const toggleDrawer = useCallback(() => {
-    if (openRef.current) closeDrawer();
-    else openDrawer();
-  }, [closeDrawer, openDrawer]);
+  const closeDrawer = useCallback(() => setOpen(false), []);
+  const handlePanelExited = useCallback(() => { if (!openRef.current) setMounted(false); }, []);
+  const toggleDrawer = useCallback(() => (openRef.current ? closeDrawer() : openDrawer()), [closeDrawer, openDrawer]);
+  useImperativeHandle(controllerRef, () => ({ openCategory: openDrawer, open: () => openDrawer(), close: closeDrawer }), [openDrawer, closeDrawer]);
 
   const portalTarget = typeof document !== 'undefined' ? document.body : null;
 
@@ -773,7 +776,10 @@ export const GlobalSettingsMenu = memo(function GlobalSettingsMenu({
         serverMode={serverMode} capabilities={capabilities}
         voiceSummarizeEnabled={voiceSummarizeEnabled} voiceSummarizeSource={voiceSummarizeSource}
         voiceSttSource={voiceSttSource} browserStt={browserStt}
-        appVersion={appVersion} agentLaunch={agentLaunch} projectId={projectId} storage={storage} />,
+        appVersion={appVersion} agentLaunch={agentLaunch} projectId={projectId} storage={storage}
+        initialCategory={categoryRequest?.categoryId ?? SETTINGS_CATEGORIES[0].id}
+        categoryRequest={categoryRequest}
+        leftOffset={leftOffset} />,
       portalTarget,
     )}
   </>;

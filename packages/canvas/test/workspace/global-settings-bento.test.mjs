@@ -382,6 +382,13 @@ describe('全局设置单层面板、快捷键编排、渲染隔离与语音运�
     const autoStructureIdx = aiVoiceHtml.indexOf('data-testid="global-settings-voice-auto-structure"');
     assert.ok(localVoiceIdx > 0 && defaultVoiceIdx > localVoiceIdx && autoPolishIdx > defaultVoiceIdx && autoStructureIdx > autoPolishIdx,
       '语音输入分组内 4 个开关应严格按 本地实时语音 → 默认使用语音评论 → 自动顺句润色 → 语音后自动整理修改单 排布');
+
+    // 6) 全局设置改为左侧中型面板，支持透传 --global-settings-left 锚定到左栏右侧边缘
+    const anchoredHtml = renderToStaticMarkup(React.createElement(mod.GlobalSettingsDrawerBody, {
+      ...baseProps,
+      leftOffset: 228,
+    }));
+    assert.match(anchoredHtml, /--global-settings-left:228px/, '设置面板应按左栏宽度注入 --global-settings-left 锚点变量');
   });
 
   test('[回归] 全局设置本地实时语音标题行点击转发至真实 Switch input，且 Portal 外层容器 stopPropagation 会拦截受控 Switch', async () => {

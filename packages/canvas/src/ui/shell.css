@@ -1107,7 +1107,7 @@ html[data-input-modality="keyboard"] .scene-icon-picker-item:focus-visible {
   background-color: color-mix(in srgb, var(--colors-success) 18%, transparent);
   color: var(--colors-success);
 }
-/* 右侧全局设置原生顶层悬浮抽屉：透明定位宿主 + 透明点击关闭捕获层 + 唯一单层圆角毛玻璃面板。 */
+/* 左侧全局设置原生顶层中型悬浮面板：紧贴左栏右侧展开，透明定位宿主 + 透明点击关闭捕获层 + 唯一单层圆角毛玻璃面板。 */
 .global-settings-overlay {
   position: fixed;
   inset: 0;
@@ -1124,12 +1124,13 @@ html[data-input-modality="keyboard"] .scene-icon-picker-item:focus-visible {
 }
 .global-settings-panel {
   position: fixed;
-  inset-block: var(--spacing-sm);
-  inset-inline-end: var(--spacing-sm);
-  inline-size: min(600px, calc(100dvw - 2 * var(--spacing-sm)));
-  max-inline-size: calc(100dvw - 2 * var(--spacing-sm));
-  block-size: calc(100dvh - 2 * var(--spacing-sm));
-  max-block-size: calc(100dvh - 2 * var(--spacing-sm));
+  inset-block: var(--spacing-xs);
+  inset-inline-start: calc(var(--global-settings-left, 0px) + var(--spacing-xs));
+  inset-inline-end: auto;
+  inline-size: min(540px, calc(100dvw - var(--global-settings-left, 0px) - var(--spacing-sm)));
+  max-inline-size: calc(100dvw - 2 * var(--spacing-xs));
+  block-size: calc(100dvh - 2 * var(--spacing-xs));
+  max-block-size: calc(100dvh - 2 * var(--spacing-xs));
   display: flex;
   flex-direction: column;
   min-block-size: 0;
@@ -1250,14 +1251,14 @@ html[data-input-modality="keyboard"] .global-settings-nav-item:focus-visible {
   display: flex;
   flex-direction: column;
   gap: var(--spacing-md);
-  padding: var(--spacing-md);
+  padding: 0;
   border: 0;
-  border-radius: var(--rounded-lg);
-  background: var(--glass-card-surface);
-  box-shadow: 0 0 0 1px var(--glass-card-border), 0 1px 2px var(--edge-shadow-soft);
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
 }
 .global-settings-card--compact {
-  padding: var(--spacing-xs) var(--spacing-md);
+  padding: 0;
   gap: 0;
 }
 .global-settings-card-part + .global-settings-card-part {
@@ -1614,7 +1615,8 @@ html[data-input-modality="keyboard"] .global-settings-bot-row:focus-visible {
 }
 @media (max-width: 600px) {
   .global-settings-panel {
-    inline-size: calc(100dvw - 2 * var(--spacing-sm));
+    inset-inline-start: var(--spacing-xs);
+    inline-size: calc(100dvw - 2 * var(--spacing-xs));
   }
   .global-settings-main-layout {
     grid-template-columns: minmax(0, 1fr);
@@ -1765,18 +1767,23 @@ html[data-input-modality="keyboard"] .global-settings-panel .review-portrait-opt
   box-shadow: none;
 }
 
-/* 新分栏工作台外观：同框一体圆角大卡片、窄条悬浮场景菜单与隐形分割线指示器（圆角/阴影/过渡统一归 ui/shell.css） */
+/* 新分栏工作台外观：顶角圆角底角直角紧贴状态栏、无外圈边框阴影、窄条悬浮场景菜单与隐形分割线指示器（圆角/阴影/过渡统一归 ui/shell.css） */
 .workspace-unified-card {
-  border-radius: var(--rounded-lg);
-  box-shadow: 0 1px 2px var(--edge-shadow-soft);
-}
-:root[data-theme="dark"] .workspace-unified-card {
-  box-shadow: inset 0 1px 0 var(--edge-highlight);
+  border-radius: var(--rounded-lg) var(--rounded-lg) 0 0;
+  box-shadow: none;
 }
 .workspace[data-canvas-fullscreen="true"] .workspace-unified-card,
 .workspace[data-drawer="true"] .workspace-unified-card {
   border-radius: 0;
   box-shadow: none;
+}
+.workspace-status-voice {
+  border-radius: var(--rounded-sm);
+  transition: background-color var(--motion-fast) var(--ease-out), color var(--motion-fast) var(--ease-out);
+}
+html[data-input-modality="keyboard"] .workspace-status-voice:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
 }
 .workspace-rail-scenes-surface {
   border-radius: var(--rounded-lg);
