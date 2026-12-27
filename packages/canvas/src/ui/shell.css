@@ -1878,10 +1878,15 @@ html[data-input-modality="keyboard"] .global-settings-panel .review-portrait-opt
   border-radius: 0;
   box-shadow: none;
 }
+.workspace-status-sim,
 .workspace-status-voice {
   border-radius: var(--rounded-sm);
   transition: background-color var(--motion-fast) var(--ease-out), color var(--motion-fast) var(--ease-out);
 }
+.workspace-sim-error {
+  border-radius: var(--rounded-md);
+}
+html[data-input-modality="keyboard"] .workspace-status-sim:focus-visible,
 html[data-input-modality="keyboard"] .workspace-status-voice:focus-visible {
   outline: 2px solid var(--focus-ring);
   outline-offset: 1px;

@@ -261,3 +261,18 @@ test('[业务] createMjpegChunkParser 跨分片解析完整 JPEG 帧并抵御损
   parser.push(new Uint8Array([0xd9, 0x0d, 0x0a, ...hdr, ...f2]));
   assert.deepEqual(frames, [Array.from(f1), Array.from(f2)]);
 });
+
+test('[业务] formatNativeLivePhaseLabel 与 shouldShowNativeLiveStatus 门控首帧就绪', async () => {
+  const { formatNativeLivePhaseLabel, shouldShowNativeLiveStatus } = await import('../../src/board/native-live-model.mjs');
+  assert.equal(formatNativeLivePhaseLabel({ phase: 'booting_simulator', deviceName: 'iPhone 18 Pro' }), '正在启动 iPhone 18 Pro…');
+  assert.equal(formatNativeLivePhaseLabel({ phase: 'launching_app', bundleId: 'com.demo.app' }), '正在打开 com.demo.app…');
+  assert.equal(formatNativeLivePhaseLabel({ phase: 'live' }), '正在加载首帧…');
+  assert.equal(formatNativeLivePhaseLabel({ phase: 'error', message: '未安装应用' }), '未安装应用');
+
+  assert.equal(shouldShowNativeLiveStatus({ attachPhase: 'booting_simulator', hasLiveCanvasFrame: false }), true);
+  assert.equal(shouldShowNativeLiveStatus({ attachPhase: 'launching_app', hasLiveCanvasFrame: false }), true);
+  assert.equal(shouldShowNativeLiveStatus({ attachPhase: 'live', hasLiveCanvasFrame: false }), true);
+  assert.equal(shouldShowNativeLiveStatus({ attachPhase: 'live', hasLiveCanvasFrame: true }), false);
+  assert.equal(shouldShowNativeLiveStatus({ attachPhase: 'error', hasLiveCanvasFrame: true }), true);
+  assert.equal(shouldShowNativeLiveStatus({ attachPhase: 'idle', hasLiveCanvasFrame: false }), false);
+});

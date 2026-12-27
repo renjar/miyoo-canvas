@@ -9,7 +9,27 @@ import { isPlainObject } from './runtime-utils.mjs';
 import { TRUST_DOMAINS, enforceZeroTrustRoute } from './security-gateway.mjs';
 import { readJsonBodyLimited } from './v14-routes.mjs';
 
-const SURFACE_ROUTES = new Set(['/api/native-surfaces', '/api/native-live', '/api/miniapp-sandbox', '/api/mock-gateway']);
+import {
+  autoPrepareSurface,
+  cleanupSurfaceResources,
+  openIosSimulatorWindow,
+  probeNativeSimulators,
+} from './surface-doctor.mjs';
+import { DEVICE_ID_RE } from './surface-doctor-plans.mjs';
+
+const SURFACE_ROUTES = new Set([
+  '/api/native-surfaces',
+  '/api/native-live',
+  '/api/native-simulators/status',
+  '/api/native-simulators/action',
+  '/api/miniapp-sandbox',
+  '/api/mock-gateway',
+]);
+const SIMULATOR_STATUS_CACHE_TTL_MS = 15_000;
+const VALID_SIM_PLATFORMS = new Set(['ios', 'android']);
+const VALID_SIM_ACTIONS = new Set(['start', 'stop', 'open-window']);
+const DEFAULT_CACHE_KEY = {};
+const simulatorStatusCache = new WeakMap();
 const MAX_SURFACE_BODY_BYTES = 1024 * 1024;
 const VALID_MOCK_SURFACES = new Set(['web', 'miniapp', 'native-app']);
 const READ_DOMAINS = [TRUST_DOMAINS.LOCAL_OWNER, TRUST_DOMAINS.TRUSTED_AGENT, TRUST_DOMAINS.PUBLIC_REVIEWER];
@@ -168,10 +188,39 @@ async function handlePostNativeSurfaces(request, { rt, nativeSurfaces, readJsonB
   return { status: 200, body: { ok: true, boardId, uiTreeMeta: nativeSurfaces.getMeta(boardId), stats: nativeSurfaces.stats() } };
 }
 
+function mergeRuntimePlatformState(probed, runtimeState) {
+  if (!runtimeState || runtimeState.phase === 'idle') return probed;
+  const next = { ...probed };
+  next.phase = runtimeState.phase;
+  if (runtimeState.phase === 'booting_simulator' || runtimeState.phase === 'launching_app') {
+    next.state = 'booting';
+    if (runtimeState.message) next.phaseMessage = runtimeState.message;
+    next.error = '';
+    if (runtimeState.deviceId && (!next.devices?.length || next.state === 'booting')) {
+      next.activeDeviceName = runtimeState.deviceName || runtimeState.deviceId;
+    }
+  } else if (runtimeState.phase === 'streaming') {
+    if (next.state !== 'unavailable') next.state = 'booted';
+    next.error = '';
+  } else if (runtimeState.phase === 'error') {
+    const errText = runtimeState.error || runtimeState.message || '';
+    if (errText) next.error = errText;
+  }
+  return next;
+}
+
+function getSimulatorCacheKey(nativeLive) {
+  return nativeLive && typeof nativeLive === 'object' ? nativeLive : DEFAULT_CACHE_KEY;
+}
+
+function invalidateSimulatorStatusCache(nativeLive) {
+  simulatorStatusCache.delete(getSimulatorCacheKey(nativeLive));
+}
+
 /**
- * 分发多端运行时路由（`/api/native-surfaces`、`/api/miniapp-sandbox`、`/api/mock-gateway`）。
+ * 分发多端运行时路由（`/api/native-surfaces`、`/api/native-live`、`/api/native-simulators/*`、`/api/miniapp-sandbox`、`/api/mock-gateway`）。
  * 统一经 `security-gateway.mjs` 核验信任域、同源与页面/控制/Agent 令牌；
- * 公网评审模式写接口一律 403 `PUBLIC_FORBIDDEN`，读接口递归脱敏并剥离 `sourceRef` / `sourceHint`。
+ * 公网评审模式写接口与本机模拟器控制接口一律 403 `PUBLIC_FORBIDDEN`，读接口递归脱敏并剥离 `sourceRef` / `sourceHint`。
  */
 export async function handleSurfaceProjectRoutes(request, subpath, ctx = {}) {
   if (!SURFACE_ROUTES.has(subpath)) return null;
@@ -183,6 +232,9 @@ export async function handleSurfaceProjectRoutes(request, subpath, ctx = {}) {
     nativeSurfaces = createNativeSurfaceRegistry(),
     nativeLive = null,
     mockGateway = null,
+    execFileImpl,
+    hostPlatform = process.platform,
+    now = () => Date.now(),
   } = ctx;
 
   const knownDirs = [meta?.projectDir, rt?.descDir, profileDir].filter(Boolean);
@@ -214,6 +266,119 @@ export async function handleSurfaceProjectRoutes(request, subpath, ctx = {}) {
     );
   }
 
+  if (subpath === '/api/native-simulators/status') {
+    return enforceZeroTrustRoute(
+      request,
+      {
+        ...basePolicy,
+        allowedDomains: WRITE_DOMAINS,
+        methods: ['GET'],
+        publicForbiddenMessage: '公网评审模式禁止查询本机模拟器状态',
+        crossSiteMessage: '禁止跨站查询本机模拟器状态',
+      },
+      gatewayCtx,
+      async () => {
+        const parsed = new URL(request.url, origin);
+        const forceRefresh = parsed.searchParams.get('refresh') === '1';
+        const cacheKey = getSimulatorCacheKey(nativeLive);
+        const currentMs = now();
+        let cached = simulatorStatusCache.get(cacheKey);
+        if (!cached || forceRefresh || currentMs - cached.cachedAt >= SIMULATOR_STATUS_CACHE_TTL_MS) {
+          const platforms = await probeNativeSimulators({ execFileImpl, platform: hostPlatform });
+          cached = { cachedAt: currentMs, platforms };
+          simulatorStatusCache.set(cacheKey, cached);
+        }
+        const liveStates = nativeLive?.getAllPlatformStates?.() ?? {};
+        const mergedPlatforms = {
+          ios: mergeRuntimePlatformState(cached.platforms.ios, liveStates.ios),
+          android: mergeRuntimePlatformState(cached.platforms.android, liveStates.android),
+        };
+        if (cached.platforms.harmony) {
+          mergedPlatforms.harmony = mergeRuntimePlatformState(cached.platforms.harmony, liveStates.harmony);
+        }
+        return {
+          status: 200,
+          body: {
+            ok: true,
+            cachedAt: cached.cachedAt,
+            platforms: mergedPlatforms,
+          },
+        };
+      },
+    );
+  }
+
+  if (subpath === '/api/native-simulators/action') {
+    return enforceZeroTrustRoute(
+      request,
+      {
+        ...basePolicy,
+        allowedDomains: WRITE_DOMAINS,
+        methods: ['POST'],
+        publicForbiddenMessage: '公网评审模式禁止操作本机模拟器',
+        crossSiteMessage: '禁止跨站操作本机模拟器',
+      },
+      gatewayCtx,
+      async () => {
+        const { body, error } = await parseJsonObject(request, readJsonBody);
+        if (error) return error;
+        const platform = String(body.platform ?? '').trim();
+        const action = String(body.action ?? '').trim();
+        const rawDeviceId = body.deviceId === undefined || body.deviceId === null ? '' : String(body.deviceId).trim();
+        if (!VALID_SIM_PLATFORMS.has(platform)) {
+          return bad(400, 'INVALID_PLATFORM', 'platform 必须是 ios 或 android');
+        }
+        if (!VALID_SIM_ACTIONS.has(action)) {
+          return bad(400, 'INVALID_ACTION', 'action 必须是 start、stop 或 open-window');
+        }
+        if (rawDeviceId && !DEVICE_ID_RE.test(rawDeviceId)) {
+          return bad(400, 'INVALID_DEVICE_ID', `设备标识格式非法：${rawDeviceId}`);
+        }
+        const deviceId = rawDeviceId || undefined;
+
+        try {
+          if (action === 'open-window') {
+            if (platform !== 'ios') {
+              return bad(400, 'UNSUPPORTED_ACTION', '仅 iOS 支持主动唤起 Simulator 窗口');
+            }
+            const res = await openIosSimulatorWindow({ execFileImpl, platform: hostPlatform });
+            if (!res.ok) {
+              return bad(res.status === 'unsupported_os' ? 400 : 500, 'OPEN_WINDOW_FAILED', res.message || '打开 Simulator 窗口失败');
+            }
+            return { status: 200, body: { ok: true, platform, action } };
+          }
+          if (action === 'start') {
+            const res = typeof nativeLive?.startSimulator === 'function'
+              ? await nativeLive.startSimulator({ platform, deviceId })
+              : await autoPrepareSurface({ surface: platform, deviceId, execFileImpl, platform: hostPlatform });
+            invalidateSimulatorStatusCache(nativeLive);
+            if (!res?.ok) {
+              return bad(res?.status === 'boot_timeout' ? 504 : 503, 'SIMULATOR_START_FAILED', res?.message || '启动模拟器失败');
+            }
+            return { status: 200, body: { ok: true, platform, action, device: res.device ?? null } };
+          }
+          const res = typeof nativeLive?.stopSimulator === 'function'
+            ? await nativeLive.stopSimulator({ platform, deviceId })
+            : await cleanupSurfaceResources({ surface: platform, deviceId, execFileImpl });
+          invalidateSimulatorStatusCache(nativeLive);
+          return {
+            status: 200,
+            body: {
+              ok: true,
+              platform,
+              action,
+              stopped: res?.stopped ?? [],
+              ...(res?.skippedPhysical?.length ? { skippedPhysical: res.skippedPhysical } : {}),
+            },
+          };
+        } catch (err) {
+          invalidateSimulatorStatusCache(nativeLive);
+          return bad(err?.status ?? 500, err?.code ?? 'SIMULATOR_ACTION_FAILED', err?.message || '模拟器操作失败');
+        }
+      },
+    );
+  }
+
   if (subpath === '/api/native-live') {
     return enforceZeroTrustRoute(
       request,
@@ -232,6 +397,12 @@ export async function handleSurfaceProjectRoutes(request, subpath, ctx = {}) {
           const parsed = new URL(request.url, origin);
           const boardId = parsed.searchParams.get('boardId')?.trim() || '';
           if (!boardId) return bad(400, 'MISSING_BOARD_ID', '缺少必填参数 boardId');
+          if (parsed.searchParams.get('status') === '1') {
+            const st = typeof nativeLive.getBoardStatus === 'function'
+              ? nativeLive.getBoardStatus(boardId)
+              : { boardId, attached: false, phase: 'idle', message: '', deviceId: '', deviceName: '', error: '' };
+            return { status: 200, body: { ok: true, ...st } };
+          }
           if (parsed.searchParams.get('stream') === 'mjpeg') {
             if (typeof nativeLive.subscribeFrames !== 'function') {
               return bad(501, 'STREAM_UNSUPPORTED', '当前会话管理器不支持 MJPEG 推流');

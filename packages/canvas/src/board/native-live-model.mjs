@@ -6,7 +6,40 @@
 export const NATIVE_BURST_MS = 2500;
 export const NATIVE_BURST_POLL_MS = 60;
 export const NATIVE_IDLE_POLL_MS = 300;
+export const NATIVE_PHASE_POLL_MS = 800;
 const MJPEG_MAX_BUFFER_BYTES = 8 * 1024 * 1024;
+
+/**
+ * 将原生实时会话启动阶段转换为简明中文进度文案。
+ */
+export function formatNativeLivePhaseLabel({ phase, deviceName = '', bundleId = '', message = '' } = {}) {
+  if (phase === 'booting_simulator') {
+    return message || (deviceName ? `正在启动 ${deviceName}…` : '正在启动模拟器…');
+  }
+  if (phase === 'launching_app') {
+    return message || (bundleId ? `正在打开 ${bundleId}…` : '正在打开目标页面…');
+  }
+  if (phase === 'connecting') {
+    return message || '正在连接共享模拟器…';
+  }
+  if (phase === 'live' || phase === 'streaming') {
+    return '正在加载首帧…';
+  }
+  if (phase === 'error') {
+    return message || '共享模拟器连接失败';
+  }
+  return '';
+}
+
+/**
+ * 判断原生实时容器是否应展示阶段/报错浮条（首帧绘制前持续覆盖进度，绝不闪现空桌面或黑屏）。
+ */
+export function shouldShowNativeLiveStatus({ attachPhase = 'idle', hasLiveCanvasFrame = false } = {}) {
+  if (attachPhase === 'connecting' || attachPhase === 'booting_simulator' || attachPhase === 'launching_app' || attachPhase === 'error') {
+    return true;
+  }
+  return attachPhase === 'live' && !hasLiveCanvasFrame;
+}
 
 function clamp01(value, fallback = 0.5) {
   const num = Number(value);
