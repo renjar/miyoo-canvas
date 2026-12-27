@@ -597,7 +597,12 @@ export function bindAgentPickerDismissListeners({
  */
 export function resolveNextListIndex(currentIndex, key, count) {
   if (!Number.isFinite(count) || count <= 0) return 0;
-  const safe = Number.isFinite(currentIndex) && currentIndex >= 0 && currentIndex < count ? currentIndex : 0;
+  if (!Number.isFinite(currentIndex) || currentIndex < 0) {
+    if (key === 'ArrowDown') return 0;
+    if (key === 'ArrowUp') return count - 1;
+    return 0;
+  }
+  const safe = currentIndex < count ? currentIndex : 0;
   if (key === 'ArrowDown') return (safe + 1) % count;
   if (key === 'ArrowUp') return (safe - 1 + count) % count;
   return safe;

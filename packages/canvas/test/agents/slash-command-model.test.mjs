@@ -171,6 +171,15 @@ describe('slash-command-model & SlashCommandMenu（#130）', () => {
     }));
     assert.match(emptyHtml, /data-testid="slash-command-empty"/);
     assert.match(emptyHtml, /\/notfound/);
+
+    // 激活光标与已选行重叠时保留各自状态属性，避免丢失选中态语义
+    const overlapHtml = renderToStaticMarkup(React.createElement(SlashCommandMenu, {
+      items,
+      activeIndex: 0,
+      selectedIds: [items[0].id],
+      placement: 'bottom',
+    }));
+    assert.match(overlapHtml, new RegExp(`data-active="true"[^>]*data-selected="true"[^>]*data-slash-item-id="${items[0].id}"`));
   });
 
   test('[业务] #130Y：防御性清洗英文触发词、哈希 ID 回退可读 name 与无 query 默认相关性排序', () => {

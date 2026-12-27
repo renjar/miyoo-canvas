@@ -1,9 +1,9 @@
 :root {
   --colors-canvas: #F2F2F4;
   --colors-surface: #FFFFFF;
-  --fill-hover: rgb(120 120 128 / 8%);
-  --fill-selected: rgb(120 120 128 / 12%);
-  --fill-control: rgb(120 120 128 / 16%);
+  --fill-hover: rgb(120 120 128 / 7%);
+  --fill-selected: rgb(120 120 128 / 14%);
+  --fill-control: rgb(120 120 128 / 18%);
   --fill-input: rgb(120 120 128 / 7%);
   --fill-input-hover: rgb(120 120 128 / 11%);
   --edge-input: rgb(24 24 27 / 8%);
@@ -92,7 +92,7 @@
   --rounded-capsule: 22px;
   --rounded-full: 9999px;
   /* 按外层容器与交互场景划分的 hover / 选中背景语义圆角（同心圆角：内圆角 = 外圆角 - 间距） */
-  --rounded-hover-popover-item: calc(var(--rounded-panel) - 6px);
+  --rounded-hover-popover-item: calc(var(--rounded-panel) - 10px);
   --rounded-hover-panel-item: var(--rounded-lg);
   --rounded-hover-card-item: var(--rounded-md);
   --rounded-hover-compact: var(--rounded-md);
@@ -193,7 +193,7 @@
 :root[data-theme="dark"] {
   --colors-canvas: #0E0E10;
   --colors-surface: #1A1A1D;
-  --fill-hover: rgb(120 120 128 / 16%);
+  --fill-hover: rgb(120 120 128 / 14%);
   --fill-selected: rgb(120 120 128 / 24%);
   --fill-control: rgb(120 120 128 / 28%);
   --fill-input: rgb(255 255 255 / 7%);

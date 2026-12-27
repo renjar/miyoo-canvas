@@ -49,7 +49,7 @@ function checkTokens(text) {
       assert.match(theme.get('--colors-' + key) ?? '', /^#[a-f0-9]{6}$/i, key);
     }
     assert.match(theme.get('--glass-surface') ?? '', /\/\s*88%\)/);
-    for (const [key, light, night] of [['hover', 8, 16], ['selected', 12, 24], ['control', 16, 28]]) {
+    for (const [key, light, night] of [['hover', 7, 14], ['selected', 14, 24], ['control', 18, 28]]) {
       assert.equal(theme.get('--fill-' + key), 'rgb(120 120 128 / ' + (theme === base ? light : night) + '%)', key);
     }
   }
@@ -58,7 +58,7 @@ function checkTokens(text) {
 test('检查双主题、字阶、间距、动效和尺寸，拒绝实际样式中的数值漂移', () => {
   checkTokens(source);
   for (const value of ['--motion-base: 180ms', '--rounded-md: 8px', '--spacing-sm: 8px', '600 15px/22px',
-    '--tool-button-size: 32px', '--colors-text: #F4F4F5', '120 120 128 / 8%', '250 250 251 / 88%']) {
+    '--tool-button-size: 32px', '--colors-text: #F4F4F5', '120 120 128 / 7%', '250 250 251 / 88%']) {
     assert.throws(() => checkTokens(source.replace(value, 'invalid')), assert.AssertionError, value);
   }
 });
@@ -264,7 +264,7 @@ test('世界锚点层层级低于左右侧栏、Chat 圆角继承裁切与 14px 
 test('hover / 选中背景圆角按场景统一语义令牌化，禁止散落手写 calc 与混用旧圆角变量', () => {
   const rootTokens = declarations(source.split('@supports')[0], ':root');
   for (const [token, expected] of [
-    ['--rounded-hover-popover-item', 'calc(var(--rounded-panel) - 6px)'],
+    ['--rounded-hover-popover-item', 'calc(var(--rounded-panel) - 10px)'],
     ['--rounded-hover-panel-item', 'var(--rounded-lg)'],
     ['--rounded-hover-card-item', 'var(--rounded-md)'],
     ['--rounded-hover-compact', 'var(--rounded-md)'],
@@ -315,9 +315,34 @@ test('hover / 选中背景圆角按场景统一语义令牌化，禁止散落手
     [primitives, '.ui-list-row', '--rounded-hover-card-item'],
     [shellCss, '.global-settings-bot-row', '--rounded-hover-card-item'],
     [shellCss, '.canvas-token-option', '--rounded-hover-card-item'],
-    [agentCss, '.agent-picker-provider-btn', '--rounded-hover-compact'],
+    [agentCss, '.agent-picker-provider-btn', '--rounded-hover-popover-item'],
+    [agentCss, '.agent-picker-rail-back', '--rounded-hover-popover-item'],
+    [agentCss, '.agent-picker-rail-indicator', '--rounded-hover-popover-item'],
     [shellCss, '.scene-nav-icon-trigger', '--rounded-hover-compact'],
   ]) {
     assert.equal(declarations(text, selector).get('border-radius'), `var(${token})`, `${selector} 应使用 ${token}`);
   }
+
+  // Hover 与 Select 分离并存守卫：严禁在 data-has-pill 下清空已选中行底色，严禁将 hover pill 变色冒充选中态
+  assert.doesNotMatch(agentCss, /\.agent-picker-active-pill\[data-selected="true"\]/);
+  assert.doesNotMatch(agentCss, /\.agent-picker-model-pill\[data-selected="true"\]/);
+  assert.doesNotMatch(agentCss, /\[data-has-pill="true"\]\s+\.agent-picker-models-list|\[data-has-pill="true"\]\s+\.agent-picker-model-item\[data-selected="true"\]/);
+  assert.doesNotMatch(agentCss, /\[data-has-pill="true"\]\s+\.agent-picker-session-row-wrap\[data-target-selected="true"\]/);
+  assert.doesNotMatch(agentCss, /\[data-has-pill="true"\]\s+\.agent-picker-bot-item\[data-selected="true"\]/);
+  assert.doesNotMatch(slashCss, /\[data-has-pill="true"\]\s+\.slash-command-item:is\(\[data-active="true"\],\s*\[data-selected="true"\]\)/);
+  assert.match(slashCss, /\[data-has-pill="true"\]\s+\.slash-command-item\[data-active="true"\]:not\(\[data-selected="true"\]\)/);
+  assert.match(branchedCss, /\.bm-nav\[data-has-pill="true"\]\s+\.bm-item-row:not\(\[data-active="true"\]\):hover::before/);
+
+  // 悬浮弹层容器 22px 外圆角 + 10px 均匀内边距 → 12px 同心内圆角与左栏对称尺寸守卫
+  assert.equal(declarations(agentCss, '.agent-picker-sessions').get('padding'), '10px');
+  assert.equal(declarations(agentCss, '.agent-picker-models-list').get('padding'), '10px');
+  assert.equal(declarations(agentCss, '.agent-picker-rail-column').get('inline-size'), '52px');
+  assert.equal(declarations(agentCss, '.agent-picker-rail-top').get('padding'), '10px 10px 0');
+  assert.equal(declarations(agentCss, '.agent-picker-rail').get('padding'), '10px');
+  assert.equal(declarations(agentCss, '.agent-picker-rail-back').get('inline-size'), '32px');
+  assert.equal(declarations(agentCss, '.agent-picker-rail-back').get('block-size'), '32px');
+  assert.equal(declarations(slashCss, '.slash-command-list').get('padding'), '10px');
+  assert.equal(declarations(slashCss, '.slash-command-active-pill').get('inset'), '0 10px auto 10px');
+  assert.equal(declarations(agentCss, '.agent-link-panel-list').get('padding'), '10px');
+  assert.equal(declarations(shellCss.split('@media (max-width: 600px)')[0], '.global-settings-nav').get('padding'), 'var(--spacing-xs) var(--spacing-sm) var(--spacing-md) var(--spacing-md)');
 });

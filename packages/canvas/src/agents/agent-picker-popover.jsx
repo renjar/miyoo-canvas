@@ -366,39 +366,38 @@ export function AgentPickerPanel({
   const selectedTargetIdx = selectedBotIdx >= 0
     ? selectedBotIdx
     : (selectedSessionIdx >= 0 ? onlineBots.length + selectedSessionIdx : -1);
-  const defaultSessionIdx = selectedTargetIdx >= 0 ? selectedTargetIdx : 0;
-  const safeSessionIdx = navCount > 0
-    ? Math.max(0, Math.min(hoveredSessionIdx ?? defaultSessionIdx, navCount - 1))
-    : 0;
-  const isSessionPillOnSelected = selectedTargetIdx >= 0 && safeSessionIdx === selectedTargetIdx;
+  const highlightedSessionIdx = hoveredSessionIdx !== null && hoveredSessionIdx < navCount
+    ? hoveredSessionIdx
+    : null;
+  const sessionKeyNavIndex = highlightedSessionIdx ?? selectedTargetIdx;
 
   const selectedModelIdx = currentModels.length > 0
-    ? Math.max(0, currentModels.findIndex(m => m.id === activeModelId))
-    : 0;
+    ? currentModels.findIndex(m => m.id === activeModelId)
+    : -1;
   const highlightedModelIdx = hoveredModelIdx !== null && hoveredModelIdx < currentModels.length
     ? hoveredModelIdx
-    : selectedModelIdx;
-  const isModelPillOnSelected = highlightedModelIdx === selectedModelIdx;
+    : null;
+  const modelKeyNavIndex = highlightedModelIdx ?? selectedModelIdx;
 
   const sessionPill = useSlidingHighlightPill({
     listRef: sessionListRef,
-    activeIndex: safeSessionIdx,
+    activeIndex: highlightedSessionIdx ?? 0,
     itemCount: totalTargets,
     selector: '[data-active="true"]',
     reduced,
     resetKey: `${open ? '1' : '0'}:${activeView}:${activeBotId ?? ''}:${selectedAgentId ?? ''}`,
-    visible: open && activeView === 'sessions' && totalTargets > 0 && safeSessionIdx < totalTargets,
-    autoScroll: hoveredSessionIdx === null || sessionKbNavRef.current,
+    visible: open && activeView === 'sessions' && totalTargets > 0 && highlightedSessionIdx !== null && highlightedSessionIdx < totalTargets && highlightedSessionIdx !== selectedTargetIdx,
+    autoScroll: sessionKbNavRef.current,
   });
   const modelPill = useSlidingHighlightPill({
     listRef: modelListRef,
-    activeIndex: highlightedModelIdx,
+    activeIndex: highlightedModelIdx ?? 0,
     itemCount: currentModels.length,
     selector: '[data-model-active="true"]',
     reduced,
     resetKey: `${open ? '1' : '0'}:${pickedAgentId ?? ''}`,
-    visible: open && activeView === 'create' && currentModels.length > 0,
-    autoScroll: hoveredModelIdx === null || modelKbNavRef.current,
+    visible: open && activeView === 'create' && currentModels.length > 0 && highlightedModelIdx !== null && highlightedModelIdx !== selectedModelIdx,
+    autoScroll: modelKbNavRef.current,
   });
 
   useEffect(() => {
@@ -406,7 +405,7 @@ export function AgentPickerPanel({
     const onKeyDown = event => {
       if (!isInteractiveOpen()) return;
       handleSessionListKeyDown(event, {
-        activeIndex: safeSessionIdx,
+        activeIndex: sessionKeyNavIndex,
         bots: onlineBots,
         sessions: labeledSessions,
         canCreate,
@@ -429,26 +428,28 @@ export function AgentPickerPanel({
     };
     document.addEventListener('keydown', onKeyDown, true);
     return () => document.removeEventListener('keydown', onKeyDown, true);
-  }, [open, activeView, navCount, safeSessionIdx, onlineBots, labeledSessions, canCreate, hasActions, isInteractiveOpen, handlePickBot, onSelectSession, onViewChange, sessionActions]);
+  }, [open, activeView, navCount, sessionKeyNavIndex, onlineBots, labeledSessions, canCreate, hasActions, isInteractiveOpen, handlePickBot, onSelectSession, onViewChange, sessionActions]);
 
   useEffect(() => {
     if (!open || activeView !== 'create' || typeof document === 'undefined') return undefined;
     const onKeyDown = event => {
       if (!isInteractiveOpen()) return;
       handleModelListKeyDown(event, {
-        models: currentModels, activeIndex: highlightedModelIdx, busy, effortOptions, effortValue: resolvedEffort,
-        showSubmitButton, hasPendingSubmit, canConfirm,
+        models: currentModels,
+        activeIndex: modelKeyNavIndex,
+        hoveredIndex: highlightedModelIdx,
+        selectedIndex: selectedModelIdx,
+        busy,
+        effortOptions,
+        effortValue: resolvedEffort,
+        showSubmitButton,
+        hasPendingSubmit,
+        canConfirm,
         onMove: idx => {
-          const nextModel = currentModels[idx];
-          if (!nextModel?.id) return;
           modelKbNavRef.current = true;
-          setHoveredModelIdx(null);
-          setPickedModelId(nextModel.id);
-          setSubmitError('');
-          pendingProviderCommitRef.current = null;
-          const committed = emitCommittedSelection({ agentId: pickedAgentId, modelId: nextModel.id, effort: pickedEffort, models: currentModels });
-          setPickedEffort(committed?.effort ?? null);
+          setHoveredModelIdx(idx);
         },
+        onSelectModel: model => handleSelectModel(model),
         onEffortChange: handleEffortSelect,
         onConfirm: () => void handleConfirm({ useRetryOp: Boolean(retryOpId) }),
         onConfirmClose: () => {
@@ -460,7 +461,7 @@ export function AgentPickerPanel({
     };
     document.addEventListener('keydown', onKeyDown, true);
     return () => document.removeEventListener('keydown', onKeyDown, true);
-  }, [open, activeView, currentModels, highlightedModelIdx, busy, effortOptions, resolvedEffort, showSubmitButton, hasPendingSubmit, canConfirm, pickedAgentId, pickedEffort, activeModelId, retryOpId, isInteractiveOpen, emitCommittedSelection, handleEffortSelect, handleConfirm, onClose]);
+  }, [open, activeView, currentModels, modelKeyNavIndex, highlightedModelIdx, selectedModelIdx, busy, effortOptions, resolvedEffort, showSubmitButton, hasPendingSubmit, canConfirm, pickedAgentId, activeModelId, retryOpId, isInteractiveOpen, handleSelectModel, emitCommittedSelection, handleEffortSelect, handleConfirm, onClose]);
 
   const handleSessionHover = (idx, event) => {
     const step = resolveListPointerHover(sessionLastPtrRef.current, { x: event?.clientX ?? null, y: event?.clientY ?? null }, sessionKbNavRef.current);
@@ -482,7 +483,7 @@ export function AgentPickerPanel({
   };
   const handleModelsMouseLeave = () => {
     modelLastPtrRef.current = { x: null, y: null };
-    setHoveredModelIdx(null);
+    if (!modelKbNavRef.current) setHoveredModelIdx(null);
   };
 
   const showSecondarySwitch = allowSessionSwitch && (hasBots || labeledSessions.length > 0) && Boolean(onViewChange);
@@ -541,7 +542,7 @@ export function AgentPickerPanel({
               sessionListRef={sessionListRef} sessionPill={sessionPill}
               onlineBots={onlineBots} activeBotId={activeBotId} failedAvatars={failedAvatars}
               labeledSessions={labeledSessions}
-              selectedAgentId={selectedAgentId} safeSessionIdx={safeSessionIdx} isSessionPillOnSelected={isSessionPillOnSelected}
+              selectedAgentId={selectedAgentId} highlightedSessionIdx={highlightedSessionIdx}
               showSessionMeta={showSessionMeta} sessionItemTestId={sessionItemTestId} createTriggerTestId={createTriggerTestId}
               canCreate={canCreate} hasActions={hasActions}
               onSessionHover={handleSessionHover} onMouseLeave={handleSessionsMouseLeave}
@@ -577,7 +578,7 @@ export function AgentPickerPanel({
               launchAvailable={launchAvailable}
               showSecondarySwitch={showSecondarySwitch} hasActions={hasActions} busy={busy}
               installedAgents={installedAgents} pickedAgentId={pickedAgentId} modelListRef={modelListRef}
-              modelPill={modelPill} isModelPillOnSelected={isModelPillOnSelected} currentModels={currentModels}
+              modelPill={modelPill} currentModels={currentModels}
               loadingModels={loadingModels} modelsError={modelsError} activeModelId={activeModelId}
               highlightedModelIdx={highlightedModelIdx} submitError={submitError} hasFooterSlot={hasFooterSlot}
               hasEffortSlider={hasEffortSlider} effortOptions={effortOptions} resolvedEffort={resolvedEffort}
