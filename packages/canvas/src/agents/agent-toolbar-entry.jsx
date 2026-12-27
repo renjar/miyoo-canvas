@@ -5,6 +5,7 @@ import { MiyooAvatar } from '../ui/miyoo-avatar';
 import { AgentAuroraGlow } from './agent-aurora-glow';
 import { agentDisplayColor } from './agent-palette.mjs';
 import { AgentPickerPopover } from './agent-picker-popover';
+import { buildSelectedBotDisplayAgent } from './companion-inline-error';
 import { agentAvatarInitial, formatAgentSessionLabels } from './agent-target.mjs';
 import { selectRecentAgent } from '../inspector/change-sheet-trigger';
 import '../ui/agent-presence.css';
@@ -174,6 +175,11 @@ export function AgentToolbarEntry({
         showSessionMeta
         sessionItemTestId="agent-toolbar-session-item"
         createTriggerTestId="agent-create-session-trigger"
+        onSelectBot={bot => {
+          const botTarget = buildSelectedBotDisplayAgent(bot);
+          if (botTarget) onSelectSession?.(botTarget);
+          setOpen(false);
+        }}
         onSelectSession={agent => {
           onSelectSession?.(agent);
           setOpen(false);

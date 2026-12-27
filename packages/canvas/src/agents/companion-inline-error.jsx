@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Button, IconButton } from '../ui/controls';
 import { Glyph } from '../ui/icons';
+import { sanitizeBotAvatarUrl } from './agent-launch-model.mjs';
 import { companionStreamStore } from './companion-stream-store.mjs';
 
 const TERMINAL_BATCH_STATUSES = new Set([
@@ -38,6 +39,31 @@ export function buildPendingLaunchDisplayAgent(pendingLaunchConfig, launchState)
     brand: found?.brand ?? pendingLaunchConfig.agent,
     displayName: found?.displayName || found?.name || pendingLaunchConfig.agent,
     name: found?.name || found?.displayName || pendingLaunchConfig.agent,
+  };
+}
+
+/**
+ * 从 BotDescriptor 构造输入框触发按钮与派发链路共用的目标对象（`agentId` 与服务端 `bot.id` 对齐）。
+ */
+export function buildSelectedBotDisplayAgent(bot, { pathname } = {}) {
+  if (!bot || typeof bot !== 'object') return null;
+  const id = typeof (bot.botId ?? bot.id) === 'string' ? String(bot.botId ?? bot.id).trim() : '';
+  if (!id) return null;
+  const name = typeof bot.name === 'string' && bot.name.trim()
+    ? bot.name.trim()
+    : (typeof bot.displayName === 'string' && bot.displayName.trim() ? bot.displayName.trim() : id);
+  return {
+    kind: 'bot',
+    agentId: id,
+    botId: id,
+    host: typeof bot.host === 'string' ? bot.host.trim() : '',
+    targetAddress: typeof bot.targetAddress === 'string' && bot.targetAddress.trim() ? bot.targetAddress.trim() : null,
+    name,
+    displayName: name,
+    avatarUrl: sanitizeBotAvatarUrl(bot.avatarUrl ?? null, pathname),
+    description: typeof bot.description === 'string' ? bot.description.trim() : '',
+    status: typeof bot.status === 'string' && bot.status.trim() ? bot.status.trim() : 'available',
+    connectionMode: 'bot',
   };
 }
 

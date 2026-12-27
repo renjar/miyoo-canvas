@@ -8,6 +8,7 @@ import { createOrcaAgentCatalogAdapter } from '../../canvas/src/agents/agent-cat
 import { handleAgentsBotsRoute } from '../src/agents-bots-api.mjs';
 import { getBotSelection, readAgentSessions, setBotSelection } from '../src/agent-sessions.mjs';
 import {
+  DEFAULT_BOT_AVATAR_MAX_BYTES,
   buildBotAgentId,
   extractSoulFirstParagraph,
   normalizeBotDescriptor,
@@ -755,4 +756,38 @@ test('direct manager supports mode enqueue vs steer and catalog client fetches/s
   assert.equal(validateBotSelection({ host: 'custom-adapter', kind: 'bot', botId: 'b1', targetAddress: ['', 'Users', 'x', 'y'].join('/') }), null);
   assert.equal(normalizeBotDescriptor({ id: 'b1', host: 'custom-adapter', name: 'B', avatarUrl: 'file:///etc/passwd', targetAddress: 't:1' }).avatarUrl, null);
   assert.equal(buildBotAgentId('custom-adapter', 'very-long-id-'.repeat(10)).length <= 64, true);
+});
+
+test('[边界] #233 Bot 头像默认上限 2 MiB：常见格式 500 KB 返回 200，超上限拒绝', async t => {
+  assert.equal(DEFAULT_BOT_AVATAR_MAX_BYTES, 2 * 1024 * 1024);
+  const { projectDir, profileDir, botsRoot } = await createTempEnv(t);
+  const makeBuf = (head, size) => { const b = Buffer.alloc(size, 0x42); head.copy(b, 0); return b; };
+  const formats = [
+    { id: 'bot-png', name: 'Poteto', file: 'avatar.png', mime: 'image/png', buf: makeBuf(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0x0d]), 500 * 1024) },
+    { id: 'bot-webp', name: 'Jee', file: 'avatar.webp', mime: 'image/webp', buf: makeBuf(Buffer.from('RIFF\x24\x00\x00\x00WEBP', 'binary'), 480 * 1024) },
+    { id: 'bot-jpg', name: 'Wego', file: 'avatar.jpg', mime: 'image/jpeg', buf: makeBuf(Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 0x10, 0x4a, 0x46, 0x49, 0x46, 0, 1]), 512 * 1024) },
+    { id: 'bot-gif', name: 'Miyoo', file: 'avatar.gif', mime: 'image/gif', buf: makeBuf(Buffer.from('GIF89a\x01\x00\x01\x00\x80\x00', 'binary'), 300 * 1024) },
+  ];
+  for (const item of [...formats, { id: 'bot-over', name: 'HugeBot', file: 'avatar.png', buf: makeBuf(TINY_PNG, DEFAULT_BOT_AVATAR_MAX_BYTES + 64) }]) {
+    const dir = path.join(botsRoot, item.name);
+    await mkdir(dir, { recursive: true });
+    await writeFile(path.join(dir, 'bot.json'), JSON.stringify({ id: item.id, name: item.name }));
+    await writeFile(path.join(dir, item.file), item.buf);
+  }
+  const adapter = createOrcaHostAdapter({
+    botsRoot,
+    execFileImpl: async (_bin, args) => ({ stdout: JSON.stringify(args[0] === 'bot' && args[1] === 'list' ? { ok: true, result: { bots: [...formats.map(f => ({ id: f.id, name: f.name, paused: false })), { id: 'bot-over', name: 'HugeBot', paused: false }] } } : { ok: true }) }),
+  });
+  const byId = new Map((await adapter.listBots()).bots.map(b => [b.id, b]));
+  const origin = 'http://127.0.0.1:48129';
+  const fetchAvatar = id => handleAgentsBotsRoute(makeFakeRequest({ method: 'GET', url: `/api/agents/bots/avatar?host=orca&id=${id}`, headers: { referer: `${origin}/demo/`, 'sec-fetch-site': 'same-origin' } }), '/api/agents/bots/avatar', origin, { projectDir, profileDir, projectId: PROJECT_ID, hostAdapter: adapter });
+  for (const item of formats) {
+    assert.equal(byId.get(item.id).avatarUrl, `/api/agents/bots/avatar?host=orca&id=${item.id}`);
+    const res = await fetchAvatar(item.id);
+    assert.equal(res.status, 200);
+    assert.equal(res.headers['Content-Type'], item.mime);
+    assert.equal(res.body.length, item.buf.length);
+  }
+  assert.equal(byId.get('bot-over').avatarUrl, null);
+  assert.equal((await fetchAvatar('bot-over')).status, 404);
 });

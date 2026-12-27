@@ -8,7 +8,8 @@ import { within } from './project-location.mjs';
 import { isPlainObject as isObject } from './runtime-utils.mjs';
 
 export const DEFAULT_BOT_LIST_CACHE_TTL_MS = ORCA_AGENT_LIST_CACHE_TTL_MS;
-export const DEFAULT_BOT_AVATAR_MAX_BYTES = 256 * 1024;
+export const DEFAULT_BOT_AVATAR_MAX_BYTES = 2 * 1024 * 1024;
+const MAX_AVATAR_DATA_URL_LENGTH = Math.ceil((DEFAULT_BOT_AVATAR_MAX_BYTES * 4) / 3) + 128;
 const MAX_SOUL_BYTES = 64 * 1024;
 const MAX_BOT_JSON_BYTES = 32 * 1024;
 const BOT_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
@@ -54,7 +55,7 @@ export function sanitizeBotDescription(raw, maxLen = 200) {
 export function sanitizeBotAvatarUrl(raw) {
   if (typeof raw !== 'string') return null;
   const trimmed = raw.trim();
-  if (!trimmed || trimmed.length > 512 * 1024) return null;
+  if (!trimmed || trimmed.length > MAX_AVATAR_DATA_URL_LENGTH) return null;
   if (hasAbsoluteFsPath(trimmed)) return null;
   if (SAFE_BOT_AVATAR_API_RE.test(trimmed)) return trimmed;
   if (SAFE_DATA_IMAGE_RE.test(trimmed)) return trimmed;

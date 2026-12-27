@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { defaultAgentCatalogAdapter } from './agent-catalog-adapter.mjs';
-import { saveAgentLaunchPreference } from './agent-launch-model.mjs';
+import { normalizeFetchBotsResult, saveAgentLaunchPreference } from './agent-launch-model.mjs';
 
 export function generateClientLaunchId() {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
@@ -30,6 +30,7 @@ export function useAgentLaunch({
   const [modelsByAgent, setModelsByAgent] = useState({});
   const [modelsLoadingByAgent, setModelsLoadingByAgent] = useState({});
   const [modelsErrorByAgent, setModelsErrorByAgent] = useState({});
+  const [botCatalog, setBotCatalog] = useState({ loaded: false, bots: [], selectedBot: null, sceneBots: null });
   const [launching, setLaunching] = useState(false);
 
   const modelsCacheRef = useRef(new Map());
@@ -152,13 +153,37 @@ export function useAgentLaunch({
   }, [adapter, storage, onNotify]);
 
   const fetchBots = useMemo(
-    () => (typeof adapter?.fetchBots === 'function' ? opts => adapter.fetchBots(opts) : null),
+    () => (typeof adapter?.fetchBots === 'function' ? async opts => {
+      const result = await adapter.fetchBots(opts);
+      const normalized = normalizeFetchBotsResult(result);
+      setBotCatalog({ loaded: true, ...normalized });
+      return result;
+    } : null),
     [adapter],
   );
   const selectBot = useMemo(
-    () => (typeof adapter?.selectBot === 'function' ? payload => adapter.selectBot(payload) : null),
+    () => (typeof adapter?.selectBot === 'function' ? async payload => {
+      const result = await adapter.selectBot(payload);
+      if (result?.ok) {
+        setBotCatalog(prev => ({
+          ...prev,
+          selectedBot: result.selectedBot ?? prev.selectedBot,
+          sceneBots: result.sceneBots ?? prev.sceneBots,
+        }));
+      }
+      return result;
+    } : null),
     [adapter],
   );
+
+  useEffect(() => {
+    if (!connected || !enabled || typeof fetchBots !== 'function') return undefined;
+    let cancelled = false;
+    void fetchBots({ force: false }).catch(() => {
+      if (!cancelled) setBotCatalog({ loaded: true, bots: [], selectedBot: null, sceneBots: null });
+    });
+    return () => { cancelled = true; };
+  }, [connected, enabled, fetchBots]);
 
   return {
     adapterId: adapter?.id ?? 'orca',
@@ -170,6 +195,9 @@ export function useAgentLaunch({
     modelsByAgent,
     modelsLoadingByAgent,
     modelsErrorByAgent,
+    bots: botCatalog.loaded ? botCatalog.bots : undefined,
+    selectedBot: botCatalog.selectedBot,
+    sceneBots: botCatalog.sceneBots,
     launching,
     fetchCatalog,
     ensureModels,

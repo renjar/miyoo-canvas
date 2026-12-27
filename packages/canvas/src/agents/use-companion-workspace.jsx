@@ -11,7 +11,7 @@ import { WorldAvatarPinLayer, clearDoneStyleRulesOnBridges, undoPendingStyleItem
 import { buildAnchorRestoreHint, deriveUnifiedAvatarPins } from '../review/unified-avatar-pin-model.mjs';
 import { PIN_HOVER_ARM_DELAY_MS, resolvePinMatrixInteraction, restoreAnchorWithCrossRouteReplay as replayAnchorCrossRoute } from '../review/pin-interaction-matrix.mjs';
 import { CompanionEntryPortal } from './companion-entry';
-import { useTerminalBatchStreamSync } from './companion-inline-error';
+import { buildSelectedBotDisplayAgent, useTerminalBatchStreamSync } from './companion-inline-error';
 import { companionStreamStore, useCompanionStreamStore } from './companion-stream-store.mjs';
 import { buildParkedBoardDraftAnchor, deleteCompanionDraftPin, submitCompanionPromptAction, usePinVerifyAutoDismiss } from './use-companion-pill-interaction';
 import {
@@ -45,6 +45,7 @@ export function useCompanionWorkspace({
   anchorStore = canvasAnchorStore, cameraStore = canvasCameraStore,
 }) {
   const [state, dispatch] = useReducer(reduceCompanionEntry, undefined, createCompanionEntryState);
+  const [selectedBot, setSelectedBot] = useState(null);
   const [restoreNotice, setRestoreNotice] = useState(null);
   const [recentlyCreatedSceneId, setRecentlyCreatedSceneId] = useState(null);
   const [sceneEntryVisible, setSceneEntryVisible] = useState(false);
@@ -626,9 +627,9 @@ export function useCompanionWorkspace({
   }) => {
     if (!canCollaborateAgent) return false;
     return submitCompanionPromptAction({
-      text, skills, preferredMcps, targetAgentId, anchor, pendingStyleItemIds, onError,
+      text, skills, preferredMcps, targetAgentId: targetAgentId ?? selectedBot?.agentId ?? null, anchor, pendingStyleItemIds, onError,
       current, review, selectedBoardIds, styles, changeSheet,
-      boards: model?.boards, sceneBoundAgent, targetAgent, dispatchTargetItems, showTransientStatus,
+      boards: model?.boards, sceneBoundAgent, targetAgent: selectedBot ?? targetAgent, dispatchTargetItems, showTransientStatus,
       onResetFreeDraft: () => {
         cancelPinHoverArm();
         lastAnchorSigRef.current = '';
@@ -637,7 +638,7 @@ export function useCompanionWorkspace({
     });
   }, [
     canCollaborateAgent, cancelPinHoverArm, review, selectedBoardIds, styles, changeSheet, current,
-    model?.boards, sceneBoundAgent, targetAgent, dispatchTargetItems, showTransientStatus,
+    model?.boards, sceneBoundAgent, selectedBot, targetAgent, dispatchTargetItems, showTransientStatus,
   ]);
 
   const handlePromptVoiceResult = useCallback(({ snapshot, summary, transcript } = {}) => {
@@ -760,7 +761,7 @@ export function useCompanionWorkspace({
     <CompanionEntryPortal
       state={state} dispatch={dispatch} sceneId={current?.id} sceneTitle={current?.title} sceneBoardIds={sceneBoardIds}
       connected={connected} canCollaborateAgent={canCollaborateAgent} agents={mergedAgents} activeAgents={activeAgents}
-      targetAgent={sceneBoundAgent ?? targetAgent} authorProfile={review?.authorProfile} isSceneWorking={isSceneWorking} launchState={agentLaunch}
+      targetAgent={selectedBot ?? sceneBoundAgent ?? targetAgent} selectedBot={selectedBot} authorProfile={review?.authorProfile} isSceneWorking={isSceneWorking} launchState={agentLaunch}
       storage={storage} changeItems={changeSheet?.state?.items ?? []} focusItems={activeFocusItems}
       focusPin={activeFocusPin} anchorStore={anchorStore} cameraStore={cameraStore} bridges={bridges}
       voice={voice} promptVoiceResult={promptVoiceResult} restoreNotice={restoreNotice}
@@ -768,11 +769,12 @@ export function useCompanionWorkspace({
       initialDraftText={activeDraftInitialText} onChangeDraftText={handleChangeDraftText}
       onChangeFreeDraftText={handleChangeFreeDraftText} onDeleteDraftPin={handleDeleteDraftPin}
       onExpandPinToSessionCard={handleExpandPinToSessionCard}
-      onSelectSession={agent => handleSelectTargetAgent?.(agent, state.anchor?.boardId ?? selectedBoardIds[0] ?? null)}
+      onSelectBot={bot => setSelectedBot(buildSelectedBotDisplayAgent(bot))}
+      onSelectSession={agent => { setSelectedBot(null); handleSelectTargetAgent?.(agent, state.anchor?.boardId ?? selectedBoardIds[0] ?? null); }}
       onConfirmLaunch={agentLaunch?.launchSession ? async cfg => {
         const targetBoardId = state.anchor?.boardId ?? selectedBoardIds[0] ?? null;
         const res = await agentLaunch.launchSession({ ...cfg, boardId: targetBoardId, groupId: current?.id && !String(current.id).startsWith(':') ? current.id : null, groupTitle: current?.title ?? null });
-        if (res?.ok) handleLaunchedSession?.(res, targetBoardId);
+        if (res?.ok) { setSelectedBot(null); handleLaunchedSession?.(res, targetBoardId); }
         return res;
       } : null}
       onSubmitPrompt={handleSubmitPrompt}
@@ -786,7 +788,7 @@ export function useCompanionWorkspace({
         if (review?.draft?.type === 'add') (typeof review.closeDraft === 'function' ? review.closeDraft({ text: draftText }) : review.leave?.());
         else review?.dismissExpanded?.();
       }}
-      onSendFollowUp={(text, opts = {}) => handleSubmitPrompt({ text, skills: opts?.skills ?? [], preferredMcps: opts?.preferredMcps ?? [], anchor: state.anchor, pendingStyleItemIds: opts?.pendingStyleItemIds ?? state.pendingStyleItemIds ?? [], onError: opts?.onError ?? null })}
+      onSendFollowUp={(text, opts = {}) => handleSubmitPrompt({ text, skills: opts?.skills ?? [], preferredMcps: opts?.preferredMcps ?? [], targetAgentId: opts?.targetAgentId ?? null, anchor: state.anchor, pendingStyleItemIds: opts?.pendingStyleItemIds ?? state.pendingStyleItemIds ?? [], onError: opts?.onError ?? null })}
       onRestoreAnchor={item => { void executeRestoreAnchor(item); }} onVerifyItem={handleVerifyCompanionItem}
       onUndoPendingStyles={handleUndoPendingStyles}
     />

@@ -117,6 +117,8 @@ export function CompanionCapsule({
   onMultilineChange = null,
   onComposingChange = null,
   onInputFocusChange = null,
+  selectedBotId = null,
+  onSelectBot = null,
   onSelectSession = null,
   onConfirmLaunch = null,
   onExpandSession = null,
@@ -249,9 +251,16 @@ export function CompanionCapsule({
       ? { opacity: { delay: 0.05, duration: 0.14, ease: MOTION_EASE.out }, layout: SHARED_LAYOUT_SPRING }
       : { duration: MOTION_DURATION.fast, ease: MOTION_EASE.out };
   const morphRevealTransition = { delay: 0.04, duration: 0.15, ease: MOTION_EASE.out };
-  const linkedAgent = targetAgent && (targetAgent.agentId || targetAgent.brand || targetAgent.name || targetAgent.displayName)
+  const linkedAgent = targetAgent && (targetAgent.agentId || targetAgent.botId || targetAgent.brand || targetAgent.name || targetAgent.displayName)
     ? targetAgent
     : null;
+  const isBotTarget = Boolean(linkedAgent && (linkedAgent.kind === 'bot' || linkedAgent.connectionMode === 'bot' || linkedAgent.botId));
+  const resolvedSelectedBotId = selectedBotId ?? (isBotTarget ? (linkedAgent.botId ?? linkedAgent.agentId ?? null) : null);
+  const triggerTargetLabel = linkedAgent
+    ? (isBotTarget
+      ? `当前 Bot：${linkedAgent.displayName || linkedAgent.name || linkedAgent.botId || 'Bot'}`
+      : `当前会话：${linkedAgent.displayName || linkedAgent.name || linkedAgent.brandLabel || 'AI'}`)
+    : '选择会话与模型';
 
   const layoutSpring = reduced
     ? { duration: MOTION_DURATION.reduced }
@@ -308,7 +317,8 @@ export function CompanionCapsule({
       size="sm"
       variant="ghost"
       className="companion-agent-trigger companion-capsule-icon-btn"
-      label={linkedAgent ? `当前会话：${linkedAgent.displayName || linkedAgent.name || linkedAgent.brandLabel || 'AI'}` : '选择会话与模型'}
+      label={triggerTargetLabel}
+      tooltip={triggerTargetLabel}
       data-testid="companion-agent-trigger"
       aria-haspopup="dialog"
       aria-expanded={agentPickerOpen}
@@ -422,12 +432,16 @@ export function CompanionCapsule({
           onViewChange={setAgentPickerView}
           launchState={launchState}
           agents={sceneSessions.length ? sceneSessions : agents}
-          selectedAgentId={targetAgent?.agentId ?? null}
+          selectedAgentId={isBotTarget ? null : (targetAgent?.agentId ?? null)}
+          selectedBotId={resolvedSelectedBotId}
           currentGroupId={sceneId}
           currentGroupTitle={sceneTitle}
           storage={storage}
           confirmLabel="新建并设为当前"
           onSelectionChange={onSelectionChange}
+          onSelectBot={onSelectBot ? bot => {
+            onSelectBot(bot);
+          } : null}
           onSelectSession={agent => {
             onSelectSession?.(agent);
             onAgentPickerOpenChange?.(false);

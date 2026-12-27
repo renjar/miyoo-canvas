@@ -161,6 +161,7 @@ async function loadStatefulPickerModule() {
             export const useEffect = (...a) => H().useEffect(...a);
             export const useLayoutEffect = (...a) => H().useLayoutEffect(...a);
             export const useSyncExternalStore = (...a) => H().useSyncExternalStore(...a);
+            export const useId = () => ':test-id:';
             export const createContext = v => ({ Provider: ({ children }) => children, _v: v });
             export const useContext = c => c._v;
             export const forwardRef = fn => props => fn(props, null);
@@ -199,8 +200,10 @@ async function loadStatefulPickerModule() {
             const span = props => ({ type: 'span', props });
             export const motion = { div, span, button: props => ({ type: 'button', props }) };
             export const AnimatePresence = ({ children }) => children;
+            export const LayoutGroup = ({ children }) => children;
             export const Presence = ({ show, children }) => (show ? children : null);
             export const MotionList = ({ children }) => children;
+            export const SHARED_LAYOUT_SPRING = { type: 'spring', stiffness: 380, damping: 32, mass: 0.8 };
             export const useReducedMotion = () => true;
             export const useMotionValue = init => {
               const r = globalThis.__FAKE_PICKER_HOOKS__.useRef(null);

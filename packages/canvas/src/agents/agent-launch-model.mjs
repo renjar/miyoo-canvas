@@ -683,15 +683,18 @@ export function resolveEffectivePickerView({
 
 /**
  * 统一解析打开 Agent 选择面板时的初始视图：
- * 0 会话且支持新建、或已暂存待拉起配置时进入 `create`，其余默认进入 `sessions`。
+ * 已选 Bot、已暂存待拉起配置、或 0 会话且支持新建/有 Bot 时进入 `create`，其余默认进入 `sessions`。
  */
 export function resolveInitialPickerView({
   agents = [],
   launchAvailable = false,
   pendingLaunchConfig = null,
+  selectedBot = null,
+  hasBots = false,
 } = {}) {
+  if (selectedBot?.botId || selectedBot?.id) return 'create';
   if (pendingLaunchConfig?.agent) return 'create';
-  if ((!Array.isArray(agents) || agents.length === 0) && launchAvailable) return 'create';
+  if ((!Array.isArray(agents) || agents.length === 0) && (launchAvailable || hasBots)) return 'create';
   return 'sessions';
 }
 

@@ -10,6 +10,7 @@ import {
   normalizeFetchBotsResult,
   resolveBotScopeKey,
   resolveBotStatusMeta,
+  resolveInitialPickerView,
   resolveSelectedBotId,
   resolveServerBotId,
   sanitizeBotAvatarUrl,
@@ -275,4 +276,93 @@ test('[SSR] #233 无可用 Bot 或宿主不支持时完全隐藏顶部 Bot 入�
   }));
   assert.doesNotMatch(emptyCatalogAndNoCliHtml, /agent-picker-bot-tab|agent-bot-list/);
   assert.match(emptyCatalogAndNoCliHtml, /data-testid="agent-picker-unavailable"/);
+});
+
+test('[SSR] #233 选中 Bot 构造目标对象、输入框左侧按钮圆形头像回显与无图首字回退', async () => {
+  const { buildSelectedBotDisplayAgent } = await loadBundledModule('src/agents/companion-inline-error.jsx', { shimReactDom: true });
+  const botTarget = buildSelectedBotDisplayAgent(SAMPLE_BOTS[0], { pathname: '/demo/' });
+  assert.equal(botTarget.kind, 'bot');
+  assert.equal(botTarget.agentId, 'bot-design');
+  assert.equal(botTarget.botId, 'bot-design');
+  assert.equal(botTarget.avatarUrl, '/demo/api/bots/avatar?id=bot-design');
+  assert.equal(botTarget.displayName, '设计助手');
+
+  assert.equal(
+    resolveInitialPickerView({ agents: [{ agentId: 's-1' }], launchAvailable: true, selectedBot: botTarget }),
+    'create',
+    '已选 Bot 时再次打开选择面板应直进 create 视图以高亮当前 Bot',
+  );
+  assert.equal(
+    resolveInitialPickerView({ agents: [], launchAvailable: false, hasBots: true }),
+    'create',
+    '0 会话且存在可用 Bot 时打开面板应直进 create 视图',
+  );
+
+  const { AgentTargetIcon } = await loadBundledModule('src/agents/agent-status-pill.jsx', { shimReactDom: true });
+  const withAvatarHtml = renderToStaticMarkup(React.createElement(AgentTargetIcon, { agent: botTarget, size: 16 }));
+  assert.match(withAvatarHtml, /agent-target-icon--bot/);
+  assert.match(withAvatarHtml, /data-agent-kind="bot"/);
+  assert.match(withAvatarHtml, /data-bot-id="bot-design"/);
+  assert.match(withAvatarHtml, /class="agent-target-bot-avatar"/);
+  assert.match(withAvatarHtml, /src="\/demo\/api\/bots\/avatar\?id=bot-design"/);
+
+  const noAvatarBot = buildSelectedBotDisplayAgent(SAMPLE_BOTS[1]);
+  const fallbackHtml = renderToStaticMarkup(React.createElement(AgentTargetIcon, { agent: noAvatarBot, size: 16 }));
+  assert.match(fallbackHtml, /agent-target-icon--bot-initial/);
+  assert.match(fallbackHtml, />Q</);
+
+  const { CompanionCapsule } = await loadBundledModule('src/agents/companion-capsule.jsx', { shimReactDom: true });
+  const capsuleHtml = renderToStaticMarkup(React.createElement(CompanionCapsule, {
+    text: '',
+    onChangeText: () => {},
+    targetAgent: botTarget,
+    launchState: BASE_LAUNCH_STATE,
+  }));
+  assert.match(capsuleHtml, /data-testid="companion-agent-trigger"/);
+  assert.match(capsuleHtml, /当前 Bot：设计助手/);
+  assert.match(capsuleHtml, /class="agent-target-bot-avatar"/);
+  assert.match(capsuleHtml, /data-bot-id="bot-design"/);
+});
+
+test('[SSR] #233 左侧 Agent 图标完整支持 grok 与 pi 品牌矢量且 fetchBots 复用缓存防重复请求闪动', async () => {
+  const { resolveAgentBrand } = await loadBundledModule('src/agents/agent-target.mjs');
+  assert.deepEqual(resolveAgentBrand({ agentType: 'grok' }), { brand: 'grok', label: 'Grok' });
+  assert.deepEqual(resolveAgentBrand({ agentType: 'pi' }), { brand: 'pi', label: 'Pi' });
+  assert.deepEqual(resolveAgentBrand({ agentType: 'github-copilot' }), { brand: 'copilot', label: 'Copilot' });
+  assert.equal(resolveAgentBrand({ agentType: 'rapid-agent' }).brand, null, '不应把包含 pi 子串的无关名称误判为 Pi');
+
+  const { AgentPickerPanel } = await loadBundledModule('src/agents/agent-picker-popover.jsx', { shimReactDom: true });
+  const html = renderToStaticMarkup(React.createElement(AgentPickerPanel, {
+    view: 'create',
+    launchState: {
+      ...BASE_LAUNCH_STATE,
+      agents: [
+        { id: 'codex', name: 'Codex', isDefault: true },
+        { id: 'grok', name: 'Grok' },
+        { id: 'pi', name: 'Pi' },
+      ],
+    },
+    bots: SAMPLE_BOTS,
+  }));
+  assert.match(html, /data-provider-id="grok"[^>]*data-agent-brand="grok"/);
+  assert.match(html, /data-provider-id="pi"[^>]*data-agent-brand="pi"/);
+  assert.doesNotMatch(html, /agent-picker-provider-initial/, 'grok 与 pi 均应渲染矢量品牌图标而非字母兜底');
+
+  const { createOrcaAgentCatalogAdapter } = await loadBundledModule('src/agents/agent-catalog-adapter.mjs');
+  let fetchCount = 0;
+  const adapter = createOrcaAgentCatalogAdapter({
+    fetchImpl: async () => {
+      fetchCount += 1;
+      return {
+        ok: true,
+        json: async () => ({ ok: true, supported: true, host: 'orca', bots: SAMPLE_BOTS, selectedBot: null, sceneBots: {} }),
+      };
+    },
+  });
+  const [first, second] = await Promise.all([adapter.fetchBots(), adapter.fetchBots()]);
+  const third = await adapter.fetchBots();
+  assert.equal(fetchCount, 1, '重复打开面板调用 fetchBots 应复用内存缓存与并发去重，杜绝闪动');
+  assert.equal(first.bots.length, 3);
+  assert.equal(second.bots.length, 3);
+  assert.equal(third.bots.length, 3);
 });

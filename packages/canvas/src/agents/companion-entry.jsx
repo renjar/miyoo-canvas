@@ -17,7 +17,7 @@ import { AgentTargetIcon } from './agent-status-pill';
 import { isSameLaunchConfig, resolveInitialPickerView } from './agent-launch-model.mjs';
 import { CAPSULE_EXPANDED_WIDTH, CompanionCapsule, resolveLeadingIconMorph } from './companion-capsule';
 import { CompanionSessionCard } from './companion-session-card';
-import { buildPendingLaunchDisplayAgent, launchPendingConfigIfNeeded, resolveSubmitOutcome, runCompanionFollowUpSubmit } from './companion-inline-error';
+import { buildPendingLaunchDisplayAgent, buildSelectedBotDisplayAgent, launchPendingConfigIfNeeded, resolveSubmitOutcome, runCompanionFollowUpSubmit } from './companion-inline-error';
 import { SLASH_ITEM_KINDS } from './slash-command-model.mjs';
 import { companionStreamStore, isAskVisibleForScene, useCompanionStreamStore } from './companion-stream-store.mjs';
 import {
@@ -52,7 +52,7 @@ export function CompanionEntrySurface({
   changeItems = EMPTY, focusItems = EMPTY, focusPin = null, anchorStore = canvasAnchorStore,
   cameraStore = canvasCameraStore, bridges = null, voice = null, promptVoiceResult = null, restoreNotice = null,
   lastPointerPoint = null, layoutVersion = 0, layoutSnapshot = null, obstacles = null, viewportRect = null, inspectorRect = null,
-  toolbarRect = null, leftPanelRect = null, bottomBarRect = null, onSelectSession = null, onConfirmLaunch = null,
+  toolbarRect = null, leftPanelRect = null, bottomBarRect = null, selectedBot = null, onSelectBot = null, onSelectSession = null, onConfirmLaunch = null,
   onSubmitPrompt = null, onSendFollowUp = null, onRestoreAnchor = null, onVerifyItem = null, onUndoPendingStyles = null,
   onDeleteDraftPin = null, onChangeFreeDraftText = null, onExpandPinToSessionCard = null,
   initialDraftText = '', onChangeDraftText = null, onDismissCommentDraft = null, onDismissSceneEntry = null, onOutsideDismiss = null,
@@ -77,10 +77,11 @@ export function CompanionEntrySurface({
   const [submenuOpen, setSubmenuOpen] = useState(false);
   const [agentPickerOpen, setAgentPickerOpen] = useState(false), [agentPickerView, setAgentPickerView] = useState('sessions');
   const [pendingLaunchConfig, setPendingLaunchConfig] = useState(null), [hasPendingSubmit, setHasPendingSubmit] = useState(false);
-  const [pillHovered, setPillHovered] = useState(false);
-  const [capsuleMultiline, setCapsuleMultiline] = useState(false);
-  const [morphing, setMorphing] = useState(false);
-  const [pinMorphSettled, setPinMorphSettled] = useState(false);
+  const [localSelectedBot, setLocalSelectedBot] = useState(null);
+  const activeSelectedBot = selectedBot ?? localSelectedBot ?? (targetAgent?.kind === 'bot' ? targetAgent : null);
+  const effectiveTargetAgent = pendingLaunchConfig?.agent ? buildPendingLaunchDisplayAgent(pendingLaunchConfig, launchState) : (activeSelectedBot ?? targetAgent);
+  const [pillHovered, setPillHovered] = useState(false), [capsuleMultiline, setCapsuleMultiline] = useState(false);
+  const [morphing, setMorphing] = useState(false), [pinMorphSettled, setPinMorphSettled] = useState(false);
 
   const armTimerRef = useRef(null), leaveTimerRef = useRef(null), portalRef = useRef(null);
   const submenuOpenRef = useRef(false), slashOpenRef = useRef(false), prevPlacementRef = useRef(null);
@@ -150,16 +151,11 @@ export function CompanionEntrySurface({
   useEffect(() => {
     if (state.phase === COMPANION_STATES.PILL || state.phase === COMPANION_STATES.HIDDEN) {
       slashOpenRef.current = false;
-      if (submenuOpenRef.current) {
-        submenuOpenRef.current = false;
-        setSubmenuOpen(false);
-        setAgentPickerOpen(false);
-      }
+      if (submenuOpenRef.current) { submenuOpenRef.current = false; setSubmenuOpen(false); setAgentPickerOpen(false); }
       setCapsuleInputFocused(false);
       if (state.phase === COMPANION_STATES.HIDDEN && !state.gestureSuppressed) {
         if (!activeDraftId) setText(prev => (prev ? '' : prev));
-        setPillHovered(false);
-        setCapsuleMultiline(false);
+        setPillHovered(false); setCapsuleMultiline(false);
       }
     }
   }, [state.phase, state.gestureSuppressed, activeDraftId]);
@@ -213,13 +209,8 @@ export function CompanionEntrySurface({
     return () => clearTimeout(leaveTimerRef.current);
   }, [state.phase, isParkedPinDraft, state.anchor, state.focusPinId, hasPendingStylesToSend, onDeleteDraftPin, dispatch]);
 
-  const placementPhase = (effectivePhase === COMPANION_STATES.PILL || effectivePhase === COMPANION_STATES.HOVER_ARMING)
-    ? COMPANION_STATES.PILL
-    : effectivePhase;
-
-  const anchorTargetKey = state.anchor
-    ? `${state.anchor.kind}:${Array.isArray(state.anchor.boardIds) ? state.anchor.boardIds.join(',') : (state.anchor.boardId ?? '')}:${state.anchor.sectionId ?? ''}:${state.anchor.draftId ?? ''}:${state.anchor.selector ?? ''}:${state.anchor.sceneId ?? ''}:${state.focusPinId ?? state.anchor.anchorId ?? ''}`
-    : '';
+  const placementPhase = (effectivePhase === COMPANION_STATES.PILL || effectivePhase === COMPANION_STATES.HOVER_ARMING) ? COMPANION_STATES.PILL : effectivePhase;
+  const anchorTargetKey = state.anchor ? `${state.anchor.kind}:${Array.isArray(state.anchor.boardIds) ? state.anchor.boardIds.join(',') : (state.anchor.boardId ?? '')}:${state.anchor.sectionId ?? ''}:${state.anchor.draftId ?? ''}:${state.anchor.selector ?? ''}:${state.anchor.sceneId ?? ''}:${state.focusPinId ?? state.anchor.anchorId ?? ''}` : '';
 
   const isHoverOrExpanded = state.phase === COMPANION_STATES.HOVER_ARMING || !isPill;
   const pointerKey = lastPointerPoint ? `${lastPointerPoint.x},${lastPointerPoint.y}` : '';
@@ -349,12 +340,12 @@ export function CompanionEntrySurface({
   const handleAgentPickerOpenChange = useCallback((nextOpen, opts = null) => {
     const isOpen = Boolean(nextOpen);
     if (!isOpen) { pendingSubmitRef.current = null; setHasPendingSubmit(false); }
-    else setAgentPickerView(opts?.view || resolveInitialPickerView({ agents, launchAvailable: Boolean(launchState?.available), pendingLaunchConfig }));
+    else setAgentPickerView(opts?.view || resolveInitialPickerView({ agents, launchAvailable: Boolean(launchState?.available), pendingLaunchConfig, selectedBot: pendingLaunchConfig?.agent ? null : activeSelectedBot, hasBots: Boolean(launchState?.bots?.length) }));
     submenuOpenRef.current = isOpen; setAgentPickerOpen(isOpen); setSubmenuOpen(isOpen);
     if (isOpen && !dirtyLockedRef.current) { dirtyLockedRef.current = true; dispatch({ type: 'SET_DIRTY', patch: { hasOpenSubmenu: true } }); }
-  }, [dispatch, agents, launchState?.available, pendingLaunchConfig]);
+  }, [dispatch, agents, launchState?.available, launchState?.bots?.length, pendingLaunchConfig, activeSelectedBot]);
   const handleAgentPickerViewChange = useCallback(nextView => { if (nextView === 'sessions') setPendingLaunchConfig(null); setAgentPickerView(nextView); }, []);
-  const handleLaunchSelectionChange = useCallback(cfg => { if (cfg?.agent) setPendingLaunchConfig(prev => (isSameLaunchConfig(prev, cfg) ? prev : cfg)); }, []);
+  const handleLaunchSelectionChange = useCallback(cfg => { if (!cfg?.agent) return; setLocalSelectedBot(null); setPendingLaunchConfig(prev => (isSameLaunchConfig(prev, cfg) ? prev : cfg)); }, []);
   const handleCardDirtyChange = useCallback(patch => {
     if (patch && Object.prototype.hasOwnProperty.call(patch, 'hasOpenSubmenu')) submenuOpenRef.current = Boolean(patch.hasOpenSubmenu);
     const fullPatch = { hasInputFocus: false, isRecording: false, ...patch };
@@ -386,7 +377,7 @@ export function CompanionEntrySurface({
     const shouldFinalizeVoice = Boolean(voice?.inlineVoiceEnabled && (isVoiceRecording || voice.live?.hasContent));
     if (submitting || (!resolvedText && !hasPendingStylesToSend && !shouldFinalizeVoice) || !onSubmitPrompt) return;
     let overrideAgentId = options?.targetAgentId ?? null;
-    const effectiveTarget = overrideAgentId ? { agentId: overrideAgentId } : targetAgent;
+    const effectiveTarget = overrideAgentId ? { agentId: overrideAgentId } : (activeSelectedBot ?? targetAgent);
     if (!overrideAgentId && pendingLaunchConfig?.agent && onConfirmLaunch) {
       setSubmitting(true); setSubmitError(null);
       try {
@@ -405,7 +396,7 @@ export function CompanionEntrySurface({
         resolvedText = String(finalized?.text ?? resolvedText).trim();
       }
       if (!resolvedText && !hasPendingStylesToSend) return;
-      const result = await onSubmitPrompt({ text: resolvedText, skills: selectedSkills, preferredMcps: selectedMcps, targetAgentId: overrideAgentId ?? targetAgent?.agentId ?? null, anchor: state.anchor, pendingStyleItemIds: state.pendingStyleItemIds ?? EMPTY, onError: err => { capturedError = err; } });
+      const result = await onSubmitPrompt({ text: resolvedText, skills: selectedSkills, preferredMcps: selectedMcps, targetAgentId: overrideAgentId ?? effectiveTarget?.agentId ?? null, anchor: state.anchor, pendingStyleItemIds: state.pendingStyleItemIds ?? EMPTY, onError: err => { capturedError = err; } });
       const outcome = resolveSubmitOutcome(result, capturedError);
       if (outcome.ok) {
         lastFailedSubmitRef.current = null; setSubmitError(null); setText(''); latestFreeDraftTextRef.current = '';
@@ -414,19 +405,22 @@ export function CompanionEntrySurface({
     } catch (err) { lastFailedSubmitRef.current = { kind: 'composer', value: resolvedText, options }; setSubmitError({ message: err?.message || '发送失败，请稍后重试', code: err?.code ?? null }); } finally { setSubmitting(false); }
   };
 
+  const handleCapsuleSelectBot = bot => {
+    const normalizedBot = buildSelectedBotDisplayAgent(bot);
+    setPendingLaunchConfig(null); setLocalSelectedBot(normalizedBot); onSelectBot?.(bot);
+    const pendingText = pendingSubmitRef.current; pendingSubmitRef.current = null; setHasPendingSubmit(false);
+    if (pendingText !== null && normalizedBot?.agentId) void handleSubmit(pendingText, { targetAgentId: normalizedBot.agentId });
+  };
   const handleCapsuleSelectSession = agent => {
-    setPendingLaunchConfig(null); onSelectSession?.(agent);
+    setPendingLaunchConfig(null); setLocalSelectedBot(null); onSelectSession?.(agent);
     const pendingText = pendingSubmitRef.current; pendingSubmitRef.current = null; setHasPendingSubmit(false);
     if (pendingText !== null) void handleSubmit(pendingText, { targetAgentId: agent?.agentId ?? null });
   };
-
   const handleCapsuleConfirmLaunch = onConfirmLaunch ? async cfg => {
     const pendingText = pendingSubmitRef.current;
     const res = await onConfirmLaunch(cfg);
-    if (res?.ok && pendingText !== null) {
-      pendingSubmitRef.current = null; setHasPendingSubmit(false);
-      void handleSubmit(pendingText, { targetAgentId: res.agentId ?? res.agent?.agentId ?? res.session?.agentId ?? null });
-    }
+    if (res?.ok) setLocalSelectedBot(null);
+    if (res?.ok && pendingText !== null) { pendingSubmitRef.current = null; setHasPendingSubmit(false); void handleSubmit(pendingText, { targetAgentId: res.agentId ?? res.agent?.agentId ?? res.session?.agentId ?? null }); }
     return res;
   } : null;
 
@@ -604,7 +598,7 @@ export function CompanionEntrySurface({
               transition={{ duration: 0.2, ease: MOTION_EASE.out }}
               onAnimationComplete={() => setDismissedGhostSeq(stageTransition.seq)}
             >
-              {targetAgent ? <AgentTargetIcon agent={targetAgent} size={16} fallback={<Glyph name="Plus" size={16} />} /> : <Glyph name="Plus" size={16} />}
+              {effectiveTargetAgent ? <AgentTargetIcon agent={effectiveTargetAgent} size={16} fallback={<Glyph name="Plus" size={16} />} /> : <Glyph name="Plus" size={16} />}
             </motion.span>
           )}
           <motion.div
@@ -639,7 +633,8 @@ export function CompanionEntrySurface({
           styleSummary={state.styleSummary} styleDiffs={state.styleDiffs}
           onUndoPendingStyles={handleUndoStyles} onDeleteDraft={handleDeleteDraft}
           selectedSkills={selectedSkills} selectedMcps={selectedMcps} selectedSlashIds={selectedSlashIds}
-          skills={skills} mcps={mcps} slashCandidates={slashCandidates} agents={agents} sceneSessions={sceneSessions} targetAgent={pendingLaunchConfig?.agent ? buildPendingLaunchDisplayAgent(pendingLaunchConfig, launchState) : targetAgent}
+          skills={skills} mcps={mcps} slashCandidates={slashCandidates} agents={agents} sceneSessions={sceneSessions} targetAgent={effectiveTargetAgent}
+          selectedBotId={pendingLaunchConfig?.agent ? null : (activeSelectedBot?.botId ?? null)}
           launchState={launchState} sceneId={sceneId} sceneTitle={sceneTitle} storage={storage}
           voice={voice} promptVoicePhase={promptVoicePhase} activeDraftId={activeDraftId}
           autoFocus={!isHoverPreviewDraft && !isUnlockedPinHover} reduced={reduced}
@@ -648,6 +643,7 @@ export function CompanionEntrySurface({
           onAgentPickerViewChange={handleAgentPickerViewChange} onAgentPickerOpenChange={handleAgentPickerOpenChange} onSelectionChange={handleLaunchSelectionChange}
           onSlashOpenChange={handleSlashOpenChange} onMultilineChange={setCapsuleMultiline}
           onComposingChange={setComposing} onInputFocusChange={handleCapsuleInputFocusChange}
+          onSelectBot={handleCapsuleSelectBot}
           onSelectSession={handleCapsuleSelectSession} onConfirmLaunch={handleCapsuleConfirmLaunch}
           onToggleSkill={handleToggleSkill} onToggleMcp={handleToggleMcp} onSelectSlashItem={handleAddCapabilityItem}
           onToggleVoice={() => handleTogglePromptVoice('composer')} onSubmit={val => { void handleSubmit(val); }} onDismiss={handleDismiss}
@@ -666,10 +662,10 @@ export function CompanionEntrySurface({
             initialFollowUpText={isParkedPinDraft ? (state.anchor.draftText ?? '') : (voice?.live?.hasContent ? voice.live.combinedText : text)}
             initialFollowUpKey={isParkedPinDraft ? (state.anchor.draftId ?? state.focusPinId ?? '') : ''}
             onChangeFollowUpText={nextVal => { setText(nextVal); handleChangeCardFollowUpText(nextVal); }}
-            agents={agents} activeSession={targetAgent} launchState={launchState} storage={storage}
+            agents={agents} activeSession={activeSelectedBot ?? targetAgent} selectedBot={activeSelectedBot} launchState={launchState} storage={storage}
             canCollaborateAgent={canCollaborateAgent} voice={voice} voiceVisible={Boolean(voice?.availability?.visible)}
             voicePhase={promptVoicePhase} voiceElapsedMs={voice?.state?.elapsedMs ?? 0} promptVoiceResult={promptVoiceResult}
-            onToggleVoice={voice ? () => handleTogglePromptVoice('followup') : null} onSelectSession={onSelectSession} onCreateSession={onConfirmLaunch}
+            onToggleVoice={voice ? () => handleTogglePromptVoice('followup') : null} onSelectBot={handleCapsuleSelectBot} onSelectSession={handleCapsuleSelectSession} onCreateSession={onConfirmLaunch}
             submitError={submitError?.message || ''} submitErrorCode={submitError?.code ?? null}
             onRetrySubmit={() => { const last = lastFailedSubmitRef.current; if (last?.kind === 'followup' && onSendFollowUp) void runCompanionFollowUpSubmit({ followText: last.value, onSendFollowUp, selectedSkills, selectedMcps, state, isPinAnchor, isParkedPinDraft, pendingAskCount, lastFailedSubmitRef, setSubmitError, latestFreeDraftTextRef, dispatch, emptyList: EMPTY }); }}
             onClearSubmitError={() => { lastFailedSubmitRef.current = null; setSubmitError(null); }}
@@ -788,11 +784,7 @@ export function CompanionEntrySurface({
  * 通过 `document.body` Portal 挂载随行 MiYoo AI 入口与气泡展开浮层（绝不挂在画布缩放层内部）。
  */
 export function CompanionEntryPortal({ portal = true, ...props }) {
-  const themeSnapshot = useSyncExternalStore(
-    themeStore ? themeStore.subscribe : NOOP_SUBSCRIBE,
-    themeStore ? themeStore.getSnapshot : () => ({ mode: 'light' }),
-    () => ({ mode: 'light' }),
-  );
+  const themeSnapshot = useSyncExternalStore(themeStore ? themeStore.subscribe : NOOP_SUBSCRIBE, themeStore ? themeStore.getSnapshot : () => ({ mode: 'light' }), () => ({ mode: 'light' }));
   const themeMode = themeSnapshot?.mode === 'dark' ? 'dark' : 'light';
   if (typeof document === 'undefined' || !props.canCollaborateAgent) return null;
   if (!portal) return <CompanionEntrySurface {...props} />;

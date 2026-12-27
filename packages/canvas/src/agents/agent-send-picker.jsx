@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { formatAgentSessionLabels } from './agent-target.mjs';
+import { buildSelectedBotDisplayAgent } from './companion-inline-error';
 import { AgentPickerPopover } from './agent-picker-popover';
 import { triggerAgentTitlesRefresh } from './agent-status-pill';
 
@@ -180,7 +181,8 @@ export function AgentSendPicker({
         allowSessionSwitch={hasWakeable}
         launchState={launchState}
         agents={wakeableAgents}
-        selectedAgentId={targetAgent?.agentId ?? null}
+        selectedAgentId={targetAgent?.kind === 'bot' ? null : (targetAgent?.agentId ?? null)}
+        selectedBotId={targetAgent?.kind === 'bot' ? (targetAgent.botId ?? targetAgent.agentId ?? null) : null}
         currentGroupId={currentGroupId}
         currentGroupTitle={currentGroupTitle}
         storage={storage}
@@ -190,6 +192,14 @@ export function AgentSendPicker({
         createTriggerTestId="agent-send-create-session"
         onMouseEnter={handlePopoverMouseEnter}
         onMouseLeave={handleMouseLeave}
+        onSelectBot={bot => {
+          clearTimers();
+          setOpen(false);
+          const botTarget = buildSelectedBotDisplayAgent(bot);
+          if (!botTarget) return;
+          if (canSend && onSendToAgent) onSendToAgent(botTarget);
+          else onSelectAgent?.(botTarget);
+        }}
         onSelectSession={agent => {
           clearTimers();
           setOpen(false);
