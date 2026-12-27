@@ -240,7 +240,13 @@ function joinTranscriptSegments(segments) {
   return out;
 }
 
-function defaultStartSherpaWorker(versionDir, { spawnImpl = spawn } = {}) {
+const MAX_WORKER_STDERR_BYTES = 512;
+
+function sanitizeWorkerStderr(buf) {
+  return buf.toString('utf8').replace(/\s+/g, ' ').trim();
+}
+
+export function defaultStartSherpaWorker(versionDir, { spawnImpl = spawn, logger = console } = {}) {
   return (async () => {
     const paths = resolveSherpaPaths(versionDir);
     const port = await allocateFreePort();
@@ -248,16 +254,75 @@ function defaultStartSherpaWorker(versionDir, { spawnImpl = spawn } = {}) {
       `--port=${port}`, '--num-io-threads=1', '--num-work-threads=2',
       `--tokens=${paths.tokens}`, `--encoder=${paths.encoder}`,
       `--decoder=${paths.decoder}`, `--joiner=${paths.joiner}`,
-      '--model-type=zipformer2', '--max-batch-size=4', '--loop-interval-ms=10',
-    ], { stdio: ['ignore', 'ignore', 'ignore'], windowsHide: true });
+      '--model-type=zipformer', '--max-batch-size=4', '--loop-interval-ms=10',
+    ], { stdio: ['ignore', 'ignore', 'pipe'], windowsHide: true });
+
+    let ready = false;
+    let exited = false;
+    let spawnError = null;
+    let stderrChunks = [];
+    let stderrBytes = 0;
+
+    const onStderrData = chunk => {
+      if (ready || !chunk) return;
+      const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+      if (buf.length === 0) return;
+      stderrChunks.push(buf);
+      stderrBytes += buf.length;
+      while (stderrBytes > MAX_WORKER_STDERR_BYTES && stderrChunks.length > 0) {
+        const overflow = stderrBytes - MAX_WORKER_STDERR_BYTES;
+        const first = stderrChunks[0];
+        if (first.length <= overflow) {
+          stderrChunks.shift();
+          stderrBytes -= first.length;
+        } else {
+          stderrChunks[0] = first.subarray(overflow);
+          stderrBytes -= overflow;
+        }
+      }
+    };
+
+    const detachStderr = () => {
+      stderrChunks = [];
+      stderrBytes = 0;
+      if (typeof child.stderr?.off === 'function') {
+        child.stderr.off('data', onStderrData);
+      } else {
+        child.stderr?.removeListener?.('data', onStderrData);
+      }
+      child.stderr?.resume?.();
+    };
+
+    const logStartupStderr = reason => {
+      if (stderrBytes === 0) return;
+      const snippet = sanitizeWorkerStderr(Buffer.concat(stderrChunks, stderrBytes));
+      stderrChunks = [];
+      stderrBytes = 0;
+      if (snippet) {
+        logger?.error?.(`[miyoo-voice-asr] 本地流式语音进程${reason} stderr: ${snippet}`);
+      }
+    };
+
+    child.stderr?.on?.('data', onStderrData);
     child.stderr?.resume?.();
     child.unref?.();
 
-    let exited = false;
-    let spawnError = null;
     child.on?.('error', err => { exited = true; spawnError = err; });
-    child.once?.('exit', () => { exited = true; });
-    await waitForPortReady(port, () => exited, 12_000, () => spawnError);
+    child.once?.('exit', () => {
+      exited = true;
+      if (!ready) logStartupStderr('启动后异常退出');
+    });
+
+    try {
+      await waitForPortReady(port, () => exited, 12_000, () => spawnError);
+      ready = true;
+      detachStderr();
+    } catch (err) {
+      logStartupStderr('启动失败');
+      detachStderr();
+      throw err;
+    }
+
     return {
       port,
       wsUrl: `ws://127.0.0.1:${port}`,
@@ -432,7 +497,7 @@ export function createVoiceLocalAsrService({
     idleTimeoutMs,
     startProcess: () => (typeof startWorker === 'function'
       ? startWorker({ versionDir: runtime.versionDir(), runtime })
-      : defaultStartSherpaWorker(runtime.versionDir())),
+      : defaultStartSherpaWorker(runtime.versionDir(), { logger })),
     stopProcess: stopWorker,
     onStateChange: onWorkerStateChange,
     now,

@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { EventEmitter } from 'node:events';
 import http from 'node:http';
+import net from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { PassThrough } from 'node:stream';
@@ -21,6 +23,7 @@ import {
   createSherpaWsSession,
   createVoiceLocalAsrService,
   decodeAudioChunkToFloat32,
+  defaultStartSherpaWorker,
   handleVoiceStreamRequest,
   isEmptyOrNoiseTranscript,
 } from '../src/voice-local-asr.mjs';
@@ -687,5 +690,91 @@ describe('voice-local-asr 静音拦截、闲置休眠、HTTP 鉴权与前端流�
     const res = await session.finish();
     assert.equal(res.text, 'Hover Color');
     assert.ok(Date.now() - t0 < 300);
+  });
+
+  test('[修复] defaultStartSherpaWorker：使用 zipformer 模型类型并清洗记录启动崩溃 stderr 且不泄漏监听', async t => {
+    const versionDir = makeTempHome(t);
+    const binDir = path.join(versionDir, 'runtime', 'extracted', 'bin');
+    const modelDir = path.join(versionDir, 'model');
+    mkdirSync(binDir, { recursive: true });
+    mkdirSync(modelDir, { recursive: true });
+    for (const file of [
+      path.join(binDir, 'sherpa-onnx-online-websocket-server'),
+      path.join(modelDir, 'encoder-epoch-99-avg-1.int8.onnx'),
+      path.join(modelDir, 'decoder-epoch-99-avg-1.int8.onnx'),
+      path.join(modelDir, 'joiner-epoch-99-avg-1.int8.onnx'),
+      path.join(modelDir, 'tokens.txt'),
+    ]) {
+      writeFileSync(file, '');
+    }
+
+    // 1. 进程早期异常退出：核对参数为 --model-type=zipformer 且不含 zipformer2，stderr 截取末尾单行并卸载监听
+    let capturedArgs = null;
+    let capturedOpts = null;
+    let crashedStderr = null;
+    const errorLogs = [];
+    const logger = { error: msg => errorLogs.push(msg) };
+    await assert.rejects(
+      () => defaultStartSherpaWorker(versionDir, {
+        logger,
+        spawnImpl(_bin, args, opts) {
+          capturedArgs = args;
+          capturedOpts = opts;
+          const child = new EventEmitter();
+          crashedStderr = new PassThrough();
+          child.stderr = crashedStderr;
+          child.unref = () => {};
+          queueMicrotask(() => {
+            crashedStderr.write('x'.repeat(600));
+            crashedStderr.write('\n  fatal:\n  init failed  \n');
+            child.emit('exit', 1, null);
+          });
+          return child;
+        },
+      }),
+      err => err.code === 'ASR_WORKER_EXITED' && err.status === 503,
+    );
+    assert.ok(capturedArgs.includes('--model-type=zipformer'));
+    assert.ok(!capturedArgs.some(arg => arg.includes('zipformer2')));
+    assert.deepEqual(capturedOpts.stdio, ['ignore', 'ignore', 'pipe']);
+    assert.equal(errorLogs.length, 1);
+    assert.match(errorLogs[0], /fatal: init failed$/);
+    assert.ok(!errorLogs[0].includes('\n'));
+    const snippet = errorLogs[0].split('stderr: ')[1] || '';
+    assert.ok(Buffer.byteLength(snippet, 'utf8') <= 512);
+    assert.equal(crashedStderr.listenerCount('data'), 0);
+
+    // 2. 进程正常就绪：丢弃 stderr 监听且不再触发缓冲或报错
+    const readyLogs = [];
+    let readyStderr = null;
+    let readyServer = null;
+    const worker = await defaultStartSherpaWorker(versionDir, {
+      logger: { error: msg => readyLogs.push(msg) },
+      spawnImpl(_bin, args) {
+        const portArg = args.find(arg => arg.startsWith('--port='));
+        const port = Number(portArg.slice('--port='.length));
+        const child = new EventEmitter();
+        readyStderr = new PassThrough();
+        child.stderr = readyStderr;
+        child.unref = () => {};
+        child.killed = false;
+        child.kill = () => {
+          child.killed = true;
+          readyServer?.close();
+          queueMicrotask(() => child.emit('exit', 0, 'SIGTERM'));
+        };
+        readyServer = net.createServer();
+        readyServer.listen(port, '127.0.0.1');
+        return child;
+      },
+    });
+    t.after(async () => {
+      readyServer?.close();
+      await worker.stop();
+    });
+    assert.equal(readyStderr.listenerCount('data'), 0);
+    assert.equal(readyLogs.length, 0);
+    readyStderr.write('post-ready noise\n');
+    assert.equal(readyLogs.length, 0);
   });
 });
