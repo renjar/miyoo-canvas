@@ -33,8 +33,12 @@ test('右列底部状态栏收窄至 22px、垂直居中、已连接移至右侧
   assert.equal(workspaceBlock.get('flex-direction'), 'row', '主骨架改为左列全高 + 右列纵向两段');
   assert.doesNotMatch(workspaceShellSource, /className="workspace-upper"/);
 
+  assert.equal(workspaceBlock.get('--workspace-card-border'), 'var(--colors-border)', '浅色主工作区边框使用清晰的 --colors-border');
+  assert.match(workspaceCss, /:root\[data-theme="dark"\]\s*\.workspace\s*\{[^}]*--workspace-card-border:\s*var\(--edge-weak\);/s, '深色主工作区边框保持原样 --edge-weak');
   const cardBlock = blockFor(workspaceCss, '.workspace-unified-card');
-  assert.equal(cardBlock.get('border'), '1px solid var(--edge-weak)', '主工作区圆角卡片保留克制浅色 1px 细外边框');
+  assert.equal(cardBlock.get('border'), '1px solid var(--workspace-card-border)', '主工作区圆角卡片与中右分屏线统一使用 var(--workspace-card-border)');
+  const rightPaneBlock = blockFor(workspaceCss, '.workspace-right-pane');
+  assert.equal(rightPaneBlock.get('border-inline-start'), '1px solid var(--workspace-card-border)', '右侧分屏线与主工作区外边框保持一致');
   assert.equal(cardBlock.get('margin'), 'var(--spacing-xs) var(--spacing-xs) 0 0', '画布上右收紧至 4px 且底部 0 间距紧挨状态栏');
   const cardShellBlock = blockFor(shellCss, '.workspace-unified-card');
   assert.equal(cardShellBlock.get('box-shadow'), 'none', '去掉画布四周外阴影');

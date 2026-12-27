@@ -22,6 +22,7 @@ html:not([data-input-modality="keyboard"]) .astryx-selector:focus-within { outli
   --workspace-canvas-background: var(--canvas-bg, var(--workspace-canvas-default-bg));
   --workspace-dot: var(--canvas-dot, var(--colors-border));
   --workspace-canvas-text: var(--canvas-text, var(--colors-text));
+  --workspace-card-border: var(--colors-border);
   display: flex;
   flex-direction: row;
   block-size: 100dvh;
@@ -36,6 +37,7 @@ html:not([data-input-modality="keyboard"]) .astryx-selector:focus-within { outli
 :root[data-theme="dark"] .workspace {
   --workspace-shell-bg: var(--colors-canvas);
   --workspace-canvas-default-bg: var(--workspace-stage-bg);
+  --workspace-card-border: var(--edge-weak);
 }
 .workspace-left-shell {
   position: relative;
@@ -214,7 +216,7 @@ html:not([data-input-modality="keyboard"]) .astryx-selector:focus-within { outli
   min-block-size: 0;
   margin: var(--spacing-xs) var(--spacing-xs) 0 0;
   overflow: hidden;
-  border: 1px solid var(--edge-weak);
+  border: 1px solid var(--workspace-card-border);
   background: var(--workspace-stage-bg);
 }
 .workspace[data-canvas-fullscreen="true"] .workspace-unified-card,
@@ -248,7 +250,7 @@ html:not([data-input-modality="keyboard"]) .astryx-selector:focus-within { outli
   --colors-surface-opaque: var(--workspace-canvas-background);
   background: var(--workspace-canvas-background);
   background-image: none;
-  border-inline-start: 1px solid var(--colors-border);
+  border-inline-start: 1px solid var(--workspace-card-border);
   z-index: 4;
 }
 :root[data-canvas-bg="charcoal"] .workspace-right-pane {
