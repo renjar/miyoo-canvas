@@ -83,6 +83,7 @@ export function CompanionCapsule({
   pinContext = null,
   styleSummary = null,
   styleDiffs = EMPTY,
+  expandContext = null,
   onUndoPendingStyles = null,
   onDeleteDraft = null,
   selectedSkills = EMPTY,
@@ -175,9 +176,10 @@ export function CompanionCapsule({
   }, [multiline, onMultilineChange]);
 
   const hasActiveTags = selectedSkills.length > 0 || selectedMcps.length > 0;
+  const hasExpandContext = Boolean(expandContext?.label);
   const visibleStyleDiffs = Array.isArray(styleDiffs) ? styleDiffs.slice(0, 2) : EMPTY;
   const hasStyleBar = Boolean(visibleStyleDiffs.length > 0 || styleSummary);
-  const hasContextBar = Boolean(hasStyleBar || hasActiveTags);
+  const hasContextBar = Boolean(hasStyleBar || hasActiveTags || hasExpandContext);
   const isSingleRowSteady = !multiline && !hasContextBar;
 
   const showPillGhost = Boolean(morphFromPill && !reduced && morphSeq > dismissedMorphSeq);
@@ -481,14 +483,16 @@ export function CompanionCapsule({
           {hasContextBar && (
             <div className="companion-capsule-drawer-wrap">
               <CompanionContextDrawer
-                testId={hasStyleBar ? 'companion-style-summary' : 'companion-capsule-context-drawer'}
+                key={expandContext?.id ? `expand:${expandContext.id}` : 'ctx'}
+                testId={hasExpandContext ? 'companion-expand-context-drawer' : (hasStyleBar ? 'companion-style-summary' : 'companion-capsule-context-drawer')}
                 className="csc-composer-drawer companion-capsule-drawer"
+                expandContext={expandContext}
                 styleDiffs={styleDiffs}
                 styleSummary={styleSummary}
                 selectedSkills={selectedSkills}
                 selectedMcps={selectedMcps}
                 disabled={submitting}
-                defaultIsCollapsed={true}
+                defaultIsCollapsed={!hasExpandContext}
                 onUndoPendingStyles={onUndoPendingStyles}
                 onRemoveSkill={onToggleSkill}
                 onRemoveMcp={onToggleMcp}

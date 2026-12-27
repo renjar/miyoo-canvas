@@ -1,7 +1,8 @@
 const NEW_SCENE_FIELDS = [
   'id', 'parent', 'title', 'source', 'device', 'radius', 'theme',
-  'locale', 'data', 'status', 'context', 'embed', 'variantOf', 'notes',
+  'locale', 'data', 'status', 'context', 'embed', 'variantOf', 'notes', 'x-agent-status',
 ];
+const AGENT_STATUS_VALUES = new Set(['building', 'ready', 'interrupted']);
 const SCENE_DATA_FIELDS = ['identity', 'mock', 'note', 'mode'];
 
 export function mergeSceneData(target, patchData, at, { object, requireObject, requireId, reject, assignFields }) {
@@ -23,10 +24,17 @@ export function mergeSceneData(target, patchData, at, { object, requireObject, r
 const NEW_LINK_FIELDS = ['id', 'kind', 'from', 'to', 'label', 'labelPosition', 'anchor'];
 const ANCHOR_FIELDS = ['selector', 'text', 'route', 'side', 'point'];
 
-function validateSceneSource(source, at, { object, reject }) {
+function validateSceneSource(source, at, { object, requireObject, reject }) {
   if (!object(source)) reject(422, 'STRUCTURE_INVALID', at, '场景来源必须是对象');
+  if (source.kind === 'placeholder') {
+    requireObject(source, ['kind', 'reason'], at, false);
+    if (Object.hasOwn(source, 'reason') && typeof source.reason !== 'string') {
+      reject(422, 'STRUCTURE_INVALID', at + '/reason', 'reason 必须是字符串');
+    }
+    return;
+  }
   if (source.kind !== 'url') {
-    reject(422, 'STRUCTURE_INVALID', at + '/kind', '场景来源 kind 必须是 url');
+    reject(422, 'STRUCTURE_INVALID', at + '/kind', '场景来源 kind 必须是 url 或 placeholder');
   }
   const hasService = Object.hasOwn(source, 'service');
   const hasUrl = Object.hasOwn(source, 'url');
@@ -130,6 +138,9 @@ function validateNewScene(scene, data, existingIds, at, helpers) {
     if (!(data.scenes ?? []).some(item => item?.id === scene.variantOf)) {
       reject(422, 'PATCH_TARGET_MISSING', at + '/variantOf', '主画板不存在');
     }
+  }
+  if (Object.hasOwn(scene, 'x-agent-status') && !AGENT_STATUS_VALUES.has(scene['x-agent-status'])) {
+    reject(422, 'STRUCTURE_INVALID', at + '/x-agent-status', 'x-agent-status 仅允许 building、ready 或 interrupted');
   }
 }
 

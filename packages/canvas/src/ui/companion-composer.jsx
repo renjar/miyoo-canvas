@@ -425,6 +425,7 @@ export function CompanionContextDrawer({
   styleSummary = null,
   selectedSkills = [],
   selectedMcps = [],
+  expandContext = null,
   disabled = false,
   isCollapsed: controlledCollapsed,
   defaultIsCollapsed = true,
@@ -444,12 +445,12 @@ export function CompanionContextDrawer({
   const hasStyleSummaryOnly = !hasStyleDiffs && Boolean(styleSummary);
   const hasStyleContext = hasStyleDiffs || hasStyleSummaryOnly;
   const hasSelectedCaps = selectedSkills.length > 0 || selectedMcps.length > 0;
-  const contextItemCount = (hasStyleDiffs ? normalizedStyleDiffs.length : (hasStyleSummaryOnly ? 1 : 0))
-    + selectedSkills.length
-    + selectedMcps.length;
+  const hasExpandContext = Boolean(expandContext?.label);
+  const contextItemCount = (hasExpandContext ? 1 : 0) + (hasStyleDiffs ? normalizedStyleDiffs.length : (hasStyleSummaryOnly ? 1 : 0)) + selectedSkills.length + selectedMcps.length;
   if (contextItemCount === 0) return null;
 
   const categories = [
+    hasExpandContext ? '项展开来源' : null,
     hasStyleContext ? '项样式改动' : null,
     hasSelectedCaps ? '项已选能力' : null,
   ].filter(Boolean);
@@ -498,6 +499,11 @@ export function CompanionContextDrawer({
         inert={isCollapsed ? true : undefined}
       >
         <div className="companion-context-drawer-content">
+          {hasExpandContext && (
+            <span className="csc-drawer-group" data-testid="companion-expand-context-group">
+              <Token size="sm" label={expandContext.label} data-testid="companion-expand-context" isDisabled={disabled} onRemove={expandContext.onCancel} />
+            </span>
+          )}
           {hasStyleDiffs && (
             <span className="csc-drawer-group" data-testid="companion-style-diffs">
               {normalizedStyleDiffs.map((diff, idx) => {
