@@ -577,8 +577,10 @@ test('毛玻璃首帧直出与全局 .ui-glass 复用、右侧工具栏 hover �
   assert.doesNotMatch(motionCss, /dialog\.ui-drawer\.global-settings-drawer/);
   const settingsOverlayRule = shellCss.match(/\.global-settings-overlay\s*\{([^}]*)\}/)?.[1] ?? '';
   assert.match(settingsOverlayRule, /position:\s*fixed;/);
+  assert.match(tokensCss, /--settings-backdrop:\s*color-mix\(in srgb, var\(--colors-black\) 10%, transparent\);/);
+  assert.match(tokensCss, /:root\[data-theme="dark"\]\s*\{[\s\S]*?--settings-backdrop:\s*color-mix\(in srgb, var\(--colors-black\) 24%, transparent\);/);
   const settingsBackdropRule = shellCss.match(/\.global-settings-backdrop\s*\{([^}]*)\}/)?.[1] ?? '';
-  assert.match(settingsBackdropRule, /background-color:\s*transparent;/);
+  assert.match(settingsBackdropRule, /background-color:\s*var\(--settings-backdrop\);/);
   const settingsPanelRule = shellCss.match(/\.global-settings-panel\s*\{([^}]*)\}/)?.[1] ?? '';
   assert.match(settingsPanelRule, /border-radius:\s*var\(--rounded-panel\);/);
   assert.match(settingsPanelRule, /background-color:\s*var\(--glass-drawer-surface\);/);

@@ -1167,7 +1167,7 @@ html[data-input-modality="keyboard"] .scene-icon-picker-item:focus-visible {
 .global-settings-backdrop {
   position: fixed;
   inset: 0;
-  background-color: transparent;
+  background-color: var(--settings-backdrop);
 }
 .global-settings-panel {
   position: fixed;

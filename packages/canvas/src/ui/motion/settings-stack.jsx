@@ -121,15 +121,31 @@ export function SettingsPanelSurface({
       data-testid="global-settings-drawer"
       data-state={open ? 'open' : 'closing'}
     >
-      {open && (
-        <div
-          className="global-settings-backdrop"
-          data-testid="global-settings-backdrop"
-          aria-hidden="true"
-          onClick={() => onClose?.()}
-        />
-      )}
       <AnimatePresence onExitComplete={() => { if (!open) onExited?.(); }}>
+        {open && (
+          <motion.div
+            key="global-settings-backdrop"
+            className="global-settings-backdrop"
+            data-testid="global-settings-backdrop"
+            aria-hidden="true"
+            initial={{ opacity: 0 }}
+            animate={{
+              opacity: 1,
+              transition: {
+                duration: reduced ? SETTINGS_MOTION_SPEC.reducedDuration : SETTINGS_MOTION_SPEC.panelEnterDuration,
+                ease: EASE_OUT,
+              },
+            }}
+            exit={{
+              opacity: 0,
+              transition: {
+                duration: reduced ? SETTINGS_MOTION_SPEC.reducedDuration : SETTINGS_MOTION_SPEC.panelExitDuration,
+                ease: EASE_IN,
+              },
+            }}
+            onClick={() => onClose?.()}
+          />
+        )}
         {open && (
           <motion.section
             key="global-settings-panel"

@@ -152,7 +152,7 @@ describe('ui/motion 统一出口与浮层/面板动效预设（#179）', () => {
     }, React.createElement(SettingsCategoryStage, {
       categoryKey: 'appearance',
     }, React.createElement('span', null, '外观内容'))));
-    assert.match(surfaceHtml, /class="global-settings-backdrop" data-testid="global-settings-backdrop" aria-hidden="true"><\/div>/);
+    assert.match(surfaceHtml, /class="global-settings-backdrop" data-testid="global-settings-backdrop" aria-hidden="true"[^>]*><\/div>/);
     assert.match(surfaceHtml, /class="global-settings-panel"/);
     assert.match(surfaceHtml, /class="global-settings-stage"[^>]*><span>外观内容<\/span>/);
     assert.doesNotMatch(surfaceHtml, /class="global-settings-stage"[^>]*opacity:\s*0/, '首次打开内容舞台不得从 opacity: 0 闪烁');
