@@ -1,0 +1,304 @@
+/**
+ * 工作台单轨三栏+底部通栏布局的纯状态机与响应式挤压计算（零 DOM 副作用）。
+ *
+ * 持久化范围：
+ * - 保留：左栏展开/窄条（leftCollapsed）、左栏宽度（leftWidth）、右栏各类型偏好宽度（rightWidthsByKind）
+ * - 不锁死（刷新永远重置为 false）：一键全屏画布（canvasFullscreen）、右栏铺满全屏（rightFullscreen）
+ */
+
+export const LEFT_RAIL_WIDTH = 48;
+export const LEFT_DEFAULT_WIDTH = 228;
+export const LEFT_MIN_WIDTH = 180;
+export const LEFT_MAX_WIDTH = 340;
+export const CANVAS_MIN_WIDTH = 360;
+export const RIGHT_DEFAULT_WIDTH = 340;
+export const RIGHT_MIN_WIDTH = 260;
+export const RIGHT_MAX_WIDTH = 640;
+export const CARD_OUTER_GUTTER = 8;
+export const STATUS_BAR_HEIGHT = 28;
+
+export const LAYOUT_STORAGE_KEYS = Object.freeze({
+  leftCollapsed: 'miyoo-workspace-left-collapsed-v1',
+  leftWidth: 'miyoo-workspace-left-width-v1',
+  rightWidths: 'miyoo-workspace-right-widths-v1',
+});
+
+function clamp(value, min, max) {
+  const num = Number(value);
+  if (!Number.isFinite(num)) return min;
+  return Math.max(min, Math.min(max, Math.round(num)));
+}
+
+/**
+ * 读取持久化的工作台布局偏好（不含一键全屏画布与右栏全屏）。
+ */
+export function readWorkspaceLayoutPrefs(storage) {
+  const prefs = {
+    leftCollapsed: false,
+    leftWidth: LEFT_DEFAULT_WIDTH,
+    rightWidthsByKind: {},
+  };
+  if (!storage || typeof storage.getItem !== 'function') return prefs;
+  try {
+    const rawCollapsed = storage.getItem(LAYOUT_STORAGE_KEYS.leftCollapsed);
+    if (rawCollapsed === 'true' || rawCollapsed === 'false') {
+      prefs.leftCollapsed = rawCollapsed === 'true';
+    }
+    const rawLeftWidth = storage.getItem(LAYOUT_STORAGE_KEYS.leftWidth);
+    if (rawLeftWidth !== null) {
+      const parsed = Number(rawLeftWidth);
+      if (Number.isFinite(parsed) && parsed > 0) {
+        prefs.leftWidth = clamp(parsed, LEFT_MIN_WIDTH, LEFT_MAX_WIDTH);
+      }
+    }
+    const rawRightWidths = storage.getItem(LAYOUT_STORAGE_KEYS.rightWidths);
+    if (rawRightWidths) {
+      const parsed = JSON.parse(rawRightWidths);
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        const sanitized = {};
+        for (const [kind, width] of Object.entries(parsed)) {
+          if (typeof kind === 'string' && kind && Number.isFinite(Number(width)) && Number(width) > 0) {
+            sanitized[kind] = clamp(Number(width), RIGHT_MIN_WIDTH, RIGHT_MAX_WIDTH);
+          }
+        }
+        prefs.rightWidthsByKind = sanitized;
+      }
+    }
+  } catch {
+    // 存储损坏或不可用时退回默认偏好。
+  }
+  return prefs;
+}
+
+export function writeLeftCollapsedPref(storage, collapsed) {
+  try {
+    storage?.setItem?.(LAYOUT_STORAGE_KEYS.leftCollapsed, String(Boolean(collapsed)));
+  } catch {
+    // 本机存储不可写时沿用会话状态。
+  }
+}
+
+export function writeLeftWidthPref(storage, width) {
+  try {
+    storage?.setItem?.(LAYOUT_STORAGE_KEYS.leftWidth, String(clamp(width, LEFT_MIN_WIDTH, LEFT_MAX_WIDTH)));
+  } catch {
+    // 本机存储不可写时沿用会话状态。
+  }
+}
+
+export function writeRightWidthsPref(storage, widthsByKind) {
+  try {
+    storage?.setItem?.(LAYOUT_STORAGE_KEYS.rightWidths, JSON.stringify(widthsByKind ?? {}));
+  } catch {
+    // 本机存储不可写时沿用会话状态。
+  }
+}
+
+/**
+ * 窄桌面窗口挤压保底算法：
+ * 1. 中栏画布保底 360px 安全宽度；
+ * 2. 窗口收窄撑不下时优先自动将左栏缩为 48px 窄条（不覆写用户持久化偏好）；
+ * 3. 若仍撑不下则限制右栏最大宽度，确保零横向滚动条。
+ */
+export function computeResponsiveLayout({
+  viewportWidth = 1280,
+  leftCollapsedPref = false,
+  leftWidthPref = LEFT_DEFAULT_WIDTH,
+  rightOpen = false,
+  rightDefaultWidth = RIGHT_DEFAULT_WIDTH,
+  rightMinWidth = RIGHT_MIN_WIDTH,
+  rightMaxWidth = RIGHT_MAX_WIDTH,
+  rightPreferredWidth = null,
+  canvasFullscreen = false,
+  rightFullscreen = false,
+  drawerLayout = false,
+} = {}) {
+  const vw = Math.max(0, Number.isFinite(Number(viewportWidth)) ? Number(viewportWidth) : 1280);
+  if (canvasFullscreen) {
+    return {
+      leftEffectiveCollapsed: true,
+      leftEffectiveWidth: 0,
+      rightEffectiveWidth: 0,
+      rightMaxWidth: 0,
+      canvasWidth: vw,
+      autoCollapsedLeft: false,
+    };
+  }
+  if (drawerLayout) {
+    return {
+      leftEffectiveCollapsed: true,
+      leftEffectiveWidth: 0,
+      rightEffectiveWidth: 0,
+      rightMaxWidth: vw,
+      canvasWidth: vw,
+      autoCollapsedLeft: false,
+    };
+  }
+
+  const desiredLeftWidth = leftCollapsedPref
+    ? LEFT_RAIL_WIDTH
+    : clamp(leftWidthPref, LEFT_MIN_WIDTH, LEFT_MAX_WIDTH);
+  const effectiveMinRight = Math.max(200, Math.min(rightMinWidth, rightMaxWidth));
+  const desiredRightWidth = rightOpen
+    ? clamp(rightPreferredWidth ?? rightDefaultWidth, effectiveMinRight, rightMaxWidth)
+    : 0;
+
+  // 右栏铺满中右区全屏时，左栏常驻方便一键切回画布，仅在窗口过窄时自动收缩左栏。
+  if (rightOpen && rightFullscreen) {
+    const autoCollapsedLeft = !leftCollapsedPref && (vw - desiredLeftWidth - CARD_OUTER_GUTTER < effectiveMinRight);
+    const leftEffectiveCollapsed = leftCollapsedPref || autoCollapsedLeft;
+    const leftEffectiveWidth = leftEffectiveCollapsed ? LEFT_RAIL_WIDTH : desiredLeftWidth;
+    const cardWidth = Math.max(0, vw - leftEffectiveWidth - CARD_OUTER_GUTTER);
+    return {
+      leftEffectiveCollapsed,
+      leftEffectiveWidth,
+      rightEffectiveWidth: cardWidth,
+      rightMaxWidth: cardWidth,
+      canvasWidth: 0,
+      autoCollapsedLeft,
+    };
+  }
+
+  const neededWithPreferredLeft = desiredLeftWidth + desiredRightWidth + CANVAS_MIN_WIDTH + CARD_OUTER_GUTTER;
+  let autoCollapsedLeft = false;
+  let leftEffectiveCollapsed = leftCollapsedPref;
+  let leftEffectiveWidth = desiredLeftWidth;
+
+  if (!leftCollapsedPref && vw < neededWithPreferredLeft) {
+    autoCollapsedLeft = true;
+    leftEffectiveCollapsed = true;
+    leftEffectiveWidth = LEFT_RAIL_WIDTH;
+  }
+
+  const availableCardWidth = Math.max(0, vw - leftEffectiveWidth - CARD_OUTER_GUTTER);
+  if (!rightOpen) {
+    return {
+      leftEffectiveCollapsed,
+      leftEffectiveWidth,
+      rightEffectiveWidth: 0,
+      rightMaxWidth: Math.min(rightMaxWidth, Math.max(0, availableCardWidth - CANVAS_MIN_WIDTH)),
+      canvasWidth: availableCardWidth,
+      autoCollapsedLeft,
+    };
+  }
+
+  const maxAllowedRight = Math.max(0, Math.min(rightMaxWidth, availableCardWidth - CANVAS_MIN_WIDTH));
+  const rightEffectiveWidth = Math.min(desiredRightWidth, maxAllowedRight);
+  const canvasWidth = Math.max(0, availableCardWidth - rightEffectiveWidth);
+
+  return {
+    leftEffectiveCollapsed,
+    leftEffectiveWidth,
+    rightEffectiveWidth,
+    rightMaxWidth: maxAllowedRight,
+    canvasWidth,
+    autoCollapsedLeft,
+  };
+}
+
+/**
+ * 右栏多标签分屏状态机：支持单例/多开、切 Tab 保活、关闭回退邻居、按类型记忆宽度。
+ */
+export function createInitialRightPaneState() {
+  return {
+    tabs: [],
+    activeTabId: null,
+    fullscreen: false,
+  };
+}
+
+export function openRightTab(state, registry, kind, { id = null, title = null, seq = 1 } = {}) {
+  const def = registry?.get?.(kind);
+  if (!def) return state;
+  const tabs = Array.isArray(state?.tabs) ? state.tabs : [];
+  if (def.singleton !== false) {
+    const existing = tabs.find(tab => tab.kind === kind);
+    if (existing) {
+      const nextTabs = title && existing.title !== title
+        ? tabs.map(tab => (tab.id === existing.id ? { ...tab, title } : tab))
+        : tabs;
+      return {
+        ...state,
+        tabs: nextTabs,
+        activeTabId: existing.id,
+      };
+    }
+    const tabId = id || def.kind;
+    return {
+      ...state,
+      tabs: [...tabs, { id: tabId, kind: def.kind, title: title || def.label }],
+      activeTabId: tabId,
+    };
+  }
+  const tabId = id || `${def.kind}-${seq}`;
+  return {
+    ...state,
+    tabs: [...tabs, { id: tabId, kind: def.kind, title: title || def.label }],
+    activeTabId: tabId,
+  };
+}
+
+export function closeRightTab(state, tabId) {
+  const tabs = Array.isArray(state?.tabs) ? state.tabs : [];
+  const index = tabs.findIndex(tab => tab.id === tabId);
+  if (index === -1) return state;
+  const nextTabs = tabs.filter(tab => tab.id !== tabId);
+  if (nextTabs.length === 0) {
+    return {
+      tabs: [],
+      activeTabId: null,
+      fullscreen: false,
+    };
+  }
+  const nextActiveId = state.activeTabId === tabId
+    ? (nextTabs[Math.min(index, nextTabs.length - 1)]?.id ?? nextTabs[0].id)
+    : state.activeTabId;
+  return {
+    ...state,
+    tabs: nextTabs,
+    activeTabId: nextActiveId,
+  };
+}
+
+export function closeRightTabsByKind(state, kind) {
+  const tabs = Array.isArray(state?.tabs) ? state.tabs : [];
+  if (!tabs.some(tab => tab.kind === kind)) return state;
+  let next = state;
+  for (const tab of tabs) {
+    if (tab.kind === kind) next = closeRightTab(next, tab.id);
+  }
+  return next;
+}
+
+export function activateRightTab(state, tabId) {
+  const tabs = Array.isArray(state?.tabs) ? state.tabs : [];
+  if (!tabs.some(tab => tab.id === tabId)) return state;
+  if (state.activeTabId === tabId) return state;
+  return { ...state, activeTabId: tabId };
+}
+
+export function renameRightTab(state, tabId, title) {
+  const tabs = Array.isArray(state?.tabs) ? state.tabs : [];
+  if (!tabs.some(tab => tab.id === tabId)) return state;
+  return {
+    ...state,
+    tabs: tabs.map(tab => (tab.id === tabId ? { ...tab, title } : tab)),
+  };
+}
+
+export function toggleRightPaneFullscreen(state) {
+  if (!state?.tabs?.length || !state.activeTabId) {
+    return { ...state, fullscreen: false };
+  }
+  return { ...state, fullscreen: !state.fullscreen };
+}
+
+export function resolveRightTabWidth(tab, registry, widthsByKind = {}) {
+  if (!tab) return RIGHT_DEFAULT_WIDTH;
+  const def = registry?.get?.(tab.kind);
+  const minWidth = def?.minWidth ?? RIGHT_MIN_WIDTH;
+  const maxWidth = def?.maxWidth ?? RIGHT_MAX_WIDTH;
+  const defaultWidth = def?.defaultWidth ?? RIGHT_DEFAULT_WIDTH;
+  const saved = widthsByKind?.[tab.kind];
+  return clamp(saved ?? defaultWidth, minWidth, maxWidth);
+}

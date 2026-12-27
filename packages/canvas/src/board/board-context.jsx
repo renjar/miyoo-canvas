@@ -37,6 +37,7 @@ export function buildBoardContextItems({
   canvasBg,
   refreshingScene = false,
   onRefreshScene,
+  onOpenExternal = null,
   onFocusBoard,
   onExpandElement,
   expandingElement = false,
@@ -240,6 +241,12 @@ export function buildBoardContextItems({
             onClick: () => setCanvasBg(preset.id),
           })),
         },
+        ...(onOpenExternal ? [{
+          id: 'canvas-open-external',
+          label: '在系统浏览器打开',
+          icon: 'Globe',
+          onClick: () => { void onOpenExternal(); },
+        }] : []),
       ],
     ];
   }
@@ -254,6 +261,7 @@ export function BoardContext({
   onRefreshScene,
   refreshingScene = false,
   onRefreshAll,
+  onOpenExternal = null,
   onExpandElement,
   expandingElement = false,
   onCreateGroup,
@@ -365,6 +373,7 @@ export function BoardContext({
     canvasBg,
     refreshingScene,
     onRefreshScene,
+    onOpenExternal,
     onFocusBoard,
     onExpandElement,
     expandingElement,

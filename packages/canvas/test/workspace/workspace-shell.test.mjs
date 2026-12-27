@@ -6,47 +6,48 @@ import { fileURLToPath } from 'node:url';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { buildAndStop, canvasRoot, loadBundledModule } from '../helpers/esbuild-test-helper.mjs';
-import { canvasTabId, closeWorkspaceTab, createSlotRegistry, createTabRegistry, slotNames, webpageUrl } from '../../src/workspace/workspace-registry.mjs';
+import {
+  createLeftTopSlotRegistry,
+  createNewMenuRegistry,
+  createRightPaneRegistry,
+  createSlotRegistry,
+  slotNames,
+} from '../../src/workspace/workspace-registry.mjs';
 import { createSceneModel, overviewId } from '../../src/workspace/scene-model.mjs';
 import { visibleViewport } from '../../src/workspace/viewport-insets.mjs';
 
-test('标签页注册、不可关闭的画布和关闭后的相邻标签', () => {
-  const registry = createTabRegistry();
-  registry.register({ kind: canvasTabId, label: '画布' });
-  registry.register({ kind: 'markdown', label: '需求文档' });
-  registry.register({ kind: 'webpage', label: '网页' });
-  assert.deepEqual(registry.addable().map(type => type.kind), ['markdown', 'webpage']);
-  assert.throws(() => registry.register({ kind: 'markdown', label: '重复' }), /重复/);
-  assert.equal(registry.create('unknown', 'x'), null);
-  assert.equal(registry.create(canvasTabId, 'x'), null);
-  const canvas = { id: canvasTabId };
-  const markdown = registry.create('markdown', 'document');
-  const webpage = registry.create('webpage', 'website');
-  const state = { tabs: [canvas, markdown, webpage], active: webpage.id };
-  assert.deepEqual(markdown, { id: 'document', kind: 'markdown', title: '需求文档' });
-  assert.equal(closeWorkspaceTab(state, canvasTabId), state);
-  assert.deepEqual(closeWorkspaceTab(state, webpage.id), { tabs: [canvas, markdown], active: markdown.id });
-  assert.deepEqual(closeWorkspaceTab(state, markdown.id), { tabs: [canvas, webpage], active: webpage.id });
+test('4 个声明式扩展挂载口：新建菜单、左栏 topSlot、右栏多标签面板与底部左右优先级状态槽（#244）', () => {
+  const newMenu = createNewMenuRegistry();
+  newMenu.register({ id: 'scene', section: 'primary', label: '新建场景', order: 1 });
+  newMenu.register({ id: 'browser', section: 'pane', label: '内置浏览器', paneKind: 'browser', order: 2 });
+  assert.deepEqual(newMenu.primaryItems().map(i => i.id), ['scene']);
+  assert.deepEqual(newMenu.paneItems().map(i => i.id), ['browser']);
+  assert.throws(() => newMenu.register({ id: 'scene', label: '重复' }), /重复/);
+
+  const topSlot = createLeftTopSlotRegistry();
+  assert.equal(topSlot.has(), false);
+  topSlot.register({ id: 'ai-entry', order: 1, render: () => null });
+  assert.equal(topSlot.has(), true);
+  assert.throws(() => topSlot.register({ id: 'ai-entry', render: () => null }), /重复/);
+
+  const rightPanes = createRightPaneRegistry();
+  rightPanes.register({ kind: 'inspector', label: '属性', singleton: true, addable: false, render: () => null });
+  rightPanes.register({ kind: 'browser', label: '网页', singleton: false, addable: true, render: () => null });
+  assert.deepEqual(rightPanes.addable().map(t => t.kind), ['browser']);
+  assert.throws(() => rightPanes.register({ kind: 'browser', label: '重复', render: () => null }), /重复/);
 });
 
-test('插槽默认空白，同名扩展只在同一插槽内冲突', () => {
+test('底部通栏状态槽仅保留 status-left / status-right 两段并按优先级排序', () => {
+  assert.deepEqual([...slotNames], ['status-left', 'status-right']);
   const empty = createSlotRegistry();
   for (const slot of slotNames) assert.deepEqual(empty.entries(slot), []);
-  const extension = { slot: 'status-agents', id: 'agents', render: () => '代理' };
-  const registry = createSlotRegistry([extension, { ...extension, slot: 'right-dock' }]);
-  assert.deepEqual(registry.entries('status-agents'), [['agents', extension.render]]);
-  assert.equal(registry.has('right-dock'), true);
-  assert.equal(registry.has('left-entry'), false);
-  assert.throws(() => createSlotRegistry([extension, extension]), /重复/);
-  assert.throws(() => createSlotRegistry([{ ...extension, slot: 'unknown' }]), /无效/);
-});
-
-test('网页入口仅接受显式的 HTTP(S) 地址，并拒绝 URL 中的凭据', () => {
-  assert.equal(webpageUrl(' https://example.com '), 'https://example.com/');
-  assert.equal(webpageUrl('http://localhost:8080/'), 'http://localhost:8080/');
-  for (const input of ['example.com', 'https://', 'https://u:p@example.com/', '//example.com', 'javascript:alert(1)']) {
-    assert.equal(webpageUrl(input), null, input);
-  }
+  const low = { slot: 'status-right', id: 'low', priority: -1, render: () => '低优' };
+  const high = { slot: 'status-right', id: 'high', priority: 10, render: () => '高优' };
+  const registry = createSlotRegistry([low, high, { slot: 'status-left', id: 'conn', render: () => '连接' }]);
+  assert.deepEqual(registry.entries('status-right').map(([id]) => id), ['high', 'low']);
+  assert.equal(registry.has('status-left'), true);
+  assert.throws(() => createSlotRegistry([low, low]), /重复/);
+  assert.throws(() => createSlotRegistry([{ slot: 'status-agents', id: 'x', render: () => null }]), /无效/);
 });
 
 test('视口结合四边多个浮层，忽略零面积和视口外元素，且顺序无关', () => {
@@ -155,20 +156,18 @@ test('插件图标、画布 Favicon 与右上角浏览器入口按钮配置完�
   }
 });
 
-test('左侧场景菜单移除右上角钉住按钮、保留窄屏关闭，右面板选中态对比度不受覆盖且画板标题去底色右对齐', () => {
+test('左侧导航移除旧钉住按钮、右检查器保留钉住吸进右侧分栏，且画板标题去底色右对齐', () => {
   const repoRoot = fileURLToPath(new URL('../../../..', import.meta.url));
   const workspace = readFileSync(path.join(repoRoot, 'packages/canvas/src/workspace.jsx'), 'utf8');
-  const header = readFileSync(path.join(repoRoot, 'packages/canvas/src/workspace/workspace-header.jsx'), 'utf8');
+  const leftNav = readFileSync(path.join(repoRoot, 'packages/canvas/src/workspace/workspace-left-nav.jsx'), 'utf8');
   const shellCss = readFileSync(path.join(repoRoot, 'packages/canvas/src/ui/shell.css'), 'utf8');
   const workspaceCss = readFileSync(path.join(repoRoot, 'packages/canvas/src/workspace.css'), 'utf8');
 
-  assert.ok(header.includes('className="scene-edge-mark" aria-hidden="true"><Glyph name="ChevronRight" size={16} />'));
-  assert.equal(header.includes("PinOff"), false, '左侧场景面板应移除 Pin/PinOff 按钮');
-  assert.equal(header.includes("'Pin'"), false, '左侧场景面板应移除 Pin 按钮');
-  assert.ok(header.includes('pathAnimate'), '左上角场景菜单按钮应接入路径动画过渡');
+  assert.equal(leftNav.includes('PinOff'), false, '左侧导航应移除 Pin/PinOff 按钮');
+  assert.equal(leftNav.includes("'Pin'"), false, '左侧导航应移除 Pin 按钮');
   assert.ok(workspace.includes("inspectorPinned ? 'PinOff' : 'Pin'"), '右侧检查器仍保留钉住按钮');
-  assert.equal(header.includes('PanelLeftClose'), false);
-  assert.equal(header.includes('PanelLeftOpen'), false);
+  assert.equal(leftNav.includes('PanelLeftClose'), false);
+  assert.equal(leftNav.includes('PanelLeftOpen'), false);
   assert.ok(shellCss.includes('.ui-panel-actions :is(.ui-tool-button, .ui-icon-button):not([aria-pressed="true"])'));
   assert.ok(shellCss.includes('.ui-panel-actions :is(.ui-tool-button, .ui-icon-button)[aria-pressed="true"]'));
 
@@ -198,12 +197,12 @@ test('左侧场景菜单移除右上角钉住按钮、保留窄屏关闭，右�
 });
 
 test('新建场景按钮提示与左侧场景菜单项保持精简', async () => {
-  const headerSource = readFileSync(
-    path.join(path.dirname(fileURLToPath(import.meta.url)), '../../src/workspace/workspace-header.jsx'),
+  const leftNavSource = readFileSync(
+    path.join(path.dirname(fileURLToPath(import.meta.url)), '../../src/workspace/workspace-left-nav.jsx'),
     'utf8',
   );
-  assert.ok(headerSource.includes('content="新建场景"'));
-  assert.ok(headerSource.includes('label="新建场景"'));
+  assert.ok(leftNavSource.includes("label: '新建场景'"));
+  assert.ok(leftNavSource.includes("label: '新建分组'"));
 
   const sceneNavSource = readFileSync(
     path.join(path.dirname(fileURLToPath(import.meta.url)), '../../src/workspace/scene-nav.jsx'),
@@ -375,11 +374,10 @@ test('SceneEntry 提交改名后立即乐观展示新标题不闪回，服务端
       }],
     });
 
-    const { SceneEntry, Scenes, buildCategoryMenuItems, computeMarkerTop, sceneNavCollisionDetection, toggleCollapsedGroupId } = await import(`data:text/javascript;base64,${Buffer.from(built.outputFiles[0].text, 'utf8').toString('base64')}`);
+    const { SceneEntry, Scenes, buildCategoryMenuItems, sceneNavCollisionDetection, toggleCollapsedGroupId } = await import(`data:text/javascript;base64,${Buffer.from(built.outputFiles[0].text, 'utf8').toString('base64')}`);
     assert.deepEqual(toggleCollapsedGroupId([], 'g1'), ['g1'], '展开态点击应折叠');
     assert.deepEqual(toggleCollapsedGroupId(['g1'], 'g1'), [], '折叠态点击应展开');
     assert.deepEqual(toggleCollapsedGroupId(['g2'], 'g1'), ['g2', 'g1'], '多组折叠互不覆盖');
-    assert.equal(computeMarkerTop({ top: 100 }, { top: 200, height: 36 }, 20, 16), 130, 'marker 应按相对矩形与 scrollTop 计算');
     const movedDirs = [];
     const firstMenu = buildCategoryMenuItems({ groupId: 'g1', index: 0, total: 3, items: [], canSortCategories: true, onMoveCategory: dir => movedDirs.push(dir) });
     assert.deepEqual(firstMenu.map(item => item.id), ['category-move-down'], '首组仅显示下移');
@@ -604,9 +602,9 @@ test('毛玻璃首帧直出与全局 .ui-glass 复用、右侧工具栏 hover �
   assert.match(settingsStackSource, /opacity:\s*\{\s*duration:\s*0\s*\}/);
   assert.match(motionCss, /@starting-style\s*\{[\s\S]*?:is\(\[popover\]:popover-open:not\(:has\(> :is\(\.astryx-popover, \.astryx-context-menu, \.astryx-dropdown-menu, \[role="tooltip"\]\)\)\)[\s\S]*?opacity:\s*1;\s*transform:\s*var\(--motion-from\);/);
 
-  // 6) 右下角按钮组间距为 8px (--spacing-2)
+  // 6) 底部通栏状态条左右段安全间距 >= 16px (--spacing-lg)
   const workspaceCss = readFileSync(path.join(srcRoot, 'workspace.css'), 'utf8');
-  assert.match(workspaceCss, /\.workspace-status-controls\s*\{[^}]*gap:\s*var\(--spacing-2\);/);
+  assert.match(workspaceCss, /\.workspace-statusbar\s*\{[^}]*gap:\s*var\(--spacing-lg\);/);
 });
 
 test('场景切换采用原地 96%→100% 微缩放入场（180ms ease-out），不继承旧场景坐标且连切不衰减缩放', async () => {
@@ -666,15 +664,15 @@ test('场景切换采用原地 96%→100% 微缩放入场（180ms ease-out），
 
 test('branched-menu：左侧场景菜单层级字号、字重与箭头色 → 符合定稿规则', () => {
   const css = readFileSync(path.join(canvasRoot, 'src/ui/branched-menu.css'), 'utf8');
-  // 1) 分组标题去加粗（常规 400），顶部面板标题不动
+  // 1) 分组标题采用极简 label 字阶，顶部面板标题不动
   assert.match(css, /\.workspace-scene-heading \.ui-panel-title\s*\{[^}]*font:\s*var\(--typography-title\);/);
-  assert.match(css, /\.bm-section-head\s*\{[^}]*font:\s*var\(--typography-body\);[^}]*font-size:\s*calc\(14px \* var\(--ui-font-scale, 1\)\);[^}]*font-weight:\s*400;/);
+  assert.match(css, /\.bm-section-head\s*\{[^}]*font:\s*var\(--typography-label\);/);
   // 2) 场景行默认一级文本色，字号跟随全局缩放 14px，选中态保持 500
   assert.match(css, /\.bm-item-row\s*\{[^}]*color:\s*var\(--bm-ink\);/);
   assert.match(css, /\.bm-item-row\[data-active="true"\]\s*\{[^}]*font-weight:\s*500;/);
   assert.match(css, /\.bm-drag-overlay\s*\{[^}]*font-size:\s*calc\(14px \* var\(--ui-font-scale, 1\)\);/);
   assert.match(css, /\.bm-item\s*\{[^}]*font-size:\s*calc\(14px \* var\(--ui-font-scale, 1\)\);/);
-  // 3) 分组右侧箭头弱化一级，悬停分组头微抬
+  // 3) 分组箭头弱化一级，悬停分组头微抬
   assert.match(css, /\.bm-chevron\s*\{[^}]*color:\s*var\(--colors-text-tertiary\);/);
   assert.match(css, /\.bm-section-head:hover \.bm-chevron\s*\{[^}]*color:\s*var\(--colors-text-secondary\);/);
 });

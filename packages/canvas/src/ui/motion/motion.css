@@ -605,7 +605,7 @@ dialog.ui-dialog.ui-shortcut-guide[data-state="closing"]::backdrop {
   animation: ui-motion-marker var(--motion-slow) var(--ease-in-out);
 }
 @keyframes ui-motion-marker {
-  from { transform: translate(var(--marker-x), var(--marker-y)); }
+  from { transform: translate(var(--marker-x, 0px), var(--marker-y, 0px)); }
   to { transform: translate(0); }
 }
 @media (prefers-reduced-motion: reduce) {

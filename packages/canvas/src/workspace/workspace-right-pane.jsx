@@ -1,0 +1,198 @@
+import React, { useEffect, useRef, useState } from 'react';
+import { DropdownMenu, IconButton, Tab, TabList, Tooltip } from '../ui/controls';
+import { Glyph } from '../ui/icons';
+import { RIGHT_MIN_WIDTH } from './workspace-layout-model.mjs';
+
+/**
+ * 上块右栏统一多标签弹性分屏容器：
+ * - 复用 @astryxdesign/core TabList / Tab；
+ * - 标签条末尾带 `+` 号按需多开已注册扩展 Tab；
+ * - 支持一键「分屏 ↔ 铺满中右区全屏」（全屏时左栏常驻）；
+ * - 所有已打开 Tab 保活渲染（hidden 切换，不卸载不重载）；
+ * - 左侧 1px 细竖分割线 + 隐形拖拽调宽热区，hover 亮细指示线。
+ */
+export function WorkspaceRightPane({
+  tabs = [],
+  activeTabId = null,
+  fullscreen = false,
+  width = 340,
+  maxWidth = 640,
+  registry = null,
+  addableItems = [],
+  onActivateTab,
+  onCloseTab,
+  onOpenTab,
+  onToggleFullscreen,
+  onResizeWidth,
+  renderTabContent,
+}) {
+  const [resizing, setResizing] = useState(false);
+  const dragRef = useRef(null);
+
+  useEffect(() => {
+    if (!resizing) return undefined;
+    function onMove(event) {
+      if (!dragRef.current) return;
+      const delta = dragRef.current.startX - event.clientX;
+      const minW = Math.min(dragRef.current.minWidth, dragRef.current.maxWidth);
+      const next = Math.max(minW, Math.min(dragRef.current.maxWidth, Math.round(dragRef.current.startWidth + delta)));
+      onResizeWidth?.(next);
+    }
+    function onUp() {
+      dragRef.current = null;
+      setResizing(false);
+    }
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
+    return () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
+    };
+  }, [resizing, onResizeWidth]);
+
+  if (!Array.isArray(tabs) || tabs.length === 0) return null;
+
+  const activeTab = tabs.find(tab => tab.id === activeTabId) ?? tabs[0];
+  const activeDef = registry?.get?.(activeTab?.kind) ?? null;
+  const effectiveMinWidth = activeDef?.minWidth ?? RIGHT_MIN_WIDTH;
+  const effectiveMaxWidth = Math.min(activeDef?.maxWidth ?? maxWidth, maxWidth);
+
+  const plusItems = (Array.isArray(addableItems) ? addableItems : []).map(item => ({
+    id: `right-add:${item.kind ?? item.id}`,
+    label: item.label,
+    icon: item.icon ? <Glyph name={item.icon} /> : <Glyph name="Plus" />,
+    onClick: () => {
+      if (typeof item.onSelect === 'function') item.onSelect();
+      else onOpenTab?.(item.paneKind ?? item.kind);
+    },
+  }));
+
+  return (
+    <aside
+      className="workspace-right-pane"
+      aria-label="右侧分屏面板"
+      data-fullscreen={fullscreen ? 'true' : undefined}
+      data-resizing={resizing ? 'true' : undefined}
+      data-testid="workspace-right-pane"
+      style={fullscreen ? undefined : { '--workspace-right-width': `${width}px` }}
+    >
+      {!fullscreen && (
+        <div
+          className="workspace-split-resizer"
+          role="separator"
+          aria-orientation="vertical"
+          aria-label="调整右侧分屏宽度"
+          data-testid="workspace-split-resizer"
+          onPointerDown={event => {
+            if (event.button !== 0) return;
+            event.preventDefault();
+            dragRef.current = {
+              startX: event.clientX,
+              startWidth: width,
+              minWidth: effectiveMinWidth,
+              maxWidth: Math.max(200, effectiveMaxWidth),
+            };
+            setResizing(true);
+          }}
+        />
+      )}
+      <div className="workspace-right-header" data-testid="workspace-right-header">
+        <div className="workspace-right-tabs-strip">
+          <TabList
+            value={activeTab.id}
+            onChange={id => onActivateTab?.(id)}
+            size="sm"
+            role="tablist"
+          >
+            {tabs.map(tab => {
+              const def = registry?.get?.(tab.kind) ?? null;
+              const label = tab.title || def?.label || tab.kind;
+              return (
+                <Tab
+                  key={tab.id}
+                  value={tab.id}
+                  label={label}
+                  panelId={`right-pane-panel-${tab.id}`}
+                  icon={def?.icon ? <Glyph name={def.icon} size={14} /> : undefined}
+                  endContent={
+                    <span
+                      role="button"
+                      tabIndex={-1}
+                      className="workspace-right-tab-close"
+                      aria-label={`关闭 ${label}`}
+                      data-testid={`right-tab-close-${tab.id}`}
+                      onClick={event => {
+                        event.stopPropagation();
+                        onCloseTab?.(tab.id);
+                      }}
+                    >
+                      <Glyph name="X" size={12} />
+                    </span>
+                  }
+                />
+              );
+            })}
+          </TabList>
+          {plusItems.length > 0 && (
+            <DropdownMenu
+              placement="below"
+              alignment="start"
+              presentation="popover"
+              hasChevron={false}
+              menuWidth={160}
+              items={plusItems}
+              renderTrigger={props => (
+                <IconButton
+                  {...props}
+                  size="xs"
+                  variant="ghost"
+                  className="workspace-right-add-btn"
+                  data-testid="right-pane-add-btn"
+                  label="新建右侧标签"
+                  icon={<Glyph name="Plus" size={14} />}
+                />
+              )}
+            />
+          )}
+        </div>
+        <div className="workspace-right-header-actions">
+          <Tooltip content={fullscreen ? '恢复分屏' : '铺满中右区'} placement="below" alignment="end" hasHoverIndication={false}>
+            <IconButton
+              size="xs"
+              variant="ghost"
+              className="workspace-right-fullscreen-btn"
+              data-testid="right-pane-fullscreen-btn"
+              label={fullscreen ? '恢复分屏' : '铺满中右区'}
+              aria-pressed={fullscreen}
+              icon={<Glyph name={fullscreen ? 'PanelRight' : 'Maximize2'} size={14} />}
+              onClick={() => onToggleFullscreen?.()}
+            />
+          </Tooltip>
+        </div>
+      </div>
+      <div className="workspace-right-body">
+        {tabs.map(tab => {
+          const isActive = tab.id === activeTab.id;
+          const def = registry?.get?.(tab.kind) ?? null;
+          return (
+            <section
+              key={tab.id}
+              id={`right-pane-panel-${tab.id}`}
+              role="tabpanel"
+              className="workspace-right-tabpanel"
+              data-tab-kind={tab.kind}
+              data-testid={`right-tabpanel-${tab.id}`}
+              hidden={!isActive}
+            >
+              {renderTabContent
+                ? renderTabContent(tab, { active: isActive })
+                : (def?.render ? def.render({ tab, active: isActive }) : null)}
+            </section>
+          );
+        })}
+      </div>
+    </aside>
+  );
+}

@@ -2,8 +2,6 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { createCameraSession } from '../canvas/camera-session.mjs';
 import { SECTION_DEFAULT_HEIGHT, SECTION_DEFAULT_WIDTH, createSectionId } from '../canvas/section-model.mjs';
 import { createSceneModel, overviewId } from './scene-model.mjs';
-import { sceneFromAddress } from './workspace-header';
-import { canvasTabId } from './workspace-registry.mjs';
 import {
   nextCategoryTitle,
   nextSceneTitle,
@@ -12,12 +10,13 @@ import {
   resolveInitialSceneId,
   resolveNeighborSceneAfterDelete,
   resolveNewScenePlacement,
+  sceneFromAddress,
 } from './scene-navigation-model.mjs';
 
 /**
  * 画板工作区「场景导航」状态领域 hook：管理场景模型、相机会话、场景切换与画板定位。
  */
-export function useSceneNavigation({ data, storage, connectResume, tabs }) {
+export function useSceneNavigation({ data, storage, connectResume, onActivateCanvas = null }) {
   const model = useMemo(() => createSceneModel(data.view, data.layout, data.devices), [data]);
   const entries = useMemo(() => model.navigation.flatMap(group => group.items), [model]);
   const [cameraSession] = useState(() => createCameraSession(data.scope, [...entries, { id: overviewId }], storage));
@@ -51,7 +50,7 @@ export function useSceneNavigation({ data, storage, connectResume, tabs }) {
   }
 
   function chooseScene(next) {
-    tabs.activate(canvasTabId);
+    onActivateCanvas?.();
     actionsRef.current.closeNavigationDrawers?.();
     if (next.id === current.id) return;
     actionsRef.current.onLeaveReview?.();
@@ -64,7 +63,7 @@ export function useSceneNavigation({ data, storage, connectResume, tabs }) {
 
   function locateBoard(id, animate = false) {
     if (!model.boards.has(id)) return false;
-    tabs.activate(canvasTabId);
+    onActivateCanvas?.();
     if (!scene.boards.some(item => item.id === id)) {
       const group = entries.find(item => item.id === model.groupOf(id));
       if (!group) return false;

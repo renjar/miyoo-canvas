@@ -1,6 +1,13 @@
 /**
  * 画板工作区「场景导航」领域的纯逻辑函数（零读写副作用）。
  */
+import { overviewId } from './scene-model.mjs';
+
+export function sceneFromAddress(search = (typeof window !== 'undefined' && window?.location?.search) || '') {
+  const scene = new URLSearchParams(search).get('scene');
+  // 总览的内部 ID 包含冒号，用一个 schema 保留的值传输。
+  return scene === '.' ? overviewId : scene;
+}
 
 /**
  * 解析工作区初始应聚焦的场景分组 ID：

@@ -1,0 +1,170 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  LEFT_MAX_WIDTH,
+  LEFT_MIN_WIDTH,
+  RIGHT_DEFAULT_WIDTH,
+  RIGHT_MAX_WIDTH,
+  RIGHT_MIN_WIDTH,
+  activateRightTab,
+  closeRightTab,
+  closeRightTabsByKind,
+  computeResponsiveLayout,
+  createInitialRightPaneState,
+  openRightTab,
+  readWorkspaceLayoutPrefs,
+  renameRightTab,
+  resolveRightTabWidth,
+  toggleRightPaneFullscreen,
+  writeLeftCollapsedPref,
+  writeLeftWidthPref,
+  writeRightWidthsPref,
+} from './workspace-layout-model.mjs';
+
+function readViewportWidth() {
+  if (typeof window === 'undefined') return 1280;
+  return window.innerWidth || 1280;
+}
+
+/**
+ * 工作台单轨三栏+底部通栏布局状态管理 hook：
+ * - 持久化：左栏展开/窄条、左栏宽度、右栏各类型偏好宽度；
+ * - 不锁死：一键全屏画布、右栏铺满中右区全屏；
+ * - 窄窗挤压保底：中栏画布最小 360px，优先自动收窄左栏为 48px，再限制右栏最大宽度。
+ */
+export function useWorkspaceLayout({ storage, rightPaneRegistry, drawerLayout = false }) {
+  const initialPrefs = useMemo(() => readWorkspaceLayoutPrefs(storage), [storage]);
+  const [leftCollapsedPref, setLeftCollapsedPrefState] = useState(initialPrefs.leftCollapsed);
+  const [leftWidthPref, setLeftWidthPrefState] = useState(initialPrefs.leftWidth);
+  const [rightWidthsByKind, setRightWidthsByKind] = useState(initialPrefs.rightWidthsByKind);
+  const [canvasFullscreen, setCanvasFullscreen] = useState(false);
+  const [rightPane, setRightPane] = useState(createInitialRightPaneState);
+  const [viewportWidth, setViewportWidth] = useState(readViewportWidth);
+  const tabSeqRef = useRef(0);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+    const onResize = () => setViewportWidth(window.innerWidth || 1280);
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
+
+  const setLeftCollapsed = useCallback(next => {
+    const value = Boolean(next);
+    setLeftCollapsedPrefState(value);
+    writeLeftCollapsedPref(storage, value);
+  }, [storage]);
+
+  const setLeftWidth = useCallback(next => {
+    const clamped = Math.max(LEFT_MIN_WIDTH, Math.min(LEFT_MAX_WIDTH, Math.round(next)));
+    setLeftWidthPrefState(clamped);
+    writeLeftWidthPref(storage, clamped);
+  }, [storage]);
+
+  const openTab = useCallback((kind, options = {}) => {
+    setRightPane(prev => openRightTab(prev, rightPaneRegistry, kind, {
+      ...options,
+      seq: ++tabSeqRef.current,
+    }));
+  }, [rightPaneRegistry]);
+
+  const closeTab = useCallback(tabId => {
+    setRightPane(prev => closeRightTab(prev, tabId));
+  }, []);
+
+  const closeTabsByKind = useCallback(kind => {
+    setRightPane(prev => closeRightTabsByKind(prev, kind));
+  }, []);
+
+  const activateTab = useCallback(tabId => {
+    setRightPane(prev => activateRightTab(prev, tabId));
+  }, []);
+
+  const renameTab = useCallback((tabId, title) => {
+    setRightPane(prev => renameRightTab(prev, tabId, title));
+  }, []);
+
+  const toggleRightFullscreen = useCallback(() => {
+    setRightPane(prev => toggleRightPaneFullscreen(prev));
+  }, []);
+
+  const toggleCanvasFullscreen = useCallback(() => {
+    setCanvasFullscreen(prev => !prev);
+  }, []);
+
+  const exitCanvasFullscreen = useCallback(() => {
+    setCanvasFullscreen(false);
+  }, []);
+
+  const activeRightTab = useMemo(
+    () => rightPane.tabs.find(tab => tab.id === rightPane.activeTabId) ?? rightPane.tabs[0] ?? null,
+    [rightPane.tabs, rightPane.activeTabId],
+  );
+  const activeRightDef = activeRightTab ? rightPaneRegistry?.get?.(activeRightTab.kind) : null;
+  const activeRightPreferredWidth = activeRightTab
+    ? resolveRightTabWidth(activeRightTab, rightPaneRegistry, rightWidthsByKind)
+    : RIGHT_DEFAULT_WIDTH;
+
+  const setActiveRightWidth = useCallback(nextWidth => {
+    if (!activeRightTab) return;
+    const def = rightPaneRegistry?.get?.(activeRightTab.kind);
+    const minW = def?.minWidth ?? RIGHT_MIN_WIDTH;
+    const maxW = def?.maxWidth ?? RIGHT_MAX_WIDTH;
+    const clamped = Math.max(minW, Math.min(maxW, Math.round(nextWidth)));
+    setRightWidthsByKind(prev => {
+      if (prev[activeRightTab.kind] === clamped) return prev;
+      const next = { ...prev, [activeRightTab.kind]: clamped };
+      writeRightWidthsPref(storage, next);
+      return next;
+    });
+  }, [activeRightTab, rightPaneRegistry, storage]);
+
+  const metrics = useMemo(() => computeResponsiveLayout({
+    viewportWidth,
+    leftCollapsedPref,
+    leftWidthPref,
+    rightOpen: rightPane.tabs.length > 0,
+    rightDefaultWidth: activeRightDef?.defaultWidth ?? RIGHT_DEFAULT_WIDTH,
+    rightMinWidth: activeRightDef?.minWidth ?? RIGHT_MIN_WIDTH,
+    rightMaxWidth: activeRightDef?.maxWidth ?? RIGHT_MAX_WIDTH,
+    rightPreferredWidth: activeRightPreferredWidth,
+    canvasFullscreen,
+    rightFullscreen: rightPane.fullscreen,
+    drawerLayout,
+  }), [
+    viewportWidth,
+    leftCollapsedPref,
+    leftWidthPref,
+    rightPane.tabs.length,
+    rightPane.fullscreen,
+    activeRightDef,
+    activeRightPreferredWidth,
+    canvasFullscreen,
+    drawerLayout,
+  ]);
+
+  return {
+    leftCollapsedPref,
+    leftWidthPref,
+    leftEffectiveCollapsed: metrics.leftEffectiveCollapsed,
+    leftEffectiveWidth: metrics.leftEffectiveWidth,
+    autoCollapsedLeft: metrics.autoCollapsedLeft,
+    rightPane,
+    activeRightTab,
+    rightOpen: rightPane.tabs.length > 0,
+    rightEffectiveWidth: metrics.rightEffectiveWidth,
+    rightMaxWidth: metrics.rightMaxWidth,
+    canvasWidth: metrics.canvasWidth,
+    canvasFullscreen,
+    setLeftCollapsed,
+    setLeftWidth,
+    setActiveRightWidth,
+    openTab,
+    closeTab,
+    closeTabsByKind,
+    activateTab,
+    renameTab,
+    toggleRightFullscreen,
+    toggleCanvasFullscreen,
+    exitCanvasFullscreen,
+  };
+}

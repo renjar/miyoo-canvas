@@ -6,7 +6,6 @@ import { Glyph } from '../ui/icons';
 import { ContextMenu, Tooltip } from '../ui/controls';
 import { LayoutGroup, animateMotionValue, motion, reducedMotion, useMotionValue } from '../ui/motion';
 import { collectVisibleNavSceneIds, handleSceneNavKeyDown, shouldJumpHighlightPill } from '../ui/use-sliding-highlight.mjs';
-import { BranchedTreeSvg } from '../ui/branched-tree';
 import { usePanelState } from '../ui/use-panel-state';
 import { SceneWorkingRing, useDebouncedActivityMap } from '../agents/scene-working-ring';
 import { sceneNavGlyph } from './scene-nav-icons.mjs';
@@ -14,21 +13,13 @@ import { SceneIconPicker } from './scene-icon-picker';
 import { moveScene } from './scene-order.mjs';
 import { resolveInlineRename, resolveVisibleNavGroups } from './scene-navigation-model.mjs';
 import {
-  BM_DEFAULT_ROW_HEIGHT,
-  BM_MARK,
   applyDraftSceneMove,
-  computeBranchMetrics,
   moveCategoryBlock,
   planDraftCommit,
   resolveBranchedNavGroups,
   resolveCategoryRenamePlan,
 } from './branched-menu-geometry.mjs';
 import '../ui/branched-menu.css';
-
-export function computeMarkerTop(navRect, targetRect, scrollTop = 0, markHeight = BM_MARK) {
-  if (!navRect || !targetRect) return 0;
-  return targetRect.top - navRect.top + scrollTop + (targetRect.height - markHeight) / 2;
-}
 
 export function toggleCollapsedGroupId(collapsed, groupId) {
   const list = Array.isArray(collapsed) ? collapsed : [];
@@ -253,11 +244,11 @@ export function SceneEntry({
 }
 
 export function SceneBranchSection({
-  groupId, index, total, title, items, current, editingId, layoutTransition, onStartEdit, onEndEdit, onSwitch, onPrewarmScene,
+  groupId, index, total, title, flat = false, items, current, editingId, layoutTransition, onStartEdit, onEndEdit, onSwitch, onPrewarmScene,
   onRenameGroup, onUpdateGroupIcon, onDeleteGroup, onReorder, canReorderScene,
   canSortCategories, editingCategory, onStartCategoryEdit, onEndCategoryEdit,
   onRenameCategory, onDeleteCategory, onMoveCategory, onCategoryKeyDown,
-  expanded, onToggle, headRef, rowHeight, sceneActivityById = null, categoryActivity = null,
+  expanded, onToggle, sceneActivityById = null, categoryActivity = null,
 }) {
   const { setNodeRef: setDropNodeRef } = useDroppable({
     id: groupId,
@@ -267,8 +258,7 @@ export function SceneBranchSection({
   const canSortSameGroup = Boolean(canReorderScene && items.length > 1);
   const key = useId();
   const hasActive = items.some(item => item.id === current?.id);
-  const hasCollapsedWorking = Boolean(!expanded && categoryActivity?.active);
-  const metrics = useMemo(() => computeBranchMetrics({ count: items.length, rowHeight }), [items.length, rowHeight]);
+  const hasCollapsedWorking = Boolean(!flat && !expanded && categoryActivity?.active);
   const [catPending, setCatPending] = useState(null);
   const displayTitle = catPending && catPending.base === title ? catPending.value : title;
   const [catDraft, setCatDraft] = useState(displayTitle);
@@ -322,26 +312,52 @@ export function SceneBranchSection({
     requestAnimationFrame(() => itemEl?.focus?.());
   }
 
-  const chevronContent = <Glyph name="ChevronDown" size={16} />;
+  const listContent = (
+    <SortableContext items={items.map(item => item.id)} strategy={verticalListSortingStrategy}>
+      {items.map((scene, sceneIndex) => (
+        <SceneEntry key={scene.id} scene={scene} groupId={groupId} selected={scene.id === current?.id} editing={editingId === scene.id}
+          layoutTransition={layoutTransition}
+          onStartEdit={onStartEdit} onEndEdit={onEndEdit} onSwitch={onSwitch} onPrewarmScene={onPrewarmScene}
+          onRenameGroup={onRenameGroup} onUpdateGroupIcon={onUpdateGroupIcon} onDeleteGroup={onDeleteGroup}
+          workingActivity={sceneActivityById && Object.hasOwn(sceneActivityById, scene.id) ? sceneActivityById[scene.id] : null}
+          canSort={Boolean(canReorderScene)} onKeyDown={canSortSameGroup ? event => onReorderKey(event, sceneIndex) : undefined} />
+      ))}
+    </SortableContext>
+  );
+
+  if (flat) {
+    return (
+      <motion.section ref={setDropNodeRef} layout="position" transition={layoutTransition}
+        className="bm-section bm-section--flat scene-nav-group" aria-label="场景列表"
+        data-flat="true" data-open="true" data-has-active={hasActive ? 'true' : undefined}
+        data-category-id={groupId}>
+        <div className="bm-body bm-body--flat">
+          {listContent}
+        </div>
+      </motion.section>
+    );
+  }
+
+  const chevronContent = <Glyph name="ChevronRight" size={14} />;
   const workingDot = hasCollapsedWorking
     ? <span className="bm-section-working-dot" aria-hidden="true" />
     : null;
   const headContent = editingCategory ? (
-    <div ref={headRef} className="bm-section-head" data-category-editing="true">
+    <div className="bm-section-head" data-category-editing="true">
+      <span className="bm-chevron" aria-hidden="true">{chevronContent}</span>
       <InlineTitleInput inputRef={catInputRef} value={catDraft} ariaLabel="重命名分组" testId={`category-rename-input-${groupId}`} onChange={setCatDraft} onFinish={finishCategory} />
       {workingDot}
-      <span className="bm-chevron" aria-hidden="true">{chevronContent}</span>
     </div>
   ) : (
-    <button ref={headRef} type="button" className="bm-section-head" aria-expanded={expanded} aria-controls={key}
+    <button type="button" className="bm-section-head" aria-expanded={expanded} aria-controls={key}
       aria-label={hasCollapsedWorking ? `${displayTitle}（${categoryActivity.tooltipText}）` : undefined}
       title={hasCollapsedWorking ? categoryActivity.tooltipText : undefined}
       aria-keyshortcuts={canSortCategories ? 'Alt+ArrowUp Alt+ArrowDown' : undefined}
       onClick={onToggle} onKeyDown={onCategoryKeyDown}
       onDoubleClick={onRenameCategory ? event => { event.stopPropagation(); onStartCategoryEdit?.(groupId); } : undefined}>
+      <span className="bm-chevron" aria-hidden="true">{chevronContent}</span>
       <span className="bm-section-title">{displayTitle}</span>
       {workingDot}
-      <span className="bm-chevron" aria-hidden="true">{chevronContent}</span>
     </button>
   );
 
@@ -362,17 +378,7 @@ export function SceneBranchSection({
       <div id={key} className="bm-fold">
         <div className="bm-fold-inner">
           <div className="bm-body">
-            <BranchedTreeSvg metrics={metrics} items={items} activeId={current?.id} />
-            <SortableContext items={items.map(item => item.id)} strategy={verticalListSortingStrategy}>
-              {items.map((scene, sceneIndex) => (
-                <SceneEntry key={scene.id} scene={scene} groupId={groupId} selected={scene.id === current?.id} editing={editingId === scene.id}
-                  layoutTransition={layoutTransition}
-                  onStartEdit={onStartEdit} onEndEdit={onEndEdit} onSwitch={onSwitch} onPrewarmScene={onPrewarmScene}
-                  onRenameGroup={onRenameGroup} onUpdateGroupIcon={onUpdateGroupIcon} onDeleteGroup={onDeleteGroup}
-                  workingActivity={sceneActivityById && Object.hasOwn(sceneActivityById, scene.id) ? sceneActivityById[scene.id] : null}
-                  canSort={Boolean(canReorderScene)} onKeyDown={canSortSameGroup ? event => onReorderKey(event, sceneIndex) : undefined} />
-              ))}
-            </SortableContext>
+            {listContent}
           </div>
         </div>
       </div>
@@ -391,12 +397,9 @@ export function Scenes({
   const [draftGroups, setDraftGroups] = useState(null);
   const [localEditingId, setLocalEditingId] = useState(null);
   const [editingCategoryId, setEditingCategoryId] = useState(null);
-  const [rowHeight, setRowHeight] = useState(BM_DEFAULT_ROW_HEIGHT);
   const editingId = controlledEditingId !== undefined ? controlledEditingId : localEditingId;
   const setEditingId = onEditingIdChange ?? setLocalEditingId;
   const navRef = useRef(null);
-  const markerRef = useRef(null);
-  const headRefs = useRef(new Map());
   const draftGroupsRef = useRef(null);
   const initialGroupsRef = useRef(null);
   const awaitingCommitRef = useRef(false);
@@ -438,8 +441,6 @@ export function Scenes({
   }, [canCollaborateAgent, renderedGroups, debouncedSceneActivity, categoryActivityById]);
   const canSortCategories = Boolean(onReorderGroups && branchedGroups.length > 1);
   const canDragScenes = Boolean(onReorderGroups || onMoveSceneToCategory);
-  const activeSection = renderedGroups.find(group => group.items.some(item => item.id === current?.id)) ?? null;
-  const markerShown = Boolean(activeSection && !collapsed.includes(activeSection.id));
   const isReduced = reducedMotion();
   const visibleSceneIds = useMemo(() => collectVisibleNavSceneIds(renderedGroups, collapsed), [renderedGroups, collapsed]);
   const [hoverSceneId, setHoverSceneId] = useState(null);
@@ -512,43 +513,6 @@ export function Scenes({
       clearDraft();
     }
   }, [groups, clearDraft]);
-
-  const measureRowHeight = useCallback(() => {
-    const sample = navRef.current?.querySelector('.bm-item-row:not([data-scene-dragging])');
-    const measured = sample?.getBoundingClientRect?.().height || sample?.offsetHeight;
-    if (Number.isFinite(measured) && measured > 0) {
-      setRowHeight(prev => (Math.abs(prev - measured) < 0.1 ? prev : measured));
-    }
-  }, []);
-
-  const placeMarker = useCallback((animate) => {
-    const marker = markerRef.current;
-    const nav = navRef.current;
-    if (!marker || !nav) return;
-    const target = activeSection ? headRefs.current.get(activeSection.id) : null;
-    if (!markerShown || !target) { marker.removeAttribute('data-on'); return; }
-    const nextTop = computeMarkerTop(nav.getBoundingClientRect(), target.getBoundingClientRect(), nav.scrollTop, BM_MARK);
-    if (!animate) { marker.style.transition = 'none'; marker.style.top = `${nextTop}px`; void marker.offsetHeight; marker.style.transition = ''; }
-    else { marker.style.top = `${nextTop}px`; }
-    marker.setAttribute('data-on', 'true');
-  }, [activeSection, markerShown]);
-
-  useLayoutEffect(() => {
-    measureRowHeight();
-    placeMarker(true);
-  }, [measureRowHeight, placeMarker, renderedGroups, collapsed, rowHeight]);
-  useEffect(() => {
-    const nav = navRef.current;
-    if (!nav || typeof ResizeObserver !== 'function') return;
-    let first = true;
-    const observer = new ResizeObserver(() => {
-      measureRowHeight();
-      if (first) { first = false; return; }
-      placeMarker(false);
-    });
-    observer.observe(nav);
-    return () => observer.disconnect();
-  }, [measureRowHeight, placeMarker]);
 
   function moveCategoryByDirection(index, direction) {
     if (!canSortCategories) return;
@@ -658,18 +622,16 @@ export function Scenes({
         const id = row?.getAttribute?.('data-scene-order-id') || null;
         if (id !== hoverSceneId) setHoverSceneId(id);
       }}
-      onPointerLeave={() => setHoverSceneId(null)}
-      onTransitionEnd={event => { if (event.propertyName === 'grid-template-rows') placeMarker(false); }}>
+      onPointerLeave={() => setHoverSceneId(null)}>
       <motion.div className="bm-hover-pill" data-testid="bm-hover-pill" aria-hidden="true" style={{ x: pillX, y: pillY, width: pillW, height: pillH, opacity: pillOpacity }} />
-      <span ref={markerRef} className="bm-marker" aria-hidden="true" />
       <DndContext sensors={sensors} collisionDetection={sceneNavCollisionDetection}
         measuring={{ droppable: { strategy: MeasuringStrategy.Always } }}
         onDragStart={onDragStart} onDragOver={onDragOver} onDragCancel={onDragCancel} onDragEnd={onDragEnd}>
         <LayoutGroup id={scope ? `scene-nav-${scope}` : 'scene-nav'}>
           {renderedGroups.map((group, index) => (
             <SceneBranchSection key={group.id} groupId={group.id} index={index} total={renderedGroups.length}
-              title={group.title} items={group.items}
-              expanded={!collapsed.includes(group.id)}
+              title={group.title} flat={Boolean(group.flat)} items={group.items}
+              expanded={group.flat ? true : !collapsed.includes(group.id)}
               onToggle={() => setCollapsed(toggleCollapsedGroupId(collapsed, group.id))}
               current={current} editingId={editingId} onStartEdit={setEditingId} onEndEdit={() => setEditingId(null)}
               layoutTransition={layoutTransition}
@@ -681,10 +643,8 @@ export function Scenes({
               onRenameCategory={onRenameCategory} onDeleteCategory={onDeleteCategory}
               onMoveCategory={direction => moveCategoryByDirection(index, direction)}
               onCategoryKeyDown={canSortCategories ? event => onCategoryKeyDown(event, index) : undefined}
-              rowHeight={rowHeight}
               sceneActivityById={debouncedSceneActivity}
-              categoryActivity={Object.hasOwn(effectiveCategoryActivity, group.id) ? effectiveCategoryActivity[group.id] : null}
-              headRef={node => { if (node) headRefs.current.set(group.id, node); else headRefs.current.delete(group.id); }} />
+              categoryActivity={Object.hasOwn(effectiveCategoryActivity, group.id) ? effectiveCategoryActivity[group.id] : null} />
           ))}
         </LayoutGroup>
         {typeof document !== 'undefined' && typeof createPortal === 'function'

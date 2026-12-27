@@ -1,17 +1,17 @@
 /**
  * 画板信息面板的收起 / 展开 / 停靠位置状态机。
- * `pinned` 仅控制位置偏好（默认 true 固定右侧，false 跟随画板），不控制显隐时机。
+ * `pinned` 仅控制位置偏好（默认 false 跟随画板就近悬浮，true 吸进右侧分栏作为标签页），不控制显隐时机。
  */
 
 export function readInspectorPinned(storage, key) {
   try {
-    return storage?.getItem(key) !== 'false';
+    return storage?.getItem(key) === 'true';
   } catch {
-    return true;
+    return false;
   }
 }
 
-export function initialInspectorState({ pinned = true } = {}) {
+export function initialInspectorState({ pinned = false } = {}) {
   return { pinned: Boolean(pinned), open: false, showingBoard: false };
 }
 

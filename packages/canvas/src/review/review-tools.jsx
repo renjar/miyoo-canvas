@@ -46,7 +46,7 @@ export function resolvePlatformShortcutGroups(isMac = true) {
       { keys: ['⏎'], label: '交给 AI', hint: '提交标注给 AI，或确认属性修改与回复' },
       { keys: [mod, '⏎'], label: '仅存修改单', hint: '仅保存评论到修改单，暂不触发 AI' },
       { keys: ['⇧', '⏎'], label: '评论换行' },
-      { keys: [[mod, '.'], ['⇥']], label: '收放面板', hint: '收放侧栏与辅助浮层；非输入态按 Tab 直接切换' },
+      { keys: [[mod, '.'], [mod, '\\'], ['⇥']], label: '全屏画布', hint: '一键隐藏或恢复侧栏与状态条；非输入态按 Tab 直接切换' },
       { keys: [['↑'], ['↓'], ['Home'], ['End']], label: '菜单导航', hint: '在打开的菜单内上下或首尾移动焦点' },
       { keys: [['⏎'], ['␣']], label: '确认菜单项', hint: '选择当前高亮菜单项或激活聚焦按钮' },
     ]],
@@ -151,7 +151,7 @@ export function dispatchReviewKeydown(event, actions, hasOpenLayer = () => Boole
   if (active && event.metaKey !== event.ctrlKey && key === 'z' && mode === 'edit' && !editable) {
     if (!canUndoRedo) return false;
     handled = restore(event.shiftKey);
-  } else if (event.metaKey && !event.ctrlKey && key === '.' && !event.shiftKey) {
+  } else if (event.metaKey !== event.ctrlKey && (key === '.' || key === '\\') && !event.shiftKey) {
     togglePanels();
   } else if (event.metaKey || event.ctrlKey) return false;
   else if (!active) return false;

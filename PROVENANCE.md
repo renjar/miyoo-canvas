@@ -127,7 +127,7 @@
 | `src/style-handoff.jsx` | dec89c62211aabb04c18bf729ad30f756a18bea2bfd5ed67a739d63f0d821fdd | 未拷 | — | 样式编辑、样式检查或交接相关 | 2026-12-09 |
 | `src/style-inspector.jsx` | 6a739c21f8d1a4ad5ac87a13d10ed44b7bfc56b30ad6510a08113327cbe6cac3 | 改造 | `packages/canvas/src/inspector/style-inspector.jsx` | 恢复元素标题、顶栏与六组自适应控件，接入页面桥与本仓草稿 | 2026-12-09 |
 | `src/token-picker.jsx` | 13347218c8d50b28d1147cad85a508dab7311b102647c320d9fbe06229835291 | 改造 | `packages/canvas/src/inspector/token-picker.jsx` | 迁移 Token 浮层、搜索及键盘操作，按通用 CSS 变量语义重写分组 | 2026-12-09 |
-| `src/workspace-header.jsx` | 25992b18e0842a0b9b39a85d8f758d91ab9320e0452e25c67bc24a5a03aaa4d0 | 改造 | `packages/canvas/src/workspace/workspace-header.jsx` | 保留顶部标题和窄屏切换场景，移除旧项目操作入口 | 2026-12-09 |
+| `src/workspace-header.jsx` | 25992b18e0842a0b9b39a85d8f758d91ab9320e0452e25c67bc24a5a03aaa4d0 | 已移除 | — | 重构为单轨三栏+底部通栏布局壳（#244），原悬浮顶栏与旧场景壳移除 | 2026-12-27 |
 | `src/workspace.css` | a0246b06430b4d47cd1b3ac8ec0c0c8c25cc972c8eae24020a68d8bab1452bf1 | 改造 | `packages/canvas/src/workspace.css` | 保留点阵、毛玻璃、板与面板样式，恢复工具栏高亮和焦点抑制规则 | 2026-12-09 |
 | `src/workspace.jsx` | 9cfd4be4c8febacf32e6c6310aea0dccf21faa51de3512d67c216e3aacac32bb | 改造 | `packages/canvas/src/workspace.jsx` | 恢复预览、元素编辑、评审的独立面板，保留窄屏抽屉与画板属性写盘 | 2026-12-09 |
 | `style-handoff-mcp.mjs` | 7b8aa9d9c5d065b0ede28823c5cf0a44b9cbaa0ed3ff65b35e6d3a2a77e433f7 | 未拷 | — | 样式编辑、样式检查或交接相关 | 2026-12-09 |
@@ -182,12 +182,15 @@
 - `packages/canvas/src/workspace/viewport-insets.mjs`
 - `packages/canvas/src/workspace/workspace-registry.mjs`
 - `packages/canvas/src/workspace/workspace-slots.jsx`
-- `packages/canvas/src/workspace/workspace-tabs.jsx`
+- `packages/canvas/src/workspace/workspace-layout-model.mjs`
+- `packages/canvas/src/workspace/workspace-left-nav.jsx`
+- `packages/canvas/src/workspace/workspace-right-pane.jsx`
+- `packages/canvas/src/workspace/workspace-shell.jsx`
+- `packages/canvas/src/workspace/use-workspace-layout.jsx`
 - `packages/canvas/src/agents/agent-cursors.jsx`
 - `packages/canvas/src/agents/agent-aurora-glow.jsx`
 - `packages/canvas/src/ui/agent-presence.css`
 - `packages/canvas/src/ui/branched-menu.css`
-- `packages/canvas/src/ui/branched-tree.jsx`
 - `packages/canvas/src/agents/agent-presence.jsx`
 - `packages/canvas/src/agents/agent-session-manager.jsx`
 - `packages/canvas/src/agents/agent-status-pill.jsx`

@@ -45,6 +45,9 @@ export {
   ChatSendButton,
   ChatToolCalls,
 } from '@astryxdesign/core/Chat';
+export { AppShell } from '@astryxdesign/core/AppShell';
+export { SideNav, SideNavCollapseButton, SideNavHeading, SideNavItem, SideNavSection } from '@astryxdesign/core/SideNav';
+export { Tab, TabList, TabMenu } from '@astryxdesign/core/TabList';
 export { Layout, LayoutContent, LayoutFooter, LayoutHeader, LayoutPanel } from '@astryxdesign/core/Layout';
 export { Table } from '@astryxdesign/core/Table';
 export { Collapsible } from '@astryxdesign/core/Collapsible';

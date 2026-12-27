@@ -224,8 +224,8 @@ test('世界锚点层层级低于左右侧栏、Chat 圆角继承裁切与 14px 
   const cardCss = css('ui/companion-session-card.css');
 
   const worldZ = Number(declarations(entryCss, '.world-anchor-layer').get('z-index'));
-  const leftDockZ = Number(declarations(workspace, '.scene-panel-region').get('z-index'));
-  const rightDockZ = Number(declarations(workspace, '.workspace-right-dock').get('z-index'));
+  const leftDockZ = Number(declarations(workspace, '.workspace-left-shell').get('z-index'));
+  const rightDockZ = Number(declarations(workspace, '.workspace-right-pane').get('z-index'));
   assert.ok(Number.isFinite(worldZ) && Number.isFinite(leftDockZ) && Number.isFinite(rightDockZ));
   assert.ok(worldZ < leftDockZ, `world-anchor-layer z-index (${worldZ}) 必须小于左侧栏 (${leftDockZ})`);
   assert.ok(worldZ < rightDockZ, `world-anchor-layer z-index (${worldZ}) 必须小于右侧栏 (${rightDockZ})`);

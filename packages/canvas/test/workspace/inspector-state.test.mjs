@@ -216,20 +216,20 @@ test('#156 v 模式未选中元素或元素失焦时绝不自动弹出画板属�
   assert.match(selectionSource, /if \(!nextOrId && styles\?\.dismissSelection\(\) && mode === 'edit'\) \{\s*setShowingBoard\?\.\(false\);\s*setInspectorOpen\?\.\(false\);\s*return;/);
 });
 
-test('[业务] #130L 属性面板默认固定右侧且初始收起、加大与右上角工具栏间距，位置按钮清晰表达切换语义，且样式检查器标题固定为「直接修改样式」', async () => {
-  // 1) 未手动取消固定时默认固定右侧但初始收起，升级存储键避免老缓存 'miyoo-inspector-pinned=false' 污染，仅显式存储 v2='false' 时取消固定
-  assert.deepEqual(initialInspectorState({ hasBoard: true }), { pinned: true, open: false, showingBoard: false });
+test('[业务] #244 属性面板默认跟随画板就近悬浮（pinned=false），点击钉住吸进右侧分栏，且样式检查器标题固定为「直接修改样式」', async () => {
+  // 1) 未手动钉住时默认跟随画板悬浮（pinned=false），仅显式存储 v3='true' 时钉入右侧分栏
+  assert.deepEqual(initialInspectorState({ hasBoard: true }), { pinned: false, open: false, showingBoard: false });
   const floatingSource = readFileSync(path.join(canvasRoot, 'src/workspace/floating-panel.jsx'), 'utf8');
-  assert.ok(floatingSource.includes("export const inspectorPinKey = 'miyoo-inspector-pinned-v2';"));
-  const store = new Map([['miyoo-inspector-pinned', 'false']]);
+  assert.ok(floatingSource.includes("export const inspectorPinKey = 'miyoo-inspector-pinned-v3';"));
+  const store = new Map([['miyoo-inspector-pinned-v2', 'true']]);
   const storage = { getItem: k => (store.has(k) ? store.get(k) : null) };
-  assert.equal(readInspectorPinned(undefined, 'miyoo-inspector-pinned-v2'), true);
-  assert.equal(readInspectorPinned(storage, 'miyoo-inspector-pinned-v2'), true);
-  store.set('miyoo-inspector-pinned-v2', 'true');
-  assert.equal(readInspectorPinned(storage, 'miyoo-inspector-pinned-v2'), true);
-  store.set('miyoo-inspector-pinned-v2', 'false');
-  assert.equal(readInspectorPinned(storage, 'miyoo-inspector-pinned-v2'), false);
-  assert.equal(readInspectorPinned({ getItem() { throw new Error('denied'); } }, 'miyoo-inspector-pinned-v2'), true);
+  assert.equal(readInspectorPinned(undefined, 'miyoo-inspector-pinned-v3'), false);
+  assert.equal(readInspectorPinned(storage, 'miyoo-inspector-pinned-v3'), false);
+  store.set('miyoo-inspector-pinned-v3', 'true');
+  assert.equal(readInspectorPinned(storage, 'miyoo-inspector-pinned-v3'), true);
+  store.set('miyoo-inspector-pinned-v3', 'false');
+  assert.equal(readInspectorPinned(storage, 'miyoo-inspector-pinned-v3'), false);
+  assert.equal(readInspectorPinned({ getItem() { throw new Error('denied'); } }, 'miyoo-inspector-pinned-v3'), false);
 
   const togglesSource = readFileSync(path.join(canvasRoot, 'src/workspace/use-panel-toggles.jsx'), 'utf8');
   assert.ok(togglesSource.includes('readInspectorPinned(storage, inspectorPinKey)'));
@@ -238,11 +238,11 @@ test('[业务] #130L 属性面板默认固定右侧且初始收起、加大与�
   assert.ok(closeBody.includes('closeInspectorState({ pinned: inspectorPinned'), '关闭面板应保留当前位置偏好');
   const workspaceSource = readFileSync(path.join(canvasRoot, 'src/workspace.jsx'), 'utf8');
   assert.ok(workspaceSource.includes("inspectorPinned ? '改为跟随画板' : '固定到右侧'"), '位置切换按钮文案应清晰表达固定右侧与跟随画板切换');
+  assert.ok(workspaceSource.includes("layout.openTab('inspector'"), '钉住态应吸进右侧分栏标签页');
 
-  // 2) 右侧固定属性面板顶边与右侧均相对工具栏加大留白（--spacing-lg）
+  // 2) 取消独立右侧停靠 .desktop-panel--right，杜绝四栏挤死画布
   const workspaceCss = readFileSync(path.join(canvasRoot, 'src/workspace.css'), 'utf8');
-  assert.match(workspaceCss, /\.desktop-panel--right\s*\{[^}]*--right-panel-top:\s*calc\(var\(--workspace-panel-start\)\s*\+\s*var\(--spacing-lg\)\)/);
-  assert.match(workspaceCss, /\.desktop-panel--right\s*\{[^}]*right:\s*calc\(var\(--workspace-gutter\)\s*\+\s*var\(--spacing-lg\)\s*\+\s*var\(--workspace-toolbar-width\)/);
+  assert.equal(workspaceCss.includes('.desktop-panel--right'), false);
 
   // 3) StyleInspector 标题固定显示「直接修改样式」，不再拼接选中元素长文本或 tag/selector 副标题
   const { StyleInspector, STYLE_INSPECTOR_TITLE } = await loadBundledModule('src/inspector/style-inspector.jsx');
