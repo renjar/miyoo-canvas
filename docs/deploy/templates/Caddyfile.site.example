@@ -1,0 +1,23 @@
+# 米由设计官网纯静态部署示例（Caddy）
+# 说明：
+# - 仅托管 apps/site/dist/ 纯静态构建产物，零常驻 SSR 进程
+# - 启用 SPA 回退以支持 /docs 与 /changelog 独立路由直达刷新
+# - 域名按实际部署替换，本文件不含任何公网 IP、密钥或口令
+
+canvas.miyoox.com {
+	root * /srv/miyoo-canvas-site/dist
+	encode zstd gzip
+
+	# 静态哈希资源长缓存
+	@assets path /assets/*
+	header @assets Cache-Control "public, max-age=31536000, immutable"
+
+	# SPA 路由回退
+	try_files {path} /index.html
+	file_server
+
+	header {
+		X-Content-Type-Options nosniff
+		Referrer-Policy strict-origin-when-cross-origin
+	}
+}

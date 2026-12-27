@@ -16,6 +16,7 @@ import { DEFAULT_SERVER_PORT, miyooHome, resolveProjectLocation } from './projec
 import { proxyRequest, proxyUpgrade, resolveProxyBoardContext, resolveProxyTarget } from './proxy.mjs';
 import { buildScenarioProxyContext } from './proxy-scenarios.mjs';
 import { enforcePublicRootAccess } from './public-auth.mjs';
+import { createPublicAdminHandler } from './public-admin.mjs';
 import { createFlatBoardRouteIndex, handleLegacyProxyRedirect, parsePublicPort, resolveServerNetworkConfig } from './public-host.mjs';
 import { authorizePublicProxyHttp, redactHeadersAndSecrets } from './public-proxy-policy.mjs';
 import { createPublicWsRegistry, handleWsUpgradeRequest } from './public-ws-upgrade.mjs';
@@ -124,6 +125,7 @@ export async function start(options = {}) {
   const frames = createFrameContexts();
   const flatBoardRoutes = createFlatBoardRouteIndex();
   const wsRegistry = createPublicWsRegistry();
+  let publicAdminHandler;
 
   const {
     projectsBySlug,
@@ -231,6 +233,19 @@ export async function start(options = {}) {
     options,
   });
 
+  publicAdminHandler = createPublicAdminHandler({
+    network,
+    cloudConfig,
+    rateLimiter,
+    capturedMiyooHome,
+    projectsBySlug,
+    runtimes,
+    wsRegistry,
+    getBoundNetwork: () => boundNetwork,
+    send,
+    json,
+  });
+
   let close;
   server = http.createServer(async (request, response) => {
     response.setHeader('X-Content-Type-Options', 'nosniff');
@@ -323,6 +338,10 @@ export async function start(options = {}) {
       }
     }
     try {
+      if (network.isPublicReview && publicAdminHandler.canHandle(pathname)) {
+        const handled = await publicAdminHandler.handle(request, response, pathname);
+        if (handled) return;
+      }
       if (network.isPublicReview && enforcePublicRootAccess({ request, response, pathname, send, json })) return;
       if (pathname === '/api/status') {
         if (request.method !== 'GET') return send(response, 405, '请求方法不受支持', { Allow: 'GET' });

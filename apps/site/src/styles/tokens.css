@@ -1,0 +1,172 @@
+/* MiYoo Canvas Product Site — Achromatic Neutral Design Tokens
+ * 95%+ pure neutral black/white/gray · Violet strictly reserved for 4 key accents:
+ *   1. Selected element 1px anchor box & connector
+ *   2. Active AI dispatch / working indicator dot
+ *   3. Active tab / docs TOC indicator line
+ *   4. focus-visible ring & brand accent stroke
+ */
+
+:root,
+[data-theme='dark'] {
+  color-scheme: dark;
+
+  /* Pure neutral charcoal ladder (zero violet tint) */
+  --surface-base: #08090a;
+  --surface-alt: #0e0f11;
+  --surface-raised: #141517;
+  --surface-card: #18191b;
+  --surface-card-hover: #1e2023;
+  --surface-pill: rgba(255, 255, 255, 0.055);
+  --surface-pill-hover: rgba(255, 255, 255, 0.095);
+  --surface-glass: rgba(8, 9, 10, 0.84);
+  --surface-glass-strong: rgba(14, 15, 17, 0.96);
+  --surface-code: #0e0f11;
+  --surface-canvas: #0b0c0e;
+
+  /* Workbench tonal ladder */
+  --wb-shell-bg: #0c0d0f;
+  --wb-stage-bg: #090a0c;
+  --wb-pane-bg: #111214;
+  --wb-board-bg: #141517;
+  --wb-board-inner: #0d0e10;
+  --wb-dock-bg: rgba(17, 18, 20, 0.92);
+  --wb-status-bg: #0a0b0d;
+
+  /* 1px architectural hairlines */
+  --border-subtle: rgba(255, 255, 255, 0.06);
+  --border-hairline: rgba(255, 255, 255, 0.10);
+  --border-strong: rgba(255, 255, 255, 0.16);
+  --shadow-popover: 0 20px 44px -12px rgba(0, 0, 0, 0.72), 0 0 0 1px var(--border-hairline);
+
+  /* Pure neutral typography */
+  --ink-primary: #f7f8f8;
+  --ink-secondary: #8a8f98;
+  --ink-muted: #62666d;
+  --ink-on-primary: #08090a;
+
+  /* Primary CTA: pure white on dark, zero violet hover */
+  --btn-primary-bg: #f7f8f8;
+  --btn-primary-hover: #ffffff;
+  --btn-primary-ink: #08090a;
+
+  /* Restricted violet accent (4 key highlight usages only) */
+  --iris: #8b6ce8;
+  --iris-strong: #7a58e0;
+  --iris-soft: rgba(139, 108, 232, 0.12);
+  --iris-contrast: #ffffff;
+
+  /* Technical UI signals */
+  --connector-muted: rgba(255, 255, 255, 0.16);
+  --dot-grid: rgba(255, 255, 255, 0.075);
+  --live-green: #46a758;
+  --live-green-soft: rgba(70, 167, 88, 0.14);
+  --diff-add-bg: rgba(70, 167, 88, 0.10);
+  --diff-add-ink: #63c174;
+  --diff-del-bg: rgba(229, 72, 77, 0.10);
+  --diff-del-ink: #e57373;
+
+  --focus-ring: 0 0 0 2px var(--surface-base), 0 0 0 4px var(--iris);
+
+  --radius-xs: 4px;
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: 10px;
+  --radius-xl: 12px;
+
+  --font-sans: 'Inter', 'PingFang SC', 'Hiragino Sans GB', 'SF Pro Text', -apple-system, BlinkMacSystemFont,
+    'Helvetica Neue', 'Noto Sans SC', sans-serif;
+  --font-display: 'Inter', 'PingFang SC', 'Hiragino Sans GB', 'SF Pro Display', -apple-system,
+    BlinkMacSystemFont, 'Helvetica Neue', 'Noto Sans SC', sans-serif;
+  --font-mono: 'SF Mono', 'JetBrains Mono', ui-monospace, Menlo, Monaco, Consolas, monospace;
+
+  --header-h: 56px;
+  --container-max: 1120px;
+  --wide-max: 1240px;
+}
+
+[data-theme='light'] {
+  color-scheme: light;
+
+  /* Clean architectural cool-white ladder */
+  --surface-base: #ffffff;
+  --surface-alt: #f7f8f9;
+  --surface-raised: #eff1f3;
+  --surface-card: #ffffff;
+  --surface-card-hover: #f7f8f9;
+  --surface-pill: rgba(17, 18, 19, 0.045);
+  --surface-pill-hover: rgba(17, 18, 19, 0.08);
+  --surface-glass: rgba(255, 255, 255, 0.86);
+  --surface-glass-strong: rgba(255, 255, 255, 0.96);
+  --surface-code: #f7f8f9;
+  --surface-canvas: #f4f5f7;
+
+  /* Workbench tonal ladder */
+  --wb-shell-bg: #f7f8f9;
+  --wb-stage-bg: #f1f3f5;
+  --wb-pane-bg: #ffffff;
+  --wb-board-bg: #ffffff;
+  --wb-board-inner: #f7f8f9;
+  --wb-dock-bg: rgba(255, 255, 255, 0.94);
+  --wb-status-bg: #eff1f3;
+
+  /* 1px hairlines */
+  --border-subtle: rgba(0, 0, 0, 0.07);
+  --border-hairline: rgba(0, 0, 0, 0.12);
+  --border-strong: rgba(0, 0, 0, 0.18);
+  --shadow-popover: 0 16px 36px -10px rgba(0, 0, 0, 0.14), 0 0 0 1px var(--border-hairline);
+
+  /* Pure neutral typography */
+  --ink-primary: #111213;
+  --ink-secondary: #5e626a;
+  --ink-muted: #868b94;
+  --ink-on-primary: #ffffff;
+
+  /* Primary CTA: pure black on light, zero violet hover */
+  --btn-primary-bg: #111213;
+  --btn-primary-hover: #26282b;
+  --btn-primary-ink: #ffffff;
+
+  /* Restricted violet accent */
+  --iris: #6e4fd6;
+  --iris-strong: #5b3cc4;
+  --iris-soft: rgba(110, 79, 214, 0.09);
+  --iris-contrast: #ffffff;
+
+  /* Technical UI signals */
+  --connector-muted: rgba(0, 0, 0, 0.18);
+  --dot-grid: rgba(0, 0, 0, 0.09);
+  --live-green: #1e7c45;
+  --live-green-soft: rgba(30, 124, 69, 0.1);
+  --diff-add-bg: rgba(26, 127, 55, 0.08);
+  --diff-add-ink: #1a7f37;
+  --diff-del-bg: rgba(207, 34, 46, 0.08);
+  --diff-del-ink: #cf222e;
+
+  --focus-ring: 0 0 0 2px var(--surface-base), 0 0 0 4px var(--iris);
+}
+
+/* Smooth circular View Transition on theme toggle */
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation: none;
+  mix-blend-mode: normal;
+}
+
+::view-transition-new(root) {
+  animation: theme-reveal 0.45s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes theme-reveal {
+  from {
+    clip-path: circle(0px at var(--vt-x, 50%) var(--vt-y, 50%));
+  }
+  to {
+    clip-path: circle(var(--vt-r, 150vmax) at var(--vt-x, 50%) var(--vt-y, 50%));
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  ::view-transition-new(root) {
+    animation: none;
+  }
+}

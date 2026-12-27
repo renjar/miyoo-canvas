@@ -164,6 +164,10 @@ export function createProjectEvents(descDir, {
       broadcast(safeAreaEvent(oversizedSnapshot()));
     },
     clientCount: () => clients.size,
+    disconnectClients() {
+      for (const client of clients) client.end();
+      clients.clear();
+    },
     connect(response) {
       response.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8' });
       response.write('data: ' + JSON.stringify(stateEngine.getSsePayload()) + '\n\n');

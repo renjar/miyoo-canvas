@@ -5,6 +5,7 @@ node_modules/
 .miyoo-local/
 /canvas/
 packages/*/dist/
+apps/site/dist/
 
 /docs/local/
 docs/tasks/
