@@ -5,6 +5,7 @@ import {
   createSceneModel,
   mergeSectionAutoExpand,
   OVERVIEW_ID,
+  planArrangeSections,
   planAutoArrange,
   planSectionLayoutNodes,
   SECTION_GAP,
@@ -203,3 +204,87 @@ test('[业务] 未发生外扩或手动拖动 Section 重叠时不触发避让�
   });
   assert.deepEqual(manualMoveItems.map(i => i.id), ['sec-1']);
 });
+
+test('[业务] planArrangeSections：单 Section 重排收紧、多 Section 避让且不动未指定 Section 内部、fitOnly 不移动内部画板及异常报错', () => {
+  const canvas = {
+    groups: [
+      { id: 'scene-main', title: '主场景', kind: 'flow' },
+      { id: 'sec-a', title: '分组 A', kind: 'section', nav: false },
+      { id: 'sec-b', title: '分组 B', kind: 'section', nav: false },
+      { id: 'sec-peer', title: '兄弟分组', kind: 'section', nav: false },
+      { id: 'sec-empty', title: '空分组', kind: 'section', nav: false },
+    ],
+    pages: [],
+    scenes: [
+      { id: 'a1', parent: 'sec-a', device: { w: 300, h: 400 } },
+      { id: 'a2', parent: 'sec-a', device: { w: 300, h: 400 } },
+      { id: 'b1', parent: 'sec-b', device: { w: 300, h: 400 } },
+      { id: 'b2', parent: 'sec-b', device: { w: 300, h: 400 } },
+      { id: 'p1', parent: 'sec-peer', device: { w: 300, h: 400 } },
+      { id: 'p2', parent: 'sec-peer', device: { w: 300, h: 400 } },
+    ],
+    links: [{ id: 'l1', from: 'a1', to: 'a2' }],
+  };
+  const layout = {
+    nodes: {
+      'sec-a': { x: 0, y: 0, w: 1200, h: 900 },
+      a1: { x: 600, y: 300 },
+      a2: { x: 180, y: 200 },
+      'sec-b': { x: 0, y: 1000, w: 600, h: 700 },
+      b1: { x: 240, y: 260 },
+      b2: { x: 760, y: 260 },
+      'sec-peer': { x: 1000, y: 0, w: 1000, h: 700 },
+      p1: { x: 150, y: 120 },
+      p2: { x: 520, y: 210 },
+      'sec-empty': { x: 2400, y: 0, w: 480, h: 360 },
+    },
+  };
+
+  // 1) 单 Section 重排并按四周 100px 收紧外框
+  const single = planArrangeSections({ canvas, layout, sectionIds: ['sec-a'] });
+  assert.equal(single.fitOnly, false);
+  assert.equal(single.changed, true);
+  assert.equal(single.totalMovedBoards, 2);
+  assert.deepEqual(single.nodes.a1, { x: SECTION_PADDING, y: SECTION_TOP_INSET });
+  assert.deepEqual(single.nodes.a2, { x: SECTION_PADDING + 300 + STANDARD_COL_GAP, y: SECTION_TOP_INSET });
+  assert.deepEqual(single.nodes['sec-a'], {
+    x: 0,
+    y: 0,
+    w: 100 + 300 + STANDARD_COL_GAP + 300 + 100,
+    h: 100 + 400 + 100,
+  });
+
+  // 2) 多 Section 批量重排并触发兄弟 Section 避让（未指定 sec-peer 内部相对排布不变）
+  const multi = planArrangeSections({ canvas, layout, sectionIds: ['sec-a', 'sec-b'] });
+  assert.equal(multi.sections.length, 2);
+  assert.equal(multi.sections[0].sectionId, 'sec-a');
+  assert.equal(multi.sections[1].sectionId, 'sec-b');
+  assert.equal(multi.nodes.p1.x, 150);
+  assert.equal(multi.nodes.p1.y, 120);
+  assert.equal(multi.nodes.p2.x, 520);
+  assert.equal(multi.nodes.p2.y, 210);
+
+  // 3) fitOnly: true 仅收紧外框，不改变内部画板相对坐标与世界位置
+  const fitted = planArrangeSections({ canvas, layout, sectionIds: ['sec-a'], fitOnly: true });
+  assert.equal(fitted.fitOnly, true);
+  assert.equal(fitted.totalMovedBoards, 0);
+  const oldSecA = layout.nodes['sec-a'];
+  const newSecA = fitted.nodes['sec-a'];
+  const oldA1World = { x: oldSecA.x + layout.nodes.a1.x, y: oldSecA.y + layout.nodes.a1.y };
+  const oldA2World = { x: oldSecA.x + layout.nodes.a2.x, y: oldSecA.y + layout.nodes.a2.y };
+  const newA1World = { x: newSecA.x + fitted.nodes.a1.x, y: newSecA.y + fitted.nodes.a1.y };
+  const newA2World = { x: newSecA.x + fitted.nodes.a2.x, y: newSecA.y + fitted.nodes.a2.y };
+  assert.deepEqual(newA1World, oldA1World);
+  assert.deepEqual(newA2World, oldA2World);
+  // 内容宽 = (600+300) - 180 = 720，高 = (300+400) - 200 = 500，加四周 100px
+  assert.equal(newSecA.w, 720 + 200);
+  assert.equal(newSecA.h, 500 + 200);
+
+  // 4) 异常输入清晰报错
+  assert.throws(() => planArrangeSections({ canvas, layout, sectionIds: [] }), /sectionId/);
+  assert.throws(() => planArrangeSections({ canvas, layout, sectionIds: ['missing-sec'] }), /找不到分组 Section/);
+  assert.throws(() => planArrangeSections({ canvas, layout, sectionIds: ['sec-empty'] }), /为空/);
+  assert.throws(() => planArrangeSections({ canvas, layout, sectionIds: ['scene-main'] }), /不是分组 Section/);
+  assert.throws(() => planArrangeSections({ canvas, layout, sectionIds: ['a1'] }), /不是分组 Section/);
+});
+

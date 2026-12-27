@@ -2,6 +2,7 @@ import { accessSync, constants, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { withProjectParam } from './project-routing.mjs';
 import { stringFitsLength } from './tools/common.mjs';
+import { arrangeSectionTools, handleArrangeSectionTool } from './tools/arrange-section.mjs';
 import { boardTools, handleBoardTool } from './tools/boards.mjs';
 import { batchTools, handleBatchTool } from './tools/batch.mjs';
 import { handleSurfaceCaptureTool, surfaceCaptureTools } from './tools/surface-capture-tool.mjs';
@@ -17,6 +18,7 @@ import { handleStatusTool, statusTools } from './tools/status.mjs';
 export const toolRegistry = new Map([
   ...statusTools.map(spec => [spec.name, { spec, handle: handleStatusTool }]),
   ...boardTools.map(spec => [spec.name, { spec, handle: handleBoardTool }]),
+  ...arrangeSectionTools.map(spec => [spec.name, { spec, handle: handleArrangeSectionTool }]),
   ...batchTools.map(spec => [spec.name, { spec, handle: handleBatchTool }]),
   ...surfaceCaptureTools.map(spec => [spec.name, { spec, handle: handleSurfaceCaptureTool }]),
   ...surfaceDoctorTools.map(spec => [spec.name, { spec, handle: handleSurfaceDoctorTool }]),
@@ -39,6 +41,7 @@ export const TOOL_ORDER = [
   'miyoo_get_state',
   'miyoo_upsert_board',
   'miyoo_plan_boards',
+  'miyoo_arrange_section',
   'miyoo_upsert_link',
   'miyoo_batch_mutate',
   'miyoo_capture_surface',
