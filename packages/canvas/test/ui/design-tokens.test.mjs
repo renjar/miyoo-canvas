@@ -346,3 +346,37 @@ test('hover / 选中背景圆角按场景统一语义令牌化，禁止散落手
   assert.equal(declarations(agentCss, '.agent-link-panel-list').get('padding'), '10px');
   assert.equal(declarations(shellCss.split('@media (max-width: 600px)')[0], '.global-settings-nav').get('padding'), 'var(--spacing-xs) var(--spacing-sm) var(--spacing-md) var(--spacing-md)');
 });
+
+test('shell.css 禁止出现无容器作用域的裸 [role="menuitem"] / [role="option"] 全局覆写规则', () => {
+  const shellCss = css('ui/shell.css');
+  const splitTopLevel = str => {
+    const out = [];
+    let depth = 0;
+    let start = 0;
+    for (let i = 0; i < str.length; i += 1) {
+      if (str[i] === '(') depth += 1;
+      else if (str[i] === ')') depth = Math.max(0, depth - 1);
+      else if (str[i] === ',' && depth === 0) {
+        out.push(str.slice(start, i));
+        start = i + 1;
+      }
+    }
+    out.push(str.slice(start));
+    return out;
+  };
+  for (const [, selectors] of shellCss.matchAll(/([^{}]+)\{[^{}]*\}/g)) {
+    for (const raw of splitTopLevel(selectors)) {
+      const sel = raw.trim();
+      assert.doesNotMatch(
+        sel,
+        /^\[role="(?:menuitem|option)"\]$/,
+        `shell.css 禁止无容器作用域的裸 ${sel} 全局规则`,
+      );
+      assert.doesNotMatch(
+        sel,
+        /^:is\(\s*\[role="(?:menuitem|option)"\]/,
+        `shell.css 禁止无容器作用域的裸 ${sel} 全局规则`,
+      );
+    }
+  }
+});

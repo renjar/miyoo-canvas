@@ -530,13 +530,15 @@ dialog :is(h1, h2, h3), [popover] :is(h1, h2, h3) { font: var(--typography-title
 dialog :is(dt, dd) { font: var(--typography-body-sm); }
 dialog .astryx-dialog-header-title-block { margin-block: 0; }
 dialog .astryx-metadata-list-item { gap: var(--spacing-xs); }
-[role="menuitem"], [role="option"] {
+:is(.astryx-context-menu, .astryx-dropdown-menu) [role="menuitem"],
+:is(.astryx-context-menu, .astryx-dropdown-menu, [popover] > [role="listbox"]) [role="option"] {
   font: var(--typography-body);
   color: var(--colors-text);
   border-radius: var(--rounded-hover-card-item);
   padding: var(--spacing-xs) var(--spacing-sm);
 }
-:is([role="menuitem"], [role="option"]):is(:hover, :focus-visible, [data-highlighted]) {
+:is(.astryx-context-menu, .astryx-dropdown-menu) [role="menuitem"]:is(:hover, :focus-visible, [data-highlighted]),
+:is(.astryx-context-menu, .astryx-dropdown-menu, [popover] > [role="listbox"]) [role="option"]:not([aria-selected="true"], [data-selected="true"]):is(:hover, :focus-visible, [data-highlighted]) {
   background: var(--fill-hover);
 }
 .ui-draft-group { min-inline-size: 0; }
