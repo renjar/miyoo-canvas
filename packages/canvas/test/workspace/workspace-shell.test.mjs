@@ -432,10 +432,10 @@ test('SceneEntry 提交改名后立即乐观展示新标题不闪回，服务端
       return tree;
     };
 
-    // 1) 编辑并回车提交：在服务端尚未刷新 scene.title 时，立即展示新标题且不闪回旧标题；编辑态保留左侧图标槽
+    // 1) 编辑并回车提交：在服务端尚未刷新 scene.title 时，立即展示新标题且不闪回旧标题；二级场景无左侧图标槽
     let tree = render();
-    const iconSlotInEdit = findNode(tree, n => n.type === 'span' && n.props?.className === 'bm-item-icon-slot');
-    assert.ok(iconSlotInEdit, '行内改名时应保留左侧图标槽，仅将文本区切为输入框');
+    const iconSlotInNestedEdit = findNode(tree, n => n.type === 'span' && n.props?.className === 'bm-item-icon-slot');
+    assert.equal(iconSlotInNestedEdit, null, '二级场景行内改名时不应渲染左侧图标槽');
     const input1 = findNode(tree, n => n.type === 'input');
     assert.ok(input1);
     input1.props.onChange({ target: { value: '首页流程' } });
@@ -665,8 +665,9 @@ test('场景切换采用原地 96%→100% 微缩放入场（180ms ease-out），
   assert.match(motionSource, /options\.ease\s*\?\?\s*'ease-in-out'/);
 });
 
-test('branched-menu：左侧场景菜单层级字号、字重与箭头色 → 符合定稿规则', () => {
+test('branched-menu：左侧场景菜单层级字号、字重、箭头色与 shell-side-nav 两条纵线对齐 → 符合定稿规则', () => {
   const css = readFileSync(path.join(canvasRoot, 'src/ui/branched-menu.css'), 'utf8');
+  const workspaceCss = readFileSync(path.join(canvasRoot, 'src/workspace.css'), 'utf8');
   // 1) 分组标题采用极简 label 字阶，顶部面板标题不动
   assert.match(css, /\.workspace-scene-heading \.ui-panel-title\s*\{[^}]*font:\s*var\(--typography-title\);/);
   assert.match(css, /\.bm-section-head\s*\{[^}]*font:\s*var\(--typography-label\);/);
@@ -678,4 +679,11 @@ test('branched-menu：左侧场景菜单层级字号、字重与箭头色 → �
   // 3) 分组箭头弱化一级，悬停分组头微抬
   assert.match(css, /\.bm-chevron\s*\{[^}]*color:\s*var\(--colors-text-tertiary\);/);
   assert.match(css, /\.bm-section-head:hover \.bm-chevron\s*\{[^}]*color:\s*var\(--colors-text-secondary\);/);
+  // 4) 两条严格纵线：一级分组头与 SideNavItem 同用 --spacing-2，二级场景行用 --spacing-2 + --spacing-6 直齐分组名，顶部标题无多余横向内边距
+  assert.match(css, /\.bm-section-head\s*\{[^}]*padding:\s*0 var\(--spacing-2\);/);
+  assert.match(css, /\.bm-section-head\s*\{[^}]*gap:\s*var\(--spacing-2\);/);
+  assert.match(css, /\.bm-section-icon-slot\s*\{[^}]*inline-size:\s*16px;/);
+  assert.match(css, /\.bm-item-row\s*\{[^}]*padding-inline-start:\s*calc\(var\(--spacing-2\) \+ var\(--spacing-6\)\);/);
+  assert.match(css, /\.bm-body--flat \.bm-item-row,\s*\.bm-item-row--flat\s*\{[^}]*padding-inline:\s*var\(--spacing-2\);/);
+  assert.match(workspaceCss, /\.workspace-left-header\s*\{[^}]*padding-inline:\s*0;/);
 });

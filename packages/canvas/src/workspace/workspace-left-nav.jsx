@@ -302,7 +302,7 @@ export function WorkspaceLeftNav({
                 {...props}
                 className={['workspace-left-new-btn', collapsed && 'workspace-left-new-btn--rail'].filter(Boolean).join(' ')}
                 data-testid="left-nav-new-btn"
-                icon={<Glyph name="Plus" size={collapsed ? 16 : 15} />}
+                icon={<Glyph name="Plus" size={16} />}
                 label="新建"
               />
             )}

@@ -63,7 +63,7 @@ html:not([data-input-modality="keyboard"]) .astryx-selector:focus-within { outli
   inline-size: 100%;
   min-inline-size: 0;
   padding-block-start: var(--spacing-xs);
-  padding-inline: var(--spacing-xs);
+  padding-inline: 0;
   box-sizing: border-box;
 }
 .workspace-left-header--rail {

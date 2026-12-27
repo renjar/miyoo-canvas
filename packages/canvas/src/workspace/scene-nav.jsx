@@ -8,7 +8,12 @@ import { LayoutGroup, animateMotionValue, motion, reducedMotion, useMotionValue 
 import { collectVisibleNavSceneIds, handleSceneNavKeyDown, shouldJumpHighlightPill } from '../ui/use-sliding-highlight.mjs';
 import { usePanelState } from '../ui/use-panel-state';
 import { SceneWorkingRing, useDebouncedActivityMap } from '../agents/scene-working-ring';
-import { sceneNavGlyph } from './scene-nav-icons.mjs';
+import {
+  migrateCategoryIconKey,
+  resolveCategoryNavIcon,
+  sceneNavGlyph,
+  updateCategoryIconMap,
+} from './scene-nav-icons.mjs';
 import { SceneIconPicker } from './scene-icon-picker';
 import { moveScene } from './scene-order.mjs';
 import { resolveInlineRename, resolveVisibleNavGroups } from './scene-navigation-model.mjs';
@@ -73,18 +78,21 @@ function renderSceneActivityTooltip(activity, heading = null) {
   );
 }
 
-export function SceneDragOverlayRow({ scene, selected = false, width, workingActivity = null }) {
+export function SceneDragOverlayRow({ scene, selected = false, width, workingActivity = null, showIcon = false }) {
   if (!scene) return null;
   const kind = scene.group === 'flow' ? 'flow' : scene.group === 'state' ? 'page' : 'section';
-  const glyphName = sceneNavGlyph(kind, scene.navIcon, scene);
+  const glyphName = showIcon ? sceneNavGlyph(kind, scene.navIcon, scene) : null;
   const isWorking = Boolean(workingActivity?.active);
   return (
-    <div className="bm-item-row bm-drag-overlay scene-nav-row" data-active={selected || undefined}
+    <div className={['bm-item-row', showIcon && 'bm-item-row--flat', 'bm-drag-overlay', 'scene-nav-row'].filter(Boolean).join(' ')}
+      data-active={selected || undefined}
       data-scene-working={isWorking ? 'true' : undefined} aria-hidden="true"
       style={Number.isFinite(width) && width > 0 ? { inlineSize: `${width}px` } : undefined}>
-      <span className="bm-item-icon-slot">
-        <Glyph name={glyphName} size={15} />
-      </span>
+      {showIcon && (
+        <span className="bm-item-icon-slot">
+          <Glyph name={glyphName} size={16} />
+        </span>
+      )}
       <span className="bm-item-label ui-list-text">{scene.title}</span>
       {isWorking && (
         <span className="bm-item-status" aria-hidden="true">
@@ -112,7 +120,7 @@ function InlineTitleInput({ inputRef, value, ariaLabel, testId, onChange, onFini
 
 export function SceneEntry({
   scene, groupId, selected, editing, layoutTransition, onStartEdit, onEndEdit, onSwitch, onPrewarmScene,
-  onRenameGroup, onUpdateGroupIcon, onDeleteGroup, canSort, onKeyDown, workingActivity = null,
+  onRenameGroup, onUpdateGroupIcon, onDeleteGroup, canSort, onKeyDown, workingActivity = null, showIcon = false,
 }) {
   const canManage = Boolean(scene.id && !scene.id.startsWith(':'));
   const { isDragging, setNodeRef, listeners } = useSortable({
@@ -182,10 +190,10 @@ export function SceneEntry({
     }
   }
 
-  const glyphName = sceneNavGlyph(kind, scene.navIcon, scene);
+  const glyphName = showIcon ? sceneNavGlyph(kind, scene.navIcon, scene) : null;
   const isWorking = Boolean(workingActivity?.active);
-  const iconNode = <Glyph name={glyphName} size={15} />;
-  const canEditIcon = Boolean(canManage && onUpdateGroupIcon && !editing);
+  const iconNode = showIcon ? <Glyph name={glyphName} size={16} /> : null;
+  const canEditIcon = Boolean(showIcon && canManage && onUpdateGroupIcon && !editing);
   const handleHoverOrFocus = () => {
     measureOverflow();
     if (!selected) onPrewarmScene?.(scene);
@@ -221,15 +229,17 @@ export function SceneEntry({
       data-scene-dragging={isDragging || undefined} data-scene-reorderable={(canSort && !editing) || undefined}
       onKeyDown={editing ? undefined : onKeyDown}
       {...(editing ? {} : listeners)}>
-      <span className="bm-item-icon-slot">
-        {canEditIcon ? (
-          <SceneIconPicker sceneId={scene.id} sceneTitle={displayLabel} currentIcon={glyphName}
-            hasCustomIcon={Boolean(scene.navIcon)} working={isWorking}
-            workingColor={workingActivity?.primaryColor ?? null}
-            workingTitle={workingActivity?.tooltipText ?? null}
-            onSelect={nextIcon => { void onUpdateGroupIcon(scene.id, nextIcon); }} />
-        ) : iconNode}
-      </span>
+      {showIcon && (
+        <span className="bm-item-icon-slot">
+          {canEditIcon ? (
+            <SceneIconPicker sceneId={scene.id} sceneTitle={displayLabel} currentIcon={glyphName}
+              hasCustomIcon={Boolean(scene.navIcon)} working={isWorking}
+              workingColor={workingActivity?.primaryColor ?? null}
+              workingTitle={workingActivity?.tooltipText ?? null}
+              onSelect={nextIcon => { void onUpdateGroupIcon(scene.id, nextIcon); }} />
+          ) : iconNode}
+        </span>
+      )}
       {wrappedLabel}
       {isWorking && (
         <span className="bm-item-status" aria-hidden="true">
@@ -249,6 +259,7 @@ export function SceneBranchSection({
   canSortCategories, editingCategory, onStartCategoryEdit, onEndCategoryEdit,
   onRenameCategory, onDeleteCategory, onMoveCategory, onCategoryKeyDown,
   expanded, onToggle, sceneActivityById = null, categoryActivity = null,
+  categoryIcon = null, hasCustomCategoryIcon = false, canEditCategoryIcon = false, onUpdateCategoryIcon = null,
 }) {
   const { setNodeRef: setDropNodeRef } = useDroppable({
     id: groupId,
@@ -316,7 +327,7 @@ export function SceneBranchSection({
     <SortableContext items={items.map(item => item.id)} strategy={verticalListSortingStrategy}>
       {items.map((scene, sceneIndex) => (
         <SceneEntry key={scene.id} scene={scene} groupId={groupId} selected={scene.id === current?.id} editing={editingId === scene.id}
-          layoutTransition={layoutTransition}
+          layoutTransition={layoutTransition} showIcon={flat}
           onStartEdit={onStartEdit} onEndEdit={onEndEdit} onSwitch={onSwitch} onPrewarmScene={onPrewarmScene}
           onRenameGroup={onRenameGroup} onUpdateGroupIcon={onUpdateGroupIcon} onDeleteGroup={onDeleteGroup}
           workingActivity={sceneActivityById && Object.hasOwn(sceneActivityById, scene.id) ? sceneActivityById[scene.id] : null}
@@ -338,27 +349,50 @@ export function SceneBranchSection({
     );
   }
 
+  const resolvedCategoryIcon = resolveCategoryNavIcon(categoryIcon);
+  const categoryIconSlot = (
+    <span className="bm-section-icon-slot">
+      {!editingCategory && canEditCategoryIcon && onUpdateCategoryIcon ? (
+        <SceneIconPicker
+          sceneId={groupId}
+          sceneTitle={displayTitle}
+          currentIcon={resolvedCategoryIcon}
+          hasCustomIcon={Boolean(hasCustomCategoryIcon)}
+          working={hasCollapsedWorking}
+          workingColor={categoryActivity?.primaryColor ?? null}
+          workingTitle={categoryActivity?.tooltipText ?? null}
+          onSelect={nextIcon => { onUpdateCategoryIcon(groupId, nextIcon); }}
+        />
+      ) : (
+        <Glyph name={resolvedCategoryIcon} size={16} />
+      )}
+    </span>
+  );
   const chevronContent = <Glyph name="ChevronRight" size={14} />;
   const workingDot = hasCollapsedWorking
     ? <span className="bm-section-working-dot" aria-hidden="true" />
     : null;
   const headContent = editingCategory ? (
     <div className="bm-section-head" data-category-editing="true">
-      <span className="bm-chevron" aria-hidden="true">{chevronContent}</span>
+      {categoryIconSlot}
       <InlineTitleInput inputRef={catInputRef} value={catDraft} ariaLabel="重命名分组" testId={`category-rename-input-${groupId}`} onChange={setCatDraft} onFinish={finishCategory} />
       {workingDot}
+      <span className="bm-chevron" aria-hidden="true">{chevronContent}</span>
     </div>
   ) : (
-    <button type="button" className="bm-section-head" aria-expanded={expanded} aria-controls={key}
-      aria-label={hasCollapsedWorking ? `${displayTitle}（${categoryActivity.tooltipText}）` : undefined}
-      title={hasCollapsedWorking ? categoryActivity.tooltipText : undefined}
-      aria-keyshortcuts={canSortCategories ? 'Alt+ArrowUp Alt+ArrowDown' : undefined}
-      onClick={onToggle} onKeyDown={onCategoryKeyDown}
-      onDoubleClick={onRenameCategory ? event => { event.stopPropagation(); onStartCategoryEdit?.(groupId); } : undefined}>
-      <span className="bm-chevron" aria-hidden="true">{chevronContent}</span>
-      <span className="bm-section-title">{displayTitle}</span>
-      {workingDot}
-    </button>
+    <div className="bm-section-head">
+      {categoryIconSlot}
+      <button type="button" className="bm-section-toggle" aria-expanded={expanded} aria-controls={key}
+        aria-label={hasCollapsedWorking ? `${displayTitle}（${categoryActivity.tooltipText}）` : undefined}
+        title={hasCollapsedWorking ? categoryActivity.tooltipText : undefined}
+        aria-keyshortcuts={canSortCategories ? 'Alt+ArrowUp Alt+ArrowDown' : undefined}
+        onClick={onToggle} onKeyDown={onCategoryKeyDown}
+        onDoubleClick={onRenameCategory ? event => { event.stopPropagation(); onStartCategoryEdit?.(groupId); } : undefined}>
+        <span className="bm-section-title">{displayTitle}</span>
+        {workingDot}
+        <span className="bm-chevron" aria-hidden="true">{chevronContent}</span>
+      </button>
+    </div>
   );
 
   const catMenuItems = !editingCategory ? buildCategoryMenuItems({
@@ -393,6 +427,7 @@ export function Scenes({
   sceneActivityById = null, categoryActivityById = null, settledSceneIds = null, canCollaborateAgent = true,
 }) {
   const [collapsed, setCollapsed] = usePanelState(scope ? 'miyoo-scene-groups:' + scope : 'miyoo-scene-groups', []);
+  const [categoryIcons, setCategoryIcons] = usePanelState(scope ? 'miyoo-category-icons:' + scope : 'miyoo-category-icons', {});
   const [activeDrag, setActiveDrag] = useState(null);
   const [draftGroups, setDraftGroups] = useState(null);
   const [localEditingId, setLocalEditingId] = useState(null);
@@ -536,7 +571,7 @@ export function Scenes({
     initialGroupsRef.current = snapshot;
     draftGroupsRef.current = snapshot;
     setDraftGroups(snapshot);
-    setActiveDrag({ id: active.id, groupId: activeData.groupId, scene, width });
+    setActiveDrag({ id: active.id, groupId: activeData.groupId, scene, width, flat: Boolean(sourceGroup?.flat) });
   }
 
   function onDragOver({ active, over }) {
@@ -604,10 +639,15 @@ export function Scenes({
   }
 
   if (renderedGroups.length === 0) return null;
+  const canEditCategoryIcon = Boolean(onUpdateGroupIcon || onRenameCategory);
+  const handleUpdateCategoryIcon = (targetGroupId, nextIcon) => {
+    setCategoryIcons(prev => updateCategoryIconMap(prev, targetGroupId, nextIcon));
+  };
   const overlayNode = (
     <DragOverlay dropAnimation={dropAnimation}>
       {activeDrag?.scene ? (
         <SceneDragOverlayRow scene={activeDrag.scene} selected={activeDrag.scene.id === current?.id} width={activeDrag.width}
+          showIcon={Boolean(activeDrag.flat)}
           workingActivity={Object.hasOwn(debouncedSceneActivity, activeDrag.scene.id) ? debouncedSceneActivity[activeDrag.scene.id] : null} />
       ) : null}
     </DragOverlay>
@@ -629,24 +669,38 @@ export function Scenes({
         onDragStart={onDragStart} onDragOver={onDragOver} onDragCancel={onDragCancel} onDragEnd={onDragEnd}>
         <LayoutGroup id={scope ? `scene-nav-${scope}` : 'scene-nav'}>
           <SideNavSection title="场景" isHeaderHidden>
-            {renderedGroups.map((group, index) => (
-              <SceneBranchSection key={group.id} groupId={group.id} index={index} total={renderedGroups.length}
-                title={group.title} flat={Boolean(group.flat)} items={group.items}
-                expanded={group.flat ? true : !collapsed.includes(group.id)}
-                onToggle={() => setCollapsed(toggleCollapsedGroupId(collapsed, group.id))}
-                current={current} editingId={editingId} onStartEdit={setEditingId} onEndEdit={() => setEditingId(null)}
-                layoutTransition={layoutTransition}
-                onSwitch={onSwitch} onPrewarmScene={onPrewarmScene} onRenameGroup={onRenameGroup} onUpdateGroupIcon={onUpdateGroupIcon} onDeleteGroup={onDeleteGroup}
-                canReorderScene={canDragScenes && (group.items.length > 1 || renderedGroups.length > 1)}
-                onReorder={nextIds => { void onReorderGroups?.(nextIds); }}
-                canSortCategories={canSortCategories} editingCategory={editingCategoryId === group.id}
-                onStartCategoryEdit={setEditingCategoryId} onEndCategoryEdit={() => setEditingCategoryId(null)}
-                onRenameCategory={onRenameCategory} onDeleteCategory={onDeleteCategory}
-                onMoveCategory={direction => moveCategoryByDirection(index, direction)}
-                onCategoryKeyDown={canSortCategories ? event => onCategoryKeyDown(event, index) : undefined}
-                sceneActivityById={debouncedSceneActivity}
-                categoryActivity={Object.hasOwn(effectiveCategoryActivity, group.id) ? effectiveCategoryActivity[group.id] : null} />
-            ))}
+            {renderedGroups.map((group, index) => {
+              const customCategoryIcon = categoryIcons && Object.hasOwn(categoryIcons, group.id) ? categoryIcons[group.id] : null;
+              return (
+                <SceneBranchSection key={group.id} groupId={group.id} index={index} total={renderedGroups.length}
+                  title={group.title} flat={Boolean(group.flat)} items={group.items}
+                  expanded={group.flat ? true : !collapsed.includes(group.id)}
+                  onToggle={() => setCollapsed(toggleCollapsedGroupId(collapsed, group.id))}
+                  current={current} editingId={editingId} onStartEdit={setEditingId} onEndEdit={() => setEditingId(null)}
+                  layoutTransition={layoutTransition}
+                  onSwitch={onSwitch} onPrewarmScene={onPrewarmScene} onRenameGroup={onRenameGroup} onUpdateGroupIcon={onUpdateGroupIcon} onDeleteGroup={onDeleteGroup}
+                  canReorderScene={canDragScenes && (group.items.length > 1 || renderedGroups.length > 1)}
+                  onReorder={nextIds => { void onReorderGroups?.(nextIds); }}
+                  canSortCategories={canSortCategories} editingCategory={editingCategoryId === group.id}
+                  onStartCategoryEdit={setEditingCategoryId} onEndCategoryEdit={() => setEditingCategoryId(null)}
+                  onRenameCategory={onRenameCategory ? async renameItems => {
+                    const res = await onRenameCategory(renameItems);
+                    if (res?.ok !== false && renameItems?.[0]?.category) {
+                      setCategoryIcons(prev => migrateCategoryIconKey(prev, group.id, renameItems[0].category));
+                    }
+                    return res;
+                  } : undefined}
+                  onDeleteCategory={onDeleteCategory}
+                  onMoveCategory={direction => moveCategoryByDirection(index, direction)}
+                  onCategoryKeyDown={canSortCategories ? event => onCategoryKeyDown(event, index) : undefined}
+                  sceneActivityById={debouncedSceneActivity}
+                  categoryActivity={Object.hasOwn(effectiveCategoryActivity, group.id) ? effectiveCategoryActivity[group.id] : null}
+                  categoryIcon={customCategoryIcon}
+                  hasCustomCategoryIcon={Boolean(customCategoryIcon)}
+                  canEditCategoryIcon={canEditCategoryIcon}
+                  onUpdateCategoryIcon={handleUpdateCategoryIcon} />
+              );
+            })}
           </SideNavSection>
         </LayoutGroup>
         {typeof document !== 'undefined' && typeof createPortal === 'function'

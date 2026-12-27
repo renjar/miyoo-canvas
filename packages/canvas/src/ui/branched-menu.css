@@ -11,13 +11,12 @@
   font-size: calc(14px * var(--ui-font-scale, 1));
 }
 
-/* 极简左侧场景菜单样式与动效（去竖线、去激活短线、去 SVG 树干分支连线） */
+/* 极简左侧场景菜单样式与动效（对齐 Astryx SideNav / shell-side-nav 两条纵线与满宽行规范） */
 .bm-nav {
   --bm-ink: var(--colors-text);
   --bm-accent: var(--colors-text);
   --bm-muted: color-mix(in srgb, var(--bm-ink) 66%, transparent);
-  --bm-row: calc(32px * var(--ui-font-scale, 1));
-  --bm-indent: 14px;
+  --bm-row: var(--size-element-md, calc(32px * var(--ui-font-scale, 1)));
   --bm-fold: 240ms;
   --bm-ease: cubic-bezier(0.23, 1, 0.32, 1);
   position: relative;
@@ -44,18 +43,18 @@
   display: flex;
   align-items: center;
   justify-content: flex-start;
-  gap: 6px;
+  gap: var(--spacing-2);
   box-sizing: border-box;
   inline-size: 100%;
+  min-block-size: var(--bm-row);
   height: var(--bm-row);
-  padding: 0 8px;
+  padding: 0 var(--spacing-2);
   border: 0;
   border-radius: var(--rounded-hover-panel-item);
   background: transparent;
   color: var(--bm-muted);
   font: var(--typography-label);
   text-align: start;
-  cursor: pointer;
   transition: color 200ms ease;
 }
 
@@ -81,8 +80,63 @@
   color: var(--bm-ink);
 }
 
-html[data-input-modality="keyboard"] .bm-section-head:focus-visible {
+html[data-input-modality="keyboard"] .bm-section-head:focus-visible,
+html[data-input-modality="keyboard"] .bm-section-toggle:focus-visible {
   outline: none;
+}
+
+.bm-section-icon-slot {
+  position: relative;
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  inline-size: 16px;
+  block-size: 16px;
+  color: var(--colors-text-secondary);
+}
+
+.bm-section-head:hover .bm-section-icon-slot,
+.bm-section[data-open="true"] .bm-section-icon-slot,
+.bm-section[data-has-active="true"] .bm-section-icon-slot {
+  color: inherit;
+}
+
+.bm-section-icon-slot .scene-nav-icon-trigger,
+.bm-item-icon-slot .scene-nav-icon-trigger {
+  position: relative;
+  inline-size: 16px;
+  block-size: 16px;
+  min-inline-size: 16px;
+  min-block-size: 16px;
+  padding: 0;
+  color: inherit;
+}
+
+.bm-section-icon-slot .scene-nav-icon-trigger::after,
+.bm-item-icon-slot .scene-nav-icon-trigger::after {
+  content: "";
+  position: absolute;
+  inset: -4px;
+}
+
+.bm-section-toggle {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-2);
+  flex: 1;
+  min-inline-size: 0;
+  block-size: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
 }
 
 .bm-section-title {
@@ -103,8 +157,9 @@ html[data-input-modality="keyboard"] .bm-section-head:focus-visible {
   align-items: center;
   justify-content: center;
   flex: none;
-  inline-size: 14px;
-  block-size: 14px;
+  inline-size: 16px;
+  block-size: 16px;
+  margin-inline-start: auto;
   color: var(--colors-text-tertiary);
   transition: transform 180ms var(--bm-ease), color 180ms ease;
 }
@@ -140,8 +195,9 @@ html[data-input-modality="keyboard"] .bm-section-head:focus-visible {
   gap: var(--spacing-xxs);
 }
 
-.bm-body--flat .bm-item-row {
-  padding-inline-start: var(--spacing-sm);
+.bm-body--flat .bm-item-row,
+.bm-item-row--flat {
+  padding-inline: var(--spacing-2);
 }
 
 .bm-hover-pill {
@@ -159,20 +215,21 @@ html[data-input-modality="keyboard"] .bm-section-head:focus-visible {
   opacity: 0;
 }
 
-/* 二级场景行：对齐 Astryx SideNavItem 满宽行规范（悬停/选中底色左右齐平，缩进置于行内 padding） */
+/* 二级场景行：对齐 Astryx SideNavItem 满宽行规范（悬停/选中底色左右齐平，缩进置于行内 padding 且文字直齐一级分组名） */
 .bm-item-row {
   position: relative;
   z-index: 1;
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--spacing-2);
   box-sizing: border-box;
   inline-size: 100%;
   margin-inline-start: 0;
+  min-block-size: var(--bm-row);
   height: var(--bm-row);
   padding-block: 0;
-  padding-inline-start: calc(var(--spacing-sm) + var(--bm-indent));
-  padding-inline-end: var(--spacing-sm);
+  padding-inline-start: calc(var(--spacing-2) + var(--spacing-6));
+  padding-inline-end: var(--spacing-2);
   border-radius: var(--rounded-hover-panel-item);
   color: var(--bm-ink);
   transition: color 200ms ease;
@@ -221,7 +278,7 @@ html[data-input-modality="keyboard"] .bm-section-head:focus-visible {
   --bm-ink: var(--colors-text);
   --bm-accent: var(--colors-text);
   --bm-muted: color-mix(in srgb, var(--bm-ink) 66%, transparent);
-  --bm-row: calc(36px * var(--ui-font-scale, 1));
+  --bm-row: var(--size-element-md, calc(32px * var(--ui-font-scale, 1)));
   margin-inline-start: 0;
   inline-size: auto;
   letter-spacing: -0.015em;
@@ -238,17 +295,13 @@ html[data-input-modality="keyboard"] .bm-section-head:focus-visible {
   align-items: center;
   justify-content: center;
   flex: none;
-  inline-size: calc(20px * var(--ui-font-scale, 1));
-  block-size: calc(20px * var(--ui-font-scale, 1));
-  color: inherit;
+  inline-size: 16px;
+  block-size: 16px;
+  color: var(--colors-text-secondary);
 }
 
-.bm-item-icon-slot .scene-nav-icon-trigger {
-  inline-size: calc(20px * var(--ui-font-scale, 1));
-  block-size: calc(20px * var(--ui-font-scale, 1));
-  min-inline-size: calc(20px * var(--ui-font-scale, 1));
-  min-block-size: calc(20px * var(--ui-font-scale, 1));
-  padding: 0;
+.bm-item-row[data-active="true"] .bm-item-icon-slot,
+.bm-item-row:hover .bm-item-icon-slot {
   color: inherit;
 }
 
