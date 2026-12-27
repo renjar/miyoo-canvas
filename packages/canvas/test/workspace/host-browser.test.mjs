@@ -132,9 +132,26 @@ test('嵌入式宿主浏览器「在系统浏览器打开」统一收进画布�
   };
   const standaloneItems = buildBoardContextItems({ ...baseArgs, onOpenExternal: null });
   assert.equal(standaloneItems.some(item => item.id === 'canvas-open-external'), false);
+  const newTabItem = standaloneItems.find(item => item.id === 'canvas-open-new-tab');
+  assert.ok(newTabItem, '普通浏览器应在画布右键菜单提供「在新标签页打开画布」');
+  assert.equal(newTabItem.label, '在新标签页打开画布');
+
+  const prevWindow = globalThis.window;
+  const openedArgs = [];
+  globalThis.window = {
+    location: { href: 'http://localhost:5173/?scene=demo' },
+    open: (...args) => { openedArgs.push(args); },
+  };
+  try {
+    newTabItem.onClick();
+  } finally {
+    globalThis.window = prevWindow;
+  }
+  assert.deepEqual(openedArgs, [['http://localhost:5173/?scene=demo', '_blank', 'noopener,noreferrer']]);
 
   let opened = 0;
   const embeddedItems = buildBoardContextItems({ ...baseArgs, onOpenExternal: () => { opened += 1; } });
+  assert.equal(embeddedItems.some(item => item.id === 'canvas-open-new-tab'), false);
   const extItem = embeddedItems.find(item => item.id === 'canvas-open-external');
   assert.ok(extItem, '嵌入式宿主浏览器应在右键菜单提供「在系统浏览器打开」');
   assert.equal(extItem.label, '在系统浏览器打开');

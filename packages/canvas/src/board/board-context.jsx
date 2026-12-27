@@ -255,7 +255,12 @@ export function buildBoardContextItems({
           label: '在系统浏览器打开',
           icon: 'Globe',
           onClick: () => { void onOpenExternal(); },
-        }] : []),
+        }] : [{
+          id: 'canvas-open-new-tab',
+          label: '在新标签页打开画布',
+          icon: 'ExternalLink',
+          onClick: () => { window.open(window.location.href, '_blank', 'noopener,noreferrer'); },
+        }]),
       ],
     ];
   }

@@ -90,7 +90,7 @@ test('右键菜单按上下文与类型清晰分组并提供整理、分组与�
   assert.equal(canvasArrange.label, '自动整理');
   canvasArrange.onClick();
   assert.deepEqual(calls.at(-1), { kind: 'scene' });
-  assert.equal(canvasItems.at(-1)?.id, 'canvas-background');
+  assert.equal(canvasItems.at(-1)?.id, 'canvas-open-new-tab');
   assert.ok(dividerIndices(canvasItems).length >= 3, '画布空白区菜单应按类型以分隔线分组');
 });
 
