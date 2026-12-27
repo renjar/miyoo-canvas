@@ -78,7 +78,7 @@ export function useAgentSelection({
     onActivateCanvas?.();
     changeSheet.setOpen(true);
     setConnectGuideOpen(true);
-  }, [clearBrowserStatus, tabs, changeSheet]);
+  }, [clearBrowserStatus, onActivateCanvas, changeSheet]);
 
   const targetResolution = useMemo(() => selectChangeSheetTarget({
     agents: mergedAgents,

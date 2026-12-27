@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { loadBundledModule } from '../helpers/esbuild-test-helper.mjs';
 import {
   computeElementLocatePan,
   nextSceneTitle,
@@ -650,4 +653,30 @@ test('scene-navigation-model: 撤销/重做跨场景切回返回场景对象（�
     sceneBoards: [{ id: 'b1' }],
     model,
   }), null);
+});
+
+test('useAgentSelection: 挂载不抛 ReferenceError（回归 #244）', async () => {
+  const { useAgentSelection } = await loadBundledModule('src/workspace/use-agent-selection.jsx', { jsx: 'automatic' });
+  let snapshot = null;
+  function Probe() {
+    snapshot = useAgentSelection({
+      mergedAgents: [],
+      changeSheet: { state: { items: [], bindingSummary: null, boardOwners: {} }, setOpen: () => {} },
+      review: { draft: null, note: null },
+      styles: { selectedPage: null },
+      onActivateCanvas: () => {},
+      model: { groupOf: () => null, boards: new Map(), scenes: [] },
+      entries: [],
+      selected: null,
+      board: null,
+      showTransientStatus: () => {},
+      clearBrowserStatus: () => {},
+    });
+    return null;
+  }
+  assert.doesNotThrow(() => {
+    renderToStaticMarkup(React.createElement(Probe));
+  });
+  assert.equal(typeof snapshot?.dispatchTargetItems, 'function');
+  assert.equal(snapshot?.hasWakeableAgent, false);
 });
