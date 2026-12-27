@@ -235,6 +235,17 @@ export function buildBoardContextItems({
           icon: 'RefreshCw',
           onClick: reloadAll,
         },
+        ...(onOpenExternal ? [{
+          id: 'canvas-open-external',
+          label: '在系统浏览器打开',
+          icon: 'Globe',
+          onClick: () => { void onOpenExternal(); },
+        }] : [{
+          id: 'canvas-open-new-tab',
+          label: '在新标签页打开画布',
+          icon: 'ExternalLink',
+          onClick: () => { window.open(window.location.href, '_blank', 'noopener,noreferrer'); },
+        }]),
       ],
       guideItems,
       [
@@ -250,17 +261,6 @@ export function buildBoardContextItems({
             onClick: () => setCanvasBg(preset.id),
           })),
         },
-        ...(onOpenExternal ? [{
-          id: 'canvas-open-external',
-          label: '在系统浏览器打开',
-          icon: 'Globe',
-          onClick: () => { void onOpenExternal(); },
-        }] : [{
-          id: 'canvas-open-new-tab',
-          label: '在新标签页打开画布',
-          icon: 'ExternalLink',
-          onClick: () => { window.open(window.location.href, '_blank', 'noopener,noreferrer'); },
-        }]),
       ],
     ];
   }

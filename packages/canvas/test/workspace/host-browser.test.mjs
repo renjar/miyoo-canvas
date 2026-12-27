@@ -132,9 +132,13 @@ test('嵌入式宿主浏览器「在系统浏览器打开」统一收进画布�
   };
   const standaloneItems = buildBoardContextItems({ ...baseArgs, onOpenExternal: null });
   assert.equal(standaloneItems.some(item => item.id === 'canvas-open-external'), false);
-  const newTabItem = standaloneItems.find(item => item.id === 'canvas-open-new-tab');
+  const standaloneRefreshAllIdx = standaloneItems.findIndex(item => item.id === 'canvas-refresh-all');
+  const newTabIdx = standaloneItems.findIndex(item => item.id === 'canvas-open-new-tab');
+  const newTabItem = standaloneItems[newTabIdx];
   assert.ok(newTabItem, '普通浏览器应在画布右键菜单提供「在新标签页打开画布」');
   assert.equal(newTabItem.label, '在新标签页打开画布');
+  assert.equal(newTabIdx, standaloneRefreshAllIdx + 1, '普通浏览器「在新标签页打开画布」应紧跟全局刷新');
+  assert.equal(standaloneItems.at(-1)?.id, 'canvas-background');
 
   const prevWindow = globalThis.window;
   const openedArgs = [];
@@ -152,9 +156,13 @@ test('嵌入式宿主浏览器「在系统浏览器打开」统一收进画布�
   let opened = 0;
   const embeddedItems = buildBoardContextItems({ ...baseArgs, onOpenExternal: () => { opened += 1; } });
   assert.equal(embeddedItems.some(item => item.id === 'canvas-open-new-tab'), false);
-  const extItem = embeddedItems.find(item => item.id === 'canvas-open-external');
+  const embeddedRefreshAllIdx = embeddedItems.findIndex(item => item.id === 'canvas-refresh-all');
+  const extIdx = embeddedItems.findIndex(item => item.id === 'canvas-open-external');
+  const extItem = embeddedItems[extIdx];
   assert.ok(extItem, '嵌入式宿主浏览器应在右键菜单提供「在系统浏览器打开」');
   assert.equal(extItem.label, '在系统浏览器打开');
+  assert.equal(extIdx, embeddedRefreshAllIdx + 1, '嵌入式宿主浏览器「在系统浏览器打开」应紧跟全局刷新');
+  assert.equal(embeddedItems.at(-1)?.id, 'canvas-background');
   extItem.onClick();
   assert.equal(opened, 1);
 });
