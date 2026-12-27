@@ -2,14 +2,13 @@ import React, { memo, useCallback, useEffect, useId, useMemo, useRef, useState, 
 import { createPortal } from 'react-dom';
 import { Glyph } from '../ui/icons';
 import {
-  Button, HStack, IconButton, SegmentedControl, SegmentedControlItem,
-  StatusDot, Switch, Text, TextInput, VStack,
+  Button, HStack, IconButton, StatusDot, Switch, Text, TextInput, VStack,
 } from '../ui/controls';
 import { PanelHeader } from '../ui';
 import { SettingsCategoryStage, SettingsNavItem, SettingsPanelSurface } from '../ui/motion';
 import { ReviewAuthorEditor, ReviewAvatar } from '../review/review-author-popover';
 import { normalizeAuthorName } from '../review/review-author.mjs';
-import { ShortcutGroupsList, detectMacPlatform, resolvePlatformShortcutGroups } from '../review/review-tools';
+import { ShortcutRowList, detectMacPlatform, resolvePlatformShortcutGroups } from '../review/review-tools';
 import { INITIAL_BROWSER_STT_STATUS, browserSttStore, describeBrowserSttStatus } from '../review/voice-browser-stt.mjs';
 import { describeVoiceRuntimeSource } from '../review/voice-comment-model.mjs';
 import { isBrowserDictationSupported } from '../review/voice-speech-recognition.mjs';
@@ -43,12 +42,33 @@ const defaultPreferencesSnapshot = {
   fontSize: 'standard',
   canvasBg: 'default',
   hideDeviceNotch: true,
+  localVoiceEnabled: true,
   commentDefaultInput: 'text',
   voiceApiConfig: { apiBaseUrl: '', apiKey: '', model: '' },
   voiceAutoPolish: true,
   voiceAutoStructure: true,
 };
 const defaultThemeSnapshot = { preference: 'system', mode: 'light' };
+
+const ONLINE_BOT_STATUSES = new Set(['available', 'online', 'ready', 'active', 'idle', 'busy', 'working']);
+
+export function filterOnlineBots(bots = []) {
+  return Array.isArray(bots) ? bots.filter(bot => ONLINE_BOT_STATUSES.has(bot?.status)) : [];
+}
+
+/**
+ * 全局设置唯一分组容器原语：4 个 Tab 所有分组共享同一组标题与大白底分组卡结构。
+ */
+export function SettingsGroup({ title, groupId, compact = false, testId, children }) {
+  return (
+    <div className="global-settings-group" data-group-id={groupId} data-testid={testId}>
+      {title && <h3 className="global-settings-group-title">{title}</h3>}
+      <div className={compact ? 'global-settings-card global-settings-card--compact' : 'global-settings-card'}>
+        {children}
+      </div>
+    </div>
+  );
+}
 
 const getServerPreferencesSnapshot = () => defaultPreferencesSnapshot;
 const subscribePreferences = listener => (preferencesStore ? preferencesStore.subscribe(listener) : () => {});
@@ -59,14 +79,6 @@ const getThemeSnapshot = () => (themeStore ? themeStore.getSnapshot() : defaultT
 const subscribeBrowserStt = listener => browserSttStore.subscribe(listener);
 const getBrowserSttSnapshot = () => browserSttStore.getSnapshot();
 const getServerBrowserSttSnapshot = () => INITIAL_BROWSER_STT_STATUS;
-
-const VOICE_STATUS_DOT_VARIANT = Object.freeze({
-  success: 'success',
-  active: 'accent',
-  warning: 'warning',
-  danger: 'error',
-  muted: 'neutral',
-});
 
 function prewarmLocalVoiceSilently() {
   if (typeof globalThis.fetch !== 'function') return;
@@ -116,7 +128,6 @@ export function useGlobalSettingsSections({
   const themeControlId = useId();
   const fontSizeControlId = useId();
   const canvasBgControlId = useId();
-  const commentInputControlId = useId();
   const preferences = useSyncExternalStore(subscribePreferences, getPreferencesSnapshot, getServerPreferencesSnapshot);
   const theme = useSyncExternalStore(subscribeTheme, getThemeSnapshot, getServerThemeSnapshot);
   const browserSttStatus = useSyncExternalStore(subscribeBrowserStt, getBrowserSttSnapshot, getServerBrowserSttSnapshot);
@@ -225,7 +236,7 @@ export function useGlobalSettingsSections({
         icon: <Glyph name="Palette" size={14} />,
         content: (
           <div className="global-settings-block">
-            <span id={canvasBgControlId} className="global-settings-field-label">画布背景</span>
+            <span id={canvasBgControlId} className="global-settings-field-label">背景</span>
             <div role="radiogroup" aria-labelledby={canvasBgControlId}
               className="global-settings-bg-grid" data-testid="global-settings-canvas-bg">
               {CANVAS_BG_PRESETS.map(preset => {
@@ -233,15 +244,15 @@ export function useGlobalSettingsSections({
                 return (
                   <button key={preset.id} type="button" role="radio" aria-checked={selected}
                     data-selected={selected || undefined} data-bg={preset.id}
-                    className="global-settings-choice-card global-settings-bg-option"
+                    data-canvas-bg-swatch={preset.id}
+                    className="global-settings-bg-swatch"
                     onClick={() => preferencesStore?.setCanvasBg(preset.id)}>
-                    <span className="global-settings-bg-preview" data-canvas-bg-swatch={preset.id} aria-hidden="true" />
-                    <span className="global-settings-choice-footer">
-                      <span className="global-settings-choice-label">{preset.label}</span>
-                      <span className="global-settings-choice-check" aria-hidden="true">
-                        {selected && <Glyph name="Check" size={11} />}
+                    <span className="global-settings-bg-swatch-label">{preset.label}</span>
+                    {selected && (
+                      <span className="global-settings-bg-swatch-check" aria-hidden="true">
+                        <Glyph name="Check" size={11} />
                       </span>
-                    </span>
+                    )}
                   </button>
                 );
               })}
@@ -257,13 +268,11 @@ export function useGlobalSettingsSections({
         label: '隐藏设备刘海',
         icon: <Glyph name="Smartphone" size={14} />,
         content: (
-          <div className="global-settings-card global-settings-card--compact">
-            <div className="global-settings-switch-row">
-              <Switch size="sm" label="隐藏设备刘海" labelPosition="start" labelSpacing="spread" width="100%"
-                data-testid="global-settings-hide-device-notch"
-                value={preferences.hideDeviceNotch !== false}
-                onChange={checked => preferencesStore?.setHideDeviceNotch(checked)} />
-            </div>
+          <div className="global-settings-switch-row">
+            <Switch size="sm" label="隐藏设备刘海" labelPosition="start" labelSpacing="spread" width="100%"
+              data-testid="global-settings-hide-device-notch"
+              value={preferences.hideDeviceNotch !== false}
+              onChange={checked => preferencesStore?.setHideDeviceNotch(checked)} />
           </div>
         ),
       },
@@ -275,26 +284,22 @@ export function useGlobalSettingsSections({
         categoryId: 'ai-voice',
         groupId: 'ai-voice-input',
         groupLabel: '语音输入',
-        label: '默认评论输入',
+        groupCompact: true,
+        label: '默认使用语音评论',
         icon: <Glyph name="Mic" size={14} />,
         content: (
-          <div className="global-settings-card global-settings-card--compact">
-            <div className="global-settings-block">
-              <span id={commentInputControlId} className="global-settings-field-label">默认评论输入</span>
-              <SegmentedControl id={commentInputControlId} size="sm" layout="fill" label="默认评论输入"
-                data-testid="global-settings-comment-input"
-                value={preferences.commentDefaultInput ?? 'text'}
-                onChange={value => {
-                  preferencesStore?.setCommentDefaultInput(value);
-                  if (value === 'voice' && !isPublicReview) {
-                    if (typeof onSelectVoiceMode === 'function') onSelectVoiceMode();
-                    else prewarmLocalVoiceSilently();
-                  }
-                }}>
-                <SegmentedControlItem value="text" label="文本" />
-                <SegmentedControlItem value="voice" label="语音" />
-              </SegmentedControl>
-            </div>
+          <div className="global-settings-switch-row">
+            <Switch size="sm" label="默认使用语音评论" labelPosition="start" labelSpacing="spread" width="100%"
+              data-testid="global-settings-comment-input"
+              value={(preferences.commentDefaultInput ?? 'text') === 'voice'}
+              onChange={checked => {
+                const next = checked ? 'voice' : 'text';
+                preferencesStore?.setCommentDefaultInput(next);
+                if (checked && !isPublicReview && preferences.localVoiceEnabled !== false) {
+                  if (typeof onSelectVoiceMode === 'function') onSelectVoiceMode();
+                  else prewarmLocalVoiceSilently();
+                }
+              }} />
           </div>
         ),
       });
@@ -306,10 +311,11 @@ export function useGlobalSettingsSections({
         categoryId: 'ai-voice',
         groupId: 'ai-voice-input',
         groupLabel: '语音输入',
+        groupCompact: true,
         label: '语音转写整理',
         icon: <Glyph name="Sparkles" size={14} />,
         content: (
-          <div className="global-settings-card global-settings-card--compact" data-testid="global-settings-voice-toggles">
+          <div className="global-settings-switch-stack" data-testid="global-settings-voice-toggles">
             <div className="global-settings-switch-row">
               <Switch size="sm" label="自动顺句润色" labelPosition="start" labelSpacing="spread" width="100%"
                 data-testid="global-settings-voice-auto-polish"
@@ -334,7 +340,7 @@ export function useGlobalSettingsSections({
         label: '个人语音 API',
         icon: <Glyph name="Settings" size={14} />,
         content: (
-          <div className="global-settings-card" data-testid="global-settings-voice-api">
+          <div className="global-settings-block" data-testid="global-settings-voice-api">
             <Text type="caption" color="secondary" data-testid="global-settings-voice-source">
               {voiceSourceHint}
             </Text>
@@ -383,8 +389,8 @@ export function useGlobalSettingsSections({
     return list;
   }, [
     theme.preference, preferences.fontSize, preferences.canvasBg, preferences.hideDeviceNotch,
-    preferences.commentDefaultInput, preferences.voiceAutoPolish, preferences.voiceAutoStructure,
-    themeControlId, fontSizeControlId, canvasBgControlId, commentInputControlId,
+    preferences.localVoiceEnabled, preferences.commentDefaultInput, preferences.voiceAutoPolish, preferences.voiceAutoStructure,
+    themeControlId, fontSizeControlId, canvasBgControlId,
     showCommentInputMode, isPublicReview, voiceApi, voiceSourceHint, onSelectVoiceMode,
     showLegacyBrowserStt, browserSttStatus.state, browserSttUi, sttActionBusy,
   ]);
@@ -417,9 +423,11 @@ function groupCategoryItems(items) {
     const key = item.groupId || '__default__';
     let entry = indexById.get(key);
     if (!entry) {
-      entry = { id: key, label: item.groupLabel || '', items: [] };
+      entry = { id: key, label: item.groupLabel || '', compact: Boolean(item.groupCompact), items: [] };
       indexById.set(key, entry);
       groups.push(entry);
+    } else if (item.groupCompact) {
+      entry.compact = true;
     }
     entry.items.push(item);
   }
@@ -432,9 +440,10 @@ export function GlobalSettingsDrawerBody({
   sections, disabled, serverMode, capabilities,
   voiceSummarizeEnabled, voiceSummarizeSource, voiceSttSource, browserStt,
   appVersion, agentLaunch, projectId, storage,
+  initialCategory = SETTINGS_CATEGORIES[0].id,
 }) {
   const [error, setError] = useState('');
-  const [activeCategory, setActiveCategory] = useState(SETTINGS_CATEGORIES[0].id);
+  const [activeCategory, setActiveCategory] = useState(initialCategory);
   const [failedAvatars, setFailedAvatars] = useState(() => new Set());
   const isPublicReview = serverMode === 'public-review';
 
@@ -465,16 +474,26 @@ export function GlobalSettingsDrawerBody({
     const nextMode = preferences.commentDefaultInput ?? 'text';
     const prevMode = prevInputModeRef.current;
     prevInputModeRef.current = nextMode;
-    if (open && !isPublicReview && nextMode === 'voice' && prevMode !== 'voice') {
+    if (
+      open && !isPublicReview && preferences.localVoiceEnabled !== false
+      && nextMode === 'voice' && prevMode !== 'voice'
+    ) {
       void runtime.prepareLocalVoice();
     }
-  }, [open, isPublicReview, preferences.commentDefaultInput, runtime.prepareLocalVoice]);
+  }, [open, isPublicReview, preferences.localVoiceEnabled, preferences.commentDefaultInput, runtime.prepareLocalVoice]);
 
   const markAvatarFailed = useCallback(key => {
     setFailedAvatars(prev => (prev.has(key) ? prev : new Set([...prev, key])));
   }, []);
 
-  const voiceDotVariant = VOICE_STATUS_DOT_VARIANT[runtime.voiceSummary.tone] ?? 'neutral';
+  const onlineBots = useMemo(() => filterOnlineBots(runtime.bots), [runtime.bots]);
+  const localVoiceEnabled = preferences.localVoiceEnabled !== false;
+  const localVoiceUnsupported = runtime.voiceSummary.isUnsupported;
+  const localVoiceDownloading = runtime.voiceSummary.state === 'downloading';
+  const localVoiceSwitchOn = !localVoiceUnsupported && localVoiceEnabled;
+  const localVoiceProgressLabel = runtime.voiceSummary.progressPercent > 0
+    ? `${runtime.voiceSummary.progressPercent}%`
+    : '下载中…';
 
   const normalizedSections = useMemo(() => {
     const base = Array.isArray(sections)
@@ -488,25 +507,23 @@ export function GlobalSettingsDrawerBody({
         categoryId: 'ai-voice',
         groupId: 'ai-voice-bot',
         groupLabel: '协作总管',
+        groupCompact: true,
         label: '默认协作 Bot',
-        content: runtime.bots.length > 0 ? (
-          <div className="global-settings-card global-settings-card--compact" data-testid="global-settings-bot-list">
-            <div className="global-settings-bot-list">
-              {runtime.bots.map(bot => {
-                const selected = bot.id === runtime.activeBotId;
-                const avatarKey = `${bot.host || ''}:${bot.id}`;
-                return (
-                  <button key={avatarKey} type="button" data-selected={selected || undefined}
-                    data-bot-id={bot.id} className="global-settings-bot-row"
-                    onClick={() => void runtime.chooseDefaultBot(bot)}>
-                    <BotAvatar bot={bot} failed={failedAvatars.has(avatarKey)} onError={() => markAvatarFailed(avatarKey)} />
-                    <span className="global-settings-bot-name">{bot.name || bot.id}</span>
-                    {bot.statusMeta && <Text type="caption" color="tertiary">{bot.statusMeta.label}</Text>}
-                    {selected && <Glyph name="Check" size={14} />}
-                  </button>
-                );
-              })}
-            </div>
+        content: onlineBots.length > 0 ? (
+          <div className="global-settings-bot-list" data-testid="global-settings-bot-list">
+            {onlineBots.map(bot => {
+              const selected = bot.id === runtime.activeBotId;
+              const avatarKey = `${bot.host || ''}:${bot.id}`;
+              return (
+                <button key={avatarKey} type="button" data-selected={selected || undefined}
+                  data-bot-id={bot.id} className="global-settings-bot-row"
+                  onClick={() => void runtime.chooseDefaultBot(bot)}>
+                  <BotAvatar bot={bot} failed={failedAvatars.has(avatarKey)} onError={() => markAvatarFailed(avatarKey)} />
+                  <span className="global-settings-bot-name">{bot.name || bot.id}</span>
+                  {selected && <Glyph name="Check" size={14} />}
+                </button>
+              );
+            })}
           </div>
         ) : (
           <div className="global-settings-runtime-row" data-testid="global-settings-bot-empty">
@@ -516,7 +533,7 @@ export function GlobalSettingsDrawerBody({
               </span>
               <VStack gap={0} className="global-settings-runtime-text">
                 <Text size="sm" weight="medium" maxLines={1}>随行 AI · 自动跟随当前会话</Text>
-                <Text type="caption" color="secondary" maxLines={1}>未检测到可用总管</Text>
+                <Text type="caption" color="secondary" maxLines={1}>未检测到在线总管</Text>
               </VStack>
             </HStack>
           </div>
@@ -528,27 +545,42 @@ export function GlobalSettingsDrawerBody({
         categoryId: 'ai-voice',
         groupId: 'ai-voice-input',
         groupLabel: '语音输入',
-        label: '本地语音状态',
+        groupCompact: true,
+        label: '本地实时语音',
         content: (
-          <div className="global-settings-runtime-row" data-testid="global-settings-voice-runtime">
-            <HStack align="center" gap={1} className="global-settings-runtime-info">
-              <StatusDot variant={voiceDotVariant} isPulsing={runtime.voiceSummary.tone === 'active'} label={runtime.voiceSummary.label} />
-              <VStack gap={0} className="global-settings-runtime-text">
-                <Text size="sm" weight="medium" maxLines={1} data-testid="global-settings-voice-runtime-label">
-                  {runtime.voiceSummary.label}
+          <div className="global-settings-switch-row global-settings-local-voice-row" data-testid="global-settings-voice-runtime">
+            <div className="global-settings-local-voice-meta">
+              <span className="global-settings-local-voice-title" data-testid="global-settings-voice-runtime-label">
+                本地实时语音
+              </span>
+              {localVoiceUnsupported && (
+                <Text type="caption" color="secondary" maxLines={1}>
+                  当前设备暂不支持，自动使用浏览器听写
                 </Text>
-                <Text type="caption" color={runtime.voiceSummary.tone === 'danger' ? 'danger' : 'secondary'} maxLines={1}>
+              )}
+              {!localVoiceUnsupported && runtime.voiceSummary.state === 'error' && localVoiceEnabled && (
+                <Text type="caption" color="danger" maxLines={1}>
                   {runtime.voiceSummary.detail}
                 </Text>
-              </VStack>
-            </HStack>
-            {runtime.voiceSummary.actionKind && (
-              <Button size="sm" variant="secondary" isDisabled={runtime.voiceActionBusy}
-                data-testid="global-settings-voice-runtime-action"
-                onClick={() => void runtime.prepareLocalVoice()}>
-                {runtime.voiceSummary.actionLabel}
-              </Button>
-            )}
+              )}
+            </div>
+            <div className="global-settings-local-voice-control">
+              {localVoiceDownloading && localVoiceSwitchOn && (
+                <span className="global-settings-voice-progress" data-testid="global-settings-voice-progress">
+                  <StatusDot variant="accent" isPulsing label="正在下载本地语音模型" />
+                  <span>{localVoiceProgressLabel}</span>
+                </span>
+              )}
+              <Switch size="sm" label="本地实时语音" isLabelHidden isDisabled={localVoiceUnsupported}
+                data-testid="global-settings-local-voice"
+                value={localVoiceSwitchOn}
+                onChange={checked => {
+                  preferencesStore?.setLocalVoiceEnabled(checked);
+                  if (checked && !localVoiceUnsupported && ['idle', 'partial', 'error'].includes(runtime.voiceSummary.state)) {
+                    void runtime.prepareLocalVoice();
+                  }
+                }} />
+            </div>
           </div>
         ),
       };
@@ -560,9 +592,10 @@ export function GlobalSettingsDrawerBody({
 
     return list;
   }, [
-    sections, builtInSections, isPublicReview, voiceDotVariant,
-    runtime.voiceSummary, runtime.voiceActionBusy, runtime.prepareLocalVoice,
-    runtime.bots, runtime.activeBotId, runtime.chooseDefaultBot,
+    sections, builtInSections, isPublicReview,
+    onlineBots, runtime.activeBotId, runtime.chooseDefaultBot,
+    runtime.voiceSummary, runtime.prepareLocalVoice,
+    localVoiceEnabled, localVoiceUnsupported, localVoiceDownloading, localVoiceSwitchOn, localVoiceProgressLabel,
     failedAvatars, markAvatarFailed,
   ]);
 
@@ -605,21 +638,22 @@ export function GlobalSettingsDrawerBody({
     if (currentCategory.id === 'shortcuts') {
       return (
         <section className="global-settings-section" data-setting-id="shortcuts" data-testid="global-settings-shortcuts">
-          <ShortcutGroupsList groups={shortcutGroups} className="global-settings-shortcuts" />
+          {shortcutGroups.map(([group, shortcuts]) => (
+            <SettingsGroup key={group} title={group} groupId={`shortcuts-${group}`} compact>
+              <ShortcutRowList shortcuts={shortcuts} />
+            </SettingsGroup>
+          ))}
         </section>
       );
     }
     if (currentCategory.id === 'profile') {
       return (
         <section className="global-settings-section" data-setting-id="profile" data-testid="global-settings-profile-panel">
-          <div className="global-settings-group">
-            <h3 className="global-settings-group-title">身份信息</h3>
-            <div className="global-settings-card">
-              <ReviewAuthorEditor profile={profile} onChangeName={onChangeName} onSelectPreset={onSelectPreset}
-                onUploadFile={onUploadFile} onResetAvatar={onResetAvatar} disabled={disabled}
-                error={error} onErrorChange={setError} showHeader={false} />
-            </div>
-          </div>
+          <SettingsGroup title="身份信息" groupId="profile-identity">
+            <ReviewAuthorEditor profile={profile} onChangeName={onChangeName} onSelectPreset={onSelectPreset}
+              onUploadFile={onUploadFile} onResetAvatar={onResetAvatar} disabled={disabled}
+              error={error} onErrorChange={setError} showHeader={false} />
+          </SettingsGroup>
           {normalizedVersion && (
             <div className="global-settings-version-row" data-testid="global-settings-version-row">
               <Text type="caption" color="tertiary">版本</Text>
@@ -635,16 +669,13 @@ export function GlobalSettingsDrawerBody({
     return groups.length > 0 ? (
       <section className="global-settings-section" data-setting-id={currentCategory.id}>
         {groups.map(group => (
-          <div key={group.id} className="global-settings-group" data-group-id={group.id}>
-            {group.label && <h3 className="global-settings-group-title">{group.label}</h3>}
-            <div className="global-settings-group-body">
-              {group.items.map(section => (
-                <div key={section.id} data-setting-id={section.id}>
-                  {section.content}
-                </div>
-              ))}
-            </div>
-          </div>
+          <SettingsGroup key={group.id} title={group.label} groupId={group.id} compact={group.compact}>
+            {group.items.map(section => (
+              <div key={section.id} className="global-settings-card-part" data-setting-id={section.id}>
+                {section.content}
+              </div>
+            ))}
+          </SettingsGroup>
         ))}
       </section>
     ) : null;

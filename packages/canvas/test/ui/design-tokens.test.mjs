@@ -101,7 +101,7 @@ const pairedThemeTokens = [
   '--colors-success', '--colors-warning', '--colors-danger',
   '--colors-cursor-outline', '--colors-pin-summary-border', '--colors-pin-summary-text',
   '--flow-link-color', '--flow-link-label-bg',
-  '--fill-hover', '--fill-selected', '--fill-control', '--fill-thumb',
+  '--fill-hover', '--fill-selected', '--fill-control', '--fill-input', '--fill-input-hover', '--edge-input', '--fill-thumb',
   '--glass-surface-opaque', '--glass-surface', '--glass-card-surface', '--glass-card-border',
   '--liquid-glass-surface', '--liquid-glass-shadow', '--liquid-glass-bubble-bg', '--liquid-glass-bubble-shadow',
   '--edge-weak', '--edge-highlight', '--edge-scroll', '--glass-shadow-popup', '--pin-elevation',

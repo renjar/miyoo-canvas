@@ -15,6 +15,7 @@ function environment(saved = {}) {
 }
 
 const defaultVoiceFields = {
+  localVoiceEnabled: true,
   commentDefaultInput: 'text',
   voiceApiConfig: { apiBaseUrl: '', apiKey: '', model: '' },
   voiceAutoPolish: true,

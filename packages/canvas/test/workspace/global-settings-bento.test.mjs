@@ -299,4 +299,87 @@ describe('全局设置单层面板、快捷键编排、渲染隔离与语音运�
       mod.resetGlobalSettingsRuntimeCache();
     }
   });
+
+  test('[业务] 4 个 Tab 结构一致性、在线 Bot 过滤、语音输入统一分组卡、画布色块内置标签与 localVoiceEnabled 持久化', async () => {
+    const mod = await loadBundledModule(`${canvasRoot}/src/workspace/global-settings-menu.jsx`, {
+      shimReactDom: true,
+      jsx: 'automatic',
+    });
+    const { createPreferencesStore } = await import('../../src/workspace/preferences.mjs');
+
+    // 1) 过滤不在线 Bot：仅保留在线/可用态
+    const filteredBots = mod.filterOnlineBots([
+      { id: 'b-online', status: 'online' },
+      { id: 'b-avail', status: 'available' },
+      { id: 'b-busy', status: 'busy' },
+      { id: 'b-offline', status: 'offline' },
+      { id: 'b-paused', status: 'away' },
+      { id: 'b-err', status: 'error' },
+    ]);
+    assert.deepEqual(filteredBots.map(b => b.id), ['b-online', 'b-avail', 'b-busy']);
+
+    // 2) localVoiceEnabled 偏好持久化
+    const storageMap = new Map();
+    const fakeBrowser = {
+      document: { documentElement: { dataset: {} } },
+      localStorage: {
+        getItem: key => storageMap.get(key) ?? null,
+        setItem: (key, val) => storageMap.set(key, String(val)),
+        removeItem: key => storageMap.delete(key),
+      },
+    };
+    const prefStore = createPreferencesStore(fakeBrowser);
+    assert.equal(prefStore.getSnapshot().localVoiceEnabled, true);
+    prefStore.setLocalVoiceEnabled(false);
+    assert.equal(prefStore.getSnapshot().localVoiceEnabled, false);
+    assert.equal(createPreferencesStore(fakeBrowser).getSnapshot().localVoiceEnabled, false);
+
+    // 3) 4 个 Tab（含快捷键页）结构一致性：统一使用 .global-settings-group / .global-settings-group-title / .global-settings-card
+    const baseProps = {
+      drawerId: 'settings-consistency-test',
+      open: true,
+      onClose: () => {},
+      onExited: () => {},
+      triggerLabel: '全局设置',
+      profile: { name: '阿杰', avatar: { kind: 'preset', id: 'p1' } },
+      serverMode: 'local',
+      appVersion: '0.15.0',
+    };
+
+    for (const tabId of ['appearance', 'ai-voice', 'shortcuts', 'profile']) {
+      const html = renderToStaticMarkup(React.createElement(mod.GlobalSettingsDrawerBody, {
+        ...baseProps,
+        initialCategory: tabId,
+      }));
+      assert.match(html, /class="global-settings-group"/, `${tabId} 页必须使用统一 SettingsGroup`);
+      assert.match(html, /class="global-settings-group-title"/, `${tabId} 页必须使用统一组标题`);
+      assert.match(html, /class="global-settings-card/, `${tabId} 页必须使用统一分组卡片`);
+      assert.doesNotMatch(html, /ui-section-header/, `${tabId} 页不得混入 SectionHeader`);
+    }
+
+    // 4) 外观与画布页：仅 2 张分组卡（外观 / 画布），画布色块按钮内置弱化标签、无外层套壳
+    const appearanceHtml = renderToStaticMarkup(React.createElement(mod.GlobalSettingsDrawerBody, {
+      ...baseProps,
+      initialCategory: 'appearance',
+    }));
+    const appearanceCards = appearanceHtml.match(/class="global-settings-card(?:\s|")/g) ?? [];
+    assert.equal(appearanceCards.length, 2, '外观与画布页仅包含「外观」「画布」2 张统一分组卡');
+    assert.match(appearanceHtml, /data-bg="charcoal"[^>]*data-canvas-bg-swatch="charcoal"[^>]*class="global-settings-bg-swatch"/);
+    assert.match(appearanceHtml, /class="global-settings-bg-swatch-label"/);
+    assert.doesNotMatch(appearanceHtml, /global-settings-bg-preview/, '画布背景不再套外层小卡片');
+
+    // 5) AI 与语音页：语音输入合并单卡且 4 个开关按序排布，彻底删除 SegmentedControl 与立即准备按钮
+    const aiVoiceHtml = renderToStaticMarkup(React.createElement(mod.GlobalSettingsDrawerBody, {
+      ...baseProps,
+      initialCategory: 'ai-voice',
+    }));
+    assert.doesNotMatch(aiVoiceHtml, /astryx-segmented-control/, '默认使用语音评论不再使用分段条');
+    assert.doesNotMatch(aiVoiceHtml, /global-settings-voice-runtime-action/, '本地实时语音不再使用右侧立即准备按钮');
+    const localVoiceIdx = aiVoiceHtml.indexOf('data-testid="global-settings-local-voice"');
+    const defaultVoiceIdx = aiVoiceHtml.indexOf('data-testid="global-settings-comment-input"');
+    const autoPolishIdx = aiVoiceHtml.indexOf('data-testid="global-settings-voice-auto-polish"');
+    const autoStructureIdx = aiVoiceHtml.indexOf('data-testid="global-settings-voice-auto-structure"');
+    assert.ok(localVoiceIdx > 0 && defaultVoiceIdx > localVoiceIdx && autoPolishIdx > defaultVoiceIdx && autoStructureIdx > autoPolishIdx,
+      '语音输入分组内 4 个开关应严格按 本地实时语音 → 默认使用语音评论 → 自动顺句润色 → 语音后自动整理修改单 排布');
+  });
 });

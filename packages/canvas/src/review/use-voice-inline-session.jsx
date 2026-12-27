@@ -156,10 +156,11 @@ export function useVoiceInlineSession({
     const seedOffset = Number.isInteger(insertOffset) ? insertOffset : seedText.length;
     const target = String(id || '').includes(':followup:') ? 'followup' : 'composer';
     setLive(prev => ({ ...prev, finalText: seedText, activeClause: '', insertOffset: seedOffset, target, isPolishing: false }));
-    const streamStatus = await runtimeRef.current.checkAndPrepareStream();
-    void runtimeRef.current.checkAndPreparePolish();
+    const localVoiceEnabled = preferencesStore?.getSnapshot()?.localVoiceEnabled !== false;
+    const streamStatus = localVoiceEnabled ? await runtimeRef.current.checkAndPrepareStream() : { state: 'disabled' };
+    if (localVoiceEnabled) void runtimeRef.current.checkAndPreparePolish();
 
-    if (streamStatus?.state === 'ready' && isVoiceRecordingSupported()) {
+    if (localVoiceEnabled && streamStatus?.state === 'ready' && isVoiceRecordingSupported()) {
       try {
         const client = createVoiceLocalStreamClient({
           onPartial: partial => { if (streamClientRef.current === client) updatePartial(partial); },

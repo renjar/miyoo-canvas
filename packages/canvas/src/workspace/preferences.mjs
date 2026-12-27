@@ -3,6 +3,7 @@ import { canvasBgIds } from './canvas-background.mjs';
 const fontSizeStorageKey = 'miyoo-font-size';
 const canvasBgStorageKey = 'miyoo-canvas-bg';
 const hideDeviceNotchStorageKey = 'miyoo-hide-device-notch';
+const localVoiceEnabledStorageKey = 'miyoo-local-voice-enabled';
 const commentDefaultInputStorageKey = 'miyoo-comment-default-input';
 const voiceApiConfigStorageKey = 'miyoo-voice-api-config';
 const voiceAutoPolishStorageKey = 'miyoo-voice-auto-polish';
@@ -37,6 +38,7 @@ export function createPreferencesStore(browser) {
   let fontSize = 'standard';
   let canvasBg = 'default';
   let hideDeviceNotch = true;
+  let localVoiceEnabled = true;
   let commentDefaultInput = 'text';
   let voiceApiConfig = { ...EMPTY_VOICE_API_CONFIG };
   let voiceAutoPolish = true;
@@ -50,6 +52,10 @@ export function createPreferencesStore(browser) {
     const savedHideDeviceNotch = browser.localStorage.getItem(hideDeviceNotchStorageKey);
     if (savedHideDeviceNotch === 'true' || savedHideDeviceNotch === 'false') {
       hideDeviceNotch = savedHideDeviceNotch === 'true';
+    }
+    const savedLocalVoiceEnabled = browser.localStorage.getItem(localVoiceEnabledStorageKey);
+    if (savedLocalVoiceEnabled === 'true' || savedLocalVoiceEnabled === 'false') {
+      localVoiceEnabled = savedLocalVoiceEnabled === 'true';
     }
     const savedCommentInput = browser.localStorage.getItem(commentDefaultInputStorageKey);
     if (COMMENT_INPUT_MODES.includes(savedCommentInput)) {
@@ -86,6 +92,7 @@ export function createPreferencesStore(browser) {
       snapshot?.fontSize === fontSize
       && snapshot.canvasBg === canvasBg
       && snapshot.hideDeviceNotch === hideDeviceNotch
+      && snapshot.localVoiceEnabled === localVoiceEnabled
       && snapshot.commentDefaultInput === commentDefaultInput
       && snapshot.voiceApiConfig?.apiBaseUrl === voiceApiConfig.apiBaseUrl
       && snapshot.voiceApiConfig?.apiKey === voiceApiConfig.apiKey
@@ -97,6 +104,7 @@ export function createPreferencesStore(browser) {
       fontSize,
       canvasBg,
       hideDeviceNotch,
+      localVoiceEnabled,
       commentDefaultInput,
       voiceApiConfig: { ...voiceApiConfig },
       voiceAutoPolish,
@@ -141,6 +149,17 @@ export function createPreferencesStore(browser) {
       hideDeviceNotch = value;
       try {
         browser.localStorage.setItem(hideDeviceNotchStorageKey, String(hideDeviceNotch));
+      } catch {
+        // 仍然在当前会话应用选择。
+      }
+      apply();
+    },
+    setLocalVoiceEnabled(next) {
+      const value = Boolean(next);
+      if (localVoiceEnabled === value) return;
+      localVoiceEnabled = value;
+      try {
+        browser.localStorage.setItem(localVoiceEnabledStorageKey, String(localVoiceEnabled));
       } catch {
         // 仍然在当前会话应用选择。
       }

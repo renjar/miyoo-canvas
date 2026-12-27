@@ -1234,11 +1234,6 @@ html[data-input-modality="keyboard"] .global-settings-nav-item:focus-visible {
   font: var(--typography-caption);
   letter-spacing: var(--typography-caption-letter-spacing);
 }
-.global-settings-group-body {
-  display: flex;
-  flex-direction: column;
-  gap: var(--spacing-md);
-}
 .global-settings-block {
   display: flex;
   flex-direction: column;
@@ -1259,13 +1254,55 @@ html[data-input-modality="keyboard"] .global-settings-nav-item:focus-visible {
   background: var(--glass-card-surface);
 }
 .global-settings-card--compact {
-  padding: var(--spacing-sm) var(--spacing-md);
-  gap: var(--spacing-xs);
+  padding: var(--spacing-xs) var(--spacing-md);
+  gap: 0;
+}
+.global-settings-card-part + .global-settings-card-part {
+  border-top: var(--divider-height) solid var(--fill-hover);
+  padding-block-start: var(--spacing-md);
+}
+.global-settings-card--compact .global-settings-card-part + .global-settings-card-part {
+  padding-block-start: 0;
+}
+.global-settings-switch-stack {
+  display: flex;
+  flex-direction: column;
+}
+.global-settings-switch-stack .global-settings-switch-row + .global-settings-switch-row {
+  border-top: var(--divider-height) solid var(--fill-hover);
 }
 .global-settings-switch-row {
   display: flex;
   align-items: center;
-  min-block-size: 36px;
+  min-block-size: 40px;
+}
+.global-settings-local-voice-row {
+  justify-content: space-between;
+  gap: var(--spacing-sm);
+}
+.global-settings-local-voice-meta {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-xxs);
+  min-inline-size: 0;
+}
+.global-settings-local-voice-title {
+  color: var(--colors-text);
+  font: var(--typography-body);
+}
+.global-settings-local-voice-control {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-sm);
+  flex: none;
+}
+.global-settings-voice-progress {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-xs);
+  color: var(--colors-text-secondary);
+  font: var(--typography-caption);
+  font-variant-numeric: tabular-nums;
 }
 .global-settings-fields-stack {
   display: flex;
@@ -1275,7 +1312,7 @@ html[data-input-modality="keyboard"] .global-settings-nav-item:focus-visible {
 .global-settings-legacy-stt {
   padding-block-start: var(--spacing-sm);
 }
-/* 3 列可视化选择卡（主题预览卡 + Aa 字阶卡 + 画布背景色块卡）：无边框无线条，靠表面色阶与选中徽标区分。 */
+/* 3 列可视化选择项（主题预览 + Aa 字阶 + 画布背景色块）：直排在统一大分组卡内，无白上套白/卡中套卡。 */
 .global-settings-theme-grid,
 .global-settings-font-grid,
 .global-settings-bg-grid {
@@ -1286,11 +1323,11 @@ html[data-input-modality="keyboard"] .global-settings-nav-item:focus-visible {
 .global-settings-choice-card {
   display: flex;
   flex-direction: column;
-  gap: var(--spacing-sm);
-  padding: var(--spacing-sm);
+  gap: var(--spacing-xs);
+  padding: var(--spacing-xs);
   border: 0;
-  border-radius: var(--rounded-lg);
-  background: var(--glass-card-surface);
+  border-radius: var(--rounded-md);
+  background: var(--fill-input);
   color: var(--colors-text-secondary);
   cursor: pointer;
   text-align: start;
@@ -1431,14 +1468,52 @@ html[data-input-modality="keyboard"] .global-settings-choice-card:focus-visible 
 .global-settings-font-sample--standard { font-size: 1.05em; }
 .global-settings-font-sample--large { font-size: 1.38em; }
 .global-settings-font-sample--xlarge { font-size: 1.72em; }
-/* 画布背景 6 预设大面积无边框色块预览（卡片本体复用 .global-settings-choice-card） */
-.global-settings-bg-preview {
-  display: block;
+/* 画布背景 6 预设：色块即圆角按钮容器，内置弱化文字按双主题对比度令牌自适应，无外层套壳。 */
+.global-settings-bg-swatch {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-xs);
   inline-size: 100%;
-  block-size: 32px;
+  block-size: 40px;
+  padding-inline: var(--spacing-md);
   border: 0;
   border-radius: var(--rounded-md);
   background-color: var(--canvas-swatch);
+  color: var(--canvas-swatch-label);
+  cursor: pointer;
+  text-align: start;
+}
+.global-settings-bg-swatch:hover {
+  color: var(--canvas-swatch-label-active);
+}
+.global-settings-bg-swatch[data-selected="true"] {
+  color: var(--canvas-swatch-label-active);
+}
+html[data-input-modality="keyboard"] .global-settings-bg-swatch:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+.global-settings-bg-swatch-label {
+  font: var(--typography-caption);
+  color: inherit;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.global-settings-bg-swatch[data-selected="true"] .global-settings-bg-swatch-label {
+  font-weight: 600;
+}
+.global-settings-bg-swatch-check {
+  display: inline-grid;
+  place-items: center;
+  inline-size: 16px;
+  block-size: 16px;
+  border-radius: var(--rounded-full);
+  flex: none;
+  background: var(--canvas-swatch-label-active);
+  color: var(--canvas-swatch);
 }
 .global-settings-bot-list {
   display: flex;
@@ -1497,11 +1572,10 @@ html[data-input-modality="keyboard"] .global-settings-bot-row:focus-visible {
   justify-content: space-between;
   gap: var(--spacing-sm);
   min-inline-size: 0;
-  min-block-size: 48px;
-  padding: var(--spacing-sm) var(--spacing-md);
+  min-block-size: 40px;
+  padding-block: var(--spacing-xs);
   border: 0;
-  border-radius: var(--rounded-lg);
-  background: var(--glass-card-surface);
+  background: transparent;
 }
 .global-settings-runtime-info {
   flex: 1 1 auto;
@@ -1510,34 +1584,14 @@ html[data-input-modality="keyboard"] .global-settings-bot-row:focus-visible {
 .global-settings-runtime-text {
   min-inline-size: 0;
 }
-.global-settings-shortcuts {
-  display: flex;
-  flex-direction: column;
-  gap: var(--spacing-xl);
-}
-.global-settings-shortcuts .ui-shortcut-group {
-  display: flex;
-  flex-direction: column;
-  gap: var(--spacing-sm);
-}
-.global-settings-shortcuts .ui-shortcut-group .ui-section-header {
-  margin: 0;
-  padding-inline: var(--spacing-xs);
-  color: var(--colors-text-tertiary);
-  font: var(--typography-caption);
-  letter-spacing: var(--typography-caption-letter-spacing);
-}
-.global-settings-shortcuts .ui-shortcut-list {
+/* 快捷键页直接复用 SettingsGroup + ShortcutRowList，仅定义卡片内行定高与极轻分隔线。 */
+.global-settings-card .ui-shortcut-list {
   gap: 0;
-  padding: var(--spacing-xs) var(--spacing-md);
-  border: 0;
-  border-radius: var(--rounded-lg);
-  background: var(--glass-card-surface);
 }
-.global-settings-shortcuts .ui-shortcut-row {
+.global-settings-card .ui-shortcut-row {
   min-block-size: 36px;
 }
-.global-settings-shortcuts .ui-shortcut-row + .ui-shortcut-row {
+.global-settings-card .ui-shortcut-row + .ui-shortcut-row {
   border-top: var(--divider-height) solid var(--fill-hover);
 }
 .global-settings-version-row {
@@ -1602,21 +1656,26 @@ html[data-input-modality="keyboard"] .global-settings-bot-row:focus-visible {
   color: var(--colors-text);
 }
 .global-settings-panel .global-settings-section .review-author-popover { gap: var(--spacing-lg); }
-/* 输入框：36px 定高、8px 圆角、极简中性 fill-control 填充（无外描边），键盘聚焦用统一 focus ring。 */
-.global-settings-panel .global-settings-section .astryx-text-input.astryx-text-input {
+/* 设置/表单卡片内常规输入框统一消费 --fill-input / --fill-input-hover，与高密度属性微调槽 --fill-control 视觉分层，无外描边。 */
+:is(.global-settings-card, dialog[open]) .ui-input:not(.astryx-number-input) {
+  background-color: var(--fill-input);
+  box-shadow: none;
+}
+:is(.global-settings-card, dialog[open]) .ui-input:not(.astryx-number-input):hover {
+  background-color: var(--fill-input-hover);
+}
+.global-settings-card .ui-input {
   min-block-size: 36px;
   block-size: 36px;
   padding-inline: var(--spacing-md);
   border-radius: var(--rounded-md);
-  background-color: var(--fill-control);
-  box-shadow: none;
   color: var(--colors-text);
 }
-html[data-input-modality="keyboard"] .global-settings-panel .global-settings-section .astryx-text-input.astryx-text-input:focus-within {
+html[data-input-modality="keyboard"] .global-settings-card .ui-input:focus-within {
   box-shadow: 0 0 0 2px var(--focus-ring);
 }
-.global-settings-panel .astryx-text-input input { font: var(--typography-body); color: var(--colors-text); }
-.global-settings-panel .astryx-text-input input::placeholder { color: var(--colors-text-tertiary); }
+.global-settings-card .ui-input input { font: var(--typography-body); color: var(--colors-text); }
+.global-settings-card .ui-input input::placeholder { color: var(--colors-text-tertiary); }
 /* 头像：32px 圆，间距 12，选中环 2px + offset 2px 不被邻居压住。 */
 .global-settings-panel .review-portrait-grid {
   gap: 12px;

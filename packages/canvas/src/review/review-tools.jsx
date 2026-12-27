@@ -199,23 +199,27 @@ export function useReviewShortcuts(actions) {
   }, []);
 }
 
+export function ShortcutRowList({ shortcuts, className = 'ui-shortcut-list' }) {
+  return <div className={className}>
+    {shortcuts.map(({ keys, label, hint }) => <div className="ui-shortcut-row" key={label}>
+      <span className="ui-shortcut-label">
+        <span>{label}</span>
+        {hint && <Tooltip content={hint} placement="above" alignment="start" focusTrigger="always" hasHoverIndication={false}>
+          <button type="button" className="ui-shortcut-hint" aria-label={`${label}说明：${hint}`}>
+            <Glyph name="Info" size={12} />
+          </button>
+        </Tooltip>}
+      </span>
+      <KbdCombo keys={keys} />
+    </div>)}
+  </div>;
+}
+
 export function ShortcutGroupsList({ groups, className = 'ui-shortcut-grid', testId }) {
   return <div className={className} data-testid={testId}>
     {groups.map(([group, shortcuts]) => <section className="ui-shortcut-group" key={group}>
       <SectionHeader title={group} />
-      <div className="ui-shortcut-list">
-        {shortcuts.map(({ keys, label, hint }) => <div className="ui-shortcut-row" key={label}>
-          <span className="ui-shortcut-label">
-            <span>{label}</span>
-            {hint && <Tooltip content={hint} placement="above" alignment="start" focusTrigger="always" hasHoverIndication={false}>
-              <button type="button" className="ui-shortcut-hint" aria-label={`${label}说明：${hint}`}>
-                <Glyph name="Info" size={12} />
-              </button>
-            </Tooltip>}
-          </span>
-          <KbdCombo keys={keys} />
-        </div>)}
-      </div>
+      <ShortcutRowList shortcuts={shortcuts} />
     </section>)}
   </div>;
 }
