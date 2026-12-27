@@ -100,7 +100,13 @@ function createFakeIndexedDB() {
             const maybeComplete = () => {
               if (pending === 0 && !scheduledComplete) {
                 scheduledComplete = true;
-                queueMicrotask(() => tx.oncomplete?.());
+                queueMicrotask(() => {
+                  if (pending > 0) {
+                    scheduledComplete = false;
+                    return;
+                  }
+                  tx.oncomplete?.();
+                });
               }
             };
             const wrap = fn => {
@@ -259,6 +265,11 @@ describe('snapshot-store 持久化读写与加密隔离（#198）', () => {
     // 再写入 b2(10B) 触发 maxBytes=25（10+10+10=30 > 25）：应淘汰最久未读的 b1，保留 b0 与 b2。
     clock += 100;
     await store.set('b2\0v1', makeBlob('klmnopqrst'), { context });
+    assert.deepEqual(
+      getRawRecords(fakeIdb).map(item => item.snapshotKey).sort(),
+      ['b0\0v1', 'b2\0v1'],
+      'store.set 返回时同事务 LRU 删除必须已彻底落盘',
+    );
     assert.equal(await store.get('b1\0v1', { context }), null, '超出字节上限应按 LRU 淘汰最久未读项');
     assert.ok(await store.get('b0\0v1', { context }));
     assert.ok(await store.get('b2\0v1', { context }));
