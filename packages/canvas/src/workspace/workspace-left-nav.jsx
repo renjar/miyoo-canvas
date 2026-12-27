@@ -1,12 +1,14 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
-  Button,
+  Divider,
   DropdownMenu,
   IconButton,
   SideNav,
   SideNavCollapseButton,
   SideNavHeading,
+  SideNavItem,
+  SideNavSection,
   Tooltip,
 } from '../ui/controls';
 import { Glyph } from '../ui/icons';
@@ -14,7 +16,12 @@ import { PanelShell } from '../ui';
 import { useEscapeDismiss } from '../ui/use-overlay-dismiss';
 import { LeftTopSlot } from './workspace-slots';
 import { ThemeToggle } from './theme-toggle';
-import { LEFT_MAX_WIDTH, LEFT_MIN_WIDTH } from './workspace-layout-model.mjs';
+import {
+  LEFT_DEFAULT_WIDTH,
+  LEFT_RAIL_WIDTH,
+  normalizeLeftBaseWidth,
+  resolveLeftBounds,
+} from './workspace-layout-model.mjs';
 
 /**
  * 构建左栏「+ 新建」统一菜单条目：上段为场景/分组创建，下段为右栏扩展面板类型（无下段时不加分割线）。
@@ -192,18 +199,22 @@ function CollapsedSceneRail({ activeSceneTitle = '场景', children }) {
 }
 
 /**
- * 上块左栏固定贴边导航（复用 @astryxdesign/core SideNav + SideNavHeading + SideNavCollapseButton）：
- * - header：干净项目标题，不放折叠按钮；
- * - topContent：统一「+ 新建」主入口 + topSlot 固定扩展槽（公网评审模式隐藏）；
- * - children：场景列表（48px 窄条态悬停「场景」图标呼出悬浮场景菜单）；
- * - footerIcons：服务登录 / 主题切换 / 全局设置 + SideNavCollapseButton（公网评审模式裁剪本地工具）。
+ * 上块左栏固定贴边导航（对齐 Astryx 官方 shell-side-nav 模板，复用 SideNav + SideNavHeading + SideNavSection + SideNavItem + SideNavCollapseButton + Divider）：
+ * - header：置顶头像入口 + SideNavHeading 项目标题，不放折叠按钮；
+ * - topContent：SideNavSection（isHeaderHidden）下原生 SideNavItem「新建」入口 + topSlot + Divider（公网评审模式隐藏）；
+ * - children：场景列表（窄条态悬停「场景」图标呼出悬浮场景菜单）；
+ * - footerIcons：服务登录 / 主题切换 + SideNavCollapseButton（公网评审模式裁剪本地工具）；
+ * - 宽度：随 --ui-font-scale 自适应缩放，拖拽后按字号归一化记忆，双击拖拽线恢复默认自适应宽度。
  */
 export function WorkspaceLeftNav({
   title,
   collapsed = false,
-  width = 228,
+  width = LEFT_DEFAULT_WIDTH,
+  fontScale = 1,
+  baseWidth = null,
   onCollapsedChange,
   onWidthChange,
+  onResetWidth = null,
   isPublicReview = false,
   onCreateScene = null,
   onCreateCategory = null,
@@ -217,13 +228,20 @@ export function WorkspaceLeftNav({
 }) {
   const [resizing, setResizing] = useState(false);
   const dragRef = useRef(null);
+  const effectiveBaseWidth = baseWidth ?? normalizeLeftBaseWidth(width, fontScale);
+  const leftBounds = resolveLeftBounds(fontScale);
+  const renderedWidth = collapsed ? leftBounds.railWidth : Math.round(effectiveBaseWidth * leftBounds.fontScale);
+  const leftWidthCssVar = collapsed
+    ? `calc(${LEFT_RAIL_WIDTH}px * var(--ui-font-scale, 1))`
+    : `calc(${effectiveBaseWidth}px * var(--ui-font-scale, 1))`;
 
   useEffect(() => {
     if (!resizing) return undefined;
     function onMove(event) {
       if (!dragRef.current) return;
+      const bounds = resolveLeftBounds(fontScale);
       const delta = event.clientX - dragRef.current.startX;
-      const next = Math.max(LEFT_MIN_WIDTH, Math.min(LEFT_MAX_WIDTH, Math.round(dragRef.current.startWidth + delta)));
+      const next = Math.max(bounds.minWidth, Math.min(bounds.maxWidth, Math.round(dragRef.current.startWidth + delta)));
       onWidthChange?.(next);
     }
     function onUp() {
@@ -238,7 +256,7 @@ export function WorkspaceLeftNav({
       window.removeEventListener('pointerup', onUp);
       window.removeEventListener('pointercancel', onUp);
     };
-  }, [resizing, onWidthChange]);
+  }, [resizing, fontScale, onWidthChange]);
 
   const newMenuItems = isPublicReview
     ? []
@@ -277,41 +295,31 @@ export function WorkspaceLeftNav({
   const hasTopSlot = !isPublicReview && Boolean(leftTopSlotRegistry?.has?.());
   const topContentNode = !isPublicReview && (newMenuItems.length > 0 || hasTopSlot) ? (
     <div className="workspace-left-top" data-collapsed={collapsed || undefined}>
-      {newMenuItems.length > 0 && (
-        <DropdownMenu
-          placement={collapsed ? 'after' : 'below'}
-          alignment="start"
-          presentation="popover"
-          hasChevron={false}
-          menuWidth={168}
-          items={newMenuItems}
-          renderTrigger={props => (collapsed ? (
-            <Tooltip content="新建" placement="after" alignment="center" hasHoverIndication={false}>
-              <IconButton
+      <SideNavSection title="快捷操作" isHeaderHidden>
+        {newMenuItems.length > 0 && (
+          <DropdownMenu
+            placement={collapsed ? 'after' : 'below'}
+            alignment="start"
+            presentation="popover"
+            hasChevron={false}
+            menuWidth={168}
+            items={newMenuItems}
+            renderTrigger={props => (
+              <SideNavItem
                 {...props}
-                size="sm"
-                variant="ghost"
-                className="workspace-left-new-btn workspace-left-new-btn--rail"
+                className={['workspace-left-new-btn', collapsed && 'workspace-left-new-btn--rail'].filter(Boolean).join(' ')}
                 data-testid="left-nav-new-btn"
+                icon={<Glyph name="Plus" size={collapsed ? 16 : 15} />}
                 label="新建"
-                icon={<Glyph name="Plus" size={16} />}
               />
-            </Tooltip>
-          ) : (
-            <Button
-              {...props}
-              size="sm"
-              variant="secondary"
-              width="100%"
-              className="workspace-left-new-btn"
-              data-testid="left-nav-new-btn"
-              icon={<Glyph name="Plus" size={14} />}
-              label="新建"
-            />
-          ))}
-        />
-      )}
-      <LeftTopSlot registry={leftTopSlotRegistry} collapsed={collapsed} />
+            )}
+          />
+        )}
+        <LeftTopSlot registry={leftTopSlotRegistry} collapsed={collapsed} />
+      </SideNavSection>
+      <div className="workspace-left-top-divider" aria-hidden="true">
+        <Divider />
+      </div>
     </div>
   ) : null;
 
@@ -345,14 +353,14 @@ export function WorkspaceLeftNav({
       data-resizing={resizing ? 'true' : undefined}
       data-public-review={isPublicReview ? 'true' : undefined}
       data-testid="workspace-left-nav"
-      style={{ '--workspace-left-width': `${collapsed ? 48 : width}px` }}
+      style={{ '--workspace-left-width': leftWidthCssVar }}
     >
       <SideNav
         header={headerNode}
         topContent={topContentNode}
         footerIcons={footerIconsNode}
         collapsible={collapsibleConfig}
-        style={collapsed ? undefined : { width: '100%' }}
+        style={{ width: '100%' }}
       >
         {collapsed ? (
           <CollapsedSceneRail activeSceneTitle={activeSceneTitle}>
@@ -370,10 +378,18 @@ export function WorkspaceLeftNav({
           role="separator"
           aria-orientation="vertical"
           aria-label="调整左侧导航宽度"
+          onDoubleClick={event => {
+            event.preventDefault();
+            onResetWidth?.();
+          }}
           onPointerDown={event => {
             if (event.button !== 0) return;
             event.preventDefault();
-            dragRef.current = { startX: event.clientX, startWidth: width };
+            const measured = event.currentTarget?.parentElement?.getBoundingClientRect?.().width;
+            dragRef.current = {
+              startX: event.clientX,
+              startWidth: Number.isFinite(measured) && measured > 0 ? measured : renderedWidth,
+            };
             setResizing(true);
           }}
         />

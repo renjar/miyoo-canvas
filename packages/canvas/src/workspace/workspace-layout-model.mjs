@@ -7,7 +7,7 @@
  */
 
 export const LEFT_RAIL_WIDTH = 48;
-export const LEFT_DEFAULT_WIDTH = 228;
+export const LEFT_DEFAULT_WIDTH = 240;
 export const LEFT_MIN_WIDTH = 180;
 export const LEFT_MAX_WIDTH = 340;
 export const CANVAS_MIN_WIDTH = 360;
@@ -28,6 +28,45 @@ function clamp(value, min, max) {
   const num = Number(value);
   if (!Number.isFinite(num)) return min;
   return Math.max(min, Math.min(max, Math.round(num)));
+}
+
+function normalizeFontScale(fontScale) {
+  const num = Number(fontScale);
+  if (!Number.isFinite(num) || num <= 0) return 1;
+  return num;
+}
+
+/**
+ * 按当前字体缩放倍率计算左栏各边界宽度（基数定义在 fontScale = 1 时）。
+ */
+export function resolveLeftBounds(fontScale = 1) {
+  const scale = normalizeFontScale(fontScale);
+  return {
+    fontScale: scale,
+    railWidth: Math.round(LEFT_RAIL_WIDTH * scale),
+    defaultWidth: Math.round(LEFT_DEFAULT_WIDTH * scale),
+    minWidth: Math.round(LEFT_MIN_WIDTH * scale),
+    maxWidth: Math.round(LEFT_MAX_WIDTH * scale),
+  };
+}
+
+/**
+ * 将当前字号下的渲染像素宽归一化为标准字号逻辑基数，用于持久化与跨字号等比缩放。
+ */
+export function normalizeLeftBaseWidth(renderedWidth, fontScale = 1) {
+  const scale = normalizeFontScale(fontScale);
+  const num = Number(renderedWidth);
+  if (!Number.isFinite(num) || num <= 0) return LEFT_DEFAULT_WIDTH;
+  return clamp(num / scale, LEFT_MIN_WIDTH, LEFT_MAX_WIDTH);
+}
+
+/**
+ * 由标准字号逻辑基数与当前字体缩放倍率算出实际渲染宽度。
+ */
+export function resolveLeftRenderedWidth(baseWidth, fontScale = 1) {
+  const bounds = resolveLeftBounds(fontScale);
+  const normalizedBase = clamp(baseWidth ?? LEFT_DEFAULT_WIDTH, LEFT_MIN_WIDTH, LEFT_MAX_WIDTH);
+  return clamp(normalizedBase * bounds.fontScale, bounds.minWidth, bounds.maxWidth);
 }
 
 /**
@@ -81,6 +120,10 @@ export function writeLeftCollapsedPref(storage, collapsed) {
 
 export function writeLeftWidthPref(storage, width) {
   try {
+    if (width == null) {
+      storage?.removeItem?.(LAYOUT_STORAGE_KEYS.leftWidth);
+      return;
+    }
     storage?.setItem?.(LAYOUT_STORAGE_KEYS.leftWidth, String(clamp(width, LEFT_MIN_WIDTH, LEFT_MAX_WIDTH)));
   } catch {
     // 本机存储不可写时沿用会话状态。
@@ -98,13 +141,14 @@ export function writeRightWidthsPref(storage, widthsByKind) {
 /**
  * 窄桌面窗口挤压保底算法：
  * 1. 中栏画布保底 360px 安全宽度；
- * 2. 窗口收窄撑不下时优先自动将左栏缩为 48px 窄条（不覆写用户持久化偏好）；
+ * 2. 窗口收窄撑不下时优先自动将左栏缩为随字号缩放的窄条（不覆写用户持久化偏好）；
  * 3. 若仍撑不下则限制右栏最大宽度，确保零横向滚动条。
  */
 export function computeResponsiveLayout({
   viewportWidth = 1280,
   leftCollapsedPref = false,
   leftWidthPref = LEFT_DEFAULT_WIDTH,
+  fontScale = 1,
   rightOpen = false,
   rightDefaultWidth = RIGHT_DEFAULT_WIDTH,
   rightMinWidth = RIGHT_MIN_WIDTH,
@@ -136,9 +180,10 @@ export function computeResponsiveLayout({
     };
   }
 
+  const leftBounds = resolveLeftBounds(fontScale);
   const desiredLeftWidth = leftCollapsedPref
-    ? LEFT_RAIL_WIDTH
-    : clamp(leftWidthPref, LEFT_MIN_WIDTH, LEFT_MAX_WIDTH);
+    ? leftBounds.railWidth
+    : resolveLeftRenderedWidth(leftWidthPref, leftBounds.fontScale);
   const effectiveMinRight = Math.max(200, Math.min(rightMinWidth, rightMaxWidth));
   const desiredRightWidth = rightOpen
     ? clamp(rightPreferredWidth ?? rightDefaultWidth, effectiveMinRight, rightMaxWidth)
@@ -148,7 +193,7 @@ export function computeResponsiveLayout({
   if (rightOpen && rightFullscreen) {
     const autoCollapsedLeft = !leftCollapsedPref && (vw - desiredLeftWidth - CARD_OUTER_GUTTER < effectiveMinRight);
     const leftEffectiveCollapsed = leftCollapsedPref || autoCollapsedLeft;
-    const leftEffectiveWidth = leftEffectiveCollapsed ? LEFT_RAIL_WIDTH : desiredLeftWidth;
+    const leftEffectiveWidth = leftEffectiveCollapsed ? leftBounds.railWidth : desiredLeftWidth;
     const cardWidth = Math.max(0, vw - leftEffectiveWidth - CARD_OUTER_GUTTER);
     return {
       leftEffectiveCollapsed,
@@ -168,7 +213,7 @@ export function computeResponsiveLayout({
   if (!leftCollapsedPref && vw < neededWithPreferredLeft) {
     autoCollapsedLeft = true;
     leftEffectiveCollapsed = true;
-    leftEffectiveWidth = LEFT_RAIL_WIDTH;
+    leftEffectiveWidth = leftBounds.railWidth;
   }
 
   const availableCardWidth = Math.max(0, vw - leftEffectiveWidth - CARD_OUTER_GUTTER);

@@ -9,6 +9,14 @@ const voiceApiConfigStorageKey = 'miyoo-voice-api-config';
 const voiceAutoPolishStorageKey = 'miyoo-voice-auto-polish';
 const voiceAutoStructureStorageKey = 'miyoo-voice-auto-structure';
 const fontSizes = ['standard', 'large', 'xlarge'];
+export const FONT_SIZE_SCALES = Object.freeze({
+  standard: 1,
+  large: 1.15,
+  xlarge: 1.3,
+});
+export function resolveFontScale(fontSize) {
+  return FONT_SIZE_SCALES[fontSize] ?? 1;
+}
 export const COMMENT_INPUT_MODES = Object.freeze(['text', 'voice']);
 const EMPTY_VOICE_API_CONFIG = Object.freeze({ apiBaseUrl: '', apiKey: '', model: '' });
 

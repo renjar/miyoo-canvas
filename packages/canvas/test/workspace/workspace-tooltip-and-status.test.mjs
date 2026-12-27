@@ -28,7 +28,7 @@ test('右列底部状态栏收窄至 22px、垂直居中、已连接移至右侧
   const workspaceShellSource = readFileSync(path.join(canvasRoot, 'src/workspace/workspace-shell.jsx'), 'utf8');
   const docsBrowserCss = readFileSync(path.join(canvasRoot, 'src/docs-browser/docs-browser.css'), 'utf8');
 
-  assert.match(workspaceCss, /--workspace-status-height:\s*22px;/);
+  assert.match(workspaceCss, /--workspace-status-height:\s*calc\(22px \* var\(--ui-font-scale, 1\)\);/);
   const workspaceBlock = blockFor(workspaceCss, '.workspace');
   assert.equal(workspaceBlock.get('flex-direction'), 'row', '主骨架改为左列全高 + 右列纵向两段');
   assert.doesNotMatch(workspaceShellSource, /className="workspace-upper"/);
@@ -43,7 +43,7 @@ test('右列底部状态栏收窄至 22px、垂直居中、已连接移至右侧
   assert.match(docsBrowserCss, /\.docs-browser-viewport-host > div\s*\{[^}]*flex:\s*1 1 0;[^}]*block-size:\s*100%;/s, '网页文档视口应撑满整个右栏高度');
 
   const statusbar = blockFor(workspaceCss, '.workspace-statusbar');
-  assert.equal(statusbar.get('block-size'), 'var(--workspace-status-height)');
+  assert.equal(statusbar.get('min-block-size'), 'var(--workspace-status-height)');
   assert.equal(statusbar.get('gap'), 'var(--spacing-lg)');
   assert.equal(statusbar.get('display'), 'flex');
   assert.equal(statusbar.get('align-items'), 'center');

@@ -1127,7 +1127,7 @@ html[data-input-modality="keyboard"] .scene-icon-picker-item:focus-visible {
   inset-block: var(--spacing-xs);
   inset-inline-start: calc(var(--global-settings-left, 0px) + var(--spacing-xs));
   inset-inline-end: auto;
-  inline-size: min(540px, calc(100dvw - var(--global-settings-left, 0px) - var(--spacing-sm)));
+  inline-size: min(calc(540px * var(--ui-font-scale, 1)), calc(100dvw - var(--global-settings-left, var(--workspace-left-width, calc(240px * var(--ui-font-scale, 1)))) - 24px));
   max-inline-size: calc(100dvw - 2 * var(--spacing-xs));
   block-size: calc(100dvh - 2 * var(--spacing-xs));
   max-block-size: calc(100dvh - 2 * var(--spacing-xs));
@@ -1148,7 +1148,7 @@ html[data-input-modality="keyboard"] .scene-icon-picker-item:focus-visible {
 }
 .global-settings-main-layout {
   display: grid;
-  grid-template-columns: 148px minmax(0, 1fr);
+  grid-template-columns: minmax(120px, calc(148px * var(--ui-font-scale, 1))) minmax(0, 1fr);
   flex: 1 1 auto;
   min-block-size: 0;
   overflow: hidden;
@@ -1168,7 +1168,7 @@ html[data-input-modality="keyboard"] .scene-icon-picker-item:focus-visible {
   align-items: center;
   gap: var(--spacing-sm);
   inline-size: 100%;
-  min-block-size: 34px;
+  min-block-size: calc(34px * var(--ui-font-scale, 1));
   padding-inline: var(--spacing-sm);
   border: 0;
   border-radius: var(--rounded-hover-panel-item);
