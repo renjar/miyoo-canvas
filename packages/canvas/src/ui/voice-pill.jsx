@@ -486,7 +486,7 @@ export function VoiceMicIcon({ active = false, size = 18, levels = null }) {
               startX={startX}
               centerY={VOICE_MIC_CENTER_Y}
               gap={VOICE_MIC_BAR_GAP}
-              inkFill="var(--colors-text)"
+              inkFill="var(--colors-inspect)"
               accentFill="var(--colors-inspect)"
               reduced={reduced}
               dataAttr="data-voice-bar"

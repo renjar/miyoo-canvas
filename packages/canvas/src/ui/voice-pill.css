@@ -508,7 +508,20 @@
 }
 
 .ui-voice-mic-wrap[data-active="true"] {
-  color: var(--colors-text);
+  color: var(--colors-inspect);
+}
+
+button[data-recording="true"],
+[data-testid="companion-voice-trigger"][data-recording="true"],
+[data-testid="companion-followup-voice-trigger"][data-recording="true"] {
+  color: var(--colors-inspect);
+  background-color: color-mix(in srgb, var(--colors-inspect) 14%, transparent);
+}
+
+button[data-recording="true"]:hover,
+[data-testid="companion-voice-trigger"][data-recording="true"]:hover,
+[data-testid="companion-followup-voice-trigger"][data-recording="true"]:hover {
+  background-color: color-mix(in srgb, var(--colors-inspect) 20%, transparent);
 }
 
 @media (prefers-reduced-motion: reduce) {
