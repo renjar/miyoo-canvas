@@ -343,8 +343,12 @@ test('[业务] dispatchReviewKeydown：非输入态纯 Tab 跨按钮/画板/非�
   assert.equal(dispatchReviewKeydown(modalTab, actions, () => true, () => true), false);
   assert.equal(modalTab.defaultPrevented, false);
 
-  assert.equal(toggled, 7);
-  const panelToggleRow = SHORTCUT_GROUPS.flatMap(([, items]) => items).find(item => item.label === '收放面板');
+  const cmdBackslash = makeKeyEvent('\\', { metaKey: true });
+  assert.equal(dispatchReviewKeydown(cmdBackslash, actions, () => false, () => false), true);
+  assert.equal(cmdBackslash.defaultPrevented, true);
+  assert.equal(toggled, 8);
+
+  const panelToggleRow = SHORTCUT_GROUPS.flatMap(([, items]) => items).find(item => item.label === '全屏画布');
   assert.ok(panelToggleRow);
   assert.doesNotMatch(panelToggleRow.hint, /画布空白处/);
 });

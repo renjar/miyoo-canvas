@@ -297,11 +297,11 @@ test('[业务] 胶囊极简态音字同框、完整会话卡波浪线态、小�
     },
   };
 
-  // 1. 语音待命小精灵
+  // 1. 语音待命小精灵：移除贴纸角标，改为 MiyooAvatar 原生 5 条声纹变形
   const pillHtml = renderToStaticMarkup(React.createElement(CompanionPillButton, {
     pendingAskCount: 0,
     connected: true,
-    pillAvatarStatus: 'idle',
+    pillAvatarStatus: 'voice-ready',
     voiceReady: true,
     lookOffset: { x: 0, y: 0 },
     dragTilt: 0,
@@ -309,13 +309,15 @@ test('[业务] 胶囊极简态音字同框、完整会话卡波浪线态、小�
     contentFadeTransition: { duration: 0.1 },
   }));
   assert.match(pillHtml, /data-voice-ready="true"/);
-  assert.match(pillHtml, /data-testid="companion-pill-voice-dot"/);
+  assert.doesNotMatch(pillHtml, /companion-pill-voice-dot/);
+  assert.match(pillHtml, /data-status="voice-ready"/);
+  assert.match(pillHtml, /data-miyoo-layer="voice-bars"/);
   assert.match(pillHtml, /点击开麦，悬停打字/);
 
-  // 2. 胶囊极简态：音字同框（深色定稿 + 浅色半句），右侧仅麦克风（脉冲）+ 发送，无 VoicePill 与停止转文字按钮
+  // 2. 胶囊极简态：音字同框（深色定稿 + 浅色半句），右侧仅麦克风（4 根动态声纹竖条）+ 发送，无旧红圈脉冲与停止转文字按钮
   const capsuleHtml = renderToStaticMarkup(React.createElement(CompanionCapsule, {
     text: '把首页标题',
-    voice: voiceMock,
+    voice: { ...voiceMock, levels: [0.65, 0.88, 0.72, 0.6] },
     promptVoicePhase: 'recording',
     canSubmit: true,
     onSubmit: () => {},
@@ -325,7 +327,9 @@ test('[业务] 胶囊极简态音字同框、完整会话卡波浪线态、小�
   assert.match(capsuleHtml, /data-testid="companion-voice-text-draft"[^>]*>再调大一点</);
   assert.match(capsuleHtml, /data-testid="companion-voice-trigger"/);
   assert.match(capsuleHtml, /data-recording="true"/);
-  assert.match(capsuleHtml, /ui-voice-mic-ring/);
+  assert.match(capsuleHtml, /data-testid="voice-mic-bars"/);
+  assert.match(capsuleHtml, /data-voice-mode="loud"/);
+  assert.doesNotMatch(capsuleHtml, /ui-voice-mic-ring/);
   assert.match(capsuleHtml, /data-testid="companion-composer-send"/);
   assert.doesNotMatch(capsuleHtml, /data-testid="companion-voice-pill"/);
   assert.doesNotMatch(capsuleHtml, /停止录音并提炼/);
@@ -334,7 +338,7 @@ test('[业务] 胶囊极简态音字同框、完整会话卡波浪线态、小�
   const store = createCompanionStreamStore();
   const cardHtml = renderToStaticMarkup(React.createElement(CompanionSessionCard, {
     sceneId: 'scene-voice-dual',
-    voice: voiceMock,
+    voice: { ...voiceMock, levels: [0.18, 0.18, 0.18, 0.18] },
     voiceVisible: true,
     voicePhase: 'recording',
     voiceElapsedMs: 4200,
@@ -349,13 +353,25 @@ test('[业务] 胶囊极简态音字同框、完整会话卡波浪线态、小�
   assert.match(cardHtml, /data-testid="companion-voice-wave-strip"/);
   assert.match(cardHtml, /<canvas[^>]*class="ui-voice-pill-wave"/);
   assert.match(cardHtml, /data-testid="voice-wave-strip-timer"[^>]*>00:04</);
+  assert.match(cardHtml, /data-testid="voice-mic-bars"/);
+  assert.match(cardHtml, /data-voice-mode="silent"/);
+  assert.doesNotMatch(cardHtml, /ui-voice-mic-ring/);
   assert.doesNotMatch(cardHtml, /停止录音并提炼/);
 
   // 4. VoiceWaveStrip 与 VoiceMicIcon 受控行为校验
   const { VoiceMicIcon, VoiceWaveStrip } = await loadBundledModule('src/ui/voice-pill.jsx', { shimReactDom: true, jsx: 'automatic' });
   const idleMicHtml = renderToStaticMarkup(React.createElement(VoiceMicIcon, { active: false, size: 16 }));
   assert.doesNotMatch(idleMicHtml, /ui-voice-mic-ring/);
+  assert.doesNotMatch(idleMicHtml, /data-testid="voice-mic-bars"/);
   assert.doesNotMatch(idleMicHtml, /data-active="true"/);
+  const activeSilentMicHtml = renderToStaticMarkup(React.createElement(VoiceMicIcon, { active: true, size: 16, levels: [0.18, 0.18] }));
+  assert.match(activeSilentMicHtml, /data-active="true"/);
+  assert.match(activeSilentMicHtml, /data-testid="voice-mic-bars"/);
+  assert.match(activeSilentMicHtml, /data-voice-mode="silent"/);
+  assert.equal((activeSilentMicHtml.match(/data-voice-bar="/g) || []).length, 4);
+  const activeLoudMicHtml = renderToStaticMarkup(React.createElement(VoiceMicIcon, { active: true, size: 16, levels: [0.7, 0.9, 0.85, 0.65] }));
+  assert.match(activeLoudMicHtml, /data-voice-mode="loud"/);
+  assert.equal((activeLoudMicHtml.match(/data-accent="true"/g) || []).length, 2);
   const warnedStripHtml = renderToStaticMarkup(React.createElement(VoiceWaveStrip, { elapsedMs: 270_000, warned: true }));
   assert.match(warnedStripHtml, /data-warned="true"/);
   assert.match(warnedStripHtml, /04:30/);

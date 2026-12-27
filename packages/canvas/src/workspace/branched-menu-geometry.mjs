@@ -34,14 +34,19 @@ export function computeBranchMetrics({
 }
 
 /**
- * 将场景导航结构映射为 BranchedMenu 的默认分组列表：
- * - 单一扁平列表归入默认展开的「场景」分组；
- * - 存在多个命名分组时各自成支。
+ * 将场景导航结构映射为左侧极简菜单分组列表：
+ * - 无分组（单一扁平列表）保留 flat: true，直接平铺展示，不套「场景」折叠壳；
+ * - 存在命名分组时各自成组，用极简箭头 + 轻缩进展示。
  */
 export function resolveBranchedNavGroups(visibleGroups = []) {
   if (!Array.isArray(visibleGroups) || visibleGroups.length === 0) return [];
+  const onlyFlat = visibleGroups.length === 1 && Boolean(visibleGroups[0].flat || !visibleGroups[0].title);
+  if (onlyFlat) {
+    return [{ ...visibleGroups[0], flat: true, title: '' }];
+  }
   return visibleGroups.map(group => ({
     ...group,
+    flat: false,
     title: group.title || '场景',
   }));
 }

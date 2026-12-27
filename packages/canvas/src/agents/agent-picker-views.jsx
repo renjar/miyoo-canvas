@@ -138,7 +138,9 @@ export function AgentPickerSessionsView({
                     onSelectSession?.(agent);
                   }}
                 >
-                  <AgentTargetIcon agent={agent} size={15} />
+                  <span className="agent-picker-session-icon" aria-hidden="true">
+                    <AgentTargetIcon agent={agent} size={16} />
+                  </span>
                   <span className="agent-picker-session-main">
                     <span className="agent-picker-session-head" data-meta={showSessionMeta && statusText ? 'true' : undefined}>
                       <span className="agent-picker-session-title">{title}</span>
@@ -180,7 +182,7 @@ export function AgentPickerSessionsView({
               }}
             >
               <span className="agent-picker-footer-action-icon" aria-hidden="true">
-                <Glyph name="Plus" size={14} />
+                <Glyph name="Plus" size={15} />
               </span>
               <span className="agent-picker-footer-action-label">新建会话</span>
             </button>
@@ -199,7 +201,7 @@ export function AgentPickerSessionsView({
               }}
             >
               <span className="agent-picker-footer-action-icon" aria-hidden="true">
-                <Glyph name="Link2" size={14} />
+                <Glyph name="Link2" size={15} />
               </span>
               <span className="agent-picker-footer-action-label">关联已有会话</span>
             </button>
@@ -444,7 +446,7 @@ export function AgentPickerCreateView({
               }}
             >
               <span className="agent-picker-footer-action-icon" aria-hidden="true">
-                <Glyph name="Link2" size={14} />
+                <Glyph name="Link2" size={15} />
               </span>
               <span className="agent-picker-footer-action-label">关联已有会话</span>
             </button>

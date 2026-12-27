@@ -1,51 +1,117 @@
-export const canvasTabId = 'canvas';
+/**
+ * 工作台 4 个声明式扩展挂载口（布局壳与业务模块彻底解耦）：
+ * 1. createNewMenuRegistry: 左栏「+ 新建」与右栏标签条末尾 `+` 的统一菜单注册口；
+ * 2. createLeftTopSlotRegistry: 左栏上部固定扩展槽（topSlot，兼容展开与 48px 窄条态，无挂载不占高度）；
+ * 3. createRightPaneRegistry: 右栏多标签面板注册口（支持 singleton 单例/多开声明，切 Tab 保活不重载）；
+ * 4. createSlotRegistry: 底部通栏左右优先级状态槽（status-left / status-right，取消中段）。
+ */
 
-export function createTabRegistry() {
-  const types = new Map();
+export function createNewMenuRegistry() {
+  const entries = new Map();
   return {
-    register(type) {
-      if (!type.kind || !type.label || types.has(type.kind)) throw new Error('标签页类型无效或重复：' + type.kind);
-      types.set(type.kind, Object.freeze({ ...type }));
+    register(item) {
+      if (!item?.id || !item?.label || entries.has(item.id)) {
+        throw new Error('新建菜单项无效或重复：' + item?.id);
+      }
+      const section = item.section === 'pane' ? 'pane' : 'primary';
+      entries.set(item.id, Object.freeze({
+        order: 0,
+        ...item,
+        section,
+      }));
     },
-    get: kind => types.get(kind),
-    addable: () => [...types.values()].filter(type => type.kind !== canvasTabId),
-    create(kind, id) {
-      const type = types.get(kind);
-      if (!type || kind === canvasTabId) return null;
-      return { id, kind, title: type.label };
+    unregister(id) {
+      entries.delete(id);
+    },
+    primaryItems() {
+      return [...entries.values()]
+        .filter(item => item.section === 'primary')
+        .sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
+    },
+    paneItems() {
+      return [...entries.values()]
+        .filter(item => item.section === 'pane')
+        .sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
+    },
+    sections() {
+      return {
+        primary: this.primaryItems(),
+        pane: this.paneItems(),
+      };
     },
   };
 }
 
-export function closeWorkspaceTab(state, id) {
-  const index = state.tabs.findIndex(tab => tab.id === id);
-  if (id === canvasTabId || index === -1) return state;
-  const tabs = state.tabs.filter(tab => tab.id !== id);
-  return { tabs, active: state.active === id ? tabs[index - 1].id : state.active };
+export function createLeftTopSlotRegistry(initial = []) {
+  const entries = new Map();
+  const registry = {
+    register(item) {
+      if (!item?.id || typeof item.render !== 'function' || entries.has(item.id)) {
+        throw new Error('左栏上部扩展槽无效或重复：' + item?.id);
+      }
+      entries.set(item.id, Object.freeze({ order: 0, ...item }));
+    },
+    unregister(id) {
+      entries.delete(id);
+    },
+    entries() {
+      return [...entries.values()].sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
+    },
+    has() {
+      return entries.size > 0;
+    },
+  };
+  for (const item of initial) registry.register(item);
+  return registry;
 }
 
-export const slotNames = ['left-entry', 'left-footer', 'right-dock', 'status-left', 'status-agents', 'status-right'];
+export function createRightPaneRegistry(initial = []) {
+  const types = new Map();
+  const registry = {
+    register(type) {
+      if (!type?.kind || !type?.label || typeof type.render !== 'function' || types.has(type.kind)) {
+        throw new Error('右栏面板类型无效或重复：' + type?.kind);
+      }
+      types.set(type.kind, Object.freeze({
+        singleton: true,
+        addable: false,
+        defaultWidth: 340,
+        minWidth: 260,
+        maxWidth: 640,
+        ...type,
+      }));
+    },
+    unregister(kind) {
+      types.delete(kind);
+    },
+    get: kind => types.get(kind) ?? null,
+    list: () => [...types.values()],
+    addable: () => [...types.values()].filter(type => type.addable),
+  };
+  for (const item of initial) registry.register(item);
+  return registry;
+}
+
+export const slotNames = Object.freeze(['status-left', 'status-right']);
 
 export function createSlotRegistry(extensions = []) {
   const slots = new Map(slotNames.map(name => [name, new Map()]));
-  for (const { slot, id, render } of extensions) {
+  const register = ({ slot, id, render, priority = 0 }) => {
     const entries = slots.get(slot);
-    if (!entries || !id || typeof render !== 'function' || entries.has(id)) throw new Error('插槽扩展无效或重复：' + id);
-    entries.set(id, render);
-  }
+    if (!entries || !id || typeof render !== 'function' || entries.has(id)) {
+      throw new Error('状态槽扩展无效或重复：' + id);
+    }
+    entries.set(id, Object.freeze({ id, render, priority: Number(priority) || 0 }));
+  };
+  for (const extension of extensions) register(extension);
   return {
-    entries: name => [...(slots.get(name) ?? [])],
+    register,
+    unregister(slot, id) {
+      slots.get(slot)?.delete(id);
+    },
+    entries: name => [...(slots.get(name)?.values() ?? [])]
+      .sort((a, b) => b.priority - a.priority)
+      .map(entry => [entry.id, entry.render, entry.priority]),
     has: name => Boolean(slots.get(name)?.size),
   };
-}
-
-export function webpageUrl(input) {
-  const value = input.trim();
-  if (!/^https?:\/\//i.test(value)) return null;
-  try {
-    const url = new URL(value);
-    return url.username || url.password ? null : url.href;
-  } catch {
-    return null;
-  }
 }

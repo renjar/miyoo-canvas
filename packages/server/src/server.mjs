@@ -7,6 +7,8 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { assertValidPublicSessionSecret, loadCloudConfig } from './cloud-config.mjs';
 import { cleanRecentProjects, isBuiltinExampleProject } from './control.mjs';
+import { createDocsBrowserEngine } from './docs-browser-engine.mjs';
+import { handleDocsBrowserWsUpgrade } from './docs-browser-routes.mjs';
 import { createFrameContexts } from './frame-context.mjs';
 import { createOrcaHostAdapter } from './host-wakeup.mjs';
 import { createOrcaDirectManager } from './orca-direct.mjs';
@@ -110,6 +112,9 @@ export async function start(options = {}) {
   const capturedMiyooHome = miyooHome(options.miyooHome);
   const voiceSummarizer = createVoiceSummarizer({ miyooHomeDir: capturedMiyooHome, ...options.voiceSummarizerOptions });
   const browserSttManager = createBrowserSttManager({ miyooHomeDir: capturedMiyooHome, ...options.browserSttOptions });
+  const docsBrowserEngine = network.isPublicReview
+    ? null
+    : (options.docsBrowserEngine ?? createDocsBrowserEngine({ miyooHomeDir: capturedMiyooHome, ...options.docsBrowserOptions }));
   const explicitProjectProvided = options.project !== undefined;
   const dist = options.dist ?? resolveCanvasDist();
   const controlToken = randomBytes(32).toString('hex');
@@ -212,6 +217,7 @@ export async function start(options = {}) {
     directManager,
     voiceSummarizer,
     browserSttManager,
+    docsBrowserEngine,
     frames,
     wsRegistry,
     runtimes,
@@ -267,7 +273,7 @@ export async function start(options = {}) {
     }
     if (!isMainHost) {
       lastActivity = Date.now();
-      if (/^\/api\/(?:annotations\/media|open-external|board-snapshot|snapshot-(?:image|asset)|status|shutdown)$|^\/api\/(?:projects|changes|previews|boards|identities|mocks)(?:\/|$)|^\/[a-z0-9-]+\/api\/(?:boards\/|identities(?:\/|$)|mocks(?:\/|$)|snapshot-(?:image|asset)$)/.test(pathname)) {
+      if (/^\/api\/(?:annotations\/media|open-external|board-snapshot|snapshot-(?:image|asset)|status|shutdown)$|^\/api\/(?:projects|changes|previews|boards|identities|mocks|docs-browser)(?:\/|$)|^\/[a-z0-9-]+\/api\/(?:boards\/|identities(?:\/|$)|mocks(?:\/|$)|docs-browser(?:\/|$)|snapshot-(?:image|asset)$|project-icon$)/.test(pathname)) {
         return send(response, 421, `Host 不匹配，请使用 ${boundNetwork.origin}`);
       }
       if (hostMatch.kind === 'legacy-proxy') {
@@ -483,27 +489,53 @@ export async function start(options = {}) {
     }
   });
   const upgrades = new Set();
-  server.on('upgrade', (request, socket, head) => void handleWsUpgradeRequest({
-    request,
-    socket,
-    head,
-    boundNetwork,
-    release,
-    network,
-    cloudConfig,
-    rateLimiter,
-    resolveRuntimeForProxyHost,
-    resolveProxyTarget,
-    proxyUpgrade,
-    wsRegistry,
-    upgrades,
-  }));
+  server.on('upgrade', (request, socket, head) => {
+    const rawUrl = typeof request.url === 'string' ? request.url : '';
+    const upgradePath = rawUrl.split('?', 1)[0];
+    const docsWsMatch = /^(?:\/([^/]+))?\/api\/docs-browser\/ws$/.exec(upgradePath);
+    if (docsWsMatch) {
+      const hostMatch = boundNetwork ? boundNetwork.matchHost(request.headers.host ?? '') : { kind: 'invalid' };
+      if (!release || hostMatch.kind !== 'main') {
+        socket.destroy();
+        return;
+      }
+      const slug = docsWsMatch[1] || null;
+      const rt = slug ? runtimes.get(slug) : null;
+      handleDocsBrowserWsUpgrade({
+        request,
+        socket,
+        head,
+        origin: boundNetwork.origin,
+        isPublicReview: network.isPublicReview,
+        verifyPageToken: rt?.verifyPageToken ?? null,
+        engine: docsBrowserEngine,
+        upgrades,
+      });
+      return;
+    }
+    void handleWsUpgradeRequest({
+      request,
+      socket,
+      head,
+      boundNetwork,
+      release,
+      network,
+      cloudConfig,
+      rateLimiter,
+      resolveRuntimeForProxyHost,
+      resolveProxyTarget,
+      proxyUpgrade,
+      wsRegistry,
+      upgrades,
+    });
+  });
 
   close = async () => {
     if (closing) return;
     closing = true;
     clearInterval(idleTimer);
     handleProjectRequest.dispose?.();
+    await docsBrowserEngine?.dispose?.().catch(() => {});
     directManager.close();
     await browserSttManager.cancelDownload().catch(() => {});
     for (const rt of runtimes.values()) {
@@ -560,6 +592,7 @@ export async function start(options = {}) {
   } catch (error) {
     clearInterval(idleTimer);
     handleProjectRequest.dispose?.();
+    await docsBrowserEngine?.dispose?.().catch(() => {});
     directManager.close();
     for (const rt of runtimes.values()) {
       await rt.close().catch(() => {});

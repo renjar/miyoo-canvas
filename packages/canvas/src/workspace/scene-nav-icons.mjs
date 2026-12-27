@@ -71,3 +71,45 @@ export function sceneNavGlyph(kind, configuredIcon, scene) {
   if (resolved) return resolved;
   return matchSemanticIcon(scene) ?? defaultIcons[kind] ?? defaultIcons.section;
 }
+
+export const DEFAULT_CATEGORY_NAV_ICON = 'Folder';
+
+/**
+ * 解析一级分组左侧图标：命中合法 Lucide 白名单时返回自定义图标，否则回退克制默认 Folder。
+ */
+export function resolveCategoryNavIcon(configuredIcon) {
+  return resolveSceneNavIcon(configuredIcon) ?? DEFAULT_CATEGORY_NAV_ICON;
+}
+
+/**
+ * 规范化并更新一级分组自定义图标映射（项目级本地持久化，传入 null/空值即恢复默认）。
+ */
+export function updateCategoryIconMap(currentMap, groupId, nextIcon) {
+  const base = currentMap && typeof currentMap === 'object' ? { ...currentMap } : {};
+  const key = typeof groupId === 'string' ? groupId.trim() : '';
+  if (!key) return base;
+  if (nextIcon == null || nextIcon === '') {
+    delete base[key];
+    return base;
+  }
+  const resolved = resolveSceneNavIcon(nextIcon);
+  if (!resolved) return base;
+  base[key] = resolved;
+  return base;
+}
+
+/**
+ * 一级分组重命名后同步迁移本地自定义图标键（category:<oldTitle> → category:<newTitle>）。
+ */
+export function migrateCategoryIconKey(currentMap, oldGroupId, nextTitle) {
+  if (!currentMap || typeof currentMap !== 'object') return currentMap ?? {};
+  const oldKey = typeof oldGroupId === 'string' ? oldGroupId.trim() : '';
+  const trimmedTitle = typeof nextTitle === 'string' ? nextTitle.trim() : '';
+  if (!oldKey || !trimmedTitle || !Object.hasOwn(currentMap, oldKey)) return currentMap;
+  const nextKey = `category:${trimmedTitle}`;
+  if (nextKey === oldKey) return currentMap;
+  const next = { ...currentMap };
+  next[nextKey] = next[oldKey];
+  delete next[oldKey];
+  return next;
+}

@@ -555,7 +555,7 @@ export function CompanionSessionCard({
                 <IconButton size="sm" variant="ghost" className="companion-capsule-icon-btn csc-composer-icon-btn"
                   label={isInlineListening ? '暂停语音输入' : '语音追问'} tooltip={isInlineListening ? '暂停语音输入（可随时改字续录）' : '中文语音追问'}
                   data-testid="companion-followup-voice-trigger" data-recording={isInlineListening ? 'true' : undefined}
-                  icon={<VoiceMicIcon active={isInlineListening} size={18} />} isDisabled={sending || voicePhase === 'summarizing'} onClick={onToggleVoice} />
+                  icon={<VoiceMicIcon active={isInlineListening} size={18} levels={voice?.levels} />} isDisabled={sending || voicePhase === 'summarizing'} onClick={onToggleVoice} />
               ) : null}
               <ChatSendButton size="sm" className="companion-send-btn" data-testid="companion-followup-send"
                 sendIcon={<Glyph name="ArrowUp" size={18} />} isDisabled={(!displayFollowUpText.trim() && !hasPendingStyles && !isInlineListening) || sending}

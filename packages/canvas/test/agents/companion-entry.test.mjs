@@ -415,6 +415,7 @@ test('[业务] companion-entry（#130J / #130O）：44×44 品牌微光球 + Mot
   assert.deepEqual(PILL_DRAG_TRANSITION, { bounceStiffness: 420, bounceDamping: 28, power: 0.25, timeConstant: 180 });
   assert.equal(resolveCompanionPillAvatarStatus({ isDragging: true, isHovering: true }), 'dragging');
   assert.equal(resolveCompanionPillAvatarStatus({ isHovering: true }), 'hover');
+  assert.deepEqual([{ voiceReady: true }, { voiceReady: true, isHovering: true }, { voiceReady: true, isVoiceRecording: true, isHovering: true }, { voiceReady: true, isSceneWorking: true }, { voiceReady: true, pendingAskCount: 1 }].map(resolveCompanionPillAvatarStatus), ['voice-ready', 'hover', 'voice-recording', 'working', 'needs-you']);
   assert.equal(resolveCompanionRingStatus({ connected: false }), 'offline');
   assert.equal(resolveCompanionRingStatus({ hasError: true }), 'error');
   assert.equal(resolveCompanionRingStatus({ pendingAskCount: 1, isSceneWorking: true }), 'needs-you');

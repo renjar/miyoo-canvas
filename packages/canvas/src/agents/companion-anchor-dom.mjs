@@ -445,9 +445,9 @@ export function measureDomAnchor({
 }
 
 export const COMPANION_CHROME_SELECTORS = Object.freeze({
-  inspector: '#canvas-inspector:not([inert]):not([hidden])',
+  inspector: ':is(#canvas-inspector, .workspace-right-pane):not([inert]):not([hidden])',
   toolbar: '.canvas-controls',
-  leftPanel: '.desktop-panel--left:not([inert]):not([hidden])',
+  leftPanel: ':is(.workspace-left-shell, .desktop-panel--left):not([inert]):not([hidden])',
   bottomBar: '.workspace-statusbar',
 });
 

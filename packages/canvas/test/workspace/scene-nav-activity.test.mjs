@@ -108,6 +108,7 @@ async function loadMockedSceneModule(entry) {
             export const preloadLucideIcons = () => Promise.resolve({ loaded: false, icons: null, names: [] });
             export const useLucideIcons = () => ({ loaded: false, icons: null, names: [] });
             export const Button = props => ({ type: 'Button', props });
+            export const SideNavSection = ({ children }) => children;
             export const HStack = props => ({ type: 'HStack', props });
             export const VStack = props => ({ type: 'VStack', props });
             export const Popover = props => ({ type: 'Popover', props });
@@ -261,29 +262,38 @@ test('[业务] SceneIconPicker：工作态原位保留场景图标不替换且�
   }));
 });
 
-test('[业务] SceneNav：工作态保留左侧图标并在右侧渲染 14px 渐隐弧，折叠分组头保留箭头并紧邻 6px 呼吸微光点（#130S）', async () => {
+test('[业务] SceneNav：二级场景无左侧图标直齐分组名、平铺顶层与分组头支持左侧图标，右侧承载 14px 渐隐弧与折叠箭头（#130S / #244）', async () => {
   const { SceneDragOverlayRow, SceneEntry, SceneBranchSection } = await loadMockedSceneModule(
     'src/workspace/scene-nav.jsx',
   );
 
-  // 1) 拖拽浮层：左侧原位保留图标，右侧 .bm-item-status 承载 14px 渐隐弧
-  const overlayTree = withMockedWindow({}, () => SceneDragOverlayRow({
+  // 1) 拖拽浮层：分组二级场景无左侧图标，无分组平铺（showIcon=true）保留左侧图标，右侧 .bm-item-status 承载 14px 渐隐弧
+  const nestedOverlayTree = withMockedWindow({}, () => SceneDragOverlayRow({
     scene: { id: 'share', title: '分享相册引导', group: 'flow' },
     selected: false,
     width: 220,
     workingActivity: workingShare,
   }));
-  assert.equal(overlayTree.props['data-scene-working'], 'true');
-  const overlaySlot = findNode(overlayTree, n => n.type === 'span' && n.props?.className === 'bm-item-icon-slot');
-  assert.ok(overlaySlot?.props?.children?.props?.name, '左侧图标槽应保留原场景图标');
-  const overlayStatus = findNode(overlayTree, n => n.type === 'span' && n.props?.className === 'bm-item-status');
-  assert.equal(overlayStatus?.props?.children?.props?.size, 14);
-  assert.equal(overlayStatus?.props?.children?.props?.color, '#435AA8');
+  assert.equal(nestedOverlayTree.props['data-scene-working'], 'true');
+  assert.equal(findNode(nestedOverlayTree, n => n.type === 'span' && n.props?.className === 'bm-item-icon-slot'), null, '二级场景拖拽浮层不应渲染左侧图标');
+  const nestedOverlayStatus = findNode(nestedOverlayTree, n => n.type === 'span' && n.props?.className === 'bm-item-status');
+  assert.equal(nestedOverlayStatus?.props?.children?.props?.size, 14);
+  assert.equal(nestedOverlayStatus?.props?.children?.props?.color, '#435AA8');
 
-  // 2) SceneEntry：非编辑态与行内重命名态均保留左侧图标，右侧 .bm-item-status 渲染 14px 渐隐弧
+  const flatOverlayTree = withMockedWindow({}, () => SceneDragOverlayRow({
+    scene: { id: 'share', title: '分享相册引导', group: 'flow' },
+    selected: false,
+    width: 220,
+    showIcon: true,
+    workingActivity: workingShare,
+  }));
+  const overlaySlot = findNode(flatOverlayTree, n => n.type === 'span' && n.props?.className === 'bm-item-icon-slot');
+  assert.ok(overlaySlot?.props?.children?.props?.name, '无分组平铺拖拽浮层左侧应保留原场景图标');
+
+  // 2) SceneEntry：二级场景（默认 showIcon=false）不渲染左侧图标与 SceneIconPicker；无分组平铺（showIcon=true）保留左侧图标与换图标入口
   withMockedWindow({}, () => withHookHarness(({ reset }) => {
     reset();
-    const activeTree = SceneEntry({
+    const nestedTree = SceneEntry({
       scene: { id: 'share', title: '分享相册引导', group: 'flow' },
       selected: false,
       editing: false,
@@ -292,37 +302,52 @@ test('[业务] SceneNav：工作态保留左侧图标并在右侧渲染 14px 渐
       onSwitch: () => {},
       onUpdateGroupIcon: () => {},
     });
-    assert.equal(activeTree.props['data-scene-working'], 'true');
-    const picker = findNode(activeTree, n => typeof n.type === 'function' && n.type.name === 'SceneIconPicker');
-    assert.equal(picker?.props?.working, true);
-    assert.equal(picker?.props?.workingTitle, 'Claude · 构建中（分享引导页）');
-    const statusSlot = findNode(activeTree, n => n.type === 'span' && n.props?.className === 'bm-item-status');
-    assert.equal(statusSlot?.props?.children?.props?.size, 14);
-    assert.equal(statusSlot?.props?.children?.props?.color, '#435AA8');
-    const tooltip = findNode(activeTree, n => n.type === 'Tooltip' || (typeof n.type === 'function' && n.type.name === 'Tooltip'));
+    assert.equal(nestedTree.props['data-scene-working'], 'true');
+    assert.equal(findNode(nestedTree, n => n.type === 'span' && n.props?.className === 'bm-item-icon-slot'), null, '二级场景不应渲染左侧图标槽');
+    assert.equal(findNode(nestedTree, n => typeof n.type === 'function' && n.type.name === 'SceneIconPicker'), null, '二级场景不应渲染 SceneIconPicker');
+    const nestedStatus = findNode(nestedTree, n => n.type === 'span' && n.props?.className === 'bm-item-status');
+    assert.equal(nestedStatus?.props?.children?.props?.size, 14);
+    assert.equal(nestedStatus?.props?.children?.props?.color, '#435AA8');
+    const tooltip = findNode(nestedTree, n => n.type === 'Tooltip' || (typeof n.type === 'function' && n.type.name === 'Tooltip'));
     assert.ok(tooltip, '工作态场景行应展示悬停详情 Tooltip');
     const tooltipText = JSON.stringify(tooltip.props?.content ?? '');
     assert.match(tooltipText, /Claude/);
     assert.match(tooltipText, /分享引导页/);
 
     reset();
-    const editTree = SceneEntry({
+    const flatTree = SceneEntry({
+      scene: { id: 'share', title: '分享相册引导', group: 'flow' },
+      selected: false,
+      editing: false,
+      showIcon: true,
+      canSort: false,
+      workingActivity: workingShare,
+      onSwitch: () => {},
+      onUpdateGroupIcon: () => {},
+    });
+    const picker = findNode(flatTree, n => typeof n.type === 'function' && n.type.name === 'SceneIconPicker');
+    assert.equal(picker?.props?.working, true);
+    assert.equal(picker?.props?.workingTitle, 'Claude · 构建中（分享引导页）');
+
+    reset();
+    const editFlatTree = SceneEntry({
       scene: { id: 'share', title: '分享相册引导', group: 'flow' },
       selected: true,
       editing: true,
+      showIcon: true,
       canSort: false,
       workingActivity: workingShare,
       onSwitch: () => {},
       onRenameGroup: () => {},
     });
-    const slot = findNode(editTree, n => n.type === 'span' && n.props?.className === 'bm-item-icon-slot');
-    assert.ok(slot?.props?.children?.props?.name, '编辑态左侧图标槽保留原场景图标');
-    const editStatus = findNode(editTree, n => n.type === 'span' && n.props?.className === 'bm-item-status');
+    const slot = findNode(editFlatTree, n => n.type === 'span' && n.props?.className === 'bm-item-icon-slot');
+    assert.ok(slot?.props?.children?.props?.name, '无分组平铺编辑态左侧图标槽保留原场景图标');
+    const editStatus = findNode(editFlatTree, n => n.type === 'span' && n.props?.className === 'bm-item-status');
     assert.equal(editStatus?.props?.children?.props?.size, 14);
     assert.equal(editStatus?.props?.children?.props?.color, '#435AA8');
   }));
 
-  // 3) 折叠分类头：收起且内部有工作场景时保留右侧 ChevronDown 箭头，并在其左侧紧邻渲染 6px 呼吸微光点
+  // 3) 一级分组头：左侧 16px 图标支持换图标，最右侧为折叠箭头，折叠态有工作场景时箭头左侧紧邻 6px 呼吸微光点
   withMockedWindow({}, () => withHookHarness(({ reset }) => {
     const categoryActivity = {
       active: true,
@@ -342,23 +367,32 @@ test('[业务] SceneNav：工作态保留左侧图标并在右侧渲染 14px 渐
         expanded: false,
         onToggle: () => {},
         onSwitch: () => {},
-        rowHeight: 36,
         sceneActivityById: { share: workingShare },
         categoryActivity,
+        canEditCategoryIcon: true,
+        onUpdateCategoryIcon: () => {},
       });
     };
 
     const section = render();
     assert.equal(section.props['data-has-working'], 'true');
-    const headBtn = findNode(section, n => n.type === 'button' && n.props?.className === 'bm-section-head');
-    assert.ok(headBtn);
-    assert.match(headBtn.props.title, /分享相册引导/);
-    const children = Array.isArray(headBtn.props.children) ? headBtn.props.children.filter(Boolean) : [];
+    const headRow = findNode(section, n => n.type === 'div' && n.props?.className === 'bm-section-head');
+    assert.ok(headRow, '一级分组头外层应为 .bm-section-head 容器以避免按钮嵌套');
+    const iconSlot = findNode(headRow, n => n.type === 'span' && n.props?.className === 'bm-section-icon-slot');
+    assert.ok(iconSlot, '一级分组头左侧应渲染 .bm-section-icon-slot');
+    const catPicker = findNode(iconSlot, n => typeof n.type === 'function' && n.type.name === 'SceneIconPicker');
+    assert.equal(catPicker?.props?.currentIcon, 'Folder', '未自定义时一级分组默认展示 Folder 图标');
+    const toggleBtn = findNode(headRow, n => n.type === 'button' && n.props?.className === 'bm-section-toggle');
+    assert.ok(toggleBtn, '一级分组头应包含 .bm-section-toggle 折叠按钮');
+    assert.match(toggleBtn.props.title, /分享相册引导/);
+    const children = Array.isArray(toggleBtn.props.children) ? toggleBtn.props.children.filter(Boolean) : [];
+    const titleIdx = children.findIndex(n => n?.type === 'span' && n.props?.className === 'bm-section-title');
     const dotIdx = children.findIndex(n => n?.type === 'span' && n.props?.className === 'bm-section-working-dot');
     const chevronIdx = children.findIndex(n => n?.type === 'span' && n.props?.className === 'bm-chevron');
-    assert.ok(dotIdx >= 0, '折叠工作态分组头应渲染 .bm-section-working-dot');
-    assert.equal(chevronIdx, dotIdx + 1, '呼吸微光点应紧邻在 .bm-chevron 左侧');
-    assert.equal(children[chevronIdx].props.children?.props?.name, 'ChevronDown');
+    assert.ok(titleIdx === 0, '分组标题应位于最左');
+    assert.ok(dotIdx > titleIdx, '折叠工作态分组头应渲染 .bm-section-working-dot');
+    assert.ok(chevronIdx === children.length - 1, '折叠箭头应位于分组头最右侧');
+    assert.equal(children[chevronIdx].props.children?.props?.name, 'ChevronRight');
   }));
 });
 

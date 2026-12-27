@@ -352,8 +352,8 @@ test('右上角全局设置入口仅保留头像，点击直接打开统一右�
   assert.match(menuSource, /id:\s*'font-size'[\s\S]*label:\s*'字体大小'[\s\S]*global-settings-font-size/);
   assert.match(menuSource, /<SettingsPanelSurface[\s\S]*global-settings-panel/);
 
-  const headerSource = readFileSync(path.join(canvasRoot, 'src/workspace/workspace-header.jsx'), 'utf8');
-  assert.match(headerSource, /<ThemeToggle\s+inCapsule\s*\/>/);
+  const leftNavSource = readFileSync(path.join(canvasRoot, 'src/workspace/workspace-left-nav.jsx'), 'utf8');
+  assert.match(leftNavSource, /<ThemeToggle\s*\/>/);
 
   const boardPropsSource = readFileSync(path.join(canvasRoot, 'src/board/board-properties.jsx'), 'utf8');
   assert.match(boardPropsSource, /画布全局[\s\S]*boardGlobal/);
@@ -372,7 +372,7 @@ test('右上角全局设置入口仅保留头像，点击直接打开统一右�
   const motionCss = readFileSync(path.join(canvasRoot, 'src/ui/motion/motion.css'), 'utf8');
   assert.doesNotMatch(shellCss, /dialog\.ui-drawer\.global-settings-drawer/, '废弃的 Drawer 覆盖补丁已彻底清除');
   assert.doesNotMatch(motionCss, /dialog\.ui-drawer\.global-settings-drawer/, '废弃的 Drawer 动效补丁已彻底清除');
-  assert.match(shellCss, /\.global-settings-panel\s*\{[\s\S]*inset-block:\s*var\(--spacing-sm\)[\s\S]*inset-inline-end:\s*var\(--spacing-sm\)[\s\S]*block-size:\s*calc\(100dvh - 2 \* var\(--spacing-sm\)\)[\s\S]*background-color:\s*var\(--glass-drawer-surface\);[\s\S]*backdrop-filter:\s*var\(--glass-drawer-filter\);/);
+  assert.match(shellCss, /\.global-settings-panel\s*\{[\s\S]*inset-block:\s*var\(--spacing-xs\)[\s\S]*inset-inline-start:\s*calc\(var\(--global-settings-left,\s*0px\)\s*\+\s*var\(--spacing-xs\)\)[\s\S]*inset-inline-end:\s*auto;[\s\S]*inline-size:\s*min\(calc\(540px \* var\(--ui-font-scale, 1\)\),[\s\S]*background-color:\s*var\(--glass-drawer-surface\);[\s\S]*backdrop-filter:\s*var\(--glass-drawer-filter\);[\s\S]*\.global-settings-card\s*\{[\s\S]*border:\s*0;[\s\S]*background:\s*var\(--glass-card-surface\);[\s\S]*box-shadow:\s*none;/);
 
   const { ReviewAuthorEditor } = await loadBundledModule('src/review/review-author-popover.jsx');
   const editorMarkup = renderToStaticMarkup(React.createElement(ReviewAuthorEditor, {

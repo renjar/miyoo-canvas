@@ -22,75 +22,104 @@ function loadComponent(entry) {
   return loadBundledModule(entry, { shimReactDom: true, jsx: 'automatic' });
 }
 
-test('状态栏连接状态 Pill 与图标按钮使用相同的 --field-height 高度', () => {
+test('右列底部状态栏收窄至 22px、垂直居中、已连接移至右侧并展示本地语音模型状态（#244）', async () => {
   const workspaceCss = readFileSync(path.join(canvasRoot, 'src/workspace.css'), 'utf8');
   const shellCss = readFileSync(path.join(canvasRoot, 'src/ui/shell.css'), 'utf8');
-  const connection = blockFor(workspaceCss, '.workspace-connection');
-  const iconBtn = blockFor(shellCss, ':is(.ui-button, .ui-icon-button)');
-  assert.equal(connection.get('box-sizing'), 'border-box');
-  assert.equal(connection.get('block-size'), 'var(--field-height)');
-  assert.equal(connection.get('min-block-size'), 'var(--field-height)');
-  assert.equal(iconBtn.get('block-size'), 'var(--field-height)');
+  const workspaceShellSource = readFileSync(path.join(canvasRoot, 'src/workspace/workspace-shell.jsx'), 'utf8');
+  const docsBrowserCss = readFileSync(path.join(canvasRoot, 'src/docs-browser/docs-browser.css'), 'utf8');
+
+  assert.match(workspaceCss, /--workspace-status-height:\s*calc\(22px \* var\(--ui-font-scale, 1\)\);/);
+  const workspaceBlock = blockFor(workspaceCss, '.workspace');
+  assert.equal(workspaceBlock.get('flex-direction'), 'row', '主骨架改为左列全高 + 右列纵向两段');
+  assert.doesNotMatch(workspaceShellSource, /className="workspace-upper"/);
+
+  assert.equal(workspaceBlock.get('--workspace-card-border'), 'color-mix(in srgb, var(--colors-text) 10%, transparent)', '浅色主工作区边框使用 10% 半透明墨黑');
+  assert.match(workspaceCss, /:root\[data-theme="dark"\]\s*\.workspace\s*\{[^}]*--workspace-card-border:\s*color-mix\(in srgb, var\(--colors-text\) 9%, transparent\);/s, '深色主工作区边框使用 9% 半透明白');
+  assert.match(workspaceCss, /:root\[data-canvas-bg="charcoal"\]\s*\.workspace\s*\{[^}]*--workspace-card-border:\s*color-mix\(in srgb, var\(--canvas-text\) 10%, transparent\);/s, '浅色深炭画布主工作区边框使用 10% 白透');
+  const cardBlock = blockFor(workspaceCss, '.workspace-unified-card');
+  assert.equal(cardBlock.get('border'), '0', '主工作区外边框归零，改由顶层内边框承载');
+  const cardAfterBlock = blockFor(workspaceCss, '.workspace-unified-card::after');
+  const cardAfterShellBlock = blockFor(shellCss, '.workspace-unified-card::after');
+  assert.equal(cardAfterShellBlock.get('box-shadow'), 'inset 0 0 0 1px var(--workspace-card-border)', '顶层 ::after 内边框使用 var(--workspace-card-border)');
+  assert.equal(cardAfterBlock.get('pointer-events'), 'none', '内边框不拦截点击事件');
+  assert.equal(cardAfterBlock.get('z-index'), '9', '内边框位于画布与右栏顶层');
+  assert.equal(cardAfterShellBlock.get('border-radius'), 'inherit', '内边框贴合卡片圆角');
+  assert.match(workspaceCss, /\.workspace\[data-canvas-fullscreen="true"\]\s*\.workspace-unified-card::after,\s*\.workspace\[data-drawer="true"\]\s*\.workspace-unified-card::after\s*\{[^}]*content:\s*none;[^}]*display:\s*none;/s, '全屏与抽屉态隐藏内边框');
+  const rightPaneBlock = blockFor(workspaceCss, '.workspace-right-pane');
+  assert.equal(rightPaneBlock.get('border-inline-start'), '1px solid var(--workspace-card-border)', '右侧分屏线与主工作区内边框保持一致');
+  assert.equal(cardBlock.get('margin'), 'var(--spacing-xs) var(--spacing-xs) 0 0', '画布上右收紧至 4px 且底部 0 间距紧挨状态栏');
+  const cardShellBlock = blockFor(shellCss, '.workspace-unified-card');
+  assert.equal(cardShellBlock.get('box-shadow'), 'none', '去掉画布四周外阴影');
+  assert.equal(cardShellBlock.get('border-radius'), 'var(--rounded-lg)', '画布主区统一四角圆角');
+
+  assert.match(docsBrowserCss, /\.docs-browser-viewport-host > div\s*\{[^}]*flex:\s*1 1 0;[^}]*block-size:\s*100%;/s, '网页文档视口应撑满整个右栏高度');
+
+  const statusbar = blockFor(workspaceCss, '.workspace-statusbar');
+  assert.equal(statusbar.get('min-block-size'), 'var(--workspace-status-height)');
+  assert.equal(statusbar.get('gap'), 'var(--spacing-lg)');
+  assert.equal(statusbar.get('display'), 'flex');
+  assert.equal(statusbar.get('align-items'), 'center');
+  assert.equal(statusbar.get('justify-content'), 'space-between');
+
+  const { StatusBar, formatVoiceStatusBarSummary } = await loadComponent('src/workspace/status-bar.jsx');
+  assert.equal(formatVoiceStatusBarSummary({ state: 'ready', detail: 'ok' }, { localVoiceEnabled: true, loaded: true })?.text, '语音就绪');
+  assert.equal(formatVoiceStatusBarSummary({ state: 'downloading', progressPercent: 45 }, { localVoiceEnabled: true, loaded: true })?.text, '语音模型准备中 45%');
+  assert.equal(formatVoiceStatusBarSummary({ state: 'idle' }, { localVoiceEnabled: true, loaded: true })?.text, '语音待准备');
+  assert.equal(formatVoiceStatusBarSummary({ state: 'unsupported', isUnsupported: true }, { localVoiceEnabled: true, loaded: true }), null);
+  assert.equal(formatVoiceStatusBarSummary({ state: 'ready' }, { localVoiceEnabled: false, loaded: true }), null);
+
+  const markup = renderToStaticMarkup(React.createElement(StatusBar, {
+    connected: true,
+    hasAgents: true,
+    agents: [{ agentId: 'a1', displayName: 'Claude', status: 'working' }],
+    voiceStatus: { state: 'downloading', variant: 'accent', pulsing: true, text: '语音模型准备中 45%', title: '下载进度 45%' },
+    registry: { entries: () => [] },
+    message: { text: '已存到修改单', action: { label: '去连接', onClick: () => {} } },
+  }));
+  assert.match(markup, /data-slot="status-left"/);
+  assert.match(markup, /data-slot="status-right"[\s\S]*Claude 正在处理…[\s\S]*data-testid="workspace-status-voice"[\s\S]*语音模型准备中 45%[\s\S]*workspace-status-connection[\s\S]*已连接/);
+  assert.doesNotMatch(markup, /data-slot="status-left"[^>]*>[\s\S]*workspace-status-connection[\s\S]*data-slot="status-right"/, '已连接必须位于右侧段而非左侧段');
+  assert.match(markup, /data-testid="workspace-toast"/);
+
+  const publicMarkup = renderToStaticMarkup(React.createElement(StatusBar, {
+    connected: true,
+    isPublicReview: true,
+    voiceStatus: { state: 'ready', variant: 'success', pulsing: false, text: '语音就绪', title: '就绪' },
+    registry: { entries: () => [] },
+  }));
+  assert.doesNotMatch(publicMarkup, /workspace-status-voice/, '公网评审模式不展示本地语音模型状态');
 });
 
-test('右下角提示条位于状态栏之上且 z-index 高于状态栏，避免被右下角按钮遮挡', () => {
+test('右下角提示条位于画布安全底部间距之上且层级高于画布元素', () => {
   const workspaceCss = readFileSync(path.join(canvasRoot, 'src/workspace.css'), 'utf8');
-  const statusbar = blockFor(workspaceCss, '.workspace-statusbar');
   const notice = blockFor(workspaceCss, '.board-move-notice');
-  const statusZ = Number(statusbar.get('z-index'));
   const noticeZ = Number(notice.get('z-index'));
-  assert.ok(Number.isFinite(statusZ) && Number.isFinite(noticeZ) && noticeZ > statusZ, '提示条层级须高于底部状态栏');
+  assert.ok(Number.isFinite(noticeZ) && noticeZ >= 5, '提示条层级应高于画布元素');
   assert.equal(
     notice.get('inset'),
     'auto var(--workspace-gutter) var(--workspace-bottom-clearance) auto',
-    '提示条底部须抬高至 --workspace-bottom-clearance 以上避开右下角状态栏按钮',
+    '提示条底部须抬高至 --workspace-bottom-clearance 以上',
   );
 });
 
-function withEmbeddedHostWindow(fn) {
-  const hadWindow = Object.hasOwn(globalThis, 'window');
-  const prevWindow = globalThis.window;
-  const mockWin = {
-    navigator: {
-      userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/134.0.0.0 Electron/45.6.1 Safari/537.36',
-    },
-  };
-  mockWin.self = mockWin;
-  mockWin.top = mockWin;
-  globalThis.window = mockWin;
-  try {
-    return fn();
-  } finally {
-    if (hadWindow) globalThis.window = prevWindow;
-    else delete globalThis.window;
-  }
-}
-
-test('工作区顶栏「在系统浏览器打开」按钮使用居中下方 Tooltip 且不保留重复原生 title', async () => {
-  const { WorkspaceHeader } = await loadComponent('src/workspace/workspace-header.jsx');
-  const markup = withEmbeddedHostWindow(() => renderToStaticMarkup(React.createElement(WorkspaceHeader, {
-    title: '测试场景',
-    onToggleScenes: () => {},
-    scenesOpen: false,
-    narrow: false,
-    sceneId: 'main',
-    onStatus: () => {},
-  })));
-  const buttonMatch = markup.match(/<button[^>]*aria-label="在系统浏览器打开"[^>]*>/);
-  assert.ok(buttonMatch, '应渲染「在系统浏览器打开」按钮');
-  assert.equal(/\btitle=/.test(buttonMatch[0]), false, '使用 Tooltip 时不应再输出原生 title');
-  assert.match(markup, /data-glyph="Globe"/);
-  const source = readFileSync(path.join(canvasRoot, 'src/workspace/workspace-header.jsx'), 'utf8');
-  const tooltipMatch = source.match(/<Tooltip\b[^>]*>/);
-  assert.ok(tooltipMatch, '应使用 Tooltip 包裹「在系统浏览器打开」按钮');
-  assert.match(tooltipMatch[0], /\bcontent="在系统浏览器打开"/);
-  assert.match(tooltipMatch[0], /\bplacement="below"/);
-  assert.match(tooltipMatch[0], /\balignment="center"/);
+test('底部通栏状态条渲染左段连接态与右段 Agent 摘要，Toast 独立浮于状态条上方', async () => {
+  const { StatusBar } = await loadComponent('src/workspace/status-bar.jsx');
+  const markup = renderToStaticMarkup(React.createElement(StatusBar, {
+    connected: true,
+    hasAgents: true,
+    agents: [{ agentId: 'a1', displayName: 'Claude', status: 'working' }],
+    registry: { entries: () => [] },
+    message: { text: '已存到修改单', action: { label: '去连接', onClick: () => {} } },
+  }));
+  assert.match(markup, /data-slot="status-left"/);
+  assert.match(markup, /data-slot="status-right"/);
+  assert.doesNotMatch(markup, /data-slot="status-agents"/);
+  assert.match(markup, /Claude 正在处理…/);
+  assert.match(markup, /data-testid="workspace-toast"/);
 });
 
 test('右侧操作栏恢复抓手/鼠标箭头图标、默认不选中、空格选中抓手、不再具备路径动画且统一全局 Tooltip', async () => {
   const { CanvasToolbar } = await loadComponent('src/canvas/canvas-toolbar.jsx');
-  const { WorkspaceHeader, ScenePanelHeader } = await loadComponent('src/workspace/workspace-header.jsx');
   const markup = renderToStaticMarkup(React.createElement(CanvasToolbar, {
     onZoomCommand: () => {},
     onFocus: () => {},
@@ -153,27 +182,6 @@ test('右侧操作栏恢复抓手/鼠标箭头图标、默认不选中、空格�
   const editButtons = [...editMarkup.matchAll(/<button\b[^>]*>/g)].map(match => match[0]);
   assert.match(editButtons[0], /aria-pressed="false"/);
   assert.match(editButtons[1], /aria-pressed="true"/, '属性编辑模式选中第二个 MousePointer2 按钮');
-
-  const headerMarkup = renderToStaticMarkup(React.createElement(WorkspaceHeader, {
-    title: '测试场景',
-    onToggleScenes: () => {},
-    scenesOpen: true,
-    narrow: false,
-    sceneId: 'main',
-    onStatus: () => {},
-  }));
-  assert.match(headerMarkup, /workspace-scene-trigger[\s\S]*ui-path-glyph/, '左上角菜单入口图标应支持路径动画过渡');
-
-  const desktopSceneHeader = renderToStaticMarkup(React.createElement(ScenePanelHeader, {
-    narrow: false,
-    onToggle: () => {},
-  }));
-  assert.equal(/固定到左侧|取消固定|data-glyph="Pin"/.test(desktopSceneHeader), false, '桌面端左侧菜单右上角应移除重复的钉住按钮');
-  const narrowSceneHeader = renderToStaticMarkup(React.createElement(ScenePanelHeader, {
-    narrow: true,
-    onToggle: () => {},
-  }));
-  assert.match(narrowSceneHeader, /aria-label="关闭场景菜单"/, '窄屏抽屉模式保留关闭按钮');
 
   const source = readFileSync(path.join(canvasRoot, 'src/canvas/canvas-toolbar.jsx'), 'utf8');
   assert.equal(/keepFocus/.test(source), false, '右侧操作栏不应再使用 keepFocus 绕开全局 Tooltip');
@@ -288,17 +296,15 @@ test('官方品牌 SVG 图标完整渲染，且多个 Antigravity 图标实例 I
   }
 });
 
-test('左下角仅保留合体胶囊与主题按钮，轻 Toast 独立底部居中渲染，仅未连接显示红点', async () => {
+test('底部状态条轻 Toast 独立浮于状态条上方，不混入 status-left 区域', async () => {
   const { StatusBar } = await loadComponent('src/workspace/status-bar.jsx');
-  const { ChangeSheetTriggerPill } = await loadComponent('src/inspector/unified-change-sheet.jsx');
   const statusBarMarkup = renderToStaticMarkup(React.createElement(StatusBar, {
     connected: true,
     registry: { entries: () => [] },
-    changeSheetTrigger: React.createElement(ChangeSheetTriggerPill, { connected: true, count: 0 }),
     message: { text: '已存到修改单，暂未连接 Agent', action: { label: '去连接', onClick: () => {} } },
   }));
   const [leftSection, toastSection] = statusBarMarkup.split('<div class="workspace-toast-anchor"');
-  assert.match(leftSection, /data-testid="change-sheet-trigger"/);
+  assert.match(leftSection, /workspace-status-connection/);
   assert.equal(/workspace-toast/.test(leftSection), false, '轻提示不得混入 status-left 区域');
   assert.match(toastSection, /data-testid="workspace-toast-region"/);
   assert.match(toastSection, /data-testid="workspace-toast"/);
@@ -306,35 +312,8 @@ test('左下角仅保留合体胶囊与主题按钮，轻 Toast 独立底部居�
   assert.match(toastSection, /data-testid="workspace-toast-action"[\s\S]*?>去连接</);
 
   const workspaceCss = readFileSync(path.join(canvasRoot, 'src/workspace.css'), 'utf8');
-  const sheetCss = readFileSync(path.join(canvasRoot, 'src/inspector/unified-change-sheet.css'), 'utf8');
-  const shellCss = readFileSync(path.join(canvasRoot, 'src/ui/shell.css'), 'utf8');
-  const primitivesCss = readFileSync(path.join(canvasRoot, 'src/ui/primitives.css'), 'utf8');
-  const connection = blockFor(workspaceCss, '.workspace-connection');
-  const trigger = blockFor(sheetCss, '.workspace .change-sheet-trigger');
-  const iconOnly = blockFor(sheetCss, '.workspace .change-sheet-trigger[data-icon-only="true"]');
-  const singleIcon = blockFor(sheetCss, '.workspace .change-sheet-trigger[data-single-icon="true"]');
-  const hasCount = blockFor(sheetCss, '.workspace .change-sheet-trigger[data-has-count="true"]');
-  const triggerHover = blockFor(sheetCss, '.workspace .change-sheet-trigger:not([data-layout="toolbar"]):is(:hover, [data-hovered]):not(:disabled, [aria-disabled="true"])');
   const toast = blockFor(workspaceCss, '.workspace-toast');
-  assert.equal(trigger.get('block-size'), connection.get('block-size'));
-  assert.equal(trigger.get('min-block-size'), connection.get('min-block-size'));
-  assert.equal(trigger.get('font'), connection.get('font'));
-  assert.equal(iconOnly.get('padding'), '0 4px');
-  assert.equal(singleIcon.get('inline-size'), 'var(--field-height)');
-  assert.equal(hasCount.get('padding-inline'), '4px 10px');
-  assert.equal(hasCount.get('gap'), '6px');
-  assert.equal(triggerHover.get('background-color'), 'var(--glass-surface)');
-  assert.equal(triggerHover.get('color'), 'var(--colors-text)');
-  const shellTriggerHover = blockFor(shellCss, '.workspace .workspace-connection.change-sheet-trigger:not(:disabled, [aria-disabled="true"]):hover');
-  assert.equal(shellTriggerHover.get('background-color'), undefined);
-  assert.equal(shellTriggerHover.get('box-shadow'), 'var(--elevation-float)');
-  assert.equal(shellTriggerHover.get('transform'), 'none');
   assert.equal(toast.get('padding'), '6px 14px');
-  assert.doesNotMatch(shellCss, /\.change-sheet-trigger-count::before/);
-  assert.doesNotMatch(shellCss, /\.review-row\[data-selected\]::before/);
-  assert.doesNotMatch(primitivesCss, /\.scene-nav-item\[data-selected\]::before/);
-  assert.doesNotMatch(workspaceCss, /\.workspace-connection\[data-connected="true"\]::before/);
-  assert.equal(blockFor(shellCss, '.workspace-connection[data-connected="false"]::before').get('background'), 'var(--colors-danger)');
 });
 
 test('Issue #95: 悬停头像与多 Agent 摘要展示 sessionTitle，无标题时优雅回退', async () => {
@@ -363,37 +342,37 @@ test('Issue #95: 悬停头像与多 Agent 摘要展示 sessionTitle，无标题�
   assert.match(interactiveHtml, /aria-label="Antigravity #3"/);
 });
 
-test('右上角全局设置入口放入顶部导航栏 workspace-top-actions 与地球图标同行对齐', async () => {
-  const { WorkspaceHeader } = await loadComponent('src/workspace/workspace-header.jsx');
+test('全局设置头像入口位于左栏底部第一位（展开态与 48px 窄条态），顶部仅保留项目标题（#244）', async () => {
+  const { WorkspaceLeftNav } = await loadComponent('src/workspace/workspace-left-nav.jsx');
   const { GlobalSettingsMenu } = await loadComponent('src/workspace/global-settings-menu.jsx');
-  const markup = withEmbeddedHostWindow(() => renderToStaticMarkup(React.createElement(WorkspaceHeader, {
-    title: '测试场景',
-    onToggleScenes: () => {},
-    scenesOpen: false,
-    narrow: false,
-    sceneId: 'main',
-    onStatus: () => {},
-    globalSettings: React.createElement(
-      'div',
-      { className: 'workspace-top-action-chip', 'data-testid': 'comment-author-chip' },
-      React.createElement(GlobalSettingsMenu, {
-        profile: { name: '阿杰', avatar: { kind: 'preset', id: 'p1' } },
-      }),
-    ),
-  })));
-  assert.match(markup, /class="ui-tool-capsule workspace-top-actions"[\s\S]*data-glyph="Globe"[\s\S]*data-testid="comment-author-chip"[\s\S]*global-settings-trigger/);
+  const avatarChip = React.createElement(
+    'div',
+    { className: 'workspace-top-action-chip', 'data-testid': 'comment-author-chip' },
+    React.createElement(GlobalSettingsMenu, {
+      profile: { name: '阿杰', avatar: { kind: 'preset', id: 'p1' } },
+    }),
+  );
 
-  const workspaceCss = readFileSync(path.join(canvasRoot, 'src/workspace.css'), 'utf8');
+  const expandedMarkup = renderToStaticMarkup(React.createElement(WorkspaceLeftNav, {
+    title: '测试场景',
+    collapsed: false,
+    globalSettings: avatarChip,
+  }, React.createElement('div', null, '场景')));
+  const [expandedHeader, expandedFooter] = expandedMarkup.split('data-testid="left-nav-footer-icons"');
+  assert.doesNotMatch(expandedHeader, /global-settings-trigger/, '顶部 header 不应包含头像入口');
+  assert.match(expandedFooter, /data-testid="comment-author-chip"[\s\S]*global-settings-trigger[\s\S]*workspace-theme-toggle/);
+
+  const railMarkup = renderToStaticMarkup(React.createElement(WorkspaceLeftNav, {
+    title: '测试场景',
+    collapsed: true,
+    globalSettings: avatarChip,
+  }, React.createElement('div', null, '场景')));
+  const [railHeader, railFooter] = railMarkup.split('data-testid="left-nav-footer-icons"');
+  assert.doesNotMatch(railHeader, /global-settings-trigger/, '窄条态顶部 header 不应包含头像入口');
+  assert.match(railFooter, /data-testid="comment-author-chip"[\s\S]*global-settings-trigger[\s\S]*workspace-theme-toggle/);
+
   const shellCss = readFileSync(path.join(canvasRoot, 'src/ui/shell.css'), 'utf8');
-  const trigger = blockFor(workspaceCss, '.workspace-top-actions .global-settings-trigger');
   const avatar = blockFor(shellCss, '.review-avatar');
-  assert.equal(trigger.get('inline-size'), 'var(--tool-button-size)');
-  assert.equal(trigger.get('block-size'), 'var(--tool-button-size)');
-  assert.equal(trigger.get('min-inline-size'), 'var(--tool-button-size)');
-  assert.equal(trigger.get('min-block-size'), 'var(--tool-button-size)');
-  assert.equal(trigger.get('aspect-ratio'), '1');
-  assert.equal(trigger.get('padding'), '0');
-  assert.equal(trigger.get('flex-shrink'), '0');
   assert.equal(avatar.get('aspect-ratio'), '1');
   assert.equal(avatar.get('max-inline-size'), 'none');
   assert.equal(avatar.get('max-block-size'), 'none');

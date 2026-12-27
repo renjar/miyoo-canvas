@@ -17,10 +17,12 @@ import {
   STANDARD_ROW_GAP,
   UNGROUPED_ID,
 } from './constants.mjs';
+import { resolveSectionAvoidance } from './avoidance.mjs';
 import { flowLayout } from './placement.mjs';
-import { boardLocalPosition } from './scene-model.mjs';
+import { boardLocalPosition, createSceneModel } from './scene-model.mjs';
 import {
   collectDirectChildren,
+  collectSectionBoards,
   computeSectionExpandItems,
   hasExplicitSectionSize,
   nodeRectOf,
@@ -421,4 +423,212 @@ export function planAutoArrange({
   }
 
   return { items: [], movedBoardIds: [] };
+}
+
+function roundFrame(frame) {
+  if (!frame) return null;
+  return {
+    x: Math.round(frame.x),
+    y: Math.round(frame.y),
+    w: Math.round(frame.w),
+    h: Math.round(frame.h),
+  };
+}
+
+function applyPlannedItems(items, { workingNodes, beforeNodes, afterNodes, originalNodes }) {
+  for (const item of items) {
+    if (!Object.hasOwn(beforeNodes, item.id)) {
+      beforeNodes[item.id] = nodeRectOf(originalNodes[item.id]);
+    }
+    afterNodes[item.id] = item.after;
+    workingNodes[item.id] = item.after;
+  }
+}
+
+/**
+ * 显式重排或收紧一个或多个 Section（内部画板重排或保持原位，四周按 100px 收紧外框，并在必要时联动兄弟 Section 避让）。
+ *
+ * - `fitOnly: false`（默认）：复用 `planAutoArrange({ scope: { kind: 'section', sectionId } })` 重排内部画板并收紧外框；
+ * - `fitOnly: true`：不动内部画板相对坐标与世界位置，仅按内容包围盒 + 100px 四周内边距收紧外框。
+ * - 不破坏其他未指定 Section 的内部相对排布。
+ */
+export function planArrangeSections({
+  canvas = {},
+  layout = { nodes: {} },
+  devices = {},
+  sectionIds = [],
+  fitOnly = false,
+  colGap = STANDARD_COL_GAP,
+  rowGap = STANDARD_ROW_GAP,
+} = {}) {
+  const uniqueIds = [...new Set((sectionIds ?? []).filter(id => typeof id === 'string' && id.trim()).map(id => id.trim()))];
+  if (!uniqueIds.length) {
+    throw new Error('请至少指定一个 sectionId 或 sectionIds');
+  }
+
+  const originalNodes = layout?.nodes ?? {};
+  const initialModel = createSceneModel(canvas, layout, devices);
+  const groupById = new Map((canvas?.groups ?? []).map(group => [group.id, group]));
+  const pageIds = new Set((canvas?.pages ?? []).map(page => page.id));
+  const boardIds = new Set((canvas?.scenes ?? []).map(scene => scene.id));
+  const linkIds = new Set((canvas?.links ?? []).map(link => link.id));
+
+  for (const id of uniqueIds) {
+    if (!initialModel.sections?.has(id)) {
+      if (groupById.has(id)) {
+        throw new Error(`节点「${id}」是顶层导航场景，不是分组 Section（kind: "section"）`);
+      }
+      if (boardIds.has(id)) throw new Error(`节点「${id}」是画板，不是分组 Section`);
+      if (pageIds.has(id)) throw new Error(`节点「${id}」是页面，不是分组 Section`);
+      if (linkIds.has(id)) throw new Error(`节点「${id}」是连线，不是分组 Section`);
+      throw new Error(`找不到分组 Section：${id}`);
+    }
+    const boards = collectSectionBoards(initialModel, id);
+    if (!boards.length) {
+      throw new Error(`分组 Section「${id}」为空，没有可重排或收紧的画板`);
+    }
+  }
+
+  const workingNodes = Object.fromEntries(
+    Object.entries(originalNodes).map(([id, value]) => [id, value ? { ...value } : value]),
+  );
+  const beforeNodes = {};
+  const afterNodes = {};
+  const sectionMeta = [];
+
+  for (const id of uniqueIds) {
+    const curModel = createSceneModel(canvas, { ...layout, nodes: workingNodes }, devices);
+    const section = curModel.sections.get(id);
+    const beforeFrame = roundFrame(section?.frame);
+    let movedBoardCount = 0;
+
+    if (!fitOnly) {
+      const arranged = planAutoArrange({
+        model: curModel,
+        links: canvas?.links ?? [],
+        existingNodes: workingNodes,
+        scope: { kind: 'section', sectionId: id },
+        colGap,
+        rowGap,
+      });
+      movedBoardCount = arranged.movedBoardIds.length;
+      applyPlannedItems(arranged.items, { workingNodes, beforeNodes, afterNodes, originalNodes });
+
+      // 旧版无显式 w/h 的 Section：重排后按 100px 四周内边距物化显式外框节点。
+      if (!hasExplicitSectionSize(workingNodes[id])) {
+        const postModel = createSceneModel(canvas, { ...layout, nodes: workingNodes }, devices);
+        const postSection = postModel.sections.get(id);
+        const content = sectionContentBounds(collectSectionBoards(postModel, id), { includeHeading: false });
+        if (postSection && content) {
+          const nextFrame = {
+            x: Math.round(content.x),
+            y: Math.round(content.y),
+            w: Math.max(SECTION_MIN_WIDTH, Math.round(content.w)),
+            h: Math.max(SECTION_MIN_HEIGHT, Math.round(content.h)),
+          };
+          const materializeItems = planSectionLayoutNodes({
+            section: postSection,
+            nextFrame,
+            directChildren: collectDirectChildren(postModel, id),
+            existingNodes: workingNodes,
+            parentOrigin: sectionParentOrigin(postModel, postSection),
+          });
+          applyPlannedItems(materializeItems, { workingNodes, beforeNodes, afterNodes, originalNodes });
+        }
+      }
+    } else {
+      const allBoards = collectSectionBoards(curModel, id);
+      const content = sectionContentBounds(allBoards, { includeHeading: false });
+      if (section && content) {
+        const nextFrame = {
+          x: Math.round(content.x),
+          y: Math.round(content.y),
+          w: Math.max(SECTION_MIN_WIDTH, Math.round(content.w)),
+          h: Math.max(SECTION_MIN_HEIGHT, Math.round(content.h)),
+        };
+        const fitItems = planSectionLayoutNodes({
+          section,
+          nextFrame,
+          directChildren: collectDirectChildren(curModel, id),
+          existingNodes: workingNodes,
+          parentOrigin: sectionParentOrigin(curModel, section),
+        });
+        const filtered = fitItems.filter(item => !sameNodeRect(nodeRectOf(workingNodes[item.id]), item.after));
+        applyPlannedItems(filtered, { workingNodes, beforeNodes, afterNodes, originalNodes });
+      }
+    }
+
+    sectionMeta.push({ sectionId: id, title: section?.title ?? id, beforeFrame, movedBoardCount });
+  }
+
+  const postArrangeModel = createSceneModel(canvas, { ...layout, nodes: workingNodes }, devices);
+  const avoidanceSeedIds = sectionMeta
+    .filter(meta => {
+      const before = meta.beforeFrame;
+      const after = roundFrame(postArrangeModel.sections.get(meta.sectionId)?.frame);
+      if (!before || !after) return false;
+      return (
+        after.x < before.x
+        || after.y < before.y
+        || after.x + after.w > before.x + before.w
+        || after.y + after.h > before.y + before.h
+      );
+    })
+    .map(meta => meta.sectionId);
+  const avoidance = avoidanceSeedIds.length
+    ? resolveSectionAvoidance({
+        model: postArrangeModel,
+        canvas,
+        existingNodes: workingNodes,
+        originalNodes,
+        seedSectionIds: avoidanceSeedIds,
+        beforeNodes,
+        afterNodes,
+      })
+    : { movedIds: [] };
+
+  const finalNodes = { ...workingNodes };
+  for (const [id, value] of Object.entries(afterNodes)) {
+    finalNodes[id] = value;
+  }
+  const finalModel = createSceneModel(canvas, { ...layout, nodes: finalNodes }, devices);
+  const targetSet = new Set(uniqueIds);
+
+  const sections = sectionMeta.map(meta => {
+    const finalFrame = roundFrame(finalModel.sections.get(meta.sectionId)?.frame);
+    const resized = Boolean(
+      meta.beforeFrame && finalFrame
+      && (meta.beforeFrame.w !== finalFrame.w || meta.beforeFrame.h !== finalFrame.h),
+    );
+    return {
+      sectionId: meta.sectionId,
+      title: meta.title,
+      movedBoardCount: meta.movedBoardCount,
+      beforeFrame: meta.beforeFrame,
+      frame: finalFrame,
+      resized,
+    };
+  });
+
+  const avoidedSections = (avoidance.movedIds ?? [])
+    .filter(id => !targetSet.has(id) && finalModel.sections?.has(id))
+    .map(id => {
+      const sec = finalModel.sections.get(id);
+      return {
+        sectionId: id,
+        title: sec?.title ?? id,
+        frame: roundFrame(sec?.frame),
+      };
+    });
+
+  return {
+    fitOnly: Boolean(fitOnly),
+    changed: Object.keys(afterNodes).length > 0,
+    totalMovedBoards: sections.reduce((sum, item) => sum + item.movedBoardCount, 0),
+    sections,
+    avoidedSections,
+    before: beforeNodes,
+    after: afterNodes,
+    nodes: finalNodes,
+  };
 }

@@ -3,6 +3,56 @@ import { sameJson } from '../canvas/shared-utils.mjs';
 export const EXPAND_NO_NAVIGATION_NOTICE = '当前元素未触发页面跳转';
 export const EXPAND_BLOCKED_NOTICE = '不支持展开跨域或不安全协议链接';
 
+export async function persistExpandedSceneAndLink({
+  scene,
+  link,
+  sourceBoard,
+  sceneBoards = [],
+  latestData,
+  latestModel,
+  latestHistory,
+  patch,
+  getLatestLayoutEtag,
+  computeExpandedBoardPlacement,
+  toLocalPosition,
+  formatWriteError,
+}) {
+  const worldPos = computeExpandedBoardPlacement({ sourceBoard, sceneBoards });
+  const localPos = toLocalPosition(latestModel, sourceBoard, worldPos);
+  const existingLayoutNodes = latestData?.layout?.nodes ?? {};
+  const layoutNodesPatch = { [scene.id]: localPos };
+  for (const sibling of sceneBoards) {
+    if (sibling.parent !== sourceBoard.parent) continue;
+    if (Object.hasOwn(existingLayoutNodes, sibling.id)) continue;
+    layoutNodesPatch[sibling.id] = toLocalPosition(latestModel, sibling, { x: sibling.x, y: sibling.y });
+  }
+
+  if (latestHistory?.addScene) {
+    const res = await latestHistory.addScene(scene, {
+      link,
+      layoutNodes: layoutNodesPatch,
+    });
+    if (!res?.ok) {
+      return { ok: false, message: formatWriteError?.(res ?? { status: 500 }) ?? '保存失败' };
+    }
+    return { ok: true, res };
+  }
+  const canvasRes = await patch(
+    'canvas',
+    { op: 'addScene', scene, link },
+    latestData?.etags?.canvas,
+  );
+  if (!canvasRes?.ok) {
+    return { ok: false, message: formatWriteError?.(canvasRes ?? { status: 500 }) ?? '保存失败' };
+  }
+  const latestLayoutEtag = getLatestLayoutEtag?.() ?? latestData?.etags?.layout ?? null;
+  const layoutRes = await patch('layout', { nodes: layoutNodesPatch }, latestLayoutEtag);
+  if (layoutRes?.status === 409 && layoutRes.etag !== undefined) {
+    await patch('layout', { nodes: layoutNodesPatch }, layoutRes.etag);
+  }
+  return { ok: true, res: canvasRes };
+}
+
 /**
  * 创建并执行「点击探测 -> 读取最新画布快照 -> 查重连线或新建画板并入撤销栈」编排器。
  */
@@ -20,6 +70,7 @@ export function createExpandSelectedElementRunner({
     getLatest,
     target = null,
     onPendingFocus,
+    onNoNavigation = null,
     probeCommand,
     toLocalPosition,
     formatWriteError,
@@ -35,6 +86,7 @@ export function createExpandSelectedElementRunner({
     const elementSnapshot = {
       selector: expandElement.selector,
       text: expandElement.text ?? element.text,
+      ...(typeof expandElement.tag === 'string' && expandElement.tag ? { tag: expandElement.tag } : {}),
       ...(expandElement.rect
         ? { rect: { ...expandElement.rect } }
         : (element.rect ? { rect: { ...element.rect } } : {})),
@@ -57,7 +109,29 @@ export function createExpandSelectedElementRunner({
       showTransientStatus: notify,
     } = getLatest();
 
+    const sourceBoard = latestScene?.boards?.find(item => item.id === sourceSceneId)
+      ?? latestModel?.boards?.get?.(sourceSceneId)
+      ?? null;
+    const viewport = frame.state?.viewport ?? initialViewport ?? (sourceBoard ? { w: sourceBoard.w, h: sourceBoard.h } : null);
+    const rawSourceScene = sourceBoard
+      ? ((latestData?.canvas?.scenes ?? []).find(item => item.id === sourceBoard.id) ?? null)
+      : null;
+    const viewSourceScene = sourceBoard
+      ? ((latestData?.view?.scenes ?? []).find(item => item.id === sourceBoard.id) ?? null)
+      : null;
+
     if (!probe || probe.status === 'none' || probe.status === 'not-found') {
+      if (typeof onNoNavigation === 'function' && sourceBoard) {
+        onNoNavigation({
+          sourceBoard,
+          sourceRoute,
+          element: elementSnapshot,
+          viewport,
+          rawSourceScene,
+          viewSourceScene,
+        });
+        return true;
+      }
       notify?.(EXPAND_NO_NAVIGATION_NOTICE);
       return false;
     }
@@ -66,10 +140,6 @@ export function createExpandSelectedElementRunner({
       return false;
     }
     if (probe.status !== 'captured' || !probe.path) return false;
-
-    const sourceBoard = latestScene?.boards?.find(item => item.id === sourceSceneId)
-      ?? latestModel?.boards?.get?.(sourceSceneId)
-      ?? null;
     if (!sourceBoard) return false;
 
     const targetScene = latestScene?.boards?.some(item => item.id === sourceBoard.id)
@@ -80,13 +150,10 @@ export function createExpandSelectedElementRunner({
     const sceneBoards = targetScene?.boards ?? [];
     const sceneEdges = targetScene?.edges ?? [];
 
-    const rawSourceScene = (latestData?.canvas?.scenes ?? []).find(item => item.id === sourceBoard.id) ?? null;
-    const viewSourceScene = (latestData?.view?.scenes ?? []).find(item => item.id === sourceBoard.id) ?? null;
     const effectiveSource = resolveExpandableSource(sourceBoard, rawSourceScene);
     const serviceId = effectiveSource?.service ?? null;
     const themeParam = resolveServiceThemeParam(latestData?.runtime?.services, serviceId);
     const existingIds = collectCanvasItemIds(latestData?.canvas);
-    const viewport = frame.state?.viewport ?? initialViewport ?? { w: sourceBoard.w, h: sourceBoard.h };
 
     // 1. 先查重：当前场景画布已存在同一规范化路径画板时直接连线并平滑定位过去。
     const existingBoard = findExistingTargetBoard({
@@ -142,41 +209,23 @@ export function createExpandSelectedElementRunner({
       return false;
     }
 
-    const worldPos = computeExpandedBoardPlacement({ sourceBoard, sceneBoards });
-    const localPos = toLocalPosition(latestModel, sourceBoard, worldPos);
-    const existingLayoutNodes = latestData?.layout?.nodes ?? {};
-    const layoutNodesPatch = { [built.scene.id]: localPos };
-    for (const sibling of sceneBoards) {
-      if (sibling.parent !== sourceBoard.parent) continue;
-      if (Object.hasOwn(existingLayoutNodes, sibling.id)) continue;
-      layoutNodesPatch[sibling.id] = toLocalPosition(latestModel, sibling, { x: sibling.x, y: sibling.y });
-    }
-
-    if (latestHistory?.addScene) {
-      const res = await latestHistory.addScene(built.scene, {
-        link: built.link,
-        layoutNodes: layoutNodesPatch,
-      });
-      if (!res?.ok) {
-        notify?.(formatWriteError?.(res ?? { status: 500 }) ?? '保存失败');
-        return false;
-      }
-    } else {
-      const canvasRes = await patch(
-        'canvas',
-        { op: 'addScene', scene: built.scene, link: built.link },
-        latestData?.etags?.canvas,
-      );
-      if (!canvasRes?.ok) {
-        notify?.(formatWriteError?.(canvasRes ?? { status: 500 }) ?? '保存失败');
-        return false;
-      }
-
-      const latestLayoutEtag = getLatest()?.data?.etags?.layout ?? latestData?.etags?.layout ?? null;
-      const layoutRes = await patch('layout', { nodes: layoutNodesPatch }, latestLayoutEtag);
-      if (layoutRes?.status === 409 && layoutRes.etag !== undefined) {
-        await patch('layout', { nodes: layoutNodesPatch }, layoutRes.etag);
-      }
+    const saved = await persistExpandedSceneAndLink({
+      scene: built.scene,
+      link: built.link,
+      sourceBoard,
+      sceneBoards,
+      latestData,
+      latestModel,
+      latestHistory,
+      patch,
+      getLatestLayoutEtag: () => getLatest()?.data?.etags?.layout ?? latestData?.etags?.layout ?? null,
+      computeExpandedBoardPlacement,
+      toLocalPosition,
+      formatWriteError,
+    });
+    if (!saved.ok) {
+      notify?.(saved.message);
+      return false;
     }
 
     setMode?.('preview');

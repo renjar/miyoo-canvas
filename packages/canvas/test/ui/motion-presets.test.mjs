@@ -126,7 +126,7 @@ describe('ui/motion 统一出口与浮层/面板动效预设（#179）', () => {
     } = motionModule;
 
     assert.equal(motionModule.getSettingsBackdropMotionProps, undefined, '废弃的遮罩透明度渐变动画导出必须已删除');
-    assert.equal(SETTINGS_MOTION_SPEC.panelOffsetX, MOTION_PRESETS.panelRight.from.x, '设置面板入场位移对齐 panelRight 轻量 8px');
+    assert.equal(SETTINGS_MOTION_SPEC.panelOffsetX, -8, '左侧全局设置面板入场位移为 -8px 从左轻滑入');
 
     const panel = getSettingsPanelMotionProps({ reduced: false });
     assert.equal(panel.initial.opacity, 1, '毛玻璃面板入场首帧必须 opacity: 1');
@@ -152,7 +152,7 @@ describe('ui/motion 统一出口与浮层/面板动效预设（#179）', () => {
     }, React.createElement(SettingsCategoryStage, {
       categoryKey: 'appearance',
     }, React.createElement('span', null, '外观内容'))));
-    assert.match(surfaceHtml, /class="global-settings-backdrop" data-testid="global-settings-backdrop" aria-hidden="true"><\/div>/);
+    assert.match(surfaceHtml, /class="global-settings-backdrop" data-testid="global-settings-backdrop" aria-hidden="true"[^>]*><\/div>/);
     assert.match(surfaceHtml, /class="global-settings-panel"/);
     assert.match(surfaceHtml, /class="global-settings-stage"[^>]*><span>外观内容<\/span>/);
     assert.doesNotMatch(surfaceHtml, /class="global-settings-stage"[^>]*opacity:\s*0/, '首次打开内容舞台不得从 opacity: 0 闪烁');

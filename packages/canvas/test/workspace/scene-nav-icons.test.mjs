@@ -11,9 +11,12 @@ import {
   buildFullSceneIconCatalog,
   filterSceneIcons,
   isValidSceneNavIcon,
+  migrateCategoryIconKey,
+  resolveCategoryNavIcon,
   SCENE_ICON_CATALOG,
   sceneNavGlyph,
   sceneNavIcons,
+  updateCategoryIconMap,
 } from '../../src/workspace/scene-nav-icons.mjs';
 import { canvasRoot, loadBundledModule } from '../helpers/esbuild-test-helper.mjs';
 
@@ -167,4 +170,21 @@ test('#156-4 & #156-5 SceneIconPicker 渲染独立图标触发器，SceneEntry �
     globalThis.requestAnimationFrame = savedRaf;
     globalThis.cancelAnimationFrame = savedCancelRaf;
   }
+});
+
+test('#244 一级分组自定义图标解析、白名单更新、恢复默认与重命名迁移', () => {
+  assert.equal(resolveCategoryNavIcon(undefined), 'Folder');
+  assert.equal(resolveCategoryNavIcon('NotARealIcon'), 'Folder');
+  assert.equal(resolveCategoryNavIcon('ShoppingBag'), 'ShoppingBag');
+
+  const added = updateCategoryIconMap({}, 'category:核心流程', 'Workflow');
+  assert.deepEqual(added, { 'category:核心流程': 'Workflow' });
+  const rejected = updateCategoryIconMap(added, 'category:核心流程', 'NotARealIcon');
+  assert.deepEqual(rejected, { 'category:核心流程': 'Workflow' });
+
+  const migrated = migrateCategoryIconKey(added, 'category:核心流程', '主链路');
+  assert.deepEqual(migrated, { 'category:主链路': 'Workflow' });
+
+  const reset = updateCategoryIconMap(migrated, 'category:主链路', null);
+  assert.deepEqual(reset, {});
 });

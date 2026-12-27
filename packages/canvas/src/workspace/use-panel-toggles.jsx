@@ -115,8 +115,13 @@ export function usePanelToggles({
 
   function togglePanels() {
     if (drawerLayout) return toggleScenePanel();
+    if (actionsRef.current.toggleCanvasFullscreen) {
+      actionsRef.current.toggleCanvasFullscreen();
+      return true;
+    }
     setTemporaryScenes(false);
     dispatchVisibility(resolveOverlayVisibilityAction({ temporaryScenes, drawerLayout: false }));
+    return true;
   }
 
   function toggleOverlays() {

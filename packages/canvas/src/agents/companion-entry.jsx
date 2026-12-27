@@ -55,7 +55,7 @@ export function CompanionEntrySurface({
   toolbarRect = null, leftPanelRect = null, bottomBarRect = null, selectedBot = undefined, onSelectBot = null, onSelectSession = null, onConfirmLaunch = null,
   onSubmitPrompt = null, onSendFollowUp = null, onRestoreAnchor = null, onVerifyItem = null, onUndoPendingStyles = null,
   onDeleteDraftPin = null, onChangeFreeDraftText = null, onExpandPinToSessionCard = null,
-  initialDraftText = '', onChangeDraftText = null, onDismissCommentDraft = null, onDismissSceneEntry = null, onOutsideDismiss = null,
+  initialDraftText = '', onChangeDraftText = null, onDismissCommentDraft = null, onDismissSceneEntry = null, onOutsideDismiss = null, onDismissExpandIntent = null,
   isHoverPreviewDraft = false, onEnterFreeDraft = null, onLeaveFreeDraft = null, onLockFreeDraft = null,
   store = companionStreamStore,
 }) {
@@ -63,8 +63,9 @@ export function CompanionEntrySurface({
   const isCommentDraft = state.anchor?.kind === COMPANION_ANCHOR_KINDS.COMMENT_DRAFT;
   const isPinAnchor = state.anchor?.kind === COMPANION_ANCHOR_KINDS.PIN;
   const isParkedPinDraft = Boolean(isPinAnchor && (state.anchor?.freeCanvas || state.anchor?.parkedBoardDraft));
+  const isExpandIntent = Boolean(state.anchor?.expandIntentId);
   const isPinDraftComposer = Boolean(isParkedPinDraft || (isPinAnchor && (state.anchor?.commentAnnotationId || state.anchor?.commentItemId)));
-  const activeDraftId = isCommentDraft ? (state.anchor.draftId ?? '') : (isPinDraftComposer ? `pin:${state.anchor.draftId ?? state.focusPinId ?? ''}` : '');
+  const activeDraftId = isExpandIntent ? `expand:${state.anchor.expandIntentId}` : isCommentDraft ? (state.anchor.draftId ?? '') : (isPinDraftComposer ? `pin:${state.anchor.draftId ?? state.focusPinId ?? ''}` : '');
   const resolvedInitialDraftText = isCommentDraft ? String(initialDraftText ?? '') : (isPinDraftComposer ? String(state.anchor.draftText ?? initialDraftText ?? '') : '');
 
   const [text, setText] = useState(() => resolvedInitialDraftText);
@@ -372,12 +373,13 @@ export function CompanionEntrySurface({
     });
   }, [voice, sceneId, text]);
 
-  const canSubmitComposer = !submitting && (Boolean(text.trim()) || hasPendingStylesToSend || Boolean(voice?.inlineVoiceEnabled && isVoiceRecording));
+  const allowEmptySubmit = Boolean(state.anchor?.allowEmptySubmit);
+  const canSubmitComposer = !submitting && (allowEmptySubmit || Boolean(text.trim()) || hasPendingStylesToSend || Boolean(voice?.inlineVoiceEnabled && isVoiceRecording));
 
   const handleSubmit = async (submittedValue = text, options = null) => {
     let resolvedText = String(submittedValue ?? text ?? '').trim();
     const shouldFinalizeVoice = Boolean(voice?.inlineVoiceEnabled && (isVoiceRecording || voice.live?.hasContent));
-    if (submitting || (!resolvedText && !hasPendingStylesToSend && !shouldFinalizeVoice) || !onSubmitPrompt) return;
+    if (submitting || (!allowEmptySubmit && !resolvedText && !hasPendingStylesToSend && !shouldFinalizeVoice) || !onSubmitPrompt) return;
     let overrideAgentId = options?.targetAgentId ?? null;
     const effectiveTarget = overrideAgentId ? { agentId: overrideAgentId } : (activeSelectedBot ?? targetAgent);
     if (!overrideAgentId && pendingLaunchConfig?.agent && onConfirmLaunch) {
@@ -397,12 +399,12 @@ export function CompanionEntrySurface({
         const finalized = await voice.finalizeForSend?.(resolvedText);
         resolvedText = String(finalized?.text ?? resolvedText).trim();
       }
-      if (!resolvedText && !hasPendingStylesToSend) return;
+      if (!allowEmptySubmit && !resolvedText && !hasPendingStylesToSend) return;
       const result = await onSubmitPrompt({ text: resolvedText, skills: selectedSkills, preferredMcps: selectedMcps, targetAgentId: overrideAgentId ?? effectiveTarget?.agentId ?? null, anchor: state.anchor, pendingStyleItemIds: state.pendingStyleItemIds ?? EMPTY, onError: err => { capturedError = err; } });
       const outcome = resolveSubmitOutcome(result, capturedError);
       if (outcome.ok) {
         lastFailedSubmitRef.current = null; setSubmitError(null); setText(''); latestFreeDraftTextRef.current = '';
-        if (pendingAskCount === 0) dispatch({ type: 'SUBMIT_SUCCESS' });
+        if (pendingAskCount === 0) dispatch({ type: 'SUBMIT_SUCCESS', ...(isExpandIntent ? { hideAfterSubmit: true } : null) });
       } else { lastFailedSubmitRef.current = { kind: 'composer', value: resolvedText, options }; setSubmitError({ message: outcome.message, code: outcome.code }); }
     } catch (err) { lastFailedSubmitRef.current = { kind: 'composer', value: resolvedText, options }; setSubmitError({ message: err?.message || '发送失败，请稍后重试', code: err?.code ?? null }); } finally { setSubmitting(false); }
   };
@@ -453,6 +455,7 @@ export function CompanionEntrySurface({
     }
     const hideSceneEntry = Boolean(isSceneEntryAnchor && state.anchor?.preferSceneNavDock);
     if (hideSceneEntry) onDismissSceneEntry?.();
+    if (isExpandIntent) onDismissExpandIntent?.();
     if (opts?.fromOutside && !isPinPopover && !isCommentDraft) onOutsideDismiss?.();
     setText('');
     setCapsuleInputFocused(false);
@@ -460,10 +463,10 @@ export function CompanionEntrySurface({
     setSubmenuOpen(false);
     submenuOpenRef.current = false;
     slashOpenRef.current = false;
-    dispatch({ type: 'DISMISS', hideCompletely: Boolean(opts?.hideCompletely || isCommentDraft || hideSceneEntry) });
+    dispatch({ type: 'DISMISS', hideCompletely: Boolean(opts?.hideCompletely || isCommentDraft || hideSceneEntry || isExpandIntent) });
   }, [
-    isCommentDraft, isParkedPinDraft, isPinPopover, isCard, state.anchor, state.focusPinId, hasPendingStylesToSend,
-    isSceneEntryAnchor, onDismissCommentDraft, onDeleteDraftPin, onDismissSceneEntry, onOutsideDismiss, text, dispatch,
+    isCommentDraft, isExpandIntent, isParkedPinDraft, isPinPopover, isCard, state.anchor, state.focusPinId, hasPendingStylesToSend,
+    isSceneEntryAnchor, onDismissCommentDraft, onDeleteDraftPin, onDismissSceneEntry, onDismissExpandIntent, onOutsideDismiss, text, dispatch,
   ]);
 
   const hasParkedDraftContent = Boolean(String(isCard ? (latestFreeDraftTextRef.current || state.anchor?.draftText || '') : text).trim());
@@ -558,7 +561,7 @@ export function CompanionEntrySurface({
 
   const targetRadius = COMPANION_PANEL_RADIUS;
   const isPillVisualHover = Boolean(isPill && !pillInteraction.isDragging && (state.phase === COMPANION_STATES.HOVER_ARMING || pillHovered));
-  const pillAvatarStatus = resolveCompanionPillAvatarStatus({ pendingAskCount, isSceneWorking, isHovering: isPillVisualHover, isDragging: pillInteraction.isDragging });
+  const pillAvatarStatus = resolveCompanionPillAvatarStatus({ pendingAskCount, isSceneWorking, isHovering: isPillVisualHover, isDragging: pillInteraction.isDragging, voiceReady, isVoiceRecording });
   const ringStatus = resolveCompanionRingStatus({ connected, pendingAskCount, isSceneWorking, isHovering: isPillVisualHover, isDragging: pillInteraction.isDragging });
   const ringVariant = isPill ? 'pill' : 'expanded';
 
@@ -580,13 +583,13 @@ export function CompanionEntrySurface({
   const morphTransition = reduced ? { duration: MOTION_DURATION.reduced } : MORPH_SPRING;
   const contentFadeTransition = { duration: reduced ? MOTION_DURATION.reduced : MOTION_DURATION.fast, ease: MOTION_EASE.out };
 
-  const composerPlaceholder = (state.styleSummary || state.styleDiffs?.length)
+  const composerPlaceholder = state.anchor?.expandPlaceholder || ((state.styleSummary || state.styleDiffs?.length)
     ? '补充说明，或回车直发'
     : pinContext
       ? '继续追问，/ 选工具'
       : (state.anchor?.kind === COMPANION_ANCHOR_KINDS.EMPTY_SCENE || state.anchor?.kind === COMPANION_ANCHOR_KINDS.SCENE_CREATED)
         ? (state.anchor?.preferSceneNavDock ? '告诉 AI 怎么改，/ 选工具' : '描述想生成的页面，回车建板')
-        : '告诉 AI 怎么改，/ 选工具';
+        : '告诉 AI 怎么改，/ 选工具');
 
   const surfaceBody = (
     <>
@@ -610,6 +613,7 @@ export function CompanionEntrySurface({
           >
             <CompanionPillButton
               pendingAskCount={pendingAskCount} connected={connected} voiceReady={voiceReady}
+              isVoiceRecording={isVoiceRecording} voiceLevels={voice?.levels ?? null}
               pillAvatarStatus={pillAvatarStatus} lookOffset={pillInteraction.lookOffset}
               dragTilt={pillInteraction.dragTilt} settleBlinkNonce={pillInteraction.settleBlinkNonce}
               contentFadeTransition={contentFadeTransition}
@@ -632,7 +636,7 @@ export function CompanionEntrySurface({
           text={text} onChangeText={handleChangeComposerText} placeholder={composerPlaceholder}
           submitting={submitting} canSubmit={canSubmitComposer}
           pinContext={pinContext} onExpandSession={handleExpandToCard}
-          styleSummary={state.styleSummary} styleDiffs={state.styleDiffs}
+          styleSummary={state.styleSummary} styleDiffs={state.styleDiffs} expandContext={isExpandIntent ? { id: state.anchor.expandIntentId, label: state.anchor.expandIntentLabel, onCancel: () => handleDismiss({ hideCompletely: true }) } : null}
           onUndoPendingStyles={handleUndoStyles} onDeleteDraft={handleDeleteDraft}
           selectedSkills={selectedSkills} selectedMcps={selectedMcps} selectedSlashIds={selectedSlashIds}
           skills={skills} mcps={mcps} slashCandidates={slashCandidates} agents={agents} sceneSessions={sceneSessions} targetAgent={effectiveTargetAgent}

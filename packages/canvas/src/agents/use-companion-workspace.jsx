@@ -11,6 +11,8 @@ import { WorldAvatarPinLayer, clearDoneStyleRulesOnBridges, undoPendingStyleItem
 import { buildAnchorRestoreHint, deriveUnifiedAvatarPins } from '../review/unified-avatar-pin-model.mjs';
 import { PIN_HOVER_ARM_DELAY_MS, resolvePinMatrixInteraction, restoreAnchorWithCrossRouteReplay as replayAnchorCrossRoute } from '../review/pin-interaction-matrix.mjs';
 import { CompanionEntryPortal } from './companion-entry';
+import { submitExpandBoardIntent } from '../flow/expand-board-intent.mjs';
+import { useExpandBoardCompanionSync } from '../flow/use-expand-board';
 import { buildSelectedBotDisplayAgent, useDefaultBotTarget, useTerminalBatchStreamSync } from './companion-inline-error';
 import { companionStreamStore, useCompanionStreamStore } from './companion-stream-store.mjs';
 import { buildParkedBoardDraftAnchor, deleteCompanionDraftPin, submitCompanionPromptAction, usePinVerifyAutoDismiss } from './use-companion-pill-interaction';
@@ -40,7 +42,7 @@ export function useCompanionWorkspace({
   activeAgents = [], suppressedBoardIds = null, targetAgent = null, agentLaunch = null, storage = null,
   voice = null, selectedBoardIds = [], selectedSection = null, editingSceneId = null, isSceneWorking = false,
   suppressEmptySceneEntry = false,
-  settledSceneIds = null, dispatchTargetItems, handleSelectTargetAgent, handleLaunchedSession, handleVerifyItem,
+  settledSceneIds = null, expandBoard = null, dispatchTargetItems, handleSelectTargetAgent, handleLaunchedSession, handleVerifyItem,
   locateBoard, cameraControlRef = null, showTransientStatus,
   anchorStore = canvasAnchorStore, cameraStore = canvasCameraStore,
 }) {
@@ -50,9 +52,7 @@ export function useCompanionWorkspace({
   const effectiveSelectedBot = preferSessionTarget ? null : (selectedBot ?? defaultBot);
   const handleSelectBot = useCallback(bot => { setPreferSessionTarget(false); setSelectedBot(buildSelectedBotDisplayAgent(bot)); }, []);
   const handleSelectSessionTarget = useCallback((agent, boardId = null) => { setPreferSessionTarget(true); setSelectedBot(null); handleSelectTargetAgent?.(agent, boardId); }, [handleSelectTargetAgent]);
-  const [restoreNotice, setRestoreNotice] = useState(null), [recentlyCreatedSceneId, setRecentlyCreatedSceneId] = useState(null);
-  const [sceneEntryVisible, setSceneEntryVisible] = useState(false), [promptVoiceResult, setPromptVoiceResult] = useState(null);
-  const [lastPointerPoint, setLastPointerPoint] = useState(null), [layoutVersion, setLayoutVersion] = useState(0), [layoutSnapshot, setLayoutSnapshot] = useState(null);
+  const [restoreNotice, setRestoreNotice] = useState(null), [recentlyCreatedSceneId, setRecentlyCreatedSceneId] = useState(null), [sceneEntryVisible, setSceneEntryVisible] = useState(false), [promptVoiceResult, setPromptVoiceResult] = useState(null), [lastPointerPoint, setLastPointerPoint] = useState(null), [layoutVersion, setLayoutVersion] = useState(0), [layoutSnapshot, setLayoutSnapshot] = useState(null);
   const askUserQueue = useCompanionStreamStore(s => s.askUserQueue, companionStreamStore);
   const prevEditingSceneRef = useRef(editingSceneId);
   const prevSceneIdRef = useRef(current?.id ?? null);
@@ -351,7 +351,7 @@ export function useCompanionWorkspace({
 
   const syncAnchor = useCallback(() => {
     const curState = stateRef.current;
-    if (curState.focusPinId && (
+    if ((curState.focusPinId || curState.anchor?.expandIntentId) && (
       curState.phase === COMPANION_STATES.SESSION_CARD
       || curState.phase === COMPANION_STATES.COMPOSER
       || curState.phase === COMPANION_STATES.HOVER_LEAVING
@@ -628,20 +628,11 @@ export function useCompanionWorkspace({
     text = '', skills = [], preferredMcps = [], targetAgentId = null, anchor = null, pendingStyleItemIds = [], onError = null,
   }) => {
     if (!canCollaborateAgent) return false;
-    return submitCompanionPromptAction({
-      text, skills, preferredMcps, targetAgentId: targetAgentId ?? effectiveSelectedBot?.agentId ?? null, anchor, pendingStyleItemIds, onError,
-      current, review, selectedBoardIds, styles, changeSheet,
-      boards: model?.boards, sceneBoundAgent, targetAgent: effectiveSelectedBot ?? targetAgent, dispatchTargetItems, showTransientStatus,
-      onResetFreeDraft: () => {
-        cancelPinHoverArm();
-        lastAnchorSigRef.current = '';
-        autoExpandedKeyRef.current = '';
-      },
-    });
-  }, [
-    canCollaborateAgent, cancelPinHoverArm, review, selectedBoardIds, styles, changeSheet, current,
-    model?.boards, sceneBoundAgent, effectiveSelectedBot, targetAgent, dispatchTargetItems, showTransientStatus,
-  ]);
+    const args = { text, skills, preferredMcps, targetAgentId, anchor, pendingStyleItemIds, onError };
+    const regular = next => submitCompanionPromptAction({ ...next, targetAgentId: next.targetAgentId ?? effectiveSelectedBot?.agentId ?? null, current, review, selectedBoardIds, styles, changeSheet, boards: model?.boards, sceneBoundAgent, targetAgent: effectiveSelectedBot ?? targetAgent, dispatchTargetItems, showTransientStatus, onResetFreeDraft: () => { cancelPinHoverArm(); lastAnchorSigRef.current = ''; autoExpandedKeyRef.current = ''; } });
+    return expandBoard?.intent && anchor?.expandIntentId === expandBoard.intent.id ? submitExpandBoardIntent({ intent: expandBoard.intent, args, expandBoard, submitRegular: regular }) : regular(args);
+  }, [canCollaborateAgent, expandBoard, cancelPinHoverArm, review, selectedBoardIds, styles, changeSheet, current, model?.boards, sceneBoundAgent, effectiveSelectedBot, targetAgent, dispatchTargetItems, showTransientStatus]);
+  useExpandBoardCompanionSync({ expandBoard, currentSceneId: current?.id ?? null, anchorStore, cameraStore, bridges, planeRectRef, state, dispatch, lastAnchorSigRef, setRestoreNotice });
 
   const handlePromptVoiceResult = useCallback(({ snapshot, summary, transcript } = {}) => {
     const text = String(summary || transcript || '').trim();
@@ -780,7 +771,7 @@ export function useCompanionWorkspace({
         return res;
       } : null}
       onSubmitPrompt={handleSubmitPrompt}
-      onDismissSceneEntry={dismissSceneEntry}
+      onDismissSceneEntry={dismissSceneEntry} onDismissExpandIntent={expandBoard?.clearIntent}
       onOutsideDismiss={() => {
         flushPendingParkedText();
         if (syncInputsRef.current) outsideDismissSigRef.current = companionAnchorSignature(measureDomAnchor(syncInputsRef.current));

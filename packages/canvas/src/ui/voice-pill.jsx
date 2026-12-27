@@ -1,7 +1,9 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { IconButton } from './controls';
 import { Glyph } from './icons';
-import { MOTION_DURATION, MOTION_EASE, motion, useReducedMotion } from './motion';
+import { AnimatePresence, MOTION_DURATION, MOTION_EASE, motion, useReducedMotion } from './motion';
+import { VOICE_BAR_TRANSITIONS, computeVoiceBars } from './voice-bars-model.mjs';
+import { VoiceBarRects } from './voice-bars';
 import './voice-pill.css';
 
 const BAR_COUNT = 10;
@@ -433,14 +435,76 @@ export function VoiceWaveStrip({
   );
 }
 
+const VOICE_MIC_BAR_WIDTH = 3.2;
+const VOICE_MIC_BAR_GAP = 2.6;
+const VOICE_MIC_CENTER_Y = 12;
+
 /**
- * 随行语音右侧麦克风图标：收音态呈现轻量脉冲波纹（遵循 prefers-reduced-motion 自动降级为静态强调色）。
+ * 随行语音右侧麦克风图标：
+ * - 非录音态：干净 `<Glyph name="Mic" />`；
+ * - 录音态：通过 Motion 弹簧平滑变形为 4 根音量驱动动态竖条 `<motion.svg>`（静音收拢为极短呼吸点，高音量中间两柱点亮鸢尾紫）；
+ * - 严格遵守 prefers-reduced-motion 自动降级为静态声纹竖条。
  */
-export function VoiceMicIcon({ active = false, size = 18 }) {
+export function VoiceMicIcon({ active = false, size = 18, levels = null }) {
+  const reduced = Boolean(useReducedMotion());
+  const barsModel = active
+    ? computeVoiceBars({
+      barCount: 4,
+      mode: 'recording',
+      levels,
+      minHeight: VOICE_MIC_BAR_WIDTH,
+      maxHeight: 17,
+      barWidth: VOICE_MIC_BAR_WIDTH,
+      reduced,
+    })
+    : null;
+  const morphTransition = reduced ? VOICE_BAR_TRANSITIONS.reduced : VOICE_BAR_TRANSITIONS.morphIn;
+  const totalWidth = 4 * VOICE_MIC_BAR_WIDTH + 3 * VOICE_MIC_BAR_GAP;
+  const startX = (24 - totalWidth) / 2;
+
   return (
     <span className="ui-voice-mic-wrap" data-active={active ? 'true' : undefined}>
-      {active && <span className="ui-voice-mic-ring" aria-hidden="true" />}
-      <Glyph name="Mic" size={size} />
+      <AnimatePresence mode="wait" initial={false}>
+        {active && barsModel ? (
+          <motion.svg
+            key="voice-mic-bars"
+            xmlns="http://www.w3.org/2000/svg"
+            width={size}
+            height={size}
+            viewBox="0 0 24 24"
+            className="ui-voice-mic-bars"
+            data-testid="voice-mic-bars"
+            data-voice-mode={barsModel.mode}
+            aria-hidden="true"
+            initial={reduced ? false : { opacity: 0, scale: 0.58 }}
+            animate={{ opacity: 1, scale: 1 }}
+            exit={reduced ? { opacity: 0 } : { opacity: 0, scale: 0.58 }}
+            transition={morphTransition}
+          >
+            <VoiceBarRects
+              barsModel={barsModel}
+              startX={startX}
+              centerY={VOICE_MIC_CENTER_Y}
+              gap={VOICE_MIC_BAR_GAP}
+              inkFill="var(--colors-inspect)"
+              accentFill="var(--colors-inspect)"
+              reduced={reduced}
+              dataAttr="data-voice-bar"
+            />
+          </motion.svg>
+        ) : (
+          <motion.span
+            key="voice-mic-glyph"
+            className="ui-voice-mic-glyph"
+            initial={reduced ? false : { opacity: 0, scale: 0.62 }}
+            animate={{ opacity: 1, scale: 1 }}
+            exit={reduced ? { opacity: 0 } : { opacity: 0, scale: 0.62 }}
+            transition={morphTransition}
+          >
+            <Glyph name="Mic" size={size} />
+          </motion.span>
+        )}
+      </AnimatePresence>
     </span>
   );
 }

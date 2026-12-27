@@ -1,0 +1,260 @@
+import React from 'react';
+import { Drawer, IconButton, Tooltip } from '../ui/controls';
+import { Glyph } from '../ui/icons';
+import { LiquidGlassDefs, PanelClose, PanelHeader, PanelShell, ToolButton } from '../ui';
+import { WorkspaceLeftNav } from './workspace-left-nav';
+import { WorkspaceRightPane } from './workspace-right-pane';
+import { StatusBar } from './status-bar';
+import { WorkspaceChangeSheetLayer } from './workspace-change-sheet';
+import { LEFT_DEFAULT_WIDTH, LEFT_RAIL_WIDTH } from './workspace-layout-model.mjs';
+import { createRightPaneRegistry } from './workspace-registry.mjs';
+import { workspaceRightPanes } from './workspace-slots';
+
+/**
+ * 构建右栏多标签面板注册表：内置「属性」「变更清单」两个单例面板，并合入外部扩展注册项。
+ */
+export function createBuiltinRightPaneRegistry(extraRegistry = workspaceRightPanes) {
+  const registry = createRightPaneRegistry([
+    {
+      kind: 'inspector',
+      label: '属性',
+      icon: 'SlidersHorizontal',
+      singleton: true,
+      addable: false,
+      defaultWidth: 300,
+      minWidth: 260,
+      maxWidth: 460,
+      render: () => null,
+    },
+    {
+      kind: 'changes',
+      label: '变更清单',
+      icon: 'ListTodo',
+      singleton: true,
+      addable: false,
+      defaultWidth: 360,
+      minWidth: 300,
+      maxWidth: 560,
+      render: () => null,
+    },
+  ]);
+  for (const ext of extraRegistry?.list?.() ?? []) {
+    if (!registry.get(ext.kind)) registry.register(ext);
+  }
+  return registry;
+}
+
+/**
+ * 工作台左右两大列布局壳：
+ * - 左列：WorkspaceLeftNav 全高直接贯通到底部；
+ * - 右列（.workspace-core）：上为画布 + 右栏分屏主区（flex: 1），下为极细底部状态栏（仅占右列宽度）。
+ */
+export function WorkspaceShell({
+  title,
+  projectIcon = null,
+  layout,
+  drawerLayout,
+  isPublicReview,
+  navigation,
+  setNavigation,
+  toggleScenePanel,
+  onCreateScene,
+  onCreateCategory,
+  addablePaneItems,
+  leftTopSlots,
+  serviceLoginAction,
+  globalSettingsTrigger,
+  activeSceneTitle,
+  scenePanelContent,
+  scenesEmpty,
+  rightPaneRegistry,
+  onCloseRightTab,
+  renderRightTabContent,
+  hasInspector,
+  inspectorOpen,
+  setInspectorOpen,
+  inspectorClose,
+  inspector,
+  companionOverlay,
+  connected,
+  hasAgents,
+  agents,
+  slots,
+  statusToast,
+  projectId,
+  voiceStatus,
+  onOpenVoiceSettings,
+  canManageChanges,
+  changeSheetOpen,
+  changeSheetProps,
+  overlaysFooter,
+  children,
+}) {
+  const leftWidthCssVar = drawerLayout || layout.canvasFullscreen
+    ? '0px'
+    : (layout.leftEffectiveCollapsed
+      ? `calc(${LEFT_RAIL_WIDTH}px * var(--ui-font-scale, 1))`
+      : `calc(${layout.leftWidthPref ?? LEFT_DEFAULT_WIDTH}px * var(--ui-font-scale, 1))`);
+  const rightHasTabs = layout.rightHasTabs ?? (Array.isArray(layout.rightPane?.tabs) && layout.rightPane.tabs.length > 0);
+  const rightCollapsed = Boolean(layout.rightCollapsed);
+  const rightRestoreTooltip = `展开分屏${layout.activeRightTab?.title ? ` · ${layout.activeRightTab.title}` : ''}${layout.rightPane?.tabs?.length > 1 ? ` (${layout.rightPane.tabs.length})` : ''}`;
+  return (
+    <div
+      className="workspace"
+      data-canvas-fullscreen={layout.canvasFullscreen ? 'true' : undefined}
+      data-right-open={!drawerLayout && layout.rightOpen ? 'true' : undefined}
+      data-right-collapsed={!drawerLayout && rightCollapsed ? 'true' : undefined}
+      data-right-fullscreen={!drawerLayout && layout.rightOpen && layout.rightPane.fullscreen ? 'true' : undefined}
+      data-drawer={drawerLayout ? 'true' : undefined}
+      data-testid="workspace-root"
+      style={{ '--workspace-left-width': leftWidthCssVar }}
+    >
+      {!drawerLayout && !layout.canvasFullscreen && (
+        <WorkspaceLeftNav
+          title={title}
+          projectIcon={projectIcon}
+          collapsed={layout.leftEffectiveCollapsed}
+          width={layout.leftEffectiveWidth}
+          fontScale={layout.fontScale ?? 1}
+          baseWidth={layout.leftWidthPref ?? LEFT_DEFAULT_WIDTH}
+          onCollapsedChange={layout.setLeftCollapsed}
+          onWidthChange={layout.setLeftWidth}
+          onResetWidth={layout.resetLeftWidth}
+          isPublicReview={isPublicReview}
+          onCreateScene={onCreateScene}
+          onCreateCategory={onCreateCategory}
+          paneMenuItems={addablePaneItems}
+          onOpenPane={kind => layout.openTab(kind)}
+          leftTopSlotRegistry={leftTopSlots}
+          serviceLogin={serviceLoginAction}
+          globalSettings={globalSettingsTrigger}
+          activeSceneTitle={activeSceneTitle}
+        >
+          {scenePanelContent}
+        </WorkspaceLeftNav>
+      )}
+      <main className="workspace-core">
+        {drawerLayout && (
+          <div className="workspace-mobile-bar">
+            <ToolButton
+              label="切换场景"
+              icon={navigation ? 'X' : 'Menu'}
+              onClick={toggleScenePanel}
+              aria-haspopup="dialog"
+              aria-expanded={navigation}
+            />
+            <h1 className="workspace-title" title={title}>{title}</h1>
+            {!isPublicReview && globalSettingsTrigger}
+          </div>
+        )}
+        <div className="workspace-unified-card" data-testid="workspace-unified-card">
+          <section
+            className="canvas-scene-slot workspace-canvas-stage"
+            id="workspace-panel-canvas"
+            aria-label="画布"
+            data-hidden-by-right-fullscreen={!drawerLayout && layout.rightOpen && layout.rightPane.fullscreen ? 'true' : undefined}
+          >
+            {children}
+          </section>
+          {!drawerLayout && !layout.canvasFullscreen && rightCollapsed && (
+            <div className="workspace-right-restore" data-testid="workspace-right-restore">
+              <Tooltip content={rightRestoreTooltip} placement="before" alignment="center" hasHoverIndication={false}>
+                <IconButton
+                  size="sm"
+                  variant="ghost"
+                  className="workspace-right-restore-btn"
+                  data-testid="workspace-right-restore-btn"
+                  label="展开分屏"
+                  icon={<Glyph name="PanelRightOpen" size={15} />}
+                  onClick={() => layout.setRightCollapsed?.(false)}
+                />
+              </Tooltip>
+            </div>
+          )}
+          {!drawerLayout && !layout.canvasFullscreen && rightHasTabs && (
+            <WorkspaceRightPane
+              tabs={layout.rightPane.tabs}
+              activeTabId={layout.rightPane.activeTabId}
+              fullscreen={layout.rightPane.fullscreen}
+              collapsed={rightCollapsed}
+              width={layout.rightEffectiveWidth}
+              maxWidth={layout.rightMaxWidth}
+              registry={rightPaneRegistry}
+              addableItems={addablePaneItems}
+              onActivateTab={layout.activateTab}
+              onCloseTab={onCloseRightTab}
+              onOpenTab={kind => layout.openTab(kind)}
+              onToggleCollapsed={layout.toggleRightCollapsed}
+              onToggleFullscreen={layout.toggleRightFullscreen}
+              onResizeWidth={layout.setActiveRightWidth}
+              renderTabContent={renderRightTabContent}
+            />
+          )}
+        </div>
+        <StatusBar
+          connected={connected}
+          hasAgents={hasAgents}
+          agents={agents}
+          registry={slots}
+          message={statusToast}
+          showConnectionStatus
+          isPublicReview={isPublicReview}
+          projectId={projectId}
+          voiceStatus={voiceStatus}
+          onOpenVoiceSettings={onOpenVoiceSettings}
+          hidden={layout.canvasFullscreen}
+        />
+        {layout.canvasFullscreen && (
+          <div className="workspace-fullscreen-restore" data-testid="workspace-fullscreen-restore">
+            <ToolButton
+              size={16}
+              label="退出全屏画布"
+              icon="PanelLeftOpen"
+              className="workspace-fullscreen-restore-btn"
+              onClick={layout.exitCanvasFullscreen}
+            />
+          </div>
+        )}
+        {companionOverlay}
+        {drawerLayout && (
+          <Drawer
+            isOpen={navigation}
+            onOpenChange={setNavigation}
+            side="start"
+            label="场景"
+            padding={0}
+            className="workspace-glass workspace-drawer"
+          >
+            <PanelShell
+              className="workspace-scene-drawer-content"
+              header={<PanelHeader title="场景" onClose={() => setNavigation(false)} />}
+              data-design-empty-state={scenesEmpty || undefined}
+            >
+              {scenePanelContent}
+            </PanelShell>
+          </Drawer>
+        )}
+        {drawerLayout && hasInspector && (
+          <Drawer
+            isOpen={inspectorOpen}
+            onOpenChange={setInspectorOpen}
+            side="end"
+            label="检查器"
+            padding={0}
+            className="workspace-glass workspace-drawer workspace-review-drawer"
+          >
+            <PanelClose.Provider value={inspectorClose}>{inspector}</PanelClose.Provider>
+          </Drawer>
+        )}
+      </main>
+      {drawerLayout && (
+        <WorkspaceChangeSheetLayer
+          show={canManageChanges && changeSheetOpen}
+          {...changeSheetProps}
+        />
+      )}
+      {overlaysFooter}
+      <LiquidGlassDefs />
+    </div>
+  );
+}

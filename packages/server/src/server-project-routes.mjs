@@ -3,6 +3,7 @@ import { handleAssetsRoute, serveAsset } from './assets.mjs';
 import { boardSnapshot } from './board-snapshots.mjs';
 import { handleChangesRequest } from './changes.mjs';
 import { handleConnectProxyRequest, matchConnectProxyRoute } from './connect-proxy.mjs';
+import { handleDocsBrowserRoute } from './docs-browser-routes.mjs';
 import { editDocument } from './edits.mjs';
 import { handleLayoutGuardRoute } from './layout-guard.mjs';
 import { handleMcpFastpath } from './mcp-fastpath.mjs';
@@ -12,6 +13,7 @@ import { createNativeSurfaceRegistry } from './native-surfaces.mjs';
 import { handleOpenExternal } from './open-external.mjs';
 import { announceWrite, handlePresence, validAgentId } from './presence.mjs';
 import { handlePreviews } from './previews.mjs';
+import { createProjectIconResolver, serveProjectIcon } from './project-icon.mjs';
 import { frameSources } from './proxy.mjs';
 import { buildAuthStateConnectSrc } from './proxy-auth-state.mjs';
 import { enforcePublicProjectAccess } from './public-auth.mjs';
@@ -59,6 +61,7 @@ export function createProjectRequestHandler({
   directManager,
   voiceSummarizer,
   browserSttManager,
+  docsBrowserEngine,
   frames,
   wsRegistry,
   runtimes,
@@ -74,6 +77,7 @@ export function createProjectRequestHandler({
   options,
 }) {
   const sharedNativeLive = network?.isPublicReview ? null : createNativeLiveSessionManager();
+  const projectIconResolver = options.projectIconResolver ?? createProjectIconResolver(options.projectIconOptions);
   let localAsrService = null;
   let localPolishManager = null;
   const getLocalAsrService = () => (localAsrService ??= createVoiceLocalAsrService({
@@ -160,6 +164,14 @@ export function createProjectRequestHandler({
         frameHandshake: frames.stats(),
       });
     }
+    if (subpath === '/api/project-icon') {
+      return await serveProjectIcon(request, response, {
+        projectDir: meta.projectDir,
+        isPublicReview: network.isPublicReview,
+        resolver: projectIconResolver,
+        send,
+      });
+    }
     if (subpath === '/api/board-snapshot') {
       const { status, body, headers } = await boardSnapshot(request, new URL(request.url, origin), origin, rt.load, rt.snapshots, { slug: meta.slug });
       return send(response, status, body, headers);
@@ -188,6 +200,15 @@ export function createProjectRequestHandler({
     if (subpath === '/api/open-external') {
       const { status, body, headers } = await handleOpenExternal(request, origin, { basePath: projectBase });
       return json(response, status, body, headers);
+    }
+    if (subpath === '/api/docs-browser' || subpath.startsWith('/api/docs-browser/')) {
+      const result = await handleDocsBrowserRoute(request, subpath, {
+        origin,
+        isPublicReview: network.isPublicReview,
+        verifyPageToken: rt.verifyPageToken,
+        engine: docsBrowserEngine,
+      });
+      return json(response, result.status, result.body, result.headers);
     }
     if (subpath === '/api/annotations/media') {
       return await rt.media.handle(request, response, origin, { verifyPageToken: rt.verifyPageToken, requirePageToken: network.isPublicReview });
@@ -480,6 +501,11 @@ export function createProjectRequestHandler({
     if (subpath === '/api/canvas') {
       const { routing, ...data } = await rt.load();
       await rt.events.layoutGuard.observe(data.etags?.layout ?? null, data.etags?.canvas ?? null);
+      const projectIcon = await projectIconResolver.resolveMeta({
+        projectDir: meta.projectDir,
+        slug: meta.slug,
+        isPublicReview: network.isPublicReview,
+      }).catch(() => null);
       const payload = buildCanvasApiResponse({
         data,
         routing,
@@ -497,6 +523,7 @@ export function createProjectRequestHandler({
         isPublicReview: network.isPublicReview,
         session: publicSession,
         sessionSecret: network.isPublicReview ? cloudConfig.sessionSecret : null,
+        projectIcon,
       });
       return json(response, data.canvas ? 200 : 422, payload);
     }

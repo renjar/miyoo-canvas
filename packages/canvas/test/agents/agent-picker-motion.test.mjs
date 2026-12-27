@@ -20,7 +20,7 @@ test('AgentPickerPanel 使用 popLayout 与平滑尺寸过渡容器，在会话�
   assert.doesNotMatch(pickerSource, /railSection|handleSelectBotRail|agent-picker-bot-tab/, 'AgentPickerPanel 不应保留旧 Bot rail 分支死代码');
   assert.match(agentCss, /\.agent-picker-viewport\s*\{[^}]*position:\s*relative/, 'viewport 需相对定位以承载 popLayout 退出视图');
   assert.match(agentCss, /\.agent-picker-rail-indicator\s*\{/, 'CSS 需定义左侧 Rail 滑动选中指示器样式');
-  assert.match(agentCss, /\.agent-picker-bot-item\s*\{[^}]*min-block-size:\s*44px[^}]*padding:\s*var\(--spacing-sm\)/, '第一层 Bot 行需舒展行高且头像四周等距留白');
+  assert.match(agentCss, /\.agent-picker-bot-item\s*\{[^}]*min-block-size:\s*34px[^}]*padding:\s*6px var\(--spacing-sm\)/, '第一层 Bot 行需与会话/底部动作行统一 34px 行高与内边距');
 
   const { AgentPickerPanel } = await loadBundledModule('src/agents/agent-picker-popover.jsx', {
     shimReactDom: true,

@@ -116,56 +116,53 @@ test('isEmbeddedHostBrowser 在独立系统浏览器顶层窗口及无 window �
   }
 });
 
-test('WorkspaceHeader 在独立系统浏览器下隐藏外开入口与空胶囊，仅剩全局设置时正常渲染单分组胶囊', async () => {
-  const { WorkspaceHeader } = await loadBundledModule('src/workspace/workspace-header.jsx', {
+test('嵌入式宿主浏览器「在系统浏览器打开」统一收进画布右键菜单，独立浏览器不展示该入口（#244）', async () => {
+  const { buildBoardContextItems } = await loadBundledModule('src/board/board-context.jsx', {
     shimReactDom: true,
     jsx: 'automatic',
   });
-  const baseProps = {
-    title: '测试场景',
-    onToggleScenes: () => {},
-    scenesOpen: false,
-    narrow: false,
-    sceneId: 'main',
-    onStatus: () => {},
+  const baseArgs = {
+    menu: null,
+    guides: { state: { lines: [] }, clear: () => {} },
+    canvasBg: 'default',
+    onRefreshScene: () => {},
+    reloadAll: () => {},
+    addGuide: () => {},
+    setCanvasBg: () => {},
   };
+  const standaloneItems = buildBoardContextItems({ ...baseArgs, onOpenExternal: null });
+  assert.equal(standaloneItems.some(item => item.id === 'canvas-open-external'), false);
+  const standaloneRefreshAllIdx = standaloneItems.findIndex(item => item.id === 'canvas-refresh-all');
+  const newTabIdx = standaloneItems.findIndex(item => item.id === 'canvas-open-new-tab');
+  const newTabItem = standaloneItems[newTabIdx];
+  assert.ok(newTabItem, '普通浏览器应在画布右键菜单提供「在新标签页打开画布」');
+  assert.equal(newTabItem.label, '在新标签页打开画布');
+  assert.equal(newTabIdx, standaloneRefreshAllIdx + 1, '普通浏览器「在新标签页打开画布」应紧跟全局刷新');
+  assert.equal(standaloneItems.at(-1)?.id, 'canvas-background');
 
-  // 独立 Chrome 且无 globalSettings -> 隐藏外开入口，仍保留常驻主题切换按钮
-  const standaloneNoSettings = withMockWindow(makeTopWindow({
-    navigator: {
-      userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/134.0.0.0 Safari/537.36',
-    },
-  }), () => renderToStaticMarkup(React.createElement(WorkspaceHeader, baseProps)));
-  assert.match(standaloneNoSettings, /workspace-top-actions/);
-  assert.match(standaloneNoSettings, /workspace-theme-toggle/);
-  assert.doesNotMatch(standaloneNoSettings, /在系统浏览器打开/);
+  const prevWindow = globalThis.window;
+  const openedArgs = [];
+  globalThis.window = {
+    location: { href: 'http://localhost:5173/?scene=demo' },
+    open: (...args) => { openedArgs.push(args); },
+  };
+  try {
+    newTabItem.onClick();
+  } finally {
+    globalThis.window = prevWindow;
+  }
+  assert.deepEqual(openedArgs, [['http://localhost:5173/?scene=demo', '_blank', 'noopener,noreferrer']]);
 
-  // 独立 Chrome 且存在 globalSettings -> 渲染主题切换与全局设置，无地球按钮
-  const standaloneWithSettings = withMockWindow(makeTopWindow({
-    navigator: {
-      userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/134.0.0.0 Safari/537.36',
-    },
-  }), () => renderToStaticMarkup(React.createElement(WorkspaceHeader, {
-    ...baseProps,
-    globalSettings: React.createElement('button', { type: 'button', 'data-testid': 'settings-btn' }, '设置'),
-  })));
-  assert.match(standaloneWithSettings, /workspace-top-actions/);
-  assert.match(standaloneWithSettings, /workspace-theme-toggle/);
-  assert.doesNotMatch(standaloneWithSettings, /在系统浏览器打开/);
-  assert.doesNotMatch(standaloneWithSettings, /data-glyph="Globe"/);
-  assert.match(standaloneWithSettings, /data-testid="settings-btn"/);
-
-  // 内置浏览器（Orca Electron） -> 正常渲染外开按钮与全局设置
-  const embedded = withMockWindow(makeTopWindow({
-    navigator: {
-      userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/134.0.0.0 Electron/45.6.1 Safari/537.36',
-    },
-  }), () => renderToStaticMarkup(React.createElement(WorkspaceHeader, {
-    ...baseProps,
-    globalSettings: React.createElement('button', { type: 'button', 'data-testid': 'settings-btn' }, '设置'),
-  })));
-  assert.match(embedded, /workspace-top-actions/);
-  assert.match(embedded, /aria-label="在系统浏览器打开"/);
-  assert.match(embedded, /data-glyph="Globe"/);
-  assert.match(embedded, /data-testid="settings-btn"/);
+  let opened = 0;
+  const embeddedItems = buildBoardContextItems({ ...baseArgs, onOpenExternal: () => { opened += 1; } });
+  assert.equal(embeddedItems.some(item => item.id === 'canvas-open-new-tab'), false);
+  const embeddedRefreshAllIdx = embeddedItems.findIndex(item => item.id === 'canvas-refresh-all');
+  const extIdx = embeddedItems.findIndex(item => item.id === 'canvas-open-external');
+  const extItem = embeddedItems[extIdx];
+  assert.ok(extItem, '嵌入式宿主浏览器应在右键菜单提供「在系统浏览器打开」');
+  assert.equal(extItem.label, '在系统浏览器打开');
+  assert.equal(extIdx, embeddedRefreshAllIdx + 1, '嵌入式宿主浏览器「在系统浏览器打开」应紧跟全局刷新');
+  assert.equal(embeddedItems.at(-1)?.id, 'canvas-background');
+  extItem.onClick();
+  assert.equal(opened, 1);
 });

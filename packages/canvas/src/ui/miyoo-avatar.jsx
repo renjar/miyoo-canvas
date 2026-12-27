@@ -1,5 +1,7 @@
 import React, { useEffect, useId, useRef, useState } from 'react';
-import { motion, useMotionValue, useReducedMotion, useSpring, useTransform } from './motion';
+import { AnimatePresence, motion, useMotionValue, useReducedMotion, useSpring, useTransform } from './motion';
+import { VOICE_BAR_TRANSITIONS, computeVoiceBars } from './voice-bars-model.mjs';
+import { VoiceBarRects } from './voice-bars';
 
 export const grayscaleTokens = {
   light: {
@@ -79,14 +81,15 @@ const BLINK_CLOSE_MS = 115;
 const BLINK_GAP_MS = 135;
 const blinkMorphTransition = { duration: 0.11, ease: [0.4, 0, 0.2, 1] };
 
-export const AVATAR_STATUSES = Object.freeze([
-  'idle',
-  'hover',
-  'dragging',
-  'working',
-  'needs-you',
-  'done',
-]);
+export const AVATAR_STATUSES = Object.freeze(['idle', 'hover', 'dragging', 'working', 'needs-you', 'done', 'voice-ready', 'voice-recording']);
+const AVATAR_VOICE_BAR_WIDTH = 24;
+const AVATAR_VOICE_BAR_GAP = 15;
+const AVATAR_VOICE_MAX_HEIGHT = 176;
+const AVATAR_VOICE_CENTER_X = 113.5;
+const AVATAR_VOICE_CENTER_Y = 111.5;
+const AVATAR_VOICE_ACCENT_FILL = 'var(--colors-inspect)';
+const AVATAR_FACE_HIDDEN_ANIMATE = { opacity: 0, scale: 0.42 };
+const AVATAR_FACE_SHOWN_ANIMATE = { opacity: 1, scale: 1 };
 
 const AVATAR_STATUS_SET = new Set(AVATAR_STATUSES);
 
@@ -139,14 +142,26 @@ export function computeAvatarLookOffset({
 export const computeMiyooLookOffset = computeAvatarLookOffset;
 
 /**
- * 解析不同工作状态下的 MiYoo 形象 6 态分层动效参数（纯函数，含体积守恒果冻呼吸、路径变形眨眼/笑眼与次级天线动效）。
+ * 解析不同工作状态下的 MiYoo 形象 8 态分层动效参数（含 6 态 IP 表情与 2 态原生声纹竖条变形）。
  */
-export function resolveMiyooAvatarMotion(status = 'idle', { breathing = true, reduced = false, dragTilt = 0 } = {}) {
+export function resolveMiyooAvatarMotion(status = 'idle', { breathing = true, reduced = false, dragTilt = 0, voiceLevels = null } = {}) {
   const normalizedStatus = normalizeAvatarStatus(status);
   const isStatic = Boolean(reduced);
   const shouldBreathe = Boolean(breathing && !isStatic);
   const eyeShape = resolveStaticEyeShape(normalizedStatus);
   const isOpenEye = eyeShape === 'round' || eyeShape === 'excited';
+  const isVoiceStatus = normalizedStatus === 'voice-ready' || normalizedStatus === 'voice-recording';
+  const voiceBars = isVoiceStatus
+    ? computeVoiceBars({
+      barCount: 5,
+      mode: normalizedStatus === 'voice-ready' ? 'ready' : 'recording',
+      levels: voiceLevels,
+      minHeight: AVATAR_VOICE_BAR_WIDTH,
+      maxHeight: AVATAR_VOICE_MAX_HEIGHT,
+      barWidth: AVATAR_VOICE_BAR_WIDTH,
+      reduced: isStatic,
+    })
+    : null;
 
   if (isStatic) {
     return {
@@ -154,6 +169,11 @@ export function resolveMiyooAvatarMotion(status = 'idle', { breathing = true, re
       eyeShape,
       showCatchlight: isOpenEye,
       showSparkle: false,
+      showVoiceBars: isVoiceStatus,
+      voiceBarsMode: voiceBars?.mode ?? null,
+      voiceBars,
+      faceAnimate: isVoiceStatus ? AVATAR_FACE_HIDDEN_ANIMATE : AVATAR_FACE_SHOWN_ANIMATE,
+      faceTransition: { duration: 0 },
       isStatic: true,
       shouldBreathe: false,
       rootHover: undefined,
@@ -184,6 +204,11 @@ export function resolveMiyooAvatarMotion(status = 'idle', { breathing = true, re
     eyeShape,
     showCatchlight: isOpenEye,
     showSparkle: false,
+    showVoiceBars: false,
+    voiceBarsMode: null,
+    voiceBars: null,
+    faceAnimate: AVATAR_FACE_SHOWN_ANIMATE,
+    faceTransition: VOICE_BAR_TRANSITIONS.morphIn,
     isStatic: false,
     shouldBreathe,
     rootHover: { scale: 1.08, rotate: -2 },
@@ -203,6 +228,22 @@ export function resolveMiyooAvatarMotion(status = 'idle', { breathing = true, re
   };
 
   switch (normalizedStatus) {
+    case 'voice-ready':
+    case 'voice-recording':
+      return {
+        ...base,
+        showVoiceBars: true,
+        voiceBarsMode: voiceBars?.mode ?? (normalizedStatus === 'voice-ready' ? 'ready' : 'silent'),
+        voiceBars,
+        faceAnimate: AVATAR_FACE_HIDDEN_ANIMATE,
+        bodyAnimate: { y: 0, scaleX: 1, scaleY: 1, rotate: 0 },
+        bodyTransition: VOICE_BAR_TRANSITIONS.morphIn,
+        eyeAnimate: { x: 0, y: 0, opacity: 1 },
+        eyeTransition: VOICE_BAR_TRANSITIONS.morphIn,
+        slashAnimate: { opacity: 1, x: 0, y: 0, rotate: 0, scaleX: 1, scaleY: 1 },
+        slashTransition: VOICE_BAR_TRANSITIONS.morphIn,
+      };
+
     case 'hover':
       return {
         ...base,
@@ -404,6 +445,7 @@ export function MiyooAvatar({
   lookOffset = null,
   dragTilt = 0,
   settleBlinkNonce = 0,
+  voiceLevels = null,
   className = '',
   label = 'MiYoo',
 }) {
@@ -412,7 +454,12 @@ export function MiyooAvatar({
   const rightClipId = `${uid}-eye-r`;
 
   const prefersReduced = Boolean(useReducedMotion());
-  const stateMotion = resolveMiyooAvatarMotion(status, { breathing, reduced: prefersReduced, dragTilt });
+  const [selfHovered, setSelfHovered] = useState(false);
+  useEffect(() => {
+    if (status !== 'voice-ready' && selfHovered) setSelfHovered(false);
+  }, [status, selfHovered]);
+  const effectiveStatus = status === 'voice-ready' && selfHovered ? 'hover' : status;
+  const stateMotion = resolveMiyooAvatarMotion(effectiveStatus, { breathing, reduced: prefersReduced, dragTilt, voiceLevels });
   const palette = theme && grayscaleTokens[theme] ? grayscaleTokens[theme] : null;
   const bodyFill = palette ? palette.g5 : 'var(--miyoo-avatar-g5, #3D3342)';
   const holeFill = palette ? palette.hole : 'var(--miyoo-avatar-hole, #FAF8F5)';
@@ -420,7 +467,7 @@ export function MiyooAvatar({
   const slashFill = bodyFill;
   const energyFill = 'var(--colors-inspect, #9533EC)';
 
-  const canTrackLook = !prefersReduced && stateMotion.status !== 'working' && stateMotion.status !== 'done';
+  const canTrackLook = !prefersReduced && !stateMotion.showVoiceBars && stateMotion.status !== 'working' && stateMotion.status !== 'done';
   const rawLookX = canTrackLook && Number.isFinite(lookOffset?.x) ? Math.max(-1, Math.min(1, lookOffset.x)) : 0;
   const rawLookY = canTrackLook && Number.isFinite(lookOffset?.y) ? Math.max(-1, Math.min(1, lookOffset.y)) : 0;
   const hasLook = Boolean(canTrackLook && (Math.abs(rawLookX) > 0.01 || Math.abs(rawLookY) > 0.01));
@@ -611,10 +658,14 @@ export function MiyooAvatar({
       data-miyoo-avatar=""
       data-breathing={stateMotion.shouldBreathe ? 'true' : 'false'}
       data-status={stateMotion.status}
+      data-voice-mode={stateMotion.voiceBarsMode || undefined}
+      data-voice-bars={stateMotion.showVoiceBars ? 'true' : undefined}
       data-eye-expression={stateMotion.eyeShape}
       data-look-active={hasLook ? 'true' : 'false'}
       whileHover={stateMotion.rootHover}
       whileTap={stateMotion.rootTap}
+      onHoverStart={status === 'voice-ready' ? () => setSelfHovered(true) : undefined}
+      onHoverEnd={status === 'voice-ready' ? () => setSelfHovered(false) : undefined}
       transition={stateMotion.rootTransition}
     >
       <defs>
@@ -639,7 +690,14 @@ export function MiyooAvatar({
         />
       )}
 
-      {/* 脸部重心追随层（纯 MotionValue 弹簧，不与 animate 抢通道） */}
+      {/* 脸部重心追随层（纯 MotionValue 弹簧，不与 animate 抢通道；语音态缩退让位给原生 5 柱声纹） */}
+      <motion.g
+        style={{ transformOrigin: '113.5px 111.5px', pointerEvents: stateMotion.showVoiceBars ? 'none' : undefined }}
+        initial={false}
+        animate={stateMotion.faceAnimate}
+        transition={stateMotion.faceTransition}
+        aria-hidden={stateMotion.showVoiceBars ? 'true' : undefined}
+      >
       <motion.g
         data-miyoo-layer="face"
         style={prefersReduced ? { transformOrigin: '113px 145px' } : { transformOrigin: '113px 145px', x: faceLeanX, y: faceLeanY, rotate: faceLeanRotate }}
@@ -707,6 +765,32 @@ export function MiyooAvatar({
           </motion.g>
         </motion.g>
       </motion.g>
+      </motion.g>
+
+      <AnimatePresence initial={false}>
+        {stateMotion.showVoiceBars && stateMotion.voiceBars && (
+          <motion.g
+            key="miyoo-voice-bars"
+            data-miyoo-layer="voice-bars"
+            style={{ transformOrigin: '113.5px 111.5px' }}
+            initial={prefersReduced ? false : { opacity: 0, scale: 0.56 }}
+            animate={{ opacity: 1, scale: 1 }}
+            exit={prefersReduced ? { opacity: 0 } : { opacity: 0, scale: 0.56 }}
+            transition={prefersReduced ? VOICE_BAR_TRANSITIONS.reduced : VOICE_BAR_TRANSITIONS.morphIn}
+          >
+            <VoiceBarRects
+              barsModel={stateMotion.voiceBars}
+              startX={AVATAR_VOICE_CENTER_X - (5 * AVATAR_VOICE_BAR_WIDTH + 4 * AVATAR_VOICE_BAR_GAP) / 2}
+              centerY={AVATAR_VOICE_CENTER_Y}
+              gap={AVATAR_VOICE_BAR_GAP}
+              inkFill={bodyFill}
+              accentFill={AVATAR_VOICE_ACCENT_FILL}
+              reduced={prefersReduced}
+              dataAttr="data-miyoo-voice-bar"
+            />
+          </motion.g>
+        )}
+      </AnimatePresence>
     </motion.svg>
   );
 }

@@ -127,7 +127,7 @@
 | `src/style-handoff.jsx` | dec89c62211aabb04c18bf729ad30f756a18bea2bfd5ed67a739d63f0d821fdd | 未拷 | — | 样式编辑、样式检查或交接相关 | 2026-12-09 |
 | `src/style-inspector.jsx` | 6a739c21f8d1a4ad5ac87a13d10ed44b7bfc56b30ad6510a08113327cbe6cac3 | 改造 | `packages/canvas/src/inspector/style-inspector.jsx` | 恢复元素标题、顶栏与六组自适应控件，接入页面桥与本仓草稿 | 2026-12-09 |
 | `src/token-picker.jsx` | 13347218c8d50b28d1147cad85a508dab7311b102647c320d9fbe06229835291 | 改造 | `packages/canvas/src/inspector/token-picker.jsx` | 迁移 Token 浮层、搜索及键盘操作，按通用 CSS 变量语义重写分组 | 2026-12-09 |
-| `src/workspace-header.jsx` | 25992b18e0842a0b9b39a85d8f758d91ab9320e0452e25c67bc24a5a03aaa4d0 | 改造 | `packages/canvas/src/workspace/workspace-header.jsx` | 保留顶部标题和窄屏切换场景，移除旧项目操作入口 | 2026-12-09 |
+| `src/workspace-header.jsx` | 25992b18e0842a0b9b39a85d8f758d91ab9320e0452e25c67bc24a5a03aaa4d0 | 已移除 | — | 重构为单轨三栏+底部通栏布局壳（#244），原悬浮顶栏与旧场景壳移除 | 2026-12-27 |
 | `src/workspace.css` | a0246b06430b4d47cd1b3ac8ec0c0c8c25cc972c8eae24020a68d8bab1452bf1 | 改造 | `packages/canvas/src/workspace.css` | 保留点阵、毛玻璃、板与面板样式，恢复工具栏高亮和焦点抑制规则 | 2026-12-09 |
 | `src/workspace.jsx` | 9cfd4be4c8febacf32e6c6310aea0dccf21faa51de3512d67c216e3aacac32bb | 改造 | `packages/canvas/src/workspace.jsx` | 恢复预览、元素编辑、评审的独立面板，保留窄屏抽屉与画板属性写盘 | 2026-12-09 |
 | `style-handoff-mcp.mjs` | 7b8aa9d9c5d065b0ede28823c5cf0a44b9cbaa0ed3ff65b35e6d3a2a77e433f7 | 未拷 | — | 样式编辑、样式检查或交接相关 | 2026-12-09 |
@@ -182,12 +182,15 @@
 - `packages/canvas/src/workspace/viewport-insets.mjs`
 - `packages/canvas/src/workspace/workspace-registry.mjs`
 - `packages/canvas/src/workspace/workspace-slots.jsx`
-- `packages/canvas/src/workspace/workspace-tabs.jsx`
+- `packages/canvas/src/workspace/workspace-layout-model.mjs`
+- `packages/canvas/src/workspace/workspace-left-nav.jsx`
+- `packages/canvas/src/workspace/workspace-right-pane.jsx`
+- `packages/canvas/src/workspace/workspace-shell.jsx`
+- `packages/canvas/src/workspace/use-workspace-layout.jsx`
 - `packages/canvas/src/agents/agent-cursors.jsx`
 - `packages/canvas/src/agents/agent-aurora-glow.jsx`
 - `packages/canvas/src/ui/agent-presence.css`
 - `packages/canvas/src/ui/branched-menu.css`
-- `packages/canvas/src/ui/branched-tree.jsx`
 - `packages/canvas/src/agents/agent-presence.jsx`
 - `packages/canvas/src/agents/agent-session-manager.jsx`
 - `packages/canvas/src/agents/agent-status-pill.jsx`
@@ -374,6 +377,11 @@
 - `packages/canvas/src/board/snapshot-external-queue.mjs`
 - `packages/canvas/src/board/snapshot-pipeline.mjs`
 - `packages/canvas/src/history/canvas-commands.mjs`
+- `packages/canvas/src/docs-browser/browser-viewport.jsx`
+- `packages/canvas/src/docs-browser/docs-browser-model.mjs`
+- `packages/canvas/src/docs-browser/docs-browser-pane.jsx`
+- `packages/canvas/src/docs-browser/docs-browser.css`
+- `packages/canvas/src/docs-browser/register-docs-browser.jsx`
 - `packages/canvas/src/history/comment-commands.mjs`
 - `packages/canvas/src/history/element-history.mjs`
 - `packages/canvas/src/history/footprint.mjs`
@@ -405,6 +413,7 @@
 - `packages/canvas/src/canvas/use-sections-helpers.mjs`
 - `packages/canvas/src/flow/edge-label-layout.mjs`
 - `packages/canvas/src/flow/edge-routing-cache.mjs`
+- `packages/canvas/src/flow/expand-board-intent.mjs`
 - `packages/canvas/src/flow/expand-board-ops.mjs`
 - `packages/canvas/src/flow/orthogonal-astar.mjs`
 - `packages/canvas/src/inspector/change-sheet-trackers.mjs`
@@ -419,6 +428,8 @@
 - `packages/server/src/bridge/virtual-scrollbar.js`
 - `packages/canvas/src/review/use-voice-inline-session.jsx`
 - `packages/canvas/src/review/voice-companion-model.mjs`
+- `packages/canvas/src/ui/voice-bars-model.mjs`
+- `packages/canvas/src/ui/voice-bars.jsx`
 - `packages/canvas/src/ui/voice-inline-editor.jsx`
 
 服务端图片二进制尺寸校验和 MP4 容器、引用与回收逻辑参考来源 `src/review-storage/review-images.mjs` 与 `src/review-storage/review-videos.mjs`，实现于 `packages/server/src/review-media.mjs`。本仓的评注坐标投影使用页面桥状态，固定水滴钉和悬浮卡结构参考来源 `src/review-tools.jsx`。修改单把本仓 Astryx 差异卡和交接弹窗接到原面板的标题栏和固定底栏。端到端测试使用本机生成的六帧 H.264 视频。

@@ -209,4 +209,70 @@ describe('MiyooAvatar 状态动效与减敏降级（#130 / #130K）', () => {
     assert.match(doneHtml, /data-eye-expression="happy"/);
     assert.doesNotMatch(doneHtml, /data-miyoo-eye-catchlight/);
   });
+
+  test('[业务] MiyooAvatar：voice-ready 与 voice-recording 5 条声纹形态切换与减敏静态降级', async () => {
+    const { MiyooAvatar, resolveMiyooAvatarMotion } = await loadBundledModule('src/ui/miyoo-avatar.jsx', {
+      shimReactDom: true,
+      jsx: 'automatic',
+    });
+
+    // 默认 idle 不渲染声纹竖条层
+    const idleHtml = renderToStaticMarkup(React.createElement(MiyooAvatar, { size: 28, status: 'idle' }));
+    assert.doesNotMatch(idleHtml, /data-miyoo-layer="voice-bars"/);
+
+    // voice-ready：渲染 5 根声纹竖条，居中主柱点亮鸢尾紫语义色
+    const readyHtml = renderToStaticMarkup(React.createElement(MiyooAvatar, { size: 28, status: 'voice-ready' }));
+    assert.match(readyHtml, /data-status="voice-ready"/);
+    assert.match(readyHtml, /data-voice-mode="ready"/);
+    assert.match(readyHtml, /data-voice-bars="true"/);
+    assert.match(readyHtml, /data-miyoo-layer="voice-bars"/);
+    assert.equal((readyHtml.match(/data-miyoo-voice-bar="/g) || []).length, 5);
+    assert.equal((readyHtml.match(/data-accent="true"/g) || []).length, 1);
+
+    // voice-recording：静音收拢为圆点、高音量中间 3 柱点亮鸢尾紫
+    const silentHtml = renderToStaticMarkup(React.createElement(MiyooAvatar, {
+      size: 28,
+      status: 'voice-recording',
+      voiceLevels: [0.18, 0.18, 0.18, 0.18],
+    }));
+    assert.match(silentHtml, /data-status="voice-recording"/);
+    assert.match(silentHtml, /data-voice-mode="silent"/);
+    assert.equal((silentHtml.match(/data-miyoo-voice-bar="/g) || []).length, 5);
+    assert.doesNotMatch(silentHtml, /data-accent="true"/);
+
+    const loudHtml = renderToStaticMarkup(React.createElement(MiyooAvatar, {
+      size: 28,
+      status: 'voice-recording',
+      voiceLevels: [0.75, 0.9, 0.96, 0.85, 0.72],
+    }));
+    assert.match(loudHtml, /data-voice-mode="loud"/);
+    assert.equal((loudHtml.match(/data-accent="true"/g) || []).length, 3);
+    assert.match(loudHtml, /fill="var\(--colors-inspect\)"/);
+
+    // reduced 减敏模式：voice-ready 与 voice-recording 保持静态清晰声纹竖条且零动画时长
+    const readyReduced = resolveMiyooAvatarMotion('voice-ready', { reduced: true });
+    assert.equal(readyReduced.showVoiceBars, true);
+    assert.equal(readyReduced.voiceBars.isStatic, true);
+    assert.equal(readyReduced.faceTransition.duration, 0);
+
+    const recReduced = resolveMiyooAvatarMotion('voice-recording', { reduced: true, voiceLevels: [0.18, 0.18] });
+    assert.equal(recReduced.showVoiceBars, true);
+    assert.equal(recReduced.voiceBars.isStatic, true);
+    assert.equal(recReduced.faceTransition.duration, 0);
+
+    // 居中对称与无 translateY 偏移校验（viewBox="-8 -10 243 243" 几何中心为 113.5, 111.5）
+    for (const [label, html] of [['voice-ready', readyHtml], ['voice-silent', silentHtml], ['voice-loud', loudHtml]]) {
+      const rectMatches = [...html.matchAll(/<rect\b[^>]*>/g)].map(m => m[0]);
+      assert.equal(rectMatches.length, 5, `${label} 应渲染 5 根声纹竖条`);
+      for (const rectTag of rectMatches) {
+        assert.doesNotMatch(rectTag, /translateY\(/, `${label} 声纹竖条禁止叠加 CSS translateY 偏移`);
+        const yMatch = rectTag.match(/\by="([^"]+)"/);
+        const hMatch = rectTag.match(/\bheight="([^"]+)"/);
+        assert.ok(yMatch && hMatch, `${label} 声纹竖条缺少 y 或 height 属性: ${rectTag}`);
+        const y = Number.parseFloat(yMatch[1]);
+        const h = Number.parseFloat(hMatch[1]);
+        assert.ok(Math.abs((y + h / 2) - 111.5) <= 0.1, `${label} 竖条中心应严格对齐 111.5，实际: ${y + h / 2}`);
+      }
+    }
+  });
 });
