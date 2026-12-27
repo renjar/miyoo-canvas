@@ -521,8 +521,7 @@ function Workspace({ data, patchDocument, refreshData, fileError, connected, cha
       style={{ '--workspace-scene-width': scenePanel.size + 'px' }}>
       <WorkspaceHeader title={title} scenesOpen={drawerLayout ? navigation : desktopScenesOpen || temporaryScenes}
         onToggleScenes={toggleScenePanel} narrow={drawerLayout} sceneId={current.id} onStatus={setBrowserStatus} serviceLogin={serviceLogin.headerAction}
-        globalSettings={<div className="workspace-top-action-chip" data-testid="comment-author-chip"
-          onClick={event => event.stopPropagation()}>
+        globalSettings={<div className="workspace-top-action-chip" data-testid="comment-author-chip">
           <GlobalSettingsMenu profile={review.authorProfile}
             onChangeName={review.changeAuthorName} onSelectPreset={review.selectAuthorPreset}
             onUploadFile={review.uploadAuthorAvatar} onResetAvatar={review.resetAuthorAvatar}

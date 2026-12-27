@@ -1285,6 +1285,10 @@ html[data-input-modality="keyboard"] .global-settings-nav-item:focus-visible {
   flex-direction: column;
   gap: var(--spacing-xxs);
   min-inline-size: 0;
+  flex: 1 1 auto;
+}
+.global-settings-local-voice-meta[data-interactive="true"] {
+  cursor: pointer;
 }
 .global-settings-local-voice-title {
   color: var(--colors-text);

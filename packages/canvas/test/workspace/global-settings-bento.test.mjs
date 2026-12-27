@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test, { describe } from 'node:test';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
+import { parseHTML } from 'linkedom';
 import { buildAndStop, canvasRoot, loadBundledModule } from '../helpers/esbuild-test-helper.mjs';
 import { summarizeLocalVoiceRuntime } from '../../src/workspace/global-settings-runtime.mjs';
 import { createCapabilityGate, filterShortcutGroups } from '../../src/workspace/capabilities.mjs';
@@ -381,5 +382,212 @@ describe('全局设置单层面板、快捷键编排、渲染隔离与语音运�
     const autoStructureIdx = aiVoiceHtml.indexOf('data-testid="global-settings-voice-auto-structure"');
     assert.ok(localVoiceIdx > 0 && defaultVoiceIdx > localVoiceIdx && autoPolishIdx > defaultVoiceIdx && autoStructureIdx > autoPolishIdx,
       '语音输入分组内 4 个开关应严格按 本地实时语音 → 默认使用语音评论 → 自动顺句润色 → 语音后自动整理修改单 排布');
+  });
+
+  test('[回归] 全局设置本地实时语音标题行点击转发至真实 Switch input，且 Portal 外层容器 stopPropagation 会拦截受控 Switch', async () => {
+    const { document, window } = parseHTML('<!doctype html><html><body><div id="root"></div></body></html>');
+    const prevDescriptors = {};
+    const keys = [
+      'window', 'document', 'navigator', 'HTMLElement', 'Element', 'Node',
+      'Event', 'MouseEvent', 'IS_REACT_ACT_ENVIRONMENT',
+      'requestAnimationFrame', 'cancelAnimationFrame', 'matchMedia', 'ResizeObserver',
+    ];
+    for (const key of keys) {
+      prevDescriptors[key] = Object.getOwnPropertyDescriptor(globalThis, key);
+    }
+
+    const storageMap = new Map();
+    if (!window.location) {
+      Object.defineProperty(window, 'location', {
+        configurable: true,
+        value: { protocol: 'http:', host: 'miyoo.localhost:47632', hostname: 'miyoo.localhost', pathname: '/miyoo-album/', href: 'http://miyoo.localhost:47632/miyoo-album/' },
+      });
+    }
+    Object.defineProperty(window, 'localStorage', {
+      configurable: true,
+      value: {
+        getItem: key => storageMap.get(key) ?? null,
+        setItem: (key, val) => storageMap.set(key, String(val)),
+        removeItem: key => storageMap.delete(key),
+      },
+    });
+    window.requestAnimationFrame = cb => setTimeout(() => cb(Date.now()), 0);
+    window.cancelAnimationFrame = id => clearTimeout(id);
+    window.matchMedia = () => ({
+      matches: false,
+      media: '',
+      onchange: null,
+      addListener: () => {},
+      removeListener: () => {},
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      dispatchEvent: () => false,
+    });
+    window.ResizeObserver = class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    };
+
+    const nextGlobals = {
+      window,
+      document,
+      navigator: window.navigator,
+      HTMLElement: window.HTMLElement,
+      Element: window.Element,
+      Node: window.Node,
+      Event: window.Event,
+      MouseEvent: window.MouseEvent,
+      IS_REACT_ACT_ENVIRONMENT: true,
+      requestAnimationFrame: window.requestAnimationFrame,
+      cancelAnimationFrame: window.cancelAnimationFrame,
+      matchMedia: window.matchMedia,
+      ResizeObserver: window.ResizeObserver,
+    };
+    for (const [k, v] of Object.entries(nextGlobals)) {
+      Object.defineProperty(globalThis, k, { configurable: true, writable: true, value: v });
+    }
+
+    const prevFetch = globalThis.fetch;
+    globalThis.fetch = async () => ({ ok: true, json: async () => ({ state: 'ready', supported: true }) });
+
+    try {
+      const { createRoot } = await import('react-dom/client');
+      const { act } = React;
+      const mod = await loadBundledModule(`${canvasRoot}/src/workspace/global-settings-menu.jsx`, {
+        jsx: 'automatic',
+      });
+
+      const rootEl = document.getElementById('root');
+      let root = createRoot(rootEl);
+
+      // 1) 正常无 stopPropagation 的 Portal：点击 Switch 本体及「本地实时语音」标题行均应触发状态切换并写入 localStorage
+      await act(async () => {
+        root.render(React.createElement(mod.GlobalSettingsMenu, {
+          profile: { name: '阿杰', avatar: { kind: 'preset', id: 'p1' } },
+          serverMode: 'local',
+          appVersion: '0.15.0',
+          storage: window.localStorage,
+        }));
+      });
+
+      const dispatchClick = el => {
+        if (el.tagName === 'INPUT' && el.type === 'checkbox') {
+          el.checked = !el.checked;
+        }
+        el.dispatchEvent(new window.Event('click', { bubbles: true, cancelable: true }));
+      };
+
+      const trigger = rootEl.querySelector('[data-testid="global-settings-trigger"]');
+      assert.ok(trigger, '应渲染全局设置触发器');
+      await act(async () => {
+        dispatchClick(trigger);
+      });
+
+      const aiTab = document.body.querySelector('[data-testid="global-settings-nav-ai-voice"]');
+      assert.ok(aiTab, '打开面板后应渲染 AI 与语音 Tab');
+      await act(async () => {
+        dispatchClick(aiTab);
+      });
+
+      const localVoiceLabel = document.body.querySelector('[data-testid="global-settings-voice-runtime-label"]');
+      const localVoiceInput = document.body.querySelector('[data-testid="global-settings-local-voice"] input[type="checkbox"]');
+      assert.ok(localVoiceLabel && localVoiceInput, '应渲染本地实时语音标题与开关 input');
+      // linkedom 的 checkbox.click() 不模拟浏览器的默认 checked 翻转，补齐最小激活行为以走真实 React click/onChange。
+      localVoiceInput.click = () => dispatchClick(localVoiceInput);
+      const initialLocalVoice = localVoiceInput.checked;
+      await act(async () => {
+        dispatchClick(localVoiceLabel);
+      });
+      assert.equal(localVoiceInput.checked, !initialLocalVoice, '点击「本地实时语音」标题行应切换开关状态');
+      assert.equal(window.localStorage.getItem('miyoo-local-voice-enabled'), String(!initialLocalVoice));
+
+      const commentInput = document.body.querySelector('[data-testid="global-settings-comment-input"] input[type="checkbox"]');
+      assert.ok(commentInput, '应渲染默认使用语音评论开关 input');
+      const initialCommentVoice = commentInput.checked;
+      await act(async () => {
+        dispatchClick(commentInput);
+      });
+      assert.equal(commentInput.checked, !initialCommentVoice, '点击默认使用语音评论开关应立即切换');
+      assert.equal(window.localStorage.getItem('miyoo-comment-default-input'), !initialCommentVoice ? 'voice' : 'text');
+
+      const autoPolishInput = document.body.querySelector('[data-testid="global-settings-voice-auto-polish"] input[type="checkbox"]');
+      assert.ok(autoPolishInput, '应渲染自动顺句润色开关 input');
+      const initialAutoPolish = autoPolishInput.checked;
+      await act(async () => {
+        dispatchClick(autoPolishInput);
+      });
+      assert.equal(autoPolishInput.checked, !initialAutoPolish, '点击自动顺句润色开关应立即切换');
+      assert.equal(window.localStorage.getItem('miyoo-voice-auto-polish'), String(!initialAutoPolish));
+
+      const autoStructureInput = document.body.querySelector('[data-testid="global-settings-voice-auto-structure"] input[type="checkbox"]');
+      assert.ok(autoStructureInput, '应渲染语音后自动整理修改单开关 input');
+      const initialAutoStructure = autoStructureInput.checked;
+      await act(async () => {
+        dispatchClick(autoStructureInput);
+      });
+      assert.equal(autoStructureInput.checked, !initialAutoStructure, '点击语音后自动整理修改单开关应立即切换');
+      assert.equal(window.localStorage.getItem('miyoo-voice-auto-structure'), String(!initialAutoStructure));
+
+      const appearanceTab = document.body.querySelector('[data-testid="global-settings-nav-appearance"]');
+      assert.ok(appearanceTab, '应渲染外观与画布 Tab');
+      await act(async () => {
+        dispatchClick(appearanceTab);
+      });
+      const notchInput = document.body.querySelector('[data-testid="global-settings-hide-device-notch"] input[type="checkbox"]');
+      assert.ok(notchInput, '应渲染隐藏设备刘海开关 input');
+      const initialNotch = notchInput.checked;
+      await act(async () => {
+        dispatchClick(notchInput);
+      });
+      assert.equal(notchInput.checked, !initialNotch, '点击隐藏设备刘海开关应立即切换');
+      assert.equal(window.localStorage.getItem('miyoo-hide-device-notch'), String(!initialNotch));
+
+      await act(async () => {
+        root.unmount();
+      });
+
+      // 2) 复现回归前提：Portal 外层容器若调用 stopPropagation，原生 click 会在到达 document 冒泡阶段前被截断
+      root = createRoot(rootEl);
+      await act(async () => {
+        root.render(React.createElement(
+          'div',
+          { 'data-testid': 'comment-author-chip', onClick: event => event.stopPropagation() },
+          React.createElement(mod.GlobalSettingsMenu, {
+            profile: { name: '阿杰', avatar: { kind: 'preset', id: 'p1' } },
+            serverMode: 'local',
+            appVersion: '0.15.0',
+            storage: window.localStorage,
+          }),
+        ));
+      });
+      await act(async () => {
+        dispatchClick(rootEl.querySelector('[data-testid="global-settings-trigger"]'));
+      });
+      await act(async () => {
+        dispatchClick(document.body.querySelector('[data-testid="global-settings-nav-ai-voice"]'));
+      });
+      let docBubbleSawClick = false;
+      const onDocBubbleClick = () => { docBubbleSawClick = true; };
+      document.addEventListener('click', onDocBubbleClick, false);
+      try {
+        const blockedInput = document.body.querySelector('[data-testid="global-settings-comment-input"] input[type="checkbox"]');
+        await act(async () => {
+          dispatchClick(blockedInput);
+        });
+      } finally {
+        document.removeEventListener('click', onDocBubbleClick, false);
+      }
+      assert.equal(docBubbleSawClick, false, '复现前提：Portal 外层 stopPropagation 会截断 click 向 document 冒泡');
+      await act(async () => {
+        root.unmount();
+      });
+    } finally {
+      globalThis.fetch = prevFetch;
+      for (const key of keys) {
+        if (prevDescriptors[key]) Object.defineProperty(globalThis, key, prevDescriptors[key]);
+        else delete globalThis[key];
+      }
+    }
   });
 });

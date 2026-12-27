@@ -445,6 +445,7 @@ export function GlobalSettingsDrawerBody({
   const [error, setError] = useState('');
   const [activeCategory, setActiveCategory] = useState(initialCategory);
   const [failedAvatars, setFailedAvatars] = useState(() => new Set());
+  const localVoiceInputRef = useRef(null);
   const isPublicReview = serverMode === 'public-review';
 
   const runtime = useGlobalSettingsRuntime({
@@ -549,7 +550,11 @@ export function GlobalSettingsDrawerBody({
         label: '本地实时语音',
         content: (
           <div className="global-settings-switch-row global-settings-local-voice-row" data-testid="global-settings-voice-runtime">
-            <div className="global-settings-local-voice-meta">
+            <div
+              className="global-settings-local-voice-meta"
+              data-interactive={!localVoiceUnsupported || undefined}
+              onClick={localVoiceUnsupported ? undefined : () => localVoiceInputRef.current?.click()}
+            >
               <span className="global-settings-local-voice-title" data-testid="global-settings-voice-runtime-label">
                 本地实时语音
               </span>
@@ -571,7 +576,7 @@ export function GlobalSettingsDrawerBody({
                   <span>{localVoiceProgressLabel}</span>
                 </span>
               )}
-              <Switch size="sm" label="本地实时语音" isLabelHidden isDisabled={localVoiceUnsupported}
+              <Switch ref={localVoiceInputRef} size="sm" label="本地实时语音" isLabelHidden isDisabled={localVoiceUnsupported}
                 data-testid="global-settings-local-voice"
                 value={localVoiceSwitchOn}
                 onChange={checked => {
