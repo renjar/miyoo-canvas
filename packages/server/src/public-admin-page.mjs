@@ -311,6 +311,8 @@ export function renderPublicAdminHtml() {
 
       var resetBtn = el('button', 'btn btn-sm btn-danger', '重置口令');
       resetBtn.type = 'button';
+      var projTokens = proj.tokens || {};
+      resetBtn.disabled = !(projTokens.hasViewToken || projTokens.hasReviewToken);
       resetBtn.addEventListener('click', function () { openResetModal(proj); });
       actionsRow.appendChild(resetBtn);
       card.appendChild(actionsRow);
@@ -397,17 +399,33 @@ export function renderPublicAdminHtml() {
   }
 
   resetModal.querySelectorAll('.choice-item').forEach(function (item) {
-    item.addEventListener('click', function () { setModalTarget(item.getAttribute('data-target')); });
+    item.addEventListener('click', function () {
+      if (item.classList.contains('hidden')) return;
+      setModalTarget(item.getAttribute('data-target'));
+    });
     item.addEventListener('keydown', function (e) {
+      if (item.classList.contains('hidden')) return;
       if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setModalTarget(item.getAttribute('data-target')); }
     });
   });
 
   function openResetModal(proj) {
+    var tokens = proj.tokens || {};
+    var hasView = Boolean(tokens.hasViewToken);
+    var hasReview = Boolean(tokens.hasReviewToken);
+    if (!hasView && !hasReview) {
+      showToast('该项目未配置可重置的分享口令');
+      return;
+    }
     resetState.slug = proj.slug;
     resetState.title = proj.title || proj.slug;
     resetTitle.textContent = '重置「' + resetState.title + '」分享口令';
-    setModalTarget('both');
+    resetModal.querySelectorAll('.choice-item').forEach(function (item) {
+      var t = item.getAttribute('data-target');
+      var show = (t === 'view' && hasView) || (t === 'review' && hasReview) || (t === 'both' && hasView && hasReview);
+      item.classList.toggle('hidden', !show);
+    });
+    setModalTarget(hasView && hasReview ? 'both' : (hasView ? 'view' : 'review'));
     resetModal.classList.remove('hidden');
   }
 

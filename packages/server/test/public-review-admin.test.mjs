@@ -4,6 +4,8 @@ import { chmod, mkdtemp, mkdir, readFile, rm, stat, writeFile } from 'node:fs/pr
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
+import { loadCloudConfig } from '../src/cloud-config.mjs';
+import { isValidSlug } from '../src/project-location.mjs';
 import { ADMIN_SESSION_COOKIE_NAME } from '../src/public-admin.mjs';
 import { start } from '../src/server.mjs';
 
@@ -209,6 +211,7 @@ test('[管理台] 管理员鉴权隔离、防爆破限流、登出撤销与访�
   assert.equal(okLogin.status, 200);
   const setCookie = String(okLogin.headers['set-cookie'] ?? '');
   assert.ok(setCookie.includes(`${ADMIN_SESSION_COOKIE_NAME}=`));
+  assert.ok(setCookie.includes('Path=/api/admin'));
   assert.ok(setCookie.includes('HttpOnly'));
   assert.ok(setCookie.includes('SameSite=Strict'));
   assert.ok(setCookie.includes('Secure'));
@@ -229,7 +232,9 @@ test('[管理台] 管理员鉴权隔离、防爆破限流、登出撤销与访�
     headers: { ...postHeaders, Cookie: adminCookie },
   });
   assert.equal(logoutRes.status, 200);
-  assert.match(String(logoutRes.headers['set-cookie'] ?? ''), /Max-Age=0/);
+  const logoutSetCookie = String(logoutRes.headers['set-cookie'] ?? '');
+  assert.ok(logoutSetCookie.includes('Path=/api/admin'));
+  assert.match(logoutSetCookie, /Max-Age=0/);
 
   const afterLogout = await rawReq(app.port, {
     path: '/api/admin/overview',
@@ -471,4 +476,141 @@ test('[管理台] 项目概览聚合、上游健康摘要与口令重置原子�
     body: JSON.stringify({ token: initialReviewToken }),
   });
   assert.equal(oldReviewLogin.status, 401);
+});
+
+test('[管理台] 保留 slug admin 拒绝与 adminToken 启动弱口令/占位符 fail-fast 校验', async () => {
+  assert.equal(isValidSlug('admin'), false);
+  await assert.rejects(
+    () => loadCloudConfig({
+      cloudConfig: {
+        sessionSecret: 'test-session-secret-0123456789abcdef',
+        adminToken: 'valid-admin-token-0123456789',
+        projects: {
+          admin: { viewToken: 'view-secret-token-1' },
+        },
+      },
+    }, {}),
+    /非法项目 slug/,
+  );
+
+  for (const badToken of ['short', '<YOUR_ADMIN_TOKEN>', 'REPLACE_WITH_ADMIN_TOKEN_1234']) {
+    await assert.rejects(
+      () => loadCloudConfig({
+        cloudConfig: {
+          sessionSecret: 'test-session-secret-0123456789abcdef',
+          adminToken: badToken,
+          projects: {},
+        },
+      }, {}),
+      /adminToken/,
+    );
+    await assert.rejects(
+      () => loadCloudConfig({}, { MIYOO_PUBLIC_ADMIN_TOKEN: badToken }),
+      /adminToken/,
+    );
+  }
+});
+
+test('[管理台] 只读项目 reset-token 不得静默生成 reviewToken，且重置时断开活跃 SSE 连接', async t => {
+  const tmp = await mkdtemp(path.join(os.tmpdir(), 'miyoo-pub-admin-readonly-'));
+  t.after(() => rm(tmp, { recursive: true, force: true }));
+
+  const demoDir = await createProjectFixture(tmp, 'readonly', 'Readonly Demo');
+  const configPath = path.join(tmp, 'cloud-config.json');
+  const adminToken = 'readonly-admin-token-0123456789';
+  const initialViewToken = 'readonly-view-token-1111';
+  await writeFile(configPath, JSON.stringify({
+    sessionSecret: 'readonly-session-secret-0123456789abcdef',
+    adminToken,
+    projects: {
+      readonly: {
+        projectDir: demoDir,
+        viewToken: initialViewToken,
+      },
+    },
+  }, null, 2));
+  await chmod(configPath, 0o600);
+
+  const app = await start({
+    port: 0,
+    lock: false,
+    miyooHome: path.join(tmp, 'home'),
+    serverMode: 'public-review',
+    baseDomain: 'canvas.example.com',
+    publicProtocol: 'https',
+    cloudConfig: configPath,
+  });
+  t.after(() => app.close());
+
+  const origin = 'https://canvas.example.com';
+  const hostHeaders = { Host: 'canvas.example.com' };
+  const postHeaders = { Host: 'canvas.example.com', Origin: origin, 'Content-Type': 'application/json' };
+
+  const adminLogin = await rawReq(app.port, {
+    method: 'POST',
+    path: '/api/admin/auth',
+    headers: postHeaders,
+    body: JSON.stringify({ token: adminToken }),
+  });
+  assert.equal(adminLogin.status, 200);
+  const adminCookie = cookiePairHeader(adminLogin.headers['set-cookie']);
+
+  // 只读项目不允许单独重置未配置的 reviewToken
+  const resetReviewRes = await rawReq(app.port, {
+    method: 'POST',
+    path: '/api/admin/projects/readonly/reset-token',
+    headers: { ...postHeaders, Cookie: adminCookie },
+    body: JSON.stringify({ target: 'review' }),
+  });
+  assert.equal(resetReviewRes.status, 400);
+  assert.equal(JSON.parse(resetReviewRes.body).code, 'TOKEN_NOT_CONFIGURED');
+
+  // 建立只读访客会话与活跃 SSE 连接
+  const viewLogin = await rawReq(app.port, {
+    method: 'POST',
+    path: '/readonly/api/auth',
+    headers: postHeaders,
+    body: JSON.stringify({ token: initialViewToken }),
+  });
+  assert.equal(viewLogin.status, 200);
+  const viewCookie = cookiePairHeader(viewLogin.headers['set-cookie']);
+
+  const sseClosed = await new Promise((resolve, reject) => {
+    const req = http.request({
+      hostname: '127.0.0.1',
+      port: app.port,
+      method: 'GET',
+      path: '/readonly/api/events',
+      headers: { ...hostHeaders, Cookie: viewCookie },
+    }, res => {
+      assert.equal(res.statusCode, 200);
+      res.once('end', () => resolve(true));
+      res.resume();
+      // SSE 建立后立即触发 target='both' 重置
+      void rawReq(app.port, {
+        method: 'POST',
+        path: '/api/admin/projects/readonly/reset-token',
+        headers: { ...postHeaders, Cookie: adminCookie },
+        body: JSON.stringify({ target: 'both' }),
+      }).then(resetBothRes => {
+        try {
+          assert.equal(resetBothRes.status, 200);
+          const payload = JSON.parse(resetBothRes.body);
+          assert.equal(payload.tokens.hasViewToken, true);
+          assert.equal(payload.tokens.hasReviewToken, false);
+          assert.equal(payload.shareUrls.reviewUrl, null);
+        } catch (err) {
+          req.destroy(err);
+        }
+      }, err => req.destroy(err));
+    });
+    req.on('error', reject);
+    req.end();
+  });
+  assert.equal(sseClosed, true);
+
+  // 磁盘配置不得被静默写入 reviewToken
+  const diskCfg = JSON.parse(await readFile(configPath, 'utf8'));
+  assert.notEqual(diskCfg.projects.readonly.viewToken, initialViewToken);
+  assert.equal(Object.hasOwn(diskCfg.projects.readonly, 'reviewToken'), false);
 });

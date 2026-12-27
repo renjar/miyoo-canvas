@@ -48,10 +48,10 @@ function verifyAdminPayload(key, raw) {
 }
 
 function buildAdminCookie(value, { secure, ttlMs = ADMIN_SESSION_TTL_MS }) {
-  // 严格使用 Host-only Cookie（不设 Domain=），避免代理子域读取或覆盖管理员会话。
+  // 严格使用 Host-only 且 Path=/api/admin Cookie，避免代理子域或其他路径读取/携带管理员会话。
   return [
     `${ADMIN_SESSION_COOKIE_NAME}=${value}`,
-    'Path=/',
+    'Path=/api/admin',
     'HttpOnly',
     'SameSite=Strict',
     ...(secure ? ['Secure'] : []),
@@ -62,7 +62,7 @@ function buildAdminCookie(value, { secure, ttlMs = ADMIN_SESSION_TTL_MS }) {
 function buildClearAdminCookie({ secure }) {
   return [
     `${ADMIN_SESSION_COOKIE_NAME}=`,
-    'Path=/',
+    'Path=/api/admin',
     'HttpOnly',
     'SameSite=Strict',
     ...(secure ? ['Secure'] : []),
@@ -287,6 +287,7 @@ export function createPublicAdminHandler({
   rateLimiter,
   capturedMiyooHome,
   projectsBySlug,
+  runtimes = null,
   wsRegistry,
   getBoundNetwork,
   send,
@@ -389,8 +390,8 @@ export function createPublicAdminHandler({
         throw new Error(`配置文件中未找到项目 ${slug}`);
       }
       const next = structuredClone(parsed);
-      if (updates.viewToken !== undefined) next.projects[slug].viewToken = updates.viewToken;
-      if (updates.reviewToken !== undefined) next.projects[slug].reviewToken = updates.reviewToken;
+      if (updates.viewToken !== undefined && next.projects[slug].viewToken) next.projects[slug].viewToken = updates.viewToken;
+      if (updates.reviewToken !== undefined && next.projects[slug].reviewToken) next.projects[slug].reviewToken = updates.reviewToken;
       const tmpPath = `${configPath}.tmp.${process.pid}.${randomBytes(4).toString('hex')}`;
       try {
         await writeFile(tmpPath, JSON.stringify(next, null, 2) + '\n', { mode: 0o600 });
@@ -590,9 +591,23 @@ export function createPublicAdminHandler({
         json(response, 400, { ok: false, code: 'INVALID_RESET_TARGET', message: 'target 仅支持 view、review 或 both' });
         return true;
       }
+      const hasView = Boolean(projectConfig.viewToken);
+      const hasReview = Boolean(projectConfig.reviewToken);
+      if (target === 'view' && !hasView) {
+        json(response, 400, { ok: false, code: 'TOKEN_NOT_CONFIGURED', message: '该项目未配置只读口令，无法重置' });
+        return true;
+      }
+      if (target === 'review' && !hasReview) {
+        json(response, 400, { ok: false, code: 'TOKEN_NOT_CONFIGURED', message: '该项目未配置评论口令，无法重置' });
+        return true;
+      }
       const updates = {};
-      if (target === 'view' || target === 'both') updates.viewToken = generateShareToken();
-      if (target === 'review' || target === 'both') updates.reviewToken = generateShareToken();
+      if ((target === 'view' || target === 'both') && hasView) updates.viewToken = generateShareToken();
+      if ((target === 'review' || target === 'both') && hasReview) updates.reviewToken = generateShareToken();
+      if (Object.keys(updates).length === 0) {
+        json(response, 400, { ok: false, code: 'TOKEN_NOT_CONFIGURED', message: '该项目未配置可重置的分享口令' });
+        return true;
+      }
       let persisted = false;
       try {
         persisted = await persistTokensToConfig(slug, updates);
@@ -603,6 +618,7 @@ export function createPublicAdminHandler({
       if (updates.viewToken !== undefined) projectConfig.viewToken = updates.viewToken;
       if (updates.reviewToken !== undefined) projectConfig.reviewToken = updates.reviewToken;
       wsRegistry?.disconnectStale?.(slug, projectConfig);
+      runtimes?.get?.(slug)?.events?.disconnectClients?.();
       json(response, 200, {
         ok: true,
         slug,

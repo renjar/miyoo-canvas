@@ -409,21 +409,37 @@ function normalizePositiveBytes(value, label) {
   return value;
 }
 
+function isInvalidSecretValue(value) {
+  return (
+    typeof value !== 'string'
+    || value.trim().length < MIN_SESSION_SECRET_LENGTH
+    || PLACEHOLDER_SECRET_RE.test(value.trim())
+    || value.includes('REPLACE_WITH_')
+  );
+}
+
 /**
  * 校验公网评审模式下的 sessionSecret（fail-fast，严禁回退任何硬编码常量或占位符）。
  */
 export function assertValidPublicSessionSecret(secret) {
-  if (
-    typeof secret !== 'string'
-    || secret.trim().length < MIN_SESSION_SECRET_LENGTH
-    || PLACEHOLDER_SECRET_RE.test(secret.trim())
-    || secret.includes('REPLACE_WITH_')
-  ) {
+  if (isInvalidSecretValue(secret)) {
     throw new Error(
       `公网评审模式必须在 MIYOO_CLOUD_CONFIG.sessionSecret（或环境变量 MIYOO_SESSION_SECRET）中提供至少 ${MIN_SESSION_SECRET_LENGTH} 位有效高熵密钥，禁止回退默认值`,
     );
   }
   return secret.trim();
+}
+
+/**
+ * 校验公网评审台管理员口令 adminToken（fail-fast，拒绝占位符与过短弱口令）。
+ */
+export function assertValidPublicAdminToken(token) {
+  if (isInvalidSecretValue(token)) {
+    throw new Error(
+      `公网评审台管理员口令 adminToken（或环境变量 MIYOO_PUBLIC_ADMIN_TOKEN）长度须不少于 ${MIN_SESSION_SECRET_LENGTH} 位，且禁止使用占位符`,
+    );
+  }
+  return token.trim();
 }
 
 async function loadExternalCredentialsFile(rawFilePath, baseDir, label, env) {
@@ -553,6 +569,7 @@ export async function loadCloudConfig(options = {}, env = process.env) {
     if (!cfg.sessionSecret && envSessionSecret) cfg.sessionSecret = envSessionSecret;
     if (!cfg.syncToken && envSyncToken) cfg.syncToken = envSyncToken;
     if (!cfg.adminToken && envAdminToken) cfg.adminToken = envAdminToken;
+    if (cfg.adminToken !== null) cfg.adminToken = assertValidPublicAdminToken(cfg.adminToken);
     return cfg;
   }
   const configPath = typeof options.cloudConfig === 'string' && options.cloudConfig.trim()
@@ -563,7 +580,7 @@ export async function loadCloudConfig(options = {}, env = process.env) {
       configured: false,
       sessionSecret: envSessionSecret,
       syncToken: envSyncToken,
-      adminToken: envAdminToken,
+      adminToken: envAdminToken !== null ? assertValidPublicAdminToken(envAdminToken) : null,
       maxMediaBytes: null,
       projects: new Map(),
       configPath: null,
@@ -576,6 +593,7 @@ export async function loadCloudConfig(options = {}, env = process.env) {
   if (!cfg.sessionSecret && envSessionSecret) cfg.sessionSecret = envSessionSecret;
   if (!cfg.syncToken && envSyncToken) cfg.syncToken = envSyncToken;
   if (!cfg.adminToken && envAdminToken) cfg.adminToken = envAdminToken;
+  if (cfg.adminToken !== null) cfg.adminToken = assertValidPublicAdminToken(cfg.adminToken);
   return cfg;
 }
 

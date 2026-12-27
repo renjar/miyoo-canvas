@@ -233,6 +233,7 @@ export async function start(options = {}) {
     rateLimiter,
     capturedMiyooHome,
     projectsBySlug,
+    runtimes,
     wsRegistry,
     getBoundNetwork: () => boundNetwork,
     send,
