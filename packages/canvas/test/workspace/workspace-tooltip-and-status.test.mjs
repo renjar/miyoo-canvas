@@ -90,6 +90,57 @@ test('右列底部状态栏收窄至 22px、垂直居中、已连接移至右侧
   assert.doesNotMatch(publicMarkup, /workspace-status-voice/, '公网评审模式不展示本地语音模型状态');
 });
 
+test('底部状态栏右段渲染原生模拟器状态项、未安装自动隐藏、公网评审不渲染且保护 USB 真机（#246）', async () => {
+  const { StatusBar, formatSimulatorStatusItems, canPerformSimulatorAction } = await loadComponent('src/workspace/status-bar.jsx');
+
+  const items = formatSimulatorStatusItems({
+    platforms: {
+      ios: { installed: true, state: 'booting', phase: 'booting_simulator', activeDeviceName: 'iPhone 18 Pro', availableCount: 4, devices: [] },
+      android: { installed: true, state: 'booted', devices: [{ id: 'R58M998877', name: 'Galaxy S24', isPhysical: true }], availableCount: 1 },
+      harmony: { installed: false, state: 'unavailable', devices: [] },
+    },
+  });
+  assert.deepEqual(items.map(i => i.key), ['ios', 'android']);
+  assert.equal(items[0].variant, 'accent');
+  assert.equal(items[0].pulsing, true);
+  assert.equal(items[0].canOpenWindow, true);
+  assert.equal(items[1].variant, 'success');
+  assert.equal(items[1].hasOnlyPhysicalAndroid, true);
+  assert.equal(items[1].canStop, false);
+  assert.equal(canPerformSimulatorAction('android', 'stop', {
+    installed: true,
+    state: 'booted',
+    devices: [{ id: 'emulator-5554', isPhysical: false }],
+  }), true);
+
+  const markup = renderToStaticMarkup(React.createElement(StatusBar, {
+    connected: true,
+    registry: { entries: () => [] },
+    simulatorStatus: {
+      ok: true,
+      platforms: {
+        ios: { installed: true, state: 'booted', devices: [{ id: 'IOS-1', name: 'iPhone 18 Pro' }], availableCount: 1 },
+        android: { installed: false, state: 'unavailable', devices: [], availableCount: 0 },
+      },
+    },
+  }));
+  assert.match(markup, /data-testid="workspace-status-sim-ios"/);
+  assert.doesNotMatch(markup, /data-testid="workspace-status-sim-android"/);
+
+  const pubMarkup = renderToStaticMarkup(React.createElement(StatusBar, {
+    connected: true,
+    isPublicReview: true,
+    registry: { entries: () => [] },
+    simulatorStatus: {
+      ok: true,
+      platforms: {
+        ios: { installed: true, state: 'booted', devices: [{ id: 'IOS-1', name: 'iPhone 18 Pro' }], availableCount: 1 },
+      },
+    },
+  }));
+  assert.doesNotMatch(pubMarkup, /workspace-status-sim-ios/);
+});
+
 test('右下角提示条位于画布安全底部间距之上且层级高于画布元素', () => {
   const workspaceCss = readFileSync(path.join(canvasRoot, 'src/workspace.css'), 'utf8');
   const notice = blockFor(workspaceCss, '.board-move-notice');

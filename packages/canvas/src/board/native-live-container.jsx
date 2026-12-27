@@ -6,10 +6,13 @@ import {
   NATIVE_BURST_MS,
   NATIVE_BURST_POLL_MS,
   NATIVE_IDLE_POLL_MS,
+  NATIVE_PHASE_POLL_MS,
   classifyPointerGesture,
   createLiveFrameCache,
   createMjpegChunkParser,
+  formatNativeLivePhaseLabel,
   shouldActivateNativeLive,
+  shouldShowNativeLiveStatus,
   wheelDeltaToSwipe,
 } from './native-live-model.mjs';
 import './surface-chrome.css';
@@ -53,6 +56,8 @@ export function NativeLiveContainer({
   const [broken, setBroken] = useState(false);
   const [imgAttempt, setImgAttempt] = useState(0);
   const [attachPhase, setAttachPhase] = useState('idle');
+  const [attachPhaseMessage, setAttachPhaseMessage] = useState('');
+  const [attachDeviceName, setAttachDeviceName] = useState('');
   const [attachError, setAttachError] = useState('');
   const [retryNonce, setRetryNonce] = useState(0);
 
@@ -72,7 +77,7 @@ export function NativeLiveContainer({
   const hasPaintedRef = useRef(false);
 
   const liveActive = shouldActivateNativeLive({ board, selected, visible, mode, isPublicReview });
-  const liveReady = liveActive && attachPhase === 'live';
+  const liveReady = liveActive && attachPhase === 'live' && hasLiveCanvasFrame;
   const inspectActive = selected && !isPublicReview && (mode === 'edit' || mode === 'comment');
 
   const markBurst = useCallback(() => {
@@ -176,13 +181,40 @@ export function NativeLiveContainer({
       hasPaintedRef.current = false;
       setHasLiveCanvasFrame(false);
       setAttachPhase('idle');
+      setAttachPhaseMessage('');
+      setAttachDeviceName('');
       setAttachError('');
       return undefined;
     }
     let cancelled = false;
+    let attachSettled = false;
     let timer = 0;
+    let phaseTimer = 0;
     const controller = new AbortController();
     const isCancelled = () => cancelled;
+
+    async function pollAttachPhase() {
+      if (cancelled || attachSettled) return;
+      try {
+        const res = await fetch(
+          projectUrl(`/api/native-live?boardId=${encodeURIComponent(board.id)}&status=1`),
+          { method: 'GET', headers: withPageTokenHeaders(), signal: controller.signal },
+        );
+        if (!cancelled && !attachSettled && res.ok) {
+          const data = await res.json().catch(() => null);
+          if (data && (data.phase === 'booting_simulator' || data.phase === 'launching_app')) {
+            setAttachPhase(data.phase);
+            if (data.deviceName) setAttachDeviceName(String(data.deviceName));
+            if (data.message) setAttachPhaseMessage(String(data.message));
+          }
+        }
+      } catch {
+        // 状态查询失败不影响主附着流程
+      }
+      if (!cancelled && !attachSettled) {
+        phaseTimer = setTimeout(pollAttachPhase, NATIVE_PHASE_POLL_MS);
+      }
+    }
 
     async function pollFrame() {
       if (cancelled) return;
@@ -241,12 +273,20 @@ export function NativeLiveContainer({
     }
 
     setAttachPhase('connecting');
+    setAttachPhaseMessage('');
+    setAttachDeviceName('');
     setAttachError('');
     markBurst();
+    phaseTimer = setTimeout(pollAttachPhase, 250);
     void postNativeLive({ action: 'attach', boardId: board.id }, { signal: controller.signal })
       .then(async res => {
+        attachSettled = true;
+        clearTimeout(phaseTimer);
         if (cancelled) return;
         if (res.ok) {
+          const payload = await res.json().catch(() => null);
+          if (payload?.deviceName) setAttachDeviceName(String(payload.deviceName));
+          setAttachPhaseMessage('');
           setAttachPhase('live');
           void startMjpegStream();
           return;
@@ -262,6 +302,8 @@ export function NativeLiveContainer({
         }
       })
       .catch(err => {
+        attachSettled = true;
+        clearTimeout(phaseTimer);
         if (cancelled || err?.name === 'AbortError') return;
         setAttachError(err?.message ? String(err.message) : '共享模拟器连接失败');
         setAttachPhase('error');
@@ -271,9 +313,13 @@ export function NativeLiveContainer({
       cancelled = true;
       flushPendingText();
       clearTimeout(timer);
+      clearTimeout(phaseTimer);
       controller.abort();
       queuedFrameRef.current = null;
-      void postNativeLive({ action: 'detach', boardId: board.id }, { keepalive: true }).catch(() => {});
+      // 仅在已完成附着进入实时流后才通知 detach；开机/启动中失焦不中断后台开机
+      if (attachSettled) {
+        void postNativeLive({ action: 'detach', boardId: board.id }, { keepalive: true }).catch(() => {});
+      }
     };
   }, [liveActive, board.id, flushPendingText, markBurst, paintJpegBytes, retryNonce]);
 
@@ -369,6 +415,13 @@ export function NativeLiveContainer({
   const displaySrc = liveFrameUrl || posterUrl;
   const effectiveUiTree = liveUiTree ?? board?.source?.uiTree ?? null;
   const showOverlay = Boolean(effectiveUiTree) && !liveActive;
+  const showStatusPill = liveActive && shouldShowNativeLiveStatus({ attachPhase, hasLiveCanvasFrame });
+  const statusPillText = formatNativeLivePhaseLabel({
+    phase: attachPhase,
+    deviceName: attachDeviceName,
+    bundleId: board?.source?.bundleId || board?.source?.appId || '',
+    message: attachPhase === 'error' ? attachError : attachPhaseMessage,
+  });
 
   return (
     <div
@@ -416,7 +469,7 @@ export function NativeLiveContainer({
           aria-hidden="true"
         />
       )}
-      {liveActive && (attachPhase === 'connecting' || attachPhase === 'error') && (
+      {showStatusPill && (
         <div
           className="device-native-live-status"
           data-phase={attachPhase}
@@ -424,7 +477,7 @@ export function NativeLiveContainer({
           aria-live="polite"
           onPointerDown={event => event.stopPropagation()}
         >
-          <span>{attachPhase === 'connecting' ? '正在连接共享模拟器…' : attachError}</span>
+          <span>{statusPillText}</span>
           {attachPhase === 'error' && (
             <button
               type="button"

@@ -166,3 +166,201 @@ test('[Server] /api/native-live 路由支持 304 零字节帧复用并拒绝公�
   assert.equal(res304.raw, true);
   assert.equal(res304.body, '');
 });
+
+test('[Server] native-live-session 拒绝静默吞掉启动错误并支持开机中 detach 不中止后台', async () => {
+  // 1) iOS 未安装目标 bundleId → 立即报错 422 APP_NOT_INSTALLED，注明 bundleId 与模拟器名
+  const iosMissingMgr = createNativeLiveSessionManager({
+    idleHibernateMs: 0,
+    execFileImpl: async (cmd, args) => {
+      if (cmd === 'xcrun' && args.includes('available')) {
+        return {
+          stdout: JSON.stringify({
+            devices: { 'iOS 18': [{ udid: 'IOS-1', name: 'iPhone 18 Pro', state: 'Booted', isAvailable: true }] },
+          }),
+        };
+      }
+      if (cmd === 'xcrun' && args[1] === 'launch') {
+        const err = new Error('FBSOpenApplicationServiceErrorDomain code=4');
+        err.stderr = 'An error was encountered processing the command (domain=FBSOpenApplicationServiceErrorDomain, code=4): The application could not be found.';
+        throw err;
+      }
+      return { stdout: '' };
+    },
+  });
+  try {
+    await assert.rejects(
+      () => iosMissingMgr.attach({
+        board: { id: 'ios-miss', w: 402, h: 874, source: { kind: 'native-app', platform: 'ios', bundleId: 'com.missing.app' } },
+      }),
+      err => err.code === 'APP_NOT_INSTALLED' && err.status === 422 && /com\.missing\.app/.test(err.message) && /iPhone 18 Pro/.test(err.message),
+    );
+    assert.equal(iosMissingMgr.getBoardStatus('ios-miss').phase, 'error');
+  } finally {
+    iosMissingMgr.dispose();
+  }
+
+  // 2) Android am start 返回 exit 0 但 stdout 含 Error: Activity class ... does not exist → 报错透出
+  const androidErrMgr = createNativeLiveSessionManager({
+    idleHibernateMs: 0,
+    execFileImpl: async (cmd, args) => {
+      if (cmd === 'adb' && args[0] === 'devices') {
+        return { stdout: 'List of devices attached\nemulator-5554 device model:Pixel_8\n' };
+      }
+      if (cmd === 'adb' && args.includes('sys.boot_completed')) return { stdout: '1\n' };
+      if (cmd === 'adb' && args.includes('start')) {
+        return { stdout: 'Starting: Intent { cmp=com.demo/.BadActivity }\nError type 3\nError: Activity class {com.demo/com.demo.BadActivity} does not exist.\n' };
+      }
+      return { stdout: '' };
+    },
+  });
+  try {
+    await assert.rejects(
+      () => androidErrMgr.attach({
+        board: { id: 'and-miss', w: 412, h: 915, source: { kind: 'native-app', platform: 'android', appId: 'com.demo', route: '.BadActivity' } },
+      }),
+      err => err.code === 'APP_LAUNCH_FAILED' && /com\.demo\/\.BadActivity/.test(err.message) && /does not exist/.test(err.message),
+    );
+  } finally {
+    androidErrMgr.dispose();
+  }
+
+  // 3) 正在 launching_app 时调用 detach 不删除/不中止会话
+  let releaseLaunch;
+  const launchGate = new Promise(resolve => { releaseLaunch = resolve; });
+  const bootingMgr = createNativeLiveSessionManager({
+    idleHibernateMs: 0,
+    execFileImpl: async (cmd, args) => {
+      if (cmd === 'xcrun' && args.includes('available')) {
+        return {
+          stdout: JSON.stringify({
+            devices: { 'iOS 18': [{ udid: 'IOS-1', name: 'iPhone 18 Pro', state: 'Booted', isAvailable: true }] },
+          }),
+        };
+      }
+      if (cmd === 'xcrun' && args[1] === 'launch') {
+        await launchGate;
+        return { stdout: '' };
+      }
+      if (cmd === 'xcrun' && args.includes('screenshot')) {
+        await writeFile(args[args.length - 1], makePng(1206, 2622, 0x44));
+        return { stdout: '' };
+      }
+      return { stdout: '' };
+    },
+  });
+  try {
+    const board = { id: 'ios-boot', w: 402, h: 874, source: { kind: 'native-app', platform: 'ios', bundleId: 'com.demo.app' } };
+    const p1 = bootingMgr.attach({ board });
+    await new Promise(r => setTimeout(r, 15));
+    assert.equal(bootingMgr.getPlatformState('ios').phase, 'launching_app');
+    const detachRes = bootingMgr.detach({ boardId: 'ios-boot' });
+    assert.equal(detachRes.keptBooting, true);
+    // 再次点击同一画板复用同一 promise
+    const p2 = bootingMgr.attach({ board });
+    releaseLaunch();
+    const [r1, r2] = await Promise.all([p1, p2]);
+    assert.equal(r1.ok, true);
+    assert.equal(r2.ok, true);
+    assert.equal(r1.hasFrame, true);
+    assert.equal(bootingMgr.getPlatformState('ios').phase, 'streaming');
+  } finally {
+    bootingMgr.dispose();
+  }
+});
+
+test('[Server] /api/native-simulators/status 与 /action 物理拦截公网评审、15s 缓存并保护真机', async () => {
+  const origin = 'http://miyoo.localhost:48123';
+  const rt = { verifyPageToken: t => t === 'valid-token', load: async () => ({ view: { scenes: [] } }) };
+  let simctlCalls = 0;
+  let clock = 100_000;
+  const fakeLive = {
+    getAllPlatformStates: () => ({
+      ios: { platform: 'ios', phase: 'booting_simulator', message: '正在启动 iPhone 18 Pro…', deviceName: 'iPhone 18 Pro', error: '' },
+      android: { platform: 'android', phase: 'idle', message: '', error: '' },
+    }),
+    startSimulator: async ({ platform }) => ({ ok: true, platform, device: { id: 'IOS-1', name: 'iPhone 18 Pro' } }),
+    stopSimulator: async ({ platform }) => ({ ok: true, platform, stopped: [], skippedPhysical: [{ id: 'R58M998877', reason: '物理真机不会被自动关闭' }] }),
+  };
+  const fakeExec = async (cmd, args) => {
+    if (cmd === 'xcode-select') return { stdout: '/Applications/Xcode.app/Contents/Developer\n' };
+    if (cmd === 'xcrun' && args.includes('available')) {
+      simctlCalls += 1;
+      return {
+        stdout: JSON.stringify({
+          devices: { 'iOS 18': [{ udid: 'IOS-1', name: 'iPhone 18 Pro', state: 'Shutdown', isAvailable: true, dataPath: '/host/secret' }] },
+        }),
+      };
+    }
+    if (cmd === 'adb') return { stdout: 'List of devices attached\nR58M998877 device model:Galaxy_S24\n' };
+    if (cmd === 'open') return { stdout: '' };
+    return { stdout: '' };
+  };
+  const baseCtx = { origin, rt, nativeLive: fakeLive, execFileImpl: fakeExec, hostPlatform: 'darwin', now: () => clock };
+
+  // 公网评审模式物理 403
+  const pubStatus = await handleSurfaceProjectRoutes(
+    { method: 'GET', url: '/api/native-simulators/status', headers: { host: 'miyoo.localhost:48123' } },
+    '/api/native-simulators/status',
+    { ...baseCtx, isPublicReview: true },
+  );
+  assert.equal(pubStatus.status, 403);
+  assert.equal(pubStatus.body.code, 'PUBLIC_FORBIDDEN');
+
+  const pubAction = await handleSurfaceProjectRoutes(
+    { method: 'POST', url: '/api/native-simulators/action', headers: { host: 'miyoo.localhost:48123' } },
+    '/api/native-simulators/action',
+    { ...baseCtx, isPublicReview: true },
+  );
+  assert.equal(pubAction.status, 403);
+  assert.equal(pubAction.body.code, 'PUBLIC_FORBIDDEN');
+
+  // 首次查询探测并合并 live booting 态，15s 内复用缓存
+  const s1 = await handleSurfaceProjectRoutes(
+    { method: 'GET', url: '/api/native-simulators/status', headers: { host: 'miyoo.localhost:48123', 'x-miyoo-page-token': 'valid-token' } },
+    '/api/native-simulators/status',
+    baseCtx,
+  );
+  assert.equal(s1.status, 200);
+  assert.equal(s1.body.platforms.ios.state, 'booting');
+  assert.equal(s1.body.platforms.ios.phase, 'booting_simulator');
+  assert.equal(simctlCalls, 1);
+
+  clock += 5000;
+  await handleSurfaceProjectRoutes(
+    { method: 'GET', url: '/api/native-simulators/status', headers: { host: 'miyoo.localhost:48123', 'x-miyoo-page-token': 'valid-token' } },
+    '/api/native-simulators/status',
+    baseCtx,
+  );
+  assert.equal(simctlCalls, 1);
+
+  // ?refresh=1 强制刷新
+  await handleSurfaceProjectRoutes(
+    { method: 'GET', url: '/api/native-simulators/status?refresh=1', headers: { host: 'miyoo.localhost:48123', 'x-miyoo-page-token': 'valid-token' } },
+    '/api/native-simulators/status',
+    baseCtx,
+  );
+  assert.equal(simctlCalls, 2);
+
+  // action: stop 透传 skippedPhysical；open-window 仅允许 ios
+  const stopRes = await handleSurfaceProjectRoutes(
+    { method: 'POST', url: '/api/native-simulators/action', headers: { host: 'miyoo.localhost:48123', 'x-miyoo-page-token': 'valid-token' } },
+    '/api/native-simulators/action',
+    { ...baseCtx, readJsonBody: async () => ({ platform: 'android', action: 'stop' }) },
+  );
+  assert.equal(stopRes.status, 200);
+  assert.equal(stopRes.body.skippedPhysical[0].id, 'R58M998877');
+
+  const badWinRes = await handleSurfaceProjectRoutes(
+    { method: 'POST', url: '/api/native-simulators/action', headers: { host: 'miyoo.localhost:48123', 'x-miyoo-page-token': 'valid-token' } },
+    '/api/native-simulators/action',
+    { ...baseCtx, readJsonBody: async () => ({ platform: 'android', action: 'open-window' }) },
+  );
+  assert.equal(badWinRes.status, 400);
+
+  const okWinRes = await handleSurfaceProjectRoutes(
+    { method: 'POST', url: '/api/native-simulators/action', headers: { host: 'miyoo.localhost:48123', 'x-miyoo-page-token': 'valid-token' } },
+    '/api/native-simulators/action',
+    { ...baseCtx, readJsonBody: async () => ({ platform: 'ios', action: 'open-window' }) },
+  );
+  assert.equal(okWinRes.status, 200);
+});
