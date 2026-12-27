@@ -42,7 +42,7 @@ export function resolveSnapshotTtlMs(value = process.env.MIYOO_SNAPSHOT_TTL_MS) 
 
 // 在隔离的画布源内只挂一块已登记的 App 入口。沿用正常宿主的来源、窗口、
 // 逐文档绑定及 CSP，未确认上下文或跳转到别处时不产图。此函数在快照浏览器执行。
-function mountAppEntry({ origin, slug, id, url, bridgeOrigin, width, height, theme, themeVia, params, deviceSafeArea, isPc }) {
+export function mountAppEntry({ origin, slug, id, url, bridgeOrigin, width, height, theme, themeVia, params, deviceSafeArea, isPc }) {
   const entry = new URL(url);
   if (location.origin !== origin || (slug && location.pathname !== '/' + encodeURIComponent(slug) + '/') ||
       entry.origin !== bridgeOrigin || !document.getElementById('workspace')) return false;
@@ -51,6 +51,7 @@ function mountAppEntry({ origin, slug, id, url, bridgeOrigin, width, height, the
   frame.style.cssText = 'border:0;position:fixed;inset:0;width:100%;height:100%';
   const channel = 'miyoo-bridge/1';
   const frameId = crypto.randomUUID(), token = crypto.randomUUID();
+  const handledNonces = new Set();
   let confirmation;
   window.addEventListener('message', async event => {
     const msg = event.data;
@@ -59,6 +60,8 @@ function mountAppEntry({ origin, slug, id, url, bridgeOrigin, width, height, the
       const nested = msg.type === 'nested-release';
       const format = nested ? /^[a-f0-9]{36}$/ : /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/;
       if (typeof msg.nonce !== 'string' || !format.test(msg.nonce)) return;
+      if (handledNonces.has(msg.nonce)) return;
+      handledNonces.add(msg.nonce);
       const reply = fetch(frameContextPath, { method: 'POST', headers: {
         'X-Miyoo-Frame': msg.nonce, 'X-Miyoo-Origin': bridgeOrigin,
         'X-Miyoo-Board': nested ? '' : encodeURIComponent(id),
@@ -118,17 +121,31 @@ async function launchRenderer() {
   }
   if (!executable) throw new Error('找不到用于生成画板快照的 Chromium');
   const profile = await mkdtemp(path.join(tmpdir(), 'miyoo-snapshots-'));
-  const chrome = spawn(executable, ['--headless=new', '--disable-gpu', '--no-first-run', '--no-default-browser-check',
-    '--disable-background-networking', '--remote-debugging-pipe', '--user-data-dir=' + profile, 'about:blank'],
-    { stdio: ['ignore', 'ignore', 'ignore', 'pipe', 'pipe'] });
+  const chromeArgs = ['--headless=new', '--disable-gpu', '--no-first-run', '--no-default-browser-check',
+    '--disable-background-networking', '--remote-debugging-pipe',
+    ...(process.platform === 'linux' ? ['--disable-dev-shm-usage'] : []),
+    '--user-data-dir=' + profile, 'about:blank'];
+  const chrome = spawn(executable, chromeArgs,
+    { stdio: ['ignore', 'ignore', 'pipe', 'pipe', 'pipe'] });
+  const maxStderrChars = 2048;
+  let stderrTail = '';
+  if (chrome.stderr) {
+    chrome.stderr.setEncoding('utf8');
+    chrome.stderr.on('data', chunk => {
+      stderrTail = (stderrTail + chunk).slice(-maxStderrChars);
+    });
+    chrome.stderr.on('error', () => {});
+  }
   const pending = new Map();
   const listeners = new Set();
   let serial = 0, buffer = '', closed = false;
   const stopped = new Promise(resolve => chrome.once('close', resolve)).then(async () => {
     closed = true;
+    const tail = stderrTail.trim();
+    const closeMessage = tail ? `快照浏览器已关闭: ${tail}` : '快照浏览器已关闭';
     for (const { reject, timer } of pending.values()) {
       clearTimeout(timer);
-      reject(new Error('快照浏览器已关闭'));
+      reject(new Error(closeMessage));
     }
     pending.clear();
     await rm(profile, { recursive: true, force: true });
