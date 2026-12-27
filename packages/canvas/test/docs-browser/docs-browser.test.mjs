@@ -3,7 +3,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { canvasRoot, loadBundledModule } from '../helpers/esbuild-test-helper.mjs';
+import { canvasRoot, buildAndStop, loadBundledModule } from '../helpers/esbuild-test-helper.mjs';
 import {
   DOCS_BROWSER_PANE_KIND,
   createProjectLinksStore,
@@ -167,4 +167,351 @@ test('BrowserViewport 支持注入自定义桌面端 adapter，DocsBrowserPane �
   assert.match(paneHtml, /data-testid="docs-browser-toolbar"/);
   assert.match(paneHtml, /data-testid="docs-browser-links-btn"/);
   assert.doesNotMatch(paneHtml, /在系统浏览器打开/);
+});
+
+function depsEqual(prev, next) {
+  if (!prev || !next || prev.length !== next.length) return false;
+  for (let i = 0; i < prev.length; i += 1) {
+    if (!Object.is(prev[i], next[i])) return false;
+  }
+  return true;
+}
+
+function createViewportHookHarness() {
+  const states = [];
+  const refs = [];
+  const memos = [];
+  const effects = [];
+  const cleanups = [];
+  let si = 0;
+  let ri = 0;
+  let mi = 0;
+  let ei = 0;
+
+  return {
+    hooks: {
+      createElement: (type, props, ...children) => ({ type, props: { ...props, children } }),
+      Fragment: Symbol('Fragment'),
+      useState(init) {
+        const idx = si++;
+        if (!(idx in states)) states[idx] = typeof init === 'function' ? init() : init;
+        const set = value => {
+          states[idx] = typeof value === 'function' ? value(states[idx]) : value;
+        };
+        return [states[idx], set];
+      },
+      useRef(init) {
+        const idx = ri++;
+        if (!(idx in refs)) refs[idx] = { current: init };
+        return refs[idx];
+      },
+      useCallback(fn, deps) {
+        const idx = mi++;
+        const prev = memos[idx];
+        if (!prev || !depsEqual(prev.deps, deps)) {
+          memos[idx] = { value: fn, deps };
+        }
+        return memos[idx].value;
+      },
+      useMemo(factory, deps) {
+        const idx = mi++;
+        const prev = memos[idx];
+        if (!prev || !depsEqual(prev.deps, deps)) {
+          memos[idx] = { value: factory(), deps };
+        }
+        return memos[idx].value;
+      },
+      useEffect(fn, deps) {
+        const idx = ei++;
+        effects[idx] = { fn, deps };
+      },
+      useImperativeHandle(ref, factory, deps) {
+        const idx = mi++;
+        const prev = memos[idx];
+        if (!prev || !depsEqual(prev.deps, deps)) {
+          const handle = factory();
+          memos[idx] = { value: handle, deps };
+          if (ref) ref.current = handle;
+        }
+      },
+    },
+    render(Component, props) {
+      const prevEffects = effects.slice();
+      si = 0; ri = 0; mi = 0; ei = 0;
+      const tree = Component(props);
+      const pending = [];
+      for (let i = 0; i < ei; i += 1) {
+        const next = effects[i];
+        const prev = prevEffects[i];
+        if (!prev || !depsEqual(prev.deps, next.deps)) {
+          if (typeof cleanups[i] === 'function') {
+            cleanups[i]();
+            cleanups[i] = null;
+          }
+          pending.push(i);
+        }
+      }
+      for (const i of pending) {
+        const ret = effects[i].fn();
+        cleanups[i] = typeof ret === 'function' ? ret : null;
+      }
+      return tree;
+    },
+    unmount() {
+      for (let i = 0; i < cleanups.length; i += 1) {
+        if (typeof cleanups[i] === 'function') {
+          cleanups[i]();
+          cleanups[i] = null;
+        }
+      }
+    },
+  };
+}
+
+async function loadViewportWithFakeReact(globalKey) {
+  const result = await buildAndStop({
+    absWorkingDir: canvasRoot,
+    entryPoints: [path.join(canvasRoot, 'src/docs-browser/browser-viewport.jsx')],
+    bundle: true,
+    write: false,
+    format: 'esm',
+    platform: 'node',
+    loader: { '.jsx': 'jsx', '.css': 'empty' },
+    plugins: [{
+      name: 'fake-react-viewport',
+      setup(build) {
+        build.onResolve({ filter: /^react$/ }, () => ({ path: 'fake-react', namespace: 'fake-react' }));
+        build.onLoad({ filter: /.*/, namespace: 'fake-react' }, () => ({
+          contents: `
+            const H = () => globalThis.${globalKey};
+            export const useState = (...a) => H().useState(...a);
+            export const useRef = (...a) => H().useRef(...a);
+            export const useCallback = (...a) => H().useCallback(...a);
+            export const useMemo = (...a) => H().useMemo(...a);
+            export const useEffect = (...a) => H().useEffect(...a);
+            export const useImperativeHandle = (...a) => H().useImperativeHandle(...a);
+            export const createElement = (...a) => H().createElement(...a);
+            export const Fragment = H().Fragment;
+            export default { createElement, Fragment, useState, useRef, useCallback, useMemo, useEffect, useImperativeHandle };
+          `,
+          loader: 'js',
+        }));
+        build.onResolve({ filter: /\.\.\/ui\/(controls|icons)/ }, args => ({ path: args.path, namespace: 'stub-ui' }));
+        build.onLoad({ filter: /.*/, namespace: 'stub-ui' }, () => ({
+          contents: `
+            export const ContextMenu = ({ children }) => children;
+            export const Text = ({ children }) => children;
+            export const Glyph = () => null;
+          `,
+          loader: 'js',
+        }));
+      },
+    }],
+  });
+  const code = result.outputFiles[0].text;
+  return import(`data:text/javascript;base64,${Buffer.from(code, 'utf8').toString('base64')}`);
+}
+
+function createFakeWs(url) {
+  const ws = {
+    url,
+    readyState: 0,
+    sent: [],
+    closeCalls: 0,
+    handlersClearedBeforeClose: false,
+    onopen: null,
+    onmessage: null,
+    onerror: null,
+    onclose: null,
+    send(data) {
+      this.sent.push(JSON.parse(data));
+    },
+    close() {
+      this.handlersClearedBeforeClose =
+        this.onopen === null &&
+        this.onmessage === null &&
+        this.onerror === null &&
+        this.onclose === null;
+      this.closeCalls += 1;
+      this.readyState = 3;
+    },
+  };
+  return ws;
+}
+
+test('CdpScreencastViewport 在 CONNECTING 与 OPEN 期间父组件传入新回调引用不掐断原 WS', async () => {
+  const prevWindow = globalThis.window;
+  const prevDoc = globalThis.document;
+  globalThis.window = {
+    location: { protocol: 'http:', host: '127.0.0.1:4321', pathname: '/demo', href: 'http://127.0.0.1:4321/demo' },
+    devicePixelRatio: 1,
+  };
+  globalThis.document = {
+    querySelector: sel => (sel === 'meta[name="miyoo-page-token"]' ? { getAttribute: () => 'tok-initial', setAttribute: () => {} } : null),
+  };
+
+  try {
+    const key = '__TEST_VIEWPORT_HOOK_1__';
+    const harness = createViewportHookHarness();
+    globalThis[key] = harness.hooks;
+    const { CdpScreencastViewport } = await loadViewportWithFakeReact(key);
+
+    const sockets = [];
+    const statusesV1 = [];
+    const statusesV2 = [];
+    const navsV1 = [];
+    const navsV2 = [];
+
+    // 首次挂载：进入 CONNECTING (readyState=0)
+    harness.render(CdpScreencastViewport, {
+      tabId: 'docs-1',
+      initialUrl: 'https://feishu.cn/docx/123',
+      onStatusChange: s => statusesV1.push(s),
+      onNavChange: n => navsV1.push(n),
+      wsFactory: url => {
+        const ws = createFakeWs(url);
+        sockets.push(ws);
+        return ws;
+      },
+    });
+    assert.equal(sockets.length, 1);
+    const ws = sockets[0];
+    assert.equal(ws.readyState, 0);
+    assert.equal(ws.closeCalls, 0);
+
+    // CONNECTING 期间父组件重渲染传入新回调引用：原 WS 绝不被 close()
+    harness.render(CdpScreencastViewport, {
+      tabId: 'docs-1',
+      initialUrl: 'https://feishu.cn/docx/123',
+      onStatusChange: s => statusesV2.push(s),
+      onNavChange: n => navsV2.push(n),
+      wsFactory: url => {
+        const next = createFakeWs(url);
+        sockets.push(next);
+        return next;
+      },
+    });
+    assert.equal(sockets.length, 1);
+    assert.equal(ws.closeCalls, 0);
+
+    // 建连 OPEN (readyState=1)
+    ws.readyState = 1;
+    ws.onopen();
+    assert.equal(ws.sent.length, 1);
+    assert.equal(ws.sent[0].type, 'open');
+    assert.equal(ws.sent[0].tabId, 'docs-1');
+
+    // OPEN 期间父组件再次传入新回调引用：原 WS 仍不被 close()
+    const statusesV3 = [];
+    const navsV3 = [];
+    harness.render(CdpScreencastViewport, {
+      tabId: 'docs-1',
+      initialUrl: 'https://feishu.cn/docx/123',
+      onStatusChange: s => statusesV3.push(s),
+      onNavChange: n => navsV3.push(n),
+      wsFactory: url => {
+        const next = createFakeWs(url);
+        sockets.push(next);
+        return next;
+      },
+    });
+    assert.equal(sockets.length, 1);
+    assert.equal(ws.closeCalls, 0);
+
+    // 接收 ready 与 nav 帧，回调准确路由到最新引用
+    ws.onmessage({ data: JSON.stringify({ type: 'ready' }) });
+    ws.onmessage({ data: JSON.stringify({ type: 'nav', url: 'https://feishu.cn/docx/123', title: '需求文档', canGoBack: false, canGoForward: false }) });
+    assert.deepEqual(statusesV3, [{ status: 'ready', error: '' }]);
+    assert.equal(navsV3.length, 1);
+    assert.equal(navsV3[0].title, '需求文档');
+    assert.equal(navsV1.length, 0);
+
+    // 卸载时先置空事件监听再 close，不触发误报错误态
+    harness.unmount();
+    assert.equal(ws.closeCalls, 1);
+    assert.equal(ws.handlersClearedBeforeClose, true);
+    assert.equal(statusesV3.some(s => s.status === 'error'), false);
+    delete globalThis[key];
+  } finally {
+    globalThis.window = prevWindow;
+    globalThis.document = prevDoc;
+  }
+});
+
+test('CdpScreencastViewport 旧 pageToken 首次建连失败时自动 refreshPageToken 续签一次并重连成功', async () => {
+  const prevWindow = globalThis.window;
+  const prevDoc = globalThis.document;
+  const prevFetch = globalThis.fetch;
+  let tokenValue = 'stale-token-001';
+  let fetchCalls = 0;
+
+  globalThis.window = {
+    location: { protocol: 'http:', host: '127.0.0.1:4321', pathname: '/demo', href: 'http://127.0.0.1:4321/demo' },
+    devicePixelRatio: 1,
+  };
+  globalThis.document = {
+    querySelector: sel => (sel === 'meta[name="miyoo-page-token"]'
+      ? {
+          getAttribute: () => tokenValue,
+          setAttribute: (_name, val) => { tokenValue = val; },
+        }
+      : null),
+  };
+  globalThis.fetch = async () => {
+    fetchCalls += 1;
+    return {
+      ok: true,
+      redirected: false,
+      url: 'http://127.0.0.1:4321/demo/',
+      text: async () => '<html><head><meta name="miyoo-page-token" content="fresh-token-002"></head></html>',
+    };
+  };
+
+  try {
+    const key = '__TEST_VIEWPORT_HOOK_2__';
+    const harness = createViewportHookHarness();
+    globalThis[key] = harness.hooks;
+    const { CdpScreencastViewport } = await loadViewportWithFakeReact(key);
+
+    const sockets = [];
+    const statuses = [];
+    harness.render(CdpScreencastViewport, {
+      tabId: 'docs-2',
+      initialUrl: 'https://feishu.cn/docx/456',
+      onStatusChange: s => statuses.push(s),
+      wsFactory: url => {
+        const ws = createFakeWs(url);
+        sockets.push(ws);
+        return ws;
+      },
+    });
+
+    assert.equal(sockets.length, 1);
+    assert.match(sockets[0].url, /pageToken=stale-token-001/);
+
+    // 模拟旧 token 导致首次握手失败（onerror + onclose，尚未 open）
+    sockets[0].onerror();
+    sockets[0].onclose({ code: 1006 });
+
+    // 等待 refreshPageToken Promise 结算
+    await new Promise(resolve => setImmediate(resolve));
+
+    assert.equal(fetchCalls, 1);
+    assert.equal(sockets.length, 2);
+    assert.match(sockets[1].url, /pageToken=fresh-token-002/);
+    assert.equal(statuses.some(s => s.status === 'error'), false);
+
+    // 第二次重连成功
+    sockets[1].readyState = 1;
+    sockets[1].onopen();
+    sockets[1].onmessage({ data: JSON.stringify({ type: 'ready' }) });
+    assert.equal(statuses.at(-1).status, 'ready');
+
+    harness.unmount();
+    delete globalThis[key];
+  } finally {
+    globalThis.window = prevWindow;
+    globalThis.document = prevDoc;
+    globalThis.fetch = prevFetch;
+  }
 });

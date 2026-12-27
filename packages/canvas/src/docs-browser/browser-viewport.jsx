@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react';
-import { projectUrl, readPageToken } from '../canvas/project-path.mjs';
+import { projectUrl, readPageToken, refreshPageToken } from '../canvas/project-path.mjs';
 import { ContextMenu, Text } from '../ui/controls';
 import { Glyph } from '../ui/icons';
 import {
@@ -42,6 +42,16 @@ export function CdpScreencastViewport({
   const lastSizeRef = useRef({ width: 0, height: 0, dpr: 1 });
   const navRef = useRef({ url: initialUrl, title: '', canGoBack: false, canGoForward: false });
   const pendingUrlRef = useRef(initialUrl);
+  const onNavChangeRef = useRef(onNavChange);
+  const onStatusChangeRef = useRef(onStatusChange);
+  const wsFactoryRef = useRef(wsFactory);
+  const tabIdRef = useRef(tabId);
+  const tokenRetriedRef = useRef(false);
+  const isUnmountedRef = useRef(false);
+  onNavChangeRef.current = onNavChange;
+  onStatusChangeRef.current = onStatusChange;
+  wsFactoryRef.current = wsFactory;
+  tabIdRef.current = tabId;
   const [status, setStatus] = useState(initialUrl ? 'connecting' : 'idle');
   const [errorMessage, setErrorMessage] = useState('');
   const [hasFrame, setHasFrame] = useState(false);
@@ -60,8 +70,8 @@ export function CdpScreencastViewport({
   const updateStatus = useCallback((nextStatus, nextError = '') => {
     setStatus(nextStatus);
     setErrorMessage(nextError);
-    onStatusChange?.({ status: nextStatus, error: nextError });
-  }, [onStatusChange]);
+    onStatusChangeRef.current?.({ status: nextStatus, error: nextError });
+  }, []);
 
   const measureViewport = useCallback(() => {
     const el = hostRef.current;
@@ -91,7 +101,7 @@ export function CdpScreencastViewport({
     img.src = `data:image/jpeg;base64,${base64Data}`;
   }, []);
 
-  const ensureConnectedAndOpen = useCallback((targetUrl = '') => {
+  const ensureConnectedAndOpen = useCallback((targetUrl = '', { isRetry = false } = {}) => {
     const urlToOpen = targetUrl || pendingUrlRef.current || '';
     pendingUrlRef.current = urlToOpen;
     if (wsRef.current && wsRef.current.readyState === 1) {
@@ -102,18 +112,27 @@ export function CdpScreencastViewport({
     }
     if (wsRef.current && wsRef.current.readyState === 0) return;
 
+    if (!isRetry) {
+      tokenRetriedRef.current = false;
+    }
+
     const wsUrl = buildDocsBrowserWsUrl();
     if (!wsUrl) return;
     updateStatus('connecting', '');
-    const ws = typeof wsFactory === 'function' ? wsFactory(wsUrl) : new WebSocket(wsUrl);
+    const factory = wsFactoryRef.current;
+    const ws = typeof factory === 'function' ? factory(wsUrl) : new WebSocket(wsUrl);
+    const attemptTabId = tabId;
+    let opened = false;
     wsRef.current = ws;
 
     ws.onopen = () => {
+      opened = true;
+      tokenRetriedRef.current = false;
       const { width, height, dpr } = measureViewport();
       lastSizeRef.current = { width, height, dpr };
       ws.send(JSON.stringify({
         type: 'open',
-        tabId,
+        tabId: attemptTabId,
         url: pendingUrlRef.current,
         width,
         height,
@@ -145,7 +164,7 @@ export function CdpScreencastViewport({
           canGoForward: Boolean(msg.canGoForward),
         };
         navRef.current = nextNav;
-        onNavChange?.(nextNav);
+        onNavChangeRef.current?.(nextNav);
         return;
       }
       if (msg.type === 'error') {
@@ -154,28 +173,58 @@ export function CdpScreencastViewport({
     };
 
     ws.onerror = () => {
-      updateStatus('error', '无法连接内置浏览器投屏通道');
+      // 首次建连尚未 open 时，留给 onclose 自动尝试续签 pageToken 并重连一次
+      if (opened || tokenRetriedRef.current) {
+        updateStatus('error', '无法连接内置浏览器投屏通道');
+      }
     };
 
     ws.onclose = () => {
       if (wsRef.current === ws) wsRef.current = null;
+      if (isUnmountedRef.current || tabIdRef.current !== attemptTabId) return;
+      if (!opened && !tokenRetriedRef.current) {
+        tokenRetriedRef.current = true;
+        updateStatus('connecting', '');
+        Promise.resolve(refreshPageToken()).then(nextToken => {
+          if (isUnmountedRef.current || tabIdRef.current !== attemptTabId) return;
+          if (nextToken) {
+            ensureConnectedAndOpen(pendingUrlRef.current, { isRetry: true });
+          } else {
+            updateStatus('error', '无法连接内置浏览器投屏通道');
+          }
+        }).catch(() => {
+          if (!isUnmountedRef.current && tabIdRef.current === attemptTabId) {
+            updateStatus('error', '无法连接内置浏览器投屏通道');
+          }
+        });
+      }
     };
-  }, [drawFrame, measureViewport, onNavChange, sendMessage, tabId, updateStatus, wsFactory]);
+  }, [drawFrame, measureViewport, sendMessage, tabId, updateStatus]);
 
+  // 仅在组件真正卸载或 tabId 变化时清理 WS，避免父组件回调引用变动误杀连接
   useEffect(() => {
-    if (initialUrl) {
-      ensureConnectedAndOpen(initialUrl);
-    }
+    isUnmountedRef.current = false;
     return () => {
+      isUnmountedRef.current = true;
       const ws = wsRef.current;
       wsRef.current = null;
       if (ws) {
+        ws.onopen = null;
+        ws.onmessage = null;
+        ws.onerror = null;
+        ws.onclose = null;
         try {
           if (ws.readyState === 1) ws.send(JSON.stringify({ type: 'close' }));
           ws.close();
         } catch { /* 忽略关闭异常 */ }
       }
     };
+  }, [tabId]);
+
+  useEffect(() => {
+    if (initialUrl) {
+      ensureConnectedAndOpen(initialUrl);
+    }
   }, [ensureConnectedAndOpen, initialUrl]);
 
   useEffect(() => {
@@ -410,9 +459,9 @@ export function CdpScreencastViewport({
               <Text color="secondary" size="sm">输入飞书或任意网页链接回车打开</Text>
             </div>
           )}
-          {!hasFrame && status === 'connecting' && (
+          {!hasFrame && (status === 'connecting' || status === 'ready') && (
             <div className="docs-browser-state-overlay" data-testid="docs-browser-loading">
-              <Text color="secondary" size="sm">正在启动本机 Chrome 渲染网页…</Text>
+              <Text color="secondary" size="sm">正在连接页面…</Text>
             </div>
           )}
           {status === 'error' && (
