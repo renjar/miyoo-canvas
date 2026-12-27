@@ -1769,7 +1769,7 @@ html[data-input-modality="keyboard"] .global-settings-panel .review-portrait-opt
 
 /* 新分栏工作台外观：顶角圆角底角直角紧贴状态栏、无外圈边框阴影、窄条悬浮场景菜单与隐形分割线指示器（圆角/阴影/过渡统一归 ui/shell.css） */
 .workspace-unified-card {
-  border-radius: var(--rounded-lg) var(--rounded-lg) 0 0;
+  border-radius: var(--rounded-lg);
   box-shadow: none;
 }
 .workspace[data-canvas-fullscreen="true"] .workspace-unified-card,

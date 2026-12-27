@@ -330,7 +330,7 @@ test('Issue #95: 悬停头像与多 Agent 摘要展示 sessionTitle，无标题�
   assert.match(interactiveHtml, /aria-label="Antigravity #3"/);
 });
 
-test('全局设置头像入口置顶于左栏顶部（展开态与 48px 窄条态），左栏底部保留主题切换与折叠按钮（#244）', async () => {
+test('全局设置头像入口位于左栏底部第一位（展开态与 48px 窄条态），顶部仅保留项目标题（#244）', async () => {
   const { WorkspaceLeftNav } = await loadComponent('src/workspace/workspace-left-nav.jsx');
   const { GlobalSettingsMenu } = await loadComponent('src/workspace/global-settings-menu.jsx');
   const avatarChip = React.createElement(
@@ -346,17 +346,18 @@ test('全局设置头像入口置顶于左栏顶部（展开态与 48px 窄条�
     collapsed: false,
     globalSettings: avatarChip,
   }, React.createElement('div', null, '场景')));
-  assert.match(expandedMarkup, /data-testid="left-nav-header"[\s\S]*data-testid="comment-author-chip"[\s\S]*global-settings-trigger/);
-  const [, footerPart] = expandedMarkup.split('data-testid="left-nav-footer-icons"');
-  assert.match(footerPart, /workspace-theme-toggle/);
-  assert.doesNotMatch(footerPart, /global-settings-trigger/, '头像入口已置顶，不应残留在左栏底部');
+  const [expandedHeader, expandedFooter] = expandedMarkup.split('data-testid="left-nav-footer-icons"');
+  assert.doesNotMatch(expandedHeader, /global-settings-trigger/, '顶部 header 不应包含头像入口');
+  assert.match(expandedFooter, /data-testid="comment-author-chip"[\s\S]*global-settings-trigger[\s\S]*workspace-theme-toggle/);
 
   const railMarkup = renderToStaticMarkup(React.createElement(WorkspaceLeftNav, {
     title: '测试场景',
     collapsed: true,
     globalSettings: avatarChip,
   }, React.createElement('div', null, '场景')));
-  assert.match(railMarkup, /data-testid="left-nav-header"[\s\S]*global-settings-trigger/);
+  const [railHeader, railFooter] = railMarkup.split('data-testid="left-nav-footer-icons"');
+  assert.doesNotMatch(railHeader, /global-settings-trigger/, '窄条态顶部 header 不应包含头像入口');
+  assert.match(railFooter, /data-testid="comment-author-chip"[\s\S]*global-settings-trigger[\s\S]*workspace-theme-toggle/);
 
   const shellCss = readFileSync(path.join(canvasRoot, 'src/ui/shell.css'), 'utf8');
   const avatar = blockFor(shellCss, '.review-avatar');
