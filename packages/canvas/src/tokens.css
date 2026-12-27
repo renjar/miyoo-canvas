@@ -34,6 +34,16 @@
   --colors-device-cutout: #08090A;
   --colors-device-muted: #52525B;
 
+  /* 全局设置主题预览缩略图语义色（固定呈现浅/深目标外观，与当前宿主主题解耦）。 */
+  --theme-preview-light-shell: #E4E4EA;
+  --theme-preview-light-canvas: #F5F5F8;
+  --theme-preview-light-surface: #FFFFFF;
+  --theme-preview-light-muted: #D4D4DE;
+  --theme-preview-dark-shell: #141418;
+  --theme-preview-dark-canvas: #1D1D23;
+  --theme-preview-dark-surface: #2B2B34;
+  --theme-preview-dark-muted: #3A3A46;
+
   --glass-surface-opaque: #FAFAFB;
   --glass-surface: rgb(250 250 251 / 88%);
   --glass-drawer-surface: rgb(242 242 246 / 74%);

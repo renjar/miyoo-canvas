@@ -275,7 +275,7 @@ dialog.ui-dialog.ui-shortcut-guide[data-state="closing"]::backdrop {
 /* 悬停、选中类填充统一淡入（列表、预设、分段、画布标题、标记与 Agent 列表行）。 */
 :is(.ui-list-with-actions, .ui-preset-option, .ui-segmented button[role="radio"], .scene-nav-group-heading,
   .canvas-token-option, .global-settings-panel .review-portrait-option, .global-settings-nav-item,
-  .global-settings-choice-card, .global-settings-bg-option, .global-settings-bot-row,
+  .global-settings-choice-card, .global-settings-bg-swatch, .global-settings-bot-row,
   .agent-connect-trigger, .agent-avatar-popover-item,
   .agent-launch-provider-btn, [role="menuitem"], [role="option"]) {
   transition: background-color var(--motion-fast) var(--ease-out), color var(--motion-fast) var(--ease-out);
@@ -331,7 +331,7 @@ dialog.ui-dialog.ui-shortcut-guide[data-state="closing"]::backdrop {
   }
   :is(.ui-list-with-actions, .ui-preset-option, .ui-segmented button[role="radio"], .scene-nav-group-heading,
     .canvas-token-option, .global-settings-panel .review-portrait-option, .global-settings-nav-item,
-    .global-settings-choice-card, .global-settings-bg-option, .global-settings-bot-row,
+    .global-settings-choice-card, .global-settings-bg-swatch, .global-settings-bot-row,
     .agent-connect-trigger, .agent-avatar-popover-item,
     .agent-launch-provider-btn, [role="menuitem"], [role="option"], .board-title-actions, .section-title-info, .scene-edge-trigger .scene-edge-mark) { transition: none; }
   :is([data-motion-crossfade], .inspector-feedback, .board-move-notice) {

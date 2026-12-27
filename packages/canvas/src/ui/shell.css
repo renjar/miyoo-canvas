@@ -606,7 +606,6 @@ dialog .astryx-metadata-list-item { gap: var(--spacing-xs); }
 .change-sheet-status-error::before,
 .review-author-error::before { background: var(--colors-danger); }
 .change-sheet-status-warning::before { background: var(--colors-warning); }
-.workspace-top-actions .global-settings-trigger { border-radius: var(--rounded-full); }
 :is(.canvas-inline-stage, .change-sheet-popover) :is(.canvas-inline-composer, .canvas-inline-reply-bar, .comment-composer-bar) {
   border-radius: var(--rounded-capsule);
 }
@@ -1113,7 +1112,10 @@ html[data-input-modality="keyboard"] .scene-icon-picker-item:focus-visible {
   background-color: color-mix(in srgb, var(--colors-success) 18%, transparent);
   color: var(--colors-success);
 }
-/* 左侧全局设置原生顶层中型悬浮面板：紧贴左栏右侧展开，透明定位宿主 + 透明点击关闭捕获层 + 唯一单层圆角毛玻璃面板。 */
+/* 左侧全局设置原生顶层中型悬浮面板：紧贴左栏右侧展开，单一真源样式，严格消费 tokens.css 与 @astryxdesign/core 语义令牌。 */
+.global-settings-trigger {
+  border-radius: var(--rounded-full);
+}
 .global-settings-overlay {
   position: fixed;
   inset: 0;
@@ -1144,6 +1146,8 @@ html[data-input-modality="keyboard"] .scene-icon-picker-item:focus-visible {
   background-color: var(--glass-drawer-surface);
   -webkit-backdrop-filter: var(--glass-drawer-filter);
   backdrop-filter: var(--glass-drawer-filter);
+  color: var(--colors-text);
+  font: var(--typography-body);
   border: 0;
   outline: none;
   box-shadow: var(--elevation-float);
@@ -1151,6 +1155,32 @@ html[data-input-modality="keyboard"] .scene-icon-picker-item:focus-visible {
   contain: layout style paint;
   isolation: isolate;
   overflow: hidden;
+}
+.global-settings-panel .ui-panel-header {
+  block-size: var(--panel-header-height);
+  padding-block: 0;
+  padding-inline: var(--spacing-lg);
+  box-shadow: none;
+}
+.global-settings-panel .ui-panel-header .ui-panel-title {
+  color: var(--colors-text);
+  font: var(--typography-title-lg);
+}
+.global-settings-panel .ui-panel-actions {
+  margin-inline-end: calc(-1 * var(--spacing-xs));
+}
+.global-settings-panel .ui-panel-actions .ui-tool-button {
+  inline-size: var(--tool-button-size);
+  block-size: var(--tool-button-size);
+  min-inline-size: var(--tool-button-size);
+  min-block-size: var(--tool-button-size);
+  background: transparent;
+  box-shadow: none;
+  color: var(--colors-text-secondary);
+}
+.global-settings-panel .ui-panel-actions .ui-tool-button:hover {
+  background: var(--fill-hover);
+  color: var(--colors-text);
 }
 .global-settings-main-layout {
   display: grid;
@@ -1163,7 +1193,7 @@ html[data-input-modality="keyboard"] .scene-icon-picker-item:focus-visible {
 .global-settings-nav {
   display: flex;
   flex-direction: column;
-  gap: var(--spacing-xs);
+  gap: var(--spacing-xxs);
   padding: var(--spacing-xs) var(--spacing-sm) var(--spacing-md) var(--spacing-md);
   background: transparent;
   border: 0;
@@ -1238,7 +1268,7 @@ html[data-input-modality="keyboard"] .global-settings-nav-item:focus-visible {
 }
 .global-settings-group-title {
   margin: 0;
-  padding-inline: var(--spacing-xs);
+  padding: 0;
   color: var(--colors-text-tertiary);
   font: var(--typography-caption);
   letter-spacing: var(--typography-caption-letter-spacing);
@@ -1249,14 +1279,14 @@ html[data-input-modality="keyboard"] .global-settings-nav-item:focus-visible {
   gap: var(--spacing-sm);
 }
 .global-settings-field-label {
-  padding-inline: var(--spacing-xs);
+  padding: 0;
   color: var(--colors-text-secondary);
   font: var(--typography-label);
 }
 .global-settings-card {
   display: flex;
   flex-direction: column;
-  gap: var(--spacing-md);
+  gap: var(--spacing-lg);
   padding: 0;
   border: 0;
   border-radius: 0;
@@ -1265,26 +1295,17 @@ html[data-input-modality="keyboard"] .global-settings-nav-item:focus-visible {
 }
 .global-settings-card--compact {
   padding: 0;
-  gap: 0;
-}
-.global-settings-card-part + .global-settings-card-part {
-  border-top: var(--divider-height) solid var(--fill-hover);
-  padding-block-start: var(--spacing-md);
-}
-.global-settings-card--compact .global-settings-card-part + .global-settings-card-part {
-  padding-block-start: 0;
+  gap: var(--spacing-xxs);
 }
 .global-settings-switch-stack {
   display: flex;
   flex-direction: column;
-}
-.global-settings-switch-stack .global-settings-switch-row + .global-settings-switch-row {
-  border-top: var(--divider-height) solid var(--fill-hover);
+  gap: var(--spacing-xxs);
 }
 .global-settings-switch-row {
   display: flex;
   align-items: center;
-  min-block-size: 40px;
+  min-block-size: calc(36px * var(--ui-font-scale, 1));
 }
 .global-settings-local-voice-row {
   justify-content: space-between;
@@ -1301,8 +1322,10 @@ html[data-input-modality="keyboard"] .global-settings-nav-item:focus-visible {
   cursor: pointer;
 }
 .global-settings-local-voice-title {
-  color: var(--colors-text);
-  font: var(--typography-body);
+  color: var(--color-text-secondary, var(--colors-text-secondary));
+  font-size: var(--text-label-size);
+  font-weight: var(--text-label-weight);
+  line-height: var(--text-label-leading);
 }
 .global-settings-local-voice-control {
   display: inline-flex;
@@ -1326,7 +1349,7 @@ html[data-input-modality="keyboard"] .global-settings-nav-item:focus-visible {
 .global-settings-legacy-stt {
   padding-block-start: var(--spacing-sm);
 }
-/* 3 列可视化选择项（主题预览 + Aa 字阶 + 画布背景色块）：直排在统一大分组卡内，无白上套白/卡中套卡。 */
+/* 3 列可视化选择器（界面主题 / 字体大小 / 画布背景）：扁平无边框，三级表面色阶区分默认 / 悬停 / 选中。 */
 .global-settings-theme-grid,
 .global-settings-font-grid,
 .global-settings-bg-grid {
@@ -1341,13 +1364,13 @@ html[data-input-modality="keyboard"] .global-settings-nav-item:focus-visible {
   padding: var(--spacing-xs);
   border: 0;
   border-radius: var(--rounded-hover-card-item);
-  background: var(--fill-input);
+  background: color-mix(in srgb, var(--fill-hover) 72%, transparent);
   color: var(--colors-text-secondary);
   cursor: pointer;
   text-align: start;
 }
-.global-settings-choice-card:hover {
-  background: var(--fill-hover);
+.global-settings-choice-card:not([data-selected="true"]):hover {
+  background: color-mix(in srgb, var(--fill-selected) 72%, transparent);
   color: var(--colors-text);
 }
 .global-settings-choice-card[data-selected="true"] {
@@ -1363,7 +1386,8 @@ html[data-input-modality="keyboard"] .global-settings-choice-card:focus-visible 
   align-items: center;
   justify-content: space-between;
   gap: var(--spacing-xs);
-  padding-inline: var(--spacing-xxs);
+  min-block-size: calc(20px * var(--ui-font-scale, 1));
+  padding-inline: var(--spacing-xs);
 }
 .global-settings-choice-label {
   font: var(--typography-label);
@@ -1375,104 +1399,164 @@ html[data-input-modality="keyboard"] .global-settings-choice-card:focus-visible 
 .global-settings-choice-card[data-selected="true"] .global-settings-choice-label {
   font-weight: 600;
 }
-.global-settings-choice-check {
+.global-settings-choice-check,
+.global-settings-bg-swatch-check {
   display: inline-grid;
   place-items: center;
-  inline-size: 16px;
-  block-size: 16px;
+  inline-size: calc(16px * var(--ui-font-scale, 1));
+  block-size: calc(16px * var(--ui-font-scale, 1));
   border-radius: var(--rounded-full);
   flex: none;
+  line-height: 1;
+}
+.global-settings-choice-check {
   background: transparent;
   color: var(--colors-on-primary);
 }
 .global-settings-choice-card[data-selected="true"] .global-settings-choice-check {
   background: var(--colors-primary);
 }
-/* 纯 CSS 主题微缩画布预览（浅色 / 深色 / 双拼跟随系统） */
+:is(.global-settings-choice-check, .global-settings-bg-swatch-check) [data-glyph] {
+  inline-size: calc(10px * var(--ui-font-scale, 1));
+  block-size: calc(10px * var(--ui-font-scale, 1));
+  min-inline-size: 0;
+  min-block-size: 0;
+}
+:is(.global-settings-choice-check, .global-settings-bg-swatch-check) svg {
+  stroke-width: 2.25;
+}
+/* 主题微缩工作台预览（浅色 / 深色 / 跟随系统双拼）：纯消费 tokens.css 预览语义变量，无裸 #hex。 */
 .global-settings-theme-preview {
   display: flex;
-  flex-direction: column;
-  gap: 5px;
   inline-size: 100%;
-  block-size: 56px;
-  padding: 6px;
+  block-size: calc(58px * var(--ui-font-scale, 1));
   border-radius: var(--rounded-md);
   overflow: hidden;
 }
-.global-settings-theme-preview--light {
-  background: #EFEFF2;
+.global-settings-theme-scene {
+  display: grid;
+  grid-template-columns: 24% minmax(0, 1fr);
+  gap: var(--spacing-xs);
+  inline-size: 100%;
+  block-size: 100%;
+  padding: var(--spacing-xs);
+  box-sizing: border-box;
 }
-.global-settings-theme-preview--dark {
-  background: #141418;
+.global-settings-theme-scene--light {
+  background: var(--theme-preview-light-shell);
+}
+.global-settings-theme-scene--dark {
+  background: var(--theme-preview-dark-shell);
+}
+.global-settings-theme-rail {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-xxs);
+  padding: var(--spacing-xxs);
+  min-inline-size: 0;
+}
+.global-settings-theme-rail-dot {
+  display: block;
+  inline-size: 6px;
+  block-size: 6px;
+  border-radius: var(--rounded-full);
+}
+.global-settings-theme-rail-line {
+  display: block;
+  inline-size: 100%;
+  block-size: 4px;
+  border-radius: var(--rounded-full);
+}
+.global-settings-theme-rail-line--short {
+  inline-size: 68%;
+}
+.global-settings-theme-canvas {
+  display: grid;
+  grid-template-columns: 1.2fr 0.8fr;
+  gap: var(--spacing-xs);
+  padding: var(--spacing-xs);
+  border-radius: var(--rounded-sm);
+  min-inline-size: 0;
+  min-block-size: 0;
+}
+.global-settings-theme-board {
+  display: block;
+  inline-size: 100%;
+  block-size: 100%;
+  border-radius: var(--rounded-sm);
 }
 .global-settings-theme-preview--system {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  padding: 0;
-  gap: 0;
 }
 .global-settings-theme-half {
   display: flex;
-  flex-direction: column;
-  gap: 5px;
-  padding: 6px;
+  padding: var(--spacing-xs);
   min-inline-size: 0;
+  min-block-size: 0;
+  box-sizing: border-box;
 }
 .global-settings-theme-half--light {
-  background: #EFEFF2;
+  background: var(--theme-preview-light-shell);
+  padding-inline-end: 0;
 }
 .global-settings-theme-half--dark {
-  background: #141418;
+  background: var(--theme-preview-dark-shell);
+  padding-inline-start: 0;
 }
-.global-settings-theme-pill {
-  display: block;
-  inline-size: 46%;
-  block-size: 6px;
-  border-radius: var(--rounded-full);
-}
-.global-settings-theme-boards {
-  display: grid;
-  grid-template-columns: 1.25fr 0.85fr;
-  gap: 5px;
+.global-settings-theme-half-canvas {
+  display: flex;
   flex: 1 1 auto;
+  padding: var(--spacing-xs);
+  min-inline-size: 0;
+  min-block-size: 0;
+  box-sizing: border-box;
 }
-.global-settings-theme-board {
-  display: block;
-  block-size: 100%;
-  border-radius: var(--rounded-sm);
+.global-settings-theme-half--light .global-settings-theme-half-canvas {
+  border-radius: var(--rounded-sm) 0 0 var(--rounded-sm);
+  background: var(--theme-preview-light-canvas);
 }
-.global-settings-theme-preview--light .global-settings-theme-pill,
-.global-settings-theme-half--light .global-settings-theme-pill {
-  background: #FFFFFF;
+.global-settings-theme-half--dark .global-settings-theme-half-canvas {
+  border-radius: 0 var(--rounded-sm) var(--rounded-sm) 0;
+  background: var(--theme-preview-dark-canvas);
 }
-.global-settings-theme-preview--light .global-settings-theme-board,
+.global-settings-theme-scene--light .global-settings-theme-rail-dot,
+.global-settings-theme-scene--light .global-settings-theme-rail-line {
+  background: var(--theme-preview-light-muted);
+}
+.global-settings-theme-scene--light .global-settings-theme-canvas {
+  background: var(--theme-preview-light-canvas);
+}
+.global-settings-theme-scene--light .global-settings-theme-board,
 .global-settings-theme-half--light .global-settings-theme-board {
-  background: #FFFFFF;
+  background: var(--theme-preview-light-surface);
 }
-.global-settings-theme-preview--light .global-settings-theme-board--secondary {
-  background: #E2E2E8;
+.global-settings-theme-scene--light .global-settings-theme-board--secondary {
+  background: var(--theme-preview-light-muted);
 }
-.global-settings-theme-preview--dark .global-settings-theme-pill,
-.global-settings-theme-half--dark .global-settings-theme-pill {
-  background: #2C2C34;
+.global-settings-theme-scene--dark .global-settings-theme-rail-dot,
+.global-settings-theme-scene--dark .global-settings-theme-rail-line {
+  background: var(--theme-preview-dark-muted);
 }
-.global-settings-theme-preview--dark .global-settings-theme-board,
+.global-settings-theme-scene--dark .global-settings-theme-canvas {
+  background: var(--theme-preview-dark-canvas);
+}
+.global-settings-theme-scene--dark .global-settings-theme-board,
 .global-settings-theme-half--dark .global-settings-theme-board {
-  background: #25252C;
+  background: var(--theme-preview-dark-surface);
 }
-.global-settings-theme-preview--dark .global-settings-theme-board--secondary {
-  background: #1D1D23;
+.global-settings-theme-scene--dark .global-settings-theme-board--secondary {
+  background: var(--theme-preview-dark-muted);
 }
-/* 3 档可视化 Aa 字阶样本 */
+/* 3 档可视化 Aa 字阶样本：内嵌清晰表面并光学居中，大字体下等比缩放不裁切。 */
 .global-settings-font-sample {
   display: flex;
-  align-items: flex-end;
+  align-items: center;
   justify-content: center;
   inline-size: 100%;
-  block-size: 46px;
-  padding-block-end: 6px;
+  block-size: calc(48px * var(--ui-font-scale, 1));
   border-radius: var(--rounded-md);
-  background: var(--fill-hover);
+  background: var(--colors-surface);
   color: var(--colors-text);
   font-family: var(--typography-family);
   font-weight: 600;
@@ -1480,9 +1564,9 @@ html[data-input-modality="keyboard"] .global-settings-choice-card:focus-visible 
   letter-spacing: -0.02em;
 }
 .global-settings-font-sample--standard { font-size: 1.05em; }
-.global-settings-font-sample--large { font-size: 1.38em; }
-.global-settings-font-sample--xlarge { font-size: 1.72em; }
-/* 画布背景 6 预设：色块即圆角按钮容器，内置弱化文字按双主题对比度令牌自适应，无外层套壳。 */
+.global-settings-font-sample--large { font-size: 1.32em; }
+.global-settings-font-sample--xlarge { font-size: 1.62em; }
+/* 画布背景 6 预设：色块内置微缩画布点阵纹理，双主题下均保持清晰轮廓与可读标签。 */
 .global-settings-bg-swatch {
   position: relative;
   display: flex;
@@ -1490,18 +1574,23 @@ html[data-input-modality="keyboard"] .global-settings-choice-card:focus-visible 
   justify-content: space-between;
   gap: var(--spacing-xs);
   inline-size: 100%;
-  block-size: 40px;
+  block-size: calc(40px * var(--ui-font-scale, 1));
   padding-inline: var(--spacing-md);
   border: 0;
   border-radius: var(--rounded-hover-card-item);
   background-color: var(--canvas-swatch);
+  background-image: radial-gradient(
+    circle,
+    color-mix(in srgb, var(--canvas-swatch-label) 22%, transparent) 1px,
+    transparent 1px
+  );
+  background-size: 10px 10px;
+  background-position: 5px 5px;
   color: var(--canvas-swatch-label);
   cursor: pointer;
   text-align: start;
 }
-.global-settings-bg-swatch:hover {
-  color: var(--canvas-swatch-label-active);
-}
+.global-settings-bg-swatch:hover,
 .global-settings-bg-swatch[data-selected="true"] {
   color: var(--canvas-swatch-label-active);
 }
@@ -1510,7 +1599,7 @@ html[data-input-modality="keyboard"] .global-settings-bg-swatch:focus-visible {
   outline-offset: 2px;
 }
 .global-settings-bg-swatch-label {
-  font: var(--typography-caption);
+  font: var(--typography-label);
   color: inherit;
   overflow: hidden;
   white-space: nowrap;
@@ -1520,12 +1609,6 @@ html[data-input-modality="keyboard"] .global-settings-bg-swatch:focus-visible {
   font-weight: 600;
 }
 .global-settings-bg-swatch-check {
-  display: inline-grid;
-  place-items: center;
-  inline-size: 16px;
-  block-size: 16px;
-  border-radius: var(--rounded-full);
-  flex: none;
   background: var(--canvas-swatch-label-active);
   color: var(--canvas-swatch);
 }
@@ -1539,7 +1622,7 @@ html[data-input-modality="keyboard"] .global-settings-bg-swatch:focus-visible {
   align-items: center;
   gap: var(--spacing-sm);
   inline-size: 100%;
-  min-block-size: 36px;
+  min-block-size: calc(36px * var(--ui-font-scale, 1));
   padding: var(--spacing-xs) var(--spacing-sm);
   border: 0;
   border-radius: var(--rounded-hover-card-item);
@@ -1586,7 +1669,7 @@ html[data-input-modality="keyboard"] .global-settings-bot-row:focus-visible {
   justify-content: space-between;
   gap: var(--spacing-sm);
   min-inline-size: 0;
-  min-block-size: 40px;
+  min-block-size: calc(38px * var(--ui-font-scale, 1));
   padding-block: var(--spacing-xs);
   border: 0;
   background: transparent;
@@ -1598,26 +1681,41 @@ html[data-input-modality="keyboard"] .global-settings-bot-row:focus-visible {
 .global-settings-runtime-text {
   min-inline-size: 0;
 }
-/* 快捷键页直接复用 SettingsGroup + ShortcutRowList，仅定义卡片内行定高与极轻分隔线。 */
 .global-settings-card .ui-shortcut-list {
-  gap: 0;
+  gap: var(--spacing-xxs);
 }
 .global-settings-card .ui-shortcut-row {
-  min-block-size: 36px;
-}
-.global-settings-card .ui-shortcut-row + .ui-shortcut-row {
-  border-top: var(--divider-height) solid var(--fill-hover);
+  min-block-size: calc(32px * var(--ui-font-scale, 1));
 }
 .global-settings-version-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
   min-block-size: var(--list-row-height);
-  padding-inline: var(--spacing-xs);
+  padding: 0;
   color: var(--colors-text-tertiary);
 }
 .global-settings-version {
   font-variant-numeric: tabular-nums;
+}
+.global-settings-panel .global-settings-section .review-author-popover {
+  gap: var(--spacing-lg);
+}
+.global-settings-panel .review-portrait-grid {
+  gap: var(--spacing-md);
+  padding: var(--spacing-xs);
+  margin: calc(-1 * var(--spacing-xs));
+}
+.global-settings-panel .review-portrait-option:not([data-selected="true"]):hover {
+  background: var(--fill-hover);
+}
+html[data-input-modality="keyboard"] .global-settings-panel .review-portrait-option:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+.global-settings-panel .review-portrait-upload.ui-icon-button {
+  background: var(--fill-control);
+  color: var(--colors-text-secondary);
 }
 @media (max-width: 600px) {
   .global-settings-panel {
@@ -1644,44 +1742,6 @@ html[data-input-modality="keyboard"] .global-settings-bot-row:focus-visible {
   .global-settings-bg-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
-}
-/* 标题栏：48px 定高，左右 16px 与内容区对齐，无边框线。 */
-.global-settings-panel .ui-panel-header {
-  block-size: var(--panel-header-height);
-  padding-block: 0;
-  padding-inline: var(--spacing-lg);
-  box-shadow: none;
-}
-.global-settings-panel .ui-panel-header .ui-panel-title {
-  color: var(--colors-text);
-  font: var(--typography-title-lg);
-}
-.global-settings-panel .ui-panel-actions { margin-inline-end: calc(-1 * var(--spacing-sm)); }
-.global-settings-panel .ui-panel-actions .ui-tool-button {
-  inline-size: 32px;
-  block-size: 32px;
-  min-inline-size: 32px;
-  min-block-size: 32px;
-  background: transparent;
-  box-shadow: none;
-  color: var(--colors-text-secondary);
-}
-.global-settings-panel .ui-panel-actions .ui-tool-button:hover {
-  background: var(--fill-hover);
-  color: var(--colors-text);
-}
-.global-settings-panel .global-settings-section .review-author-popover { gap: var(--spacing-lg); }
-/* 头像：32px 圆，间距 12，选中环 2px + offset 2px 不被邻居压住。 */
-.global-settings-panel .review-portrait-grid {
-  gap: 12px;
-  padding: var(--spacing-xs);
-  margin: calc(-1 * var(--spacing-xs));
-}
-.global-settings-panel .review-portrait-option:not([data-selected="true"]):hover { background: var(--fill-hover); }
-html[data-input-modality="keyboard"] .global-settings-panel .review-portrait-option:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
-.global-settings-panel .review-portrait-upload.ui-icon-button {
-  background: var(--fill-control);
-  color: var(--colors-text-secondary);
 }
 .canvas-plane[data-mode="preview"]:not([data-space-pan]) {
   cursor: default;
