@@ -372,7 +372,7 @@ test('右上角全局设置入口仅保留头像，点击直接打开统一右�
   const motionCss = readFileSync(path.join(canvasRoot, 'src/ui/motion/motion.css'), 'utf8');
   assert.doesNotMatch(shellCss, /dialog\.ui-drawer\.global-settings-drawer/, '废弃的 Drawer 覆盖补丁已彻底清除');
   assert.doesNotMatch(motionCss, /dialog\.ui-drawer\.global-settings-drawer/, '废弃的 Drawer 动效补丁已彻底清除');
-  assert.match(shellCss, /\.global-settings-panel\s*\{[\s\S]*inset-block:\s*var\(--spacing-sm\)[\s\S]*inset-inline-end:\s*var\(--spacing-sm\)[\s\S]*block-size:\s*calc\(100dvh - 2 \* var\(--spacing-sm\)\)[\s\S]*background-color:\s*var\(--glass-surface\);[\s\S]*backdrop-filter:\s*var\(--glass-filter\);/);
+  assert.match(shellCss, /\.global-settings-panel\s*\{[\s\S]*inset-block:\s*var\(--spacing-sm\)[\s\S]*inset-inline-end:\s*var\(--spacing-sm\)[\s\S]*block-size:\s*calc\(100dvh - 2 \* var\(--spacing-sm\)\)[\s\S]*background-color:\s*var\(--glass-drawer-surface\);[\s\S]*backdrop-filter:\s*var\(--glass-drawer-filter\);/);
 
   const { ReviewAuthorEditor } = await loadBundledModule('src/review/review-author-popover.jsx');
   const editorMarkup = renderToStaticMarkup(React.createElement(ReviewAuthorEditor, {
