@@ -6,7 +6,6 @@ import './motion.css';
 
 export {
   SETTINGS_MOTION_SPEC,
-  getSettingsBackdropMotionProps,
   getSettingsPanelMotionProps,
   SettingsPanelSurface,
   SettingsNavItem,

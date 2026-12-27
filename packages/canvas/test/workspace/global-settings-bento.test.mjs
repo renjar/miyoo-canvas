@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test, { describe } from 'node:test';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { canvasRoot, loadBundledModule } from '../helpers/esbuild-test-helper.mjs';
+import { buildAndStop, canvasRoot, loadBundledModule } from '../helpers/esbuild-test-helper.mjs';
 import { summarizeLocalVoiceRuntime } from '../../src/workspace/global-settings-runtime.mjs';
 import { createCapabilityGate, filterShortcutGroups } from '../../src/workspace/capabilities.mjs';
 
@@ -139,5 +139,164 @@ describe('全局设置单层面板、快捷键编排、渲染隔离与语音运�
     assert.match(shortcutHtml, /class="global-settings-shortcuts"/);
     assert.match(shortcutHtml, /显示全部/);
     assert.doesNotMatch(shortcutHtml, /元素编辑/, '公网只读能力门控下应过滤编辑类快捷键');
+  });
+
+  test('[业务] useGlobalSettingsRuntime：默认打开外观页零网络请求，切到 AI 与语音页才拉取且支持短暂缓存', async () => {
+    const built = await buildAndStop({
+      absWorkingDir: canvasRoot,
+      entryPoints: ['src/workspace/global-settings-runtime.mjs'],
+      bundle: true,
+      write: false,
+      format: 'esm',
+      platform: 'node',
+      plugins: [{
+        name: 'runtime-hook-harness',
+        setup(plugin) {
+          plugin.onResolve({ filter: /^react$/ }, () => ({ path: 'mock-react', namespace: 'mock-react' }));
+          plugin.onLoad({ filter: /.*/, namespace: 'mock-react' }, () => ({
+            contents: `
+              const g = () => globalThis.__miyooSettingsRuntimeReact;
+              export const useState = (...a) => g().useState(...a);
+              export const useRef = (...a) => g().useRef(...a);
+              export const useEffect = (...a) => g().useEffect(...a);
+              export const useMemo = (...a) => g().useMemo(...a);
+              export const useCallback = (...a) => g().useCallback(...a);
+              export default { useState, useRef, useEffect, useMemo, useCallback };
+            `,
+            loader: 'js',
+          }));
+        },
+      }],
+    });
+    const mod = await import(`data:text/javascript;base64,${Buffer.from(built.outputFiles[0].text, 'utf8').toString('base64')}`);
+
+    const createHookRunner = () => {
+      const states = [];
+      const refs = [];
+      const memos = [];
+      const effects = [];
+      const cleanups = [];
+      let sIdx = 0;
+      let rIdx = 0;
+      let mIdx = 0;
+      let eIdx = 0;
+      const depsChanged = (prev, next) => {
+        if (!prev || !next || prev.length !== next.length) return true;
+        return next.some((v, i) => !Object.is(v, prev[i]));
+      };
+      return {
+        render(fn) {
+          sIdx = 0;
+          rIdx = 0;
+          mIdx = 0;
+          eIdx = 0;
+          const pendingEffects = [];
+          const prev = globalThis.__miyooSettingsRuntimeReact;
+          globalThis.__miyooSettingsRuntimeReact = {
+            useState: init => {
+              const i = sIdx++;
+              if (!(i in states)) states[i] = typeof init === 'function' ? init() : init;
+              return [states[i], next => {
+                states[i] = typeof next === 'function' ? next(states[i]) : next;
+              }];
+            },
+            useRef: init => {
+              const i = rIdx++;
+              if (!(i in refs)) refs[i] = { current: init };
+              return refs[i];
+            },
+            useMemo: (factory, deps) => {
+              const i = mIdx++;
+              if (!(i in memos) || depsChanged(memos[i].deps, deps)) {
+                memos[i] = { deps, value: factory() };
+              }
+              return memos[i].value;
+            },
+            useCallback: (cb, deps) => {
+              const i = mIdx++;
+              if (!(i in memos) || depsChanged(memos[i].deps, deps)) {
+                memos[i] = { deps, value: cb };
+              }
+              return memos[i].value;
+            },
+            useEffect: (effect, deps) => {
+              const i = eIdx++;
+              if (!(i in effects) || depsChanged(effects[i].deps, deps)) {
+                effects[i] = { deps };
+                pendingEffects.push({ i, effect });
+              }
+            },
+          };
+          try {
+            const result = fn();
+            for (const { i, effect } of pendingEffects) {
+              if (typeof cleanups[i] === 'function') cleanups[i]();
+              cleanups[i] = effect();
+            }
+            return result;
+          } finally {
+            globalThis.__miyooSettingsRuntimeReact = prev;
+          }
+        },
+        unmount() {
+          for (const cleanup of cleanups) {
+            if (typeof cleanup === 'function') cleanup();
+          }
+        },
+      };
+    };
+
+    const fetchUrls = [];
+    let fetchBotsCalls = 0;
+    const mockFetch = async url => {
+      fetchUrls.push(String(url));
+      return { ok: true, json: async () => ({ state: 'ready', supported: true }) };
+    };
+    const mockFetchBots = async () => {
+      fetchBotsCalls += 1;
+      return { bots: [{ id: 'bot-a', name: '总管 A' }], selectedBot: { botId: 'bot-a' } };
+    };
+
+    const runner = createHookRunner();
+    try {
+      // 1) 面板打开默认停在「外观与画布」页（active: false）→ 0 次网络请求
+      runner.render(() => mod.useGlobalSettingsRuntime({
+        open: true,
+        active: false,
+        isPublicReview: false,
+        fetchBots: mockFetchBots,
+        fetchImpl: mockFetch,
+      }));
+      await new Promise(resolve => setTimeout(resolve, 10));
+      assert.equal(fetchUrls.length, 0, '默认停在外观与画布页不得发 /api/voice/* 请求');
+      assert.equal(fetchBotsCalls, 0, '默认停在外观与画布页不得发 fetchBots 请求');
+
+      // 2) 切换到「AI 与语音」页（active: true）→ 触发 voice status 与 bots 拉取
+      runner.render(() => mod.useGlobalSettingsRuntime({
+        open: true,
+        active: true,
+        isPublicReview: false,
+        fetchBots: mockFetchBots,
+        fetchImpl: mockFetch,
+      }));
+      await new Promise(resolve => setTimeout(resolve, 10));
+      assert.ok(fetchUrls.some(u => u.includes('/api/voice/stream/status')), '切到 AI 与语音页应请求流式听写状态');
+      assert.ok(fetchUrls.some(u => u.includes('/api/voice/polish/status')), '切到 AI 与语音页应请求顺句模型状态');
+      assert.equal(fetchBotsCalls, 1, '切到 AI 与语音页应触发一次 fetchBots');
+
+      const afterLoad = runner.render(() => mod.useGlobalSettingsRuntime({
+        open: true,
+        active: true,
+        isPublicReview: false,
+        fetchBots: mockFetchBots,
+        fetchImpl: mockFetch,
+      }));
+      assert.equal(afterLoad.voiceSummary.state, 'ready');
+      assert.equal(afterLoad.bots.length, 1);
+      assert.equal(afterLoad.activeBotId, 'bot-a');
+    } finally {
+      runner.unmount();
+      mod.resetGlobalSettingsRuntimeCache();
+    }
   });
 });

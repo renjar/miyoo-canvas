@@ -14,6 +14,35 @@ import {
 } from '../agents/agent-launch-model.mjs';
 
 const VOICE_POLL_INTERVAL_MS = 1500;
+const RUNTIME_CACHE_TTL_MS = 30_000;
+const runtimeCache = new Map();
+
+function readRuntimeCache(scopeKey) {
+  const entry = runtimeCache.get(scopeKey);
+  if (!entry) return null;
+  if (Date.now() - entry.updatedAt > RUNTIME_CACHE_TTL_MS) {
+    runtimeCache.delete(scopeKey);
+    return null;
+  }
+  return entry;
+}
+
+function writeRuntimeCache(scopeKey, patch) {
+  const prev = readRuntimeCache(scopeKey) ?? {
+    streamStatus: null,
+    polishStatus: null,
+    botState: { bots: [], selectedBot: null, sceneBots: null, loaded: false },
+  };
+  runtimeCache.set(scopeKey, {
+    ...prev,
+    ...patch,
+    updatedAt: Date.now(),
+  });
+}
+
+export function resetGlobalSettingsRuntimeCache() {
+  runtimeCache.clear();
+}
 
 function calcCombinedDownloadPercent(streamStatus, polishStatus) {
   let downloaded = 0;
@@ -138,11 +167,12 @@ async function requestRuntimeJson(subpath, { method = 'GET', body, fetchImpl = g
 }
 
 /**
- * 订阅全局设置面板打开时的本地语音模型状态与默认协作 Bot 列表。
- * 公网评审模式下完全禁用，不发出任何本地接口请求。
+ * 订阅全局设置面板「AI 与语音」分类激活时的本地语音模型状态与默认协作 Bot 列表。
+ * 公网评审模式下完全禁用；默认停留在其他分类时不发起网络请求，避免打断面板入场动画。
  */
 export function useGlobalSettingsRuntime({
   open = false,
+  active = undefined,
   isPublicReview = false,
   fetchBots = null,
   selectBot = null,
@@ -150,14 +180,19 @@ export function useGlobalSettingsRuntime({
   projectId = null,
   fetchImpl = undefined,
 } = {}) {
-  const [streamStatus, setStreamStatus] = useState(null);
-  const [polishStatus, setPolishStatus] = useState(null);
-  const [voiceActionBusy, setVoiceActionBusy] = useState(false);
-  const [botState, setBotState] = useState({ bots: [], selectedBot: null, sceneBots: null, loaded: false });
   const botScopeKey = useMemo(() => resolveBotScopeKey(projectId, null), [projectId]);
+  const useDefaultCache = !isPublicReview && fetchImpl === undefined && fetchBots === null;
+  const cached = useDefaultCache ? readRuntimeCache(botScopeKey) : null;
+  const [streamStatus, setStreamStatus] = useState(() => cached?.streamStatus ?? null);
+  const [polishStatus, setPolishStatus] = useState(() => cached?.polishStatus ?? null);
+  const [voiceActionBusy, setVoiceActionBusy] = useState(false);
+  const [botState, setBotState] = useState(
+    () => cached?.botState ?? { bots: [], selectedBot: null, sceneBots: null, loaded: false },
+  );
   const [pickedBotId, setPickedBotId] = useState(() => loadSelectedBotPreference(storage, botScopeKey));
   const openRef = useRef(open);
   openRef.current = open;
+  const shouldLoad = Boolean(open && (active ?? true) && !isPublicReview);
 
   useEffect(() => {
     setPickedBotId(loadSelectedBotPreference(storage, botScopeKey));
@@ -171,9 +206,19 @@ export function useGlobalSettingsRuntime({
       requestRuntimeJson('/api/voice/polish/status', { fetchImpl: reqFetch }).catch(() => null),
     ]);
     if (!openRef.current) return;
-    if (nextStream && typeof nextStream === 'object') setStreamStatus(nextStream);
-    if (nextPolish && typeof nextPolish === 'object') setPolishStatus(nextPolish);
-  }, [isPublicReview, fetchImpl]);
+    const cachePatch = {};
+    if (nextStream && typeof nextStream === 'object') {
+      setStreamStatus(nextStream);
+      cachePatch.streamStatus = nextStream;
+    }
+    if (nextPolish && typeof nextPolish === 'object') {
+      setPolishStatus(nextPolish);
+      cachePatch.polishStatus = nextPolish;
+    }
+    if (useDefaultCache && Object.keys(cachePatch).length > 0) {
+      writeRuntimeCache(botScopeKey, cachePatch);
+    }
+  }, [isPublicReview, fetchImpl, useDefaultCache, botScopeKey]);
 
   const refreshBots = useCallback(async () => {
     if (isPublicReview) return;
@@ -188,27 +233,29 @@ export function useGlobalSettingsRuntime({
       const result = await fn({ force: false });
       if (!openRef.current) return;
       const normalized = normalizeFetchBotsResult(result);
-      setBotState({ ...normalized, loaded: true });
+      const nextBotState = { ...normalized, loaded: true };
+      setBotState(nextBotState);
+      if (useDefaultCache) writeRuntimeCache(botScopeKey, { botState: nextBotState });
     } catch {
       if (!openRef.current) return;
       setBotState({ bots: [], selectedBot: null, sceneBots: null, loaded: true });
     }
-  }, [isPublicReview, fetchBots]);
+  }, [isPublicReview, fetchBots, useDefaultCache, botScopeKey]);
 
   useEffect(() => {
-    if (!open || isPublicReview) return;
+    if (!shouldLoad) return;
     void refreshVoiceStatuses();
     void refreshBots();
-  }, [open, isPublicReview, refreshVoiceStatuses, refreshBots]);
+  }, [shouldLoad, refreshVoiceStatuses, refreshBots]);
 
   const isDownloading = streamStatus?.state === 'downloading' || polishStatus?.state === 'downloading';
   useEffect(() => {
-    if (!open || isPublicReview || !isDownloading) return undefined;
+    if (!shouldLoad || !isDownloading) return undefined;
     const timer = setInterval(() => {
       void refreshVoiceStatuses();
     }, VOICE_POLL_INTERVAL_MS);
     return () => clearInterval(timer);
-  }, [open, isPublicReview, isDownloading, refreshVoiceStatuses]);
+  }, [shouldLoad, isDownloading, refreshVoiceStatuses]);
 
   const prepareLocalVoice = useCallback(async () => {
     if (isPublicReview || voiceActionBusy) return;
@@ -219,13 +266,23 @@ export function useGlobalSettingsRuntime({
         requestRuntimeJson('/api/voice/stream/prepare', { method: 'POST', body: {}, fetchImpl: reqFetch }).catch(() => null),
         requestRuntimeJson('/api/voice/polish/prepare', { method: 'POST', body: {}, fetchImpl: reqFetch }).catch(() => null),
       ]);
-      if (nextStream && typeof nextStream === 'object') setStreamStatus(nextStream);
-      if (nextPolish && typeof nextPolish === 'object') setPolishStatus(nextPolish);
+      const cachePatch = {};
+      if (nextStream && typeof nextStream === 'object') {
+        setStreamStatus(nextStream);
+        cachePatch.streamStatus = nextStream;
+      }
+      if (nextPolish && typeof nextPolish === 'object') {
+        setPolishStatus(nextPolish);
+        cachePatch.polishStatus = nextPolish;
+      }
+      if (useDefaultCache && Object.keys(cachePatch).length > 0) {
+        writeRuntimeCache(botScopeKey, cachePatch);
+      }
       await refreshVoiceStatuses();
     } finally {
       setVoiceActionBusy(false);
     }
-  }, [isPublicReview, voiceActionBusy, fetchImpl, refreshVoiceStatuses]);
+  }, [isPublicReview, voiceActionBusy, fetchImpl, useDefaultCache, botScopeKey, refreshVoiceStatuses]);
 
   const bots = useMemo(
     () => (isPublicReview ? [] : normalizeBotDescriptors(botState.bots)),

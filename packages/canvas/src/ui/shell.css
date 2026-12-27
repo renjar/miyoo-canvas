@@ -1105,7 +1105,7 @@ html[data-input-modality="keyboard"] .scene-icon-picker-item:focus-visible {
   background-color: color-mix(in srgb, var(--colors-success) 18%, transparent);
   color: var(--colors-success);
 }
-/* 右侧全局设置原生顶层悬浮抽屉：透明定位宿主 + 轻遮罩 + 唯一单层圆角毛玻璃面板。 */
+/* 右侧全局设置原生顶层悬浮抽屉：透明定位宿主 + 透明点击关闭捕获层 + 唯一单层圆角毛玻璃面板。 */
 .global-settings-overlay {
   position: fixed;
   inset: 0;
@@ -1118,7 +1118,7 @@ html[data-input-modality="keyboard"] .scene-icon-picker-item:focus-visible {
 .global-settings-backdrop {
   position: fixed;
   inset: 0;
-  background-color: var(--dialog-backdrop);
+  background-color: transparent;
 }
 .global-settings-panel {
   position: fixed;
@@ -1138,6 +1138,8 @@ html[data-input-modality="keyboard"] .scene-icon-picker-item:focus-visible {
   border: 0;
   outline: none;
   box-shadow: var(--elevation-float);
+  will-change: transform;
+  contain: layout style paint;
   isolation: isolate;
   overflow: hidden;
 }

@@ -440,6 +440,7 @@ export function GlobalSettingsDrawerBody({
 
   const runtime = useGlobalSettingsRuntime({
     open,
+    active: open && activeCategory === 'ai-voice',
     isPublicReview,
     fetchBots: agentLaunch?.fetchBots ?? null,
     selectBot: agentLaunch?.selectBot ?? null,
@@ -566,8 +567,10 @@ export function GlobalSettingsDrawerBody({
   ]);
 
   const shortcutGroups = useMemo(
-    () => filterShortcutGroups(resolvePlatformShortcutGroups(detectMacPlatform()), capabilities),
-    [capabilities],
+    () => (activeCategory === 'shortcuts'
+      ? filterShortcutGroups(resolvePlatformShortcutGroups(detectMacPlatform()), capabilities)
+      : []),
+    [activeCategory, capabilities],
   );
 
   const normalizedVersion = typeof appVersion === 'string' ? appVersion.trim() : '';
