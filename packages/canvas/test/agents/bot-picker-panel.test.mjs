@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import {
@@ -411,9 +414,36 @@ test('[SSR] #233 默认打开第一层统一列表、有在线 Bot 时输入框�
     launchState: BASE_LAUNCH_STATE,
   }));
   assert.match(capsuleHtml, /data-testid="companion-agent-trigger"/);
+  assert.match(capsuleHtml, /data-testid="companion-agent-trigger"[^>]*data-has-echo="true"/);
   assert.match(capsuleHtml, /当前 Bot：设计助手/);
   assert.match(capsuleHtml, /class="agent-target-bot-avatar"/);
   assert.match(capsuleHtml, /data-bot-id="bot-design"/);
+
+  const capsuleUnselectedHtml = renderToStaticMarkup(React.createElement(CompanionCapsule, {
+    text: '',
+    onChangeText: () => {},
+    targetAgent: null,
+    launchState: BASE_LAUNCH_STATE,
+  }));
+  assert.match(capsuleUnselectedHtml, /data-testid="companion-agent-trigger"/);
+  assert.doesNotMatch(capsuleUnselectedHtml, /data-has-echo=/);
+
+  const capsuleAgentHtml = renderToStaticMarkup(React.createElement(CompanionCapsule, {
+    text: '',
+    onChangeText: () => {},
+    targetAgent: { agentId: 's-1', name: 'Codex', brand: 'codex' },
+    launchState: BASE_LAUNCH_STATE,
+  }));
+  assert.match(capsuleAgentHtml, /data-testid="companion-agent-trigger"[^>]*data-has-echo="true"/);
+
+  const entryCssPath = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../src/ui/companion-entry.css');
+  const entryCss = fs.readFileSync(entryCssPath, 'utf8');
+  assert.match(entryCss, /\.companion-capsule-icon-btn\[data-has-echo="true"\][\s\S]*background:\s*transparent;/);
+  assert.match(entryCss, /\.companion-capsule-icon-btn\[data-has-echo="true"\]\s+\.companion-trigger-morph-slot\s*\{[\s\S]*inline-size:\s*100%;[\s\S]*block-size:\s*100%;/);
+  assert.match(entryCss, /\.companion-capsule-icon-btn\[data-has-echo="true"\]\s+\.agent-target-icon\s*\{[\s\S]*inline-size:\s*100%;[\s\S]*block-size:\s*100%;/);
+  assert.match(entryCss, /\.companion-capsule-icon-btn\[data-has-echo="true"\]\s+\.agent-target-icon--bot:not\(\.agent-target-icon--bot-initial\)\s*\{[\s\S]*background:\s*transparent;/);
+  assert.match(entryCss, /\.companion-capsule-icon-btn\[data-has-echo="true"\]\s+\.agent-target-icon\s*>\s*\.agent-brand-svg\s*\{[\s\S]*inline-size:\s*100%;[\s\S]*block-size:\s*100%;/);
+  assert.doesNotMatch(entryCss, /\.astryx-/);
 
   // EmptyCanvasChatLanding：有在线 Bot 且未显式切去会话时自动回显默认 Bot 圆形头像；显式传 selectedBot=null（切回普通会话）时不反跳 Bot
   const { EmptyCanvasChatLanding } = await loadBundledModule('src/agents/empty-canvas-chat.jsx', { shimReactDom: true });

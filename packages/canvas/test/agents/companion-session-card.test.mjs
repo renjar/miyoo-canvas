@@ -365,7 +365,7 @@ test('[业务] 胶囊与完整形态左侧按钮已链接显示当前 Agent 图�
     onSendFollowUp: () => true,
     store,
   }));
-  assert.match(cardLinkedHtml, /data-testid="companion-followup-agent-trigger"[^>]*>[\s\S]*data-agent-brand="claude"/);
+  assert.match(cardLinkedHtml, /data-testid="companion-followup-agent-trigger"[^>]*data-has-echo="true"[^>]*>[\s\S]*data-agent-brand="claude"/);
   assert.doesNotMatch(cardLinkedHtml, /data-testid="companion-session-switcher"/);
   assert.equal(cardFollowupPopover?.props?.matchAnchorWidth, true);
   assert.equal(cardHeaderPopover, null);
@@ -378,6 +378,7 @@ test('[业务] 胶囊与完整形态左侧按钮已链接显示当前 Agent 图�
     store,
   }));
   assert.match(cardUnlinkedHtml, /data-testid="companion-followup-agent-trigger"[^>]*>[\s\S]*data-glyph="Plus"/);
+  assert.doesNotMatch(cardUnlinkedHtml, /data-testid="companion-followup-agent-trigger"[^>]*data-has-echo=/);
 });
 
 test('[业务] 画板停泊草稿气泡支持 Hover 展开右侧胶囊输入框回填草稿内容，并贯通编辑、删除与直发闭环', async () => {

@@ -573,6 +573,60 @@ html[data-input-modality="keyboard"] .companion-delete-draft-btn:focus-visible {
   cursor: not-allowed;
 }
 
+/* 回显 Bot 头像或 Agent 图标时：去掉灰底，内容 100% 撑满圆形按钮容器（仅基于语义属性，零私有覆盖） */
+.companion-capsule .companion-capsule-icon-btn.ui-icon-button[data-has-echo="true"],
+.companion-capsule-icon-btn[data-has-echo="true"],
+:root[data-theme="dark"] .companion-capsule .companion-capsule-icon-btn.ui-icon-button[data-has-echo="true"],
+:root[data-theme="dark"] .companion-capsule-icon-btn[data-has-echo="true"],
+.companion-capsule .companion-capsule-icon-btn.ui-icon-button[data-has-echo="true"]:is(:disabled, [aria-disabled="true"]),
+.companion-capsule-icon-btn[data-has-echo="true"]:is(:disabled, [aria-disabled="true"]) {
+  background: transparent;
+}
+
+.companion-capsule .companion-capsule-icon-btn.ui-icon-button[data-has-echo="true"]:not(:disabled, [aria-disabled="true"]):is(:hover, :active, [aria-expanded="true"]),
+.companion-capsule-icon-btn[data-has-echo="true"]:not(:disabled, [aria-disabled="true"]):is(:hover, :active, [aria-expanded="true"]),
+:root[data-theme="dark"] .companion-capsule .companion-capsule-icon-btn.ui-icon-button[data-has-echo="true"]:not(:disabled, [aria-disabled="true"]):is(:hover, :active, [aria-expanded="true"]),
+:root[data-theme="dark"] .companion-capsule-icon-btn[data-has-echo="true"]:not(:disabled, [aria-disabled="true"]):is(:hover, :active, [aria-expanded="true"]) {
+  background: transparent;
+  opacity: 0.86;
+}
+
+.companion-capsule .companion-capsule-icon-btn.ui-icon-button[data-has-echo="true"] > span,
+.companion-capsule-icon-btn[data-has-echo="true"] > span,
+.companion-capsule .companion-capsule-icon-btn.ui-icon-button[data-has-echo="true"] > span > span,
+.companion-capsule-icon-btn[data-has-echo="true"] > span > span,
+.companion-capsule-icon-btn[data-has-echo="true"] .companion-trigger-morph-slot {
+  inline-size: 100%;
+  min-inline-size: 100%;
+  block-size: 100%;
+  min-block-size: 100%;
+  font-size: inherit;
+}
+
+.companion-capsule-icon-btn[data-has-echo="true"] .agent-target-icon {
+  inline-size: 100%;
+  block-size: 100%;
+}
+
+.companion-capsule-icon-btn[data-has-echo="true"] .agent-target-icon--bot:not(.agent-target-icon--bot-initial) {
+  background: transparent;
+}
+
+.companion-capsule-icon-btn[data-has-echo="true"] .agent-target-icon--bot-initial {
+  font-size: calc(12px * var(--ui-font-scale, 1));
+}
+
+.companion-capsule-icon-btn[data-has-echo="true"] .agent-target-icon--initial {
+  font-size: calc(12px * var(--ui-font-scale, 1));
+  box-shadow: none;
+}
+
+.companion-capsule-icon-btn[data-has-echo="true"] .agent-target-icon > .agent-brand-svg {
+  inline-size: 100%;
+  block-size: 100%;
+  display: block;
+}
+
 .companion-send-btn {
   color: var(--colors-on-primary);
 }

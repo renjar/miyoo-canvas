@@ -528,6 +528,7 @@ export function CompanionSessionCard({
               label={followUpTriggerLabel}
               tooltip={followUpTriggerLabel}
               data-testid="companion-followup-agent-trigger"
+              data-has-echo={linkedSession ? 'true' : undefined}
               aria-haspopup="dialog"
               aria-expanded={composerPickerOpen}
               icon={linkedSession ? <AgentTargetIcon agent={linkedSession} size={16} fallback={<Glyph name="Plus" size={18} />} /> : <Glyph name="Plus" size={18} />}

@@ -320,6 +320,7 @@ export function CompanionCapsule({
       label={triggerTargetLabel}
       tooltip={triggerTargetLabel}
       data-testid="companion-agent-trigger"
+      data-has-echo={linkedAgent ? 'true' : undefined}
       aria-haspopup="dialog"
       aria-expanded={agentPickerOpen}
       icon={triggerIconNode}
