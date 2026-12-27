@@ -183,6 +183,23 @@ function capsuleCssVars(capsule) {
   return `--miyoo-capsule-width:${w}px;--miyoo-capsule-height:${h}px;--miyoo-capsule-top:${top}px;--miyoo-capsule-right:${right}px;`;
 }
 
+function isWxaRunnerHostHtml(html) {
+  return typeof html === 'string' && html.includes('id="wxa-root"') && html.includes('/__wxa__/runtime/host.js');
+}
+
+function wxaFramelessCss(safeArea) {
+  const safeTop = Number.isFinite(safeArea?.top) ? `${safeArea.top}px` : '0px';
+  const safeBottom = Number.isFinite(safeArea?.bottom) ? `${safeArea.bottom}px` : '0px';
+  return [
+    'html,body{margin:0!important;padding:0!important;width:100%!important;height:100%!important;overflow:hidden!important;background:#fff!important}',
+    '.wxa-stage{min-height:100%!important;height:100%!important;width:100%!important;padding:0!important;gap:0!important;display:block!important;background:transparent!important}',
+    '.wxa-device-slot{width:100%!important;height:100%!important;transform:none!important}',
+    `.wxa-device{position:relative!important;inset:0!important;width:100%!important;height:100%!important;border-radius:0!important;box-shadow:none!important;transform:none!important;--wxa-safe-bottom:${safeBottom}!important}`,
+    `.wxa-statusbar{height:${safeTop}!important;padding:0!important}`,
+    '.wxa-statusbar-time,.wxa-statusbar-icons,.wxa-capsule,.wxa-notch,.wxa-home-indicator,.wxa-toolbar{display:none!important}',
+  ].join('');
+}
+
 export function injectBridge(html, csp, canvasOrigin, loadFailed, options = {}) {
   const { safeArea, isPc = false, rewriteEnabled = true, themeParam = '', frame = null, phishingMode = null, loadError = null, surfaceKind = null, capsuleSafeArea = null } = options;
   const scriptPolicies = [csp, options.reportOnly].filter(Boolean).flat();
@@ -222,6 +239,7 @@ export function injectBridge(html, csp, canvasOrigin, loadFailed, options = {}) 
       (loadFailed ? ' data-miyoo-load-failed="true"' + loadErrorAttr : '') + nonceAttr + '></script>';
   }
 
+  const isWxaHost = isWxaRunnerHostHtml(html);
   // 省略 head 时也要让浏览器先解析原来的 doctype 和 html，避免进入怪异模式。
   let index = 0;
   const tags = /<!--[\s\S]*?-->|<!doctype\b[^>]*>|<\/?[a-z][\w:-]*(?=[\s/>])(?:[^>"']|"[^"]*"|'[^']*')*>/gi;
@@ -245,6 +263,9 @@ export function injectBridge(html, csp, canvasOrigin, loadFailed, options = {}) 
       const vars = `:root{${safeVars}${capVars}}`;
       headExtras.push('<style id="miyoo-safe-style"' + (styleNonce ? ' nonce="' + escapeAttribute(styleNonce) + '"' : '') + '>' + vars + '</style>');
     }
+    if (!frame && isWxaHost && surfaceKind === 'miniapp' && styleInlineAllowed) {
+      headExtras.push('<style id="miyoo-wxa-frameless"' + (styleNonce ? ' nonce="' + escapeAttribute(styleNonce) + '"' : '') + '>' + wxaFramelessCss(safeArea) + '</style>');
+    }
     if (headExtras.length) {
       const closeHead = /<\/head\s*>/i.exec(rest);
       if (closeHead) {
@@ -257,11 +278,16 @@ export function injectBridge(html, csp, canvasOrigin, loadFailed, options = {}) 
   return {
     prefix,
     finish: bound => {
+      const effectiveSurface = bound?.surfaceKind ?? surfaceKind;
+      const effectiveSafeArea = bound?.safeArea ?? safeArea;
       const capVars = !isPc && styleInlineAllowed ? capsuleCssVars(bound?.capsuleSafeArea ?? capsuleSafeArea) : '';
       const capStyle = capVars
         ? '<style id="miyoo-capsule-style"' + (styleNonce ? ' nonce="' + escapeAttribute(styleNonce) + '"' : '') + '>:root{' + capVars + '}</style>'
         : '';
-      return bridgeTag(bound) + capStyle + rest;
+      const wxaStyle = !isPc && styleInlineAllowed && isWxaHost && effectiveSurface === 'miniapp'
+        ? '<style id="miyoo-wxa-frameless"' + (styleNonce ? ' nonce="' + escapeAttribute(styleNonce) + '"' : '') + '>' + wxaFramelessCss(effectiveSafeArea) + '</style>'
+        : '';
+      return bridgeTag(bound) + capStyle + wxaStyle + rest;
     },
   };
 }
