@@ -7,7 +7,7 @@ import { promisify } from 'node:util';
 import { buildToolExecEnv } from './surface-capture.mjs';
 
 const execFileAsync = promisify(execFile);
-export const PROBE_TIMEOUT_MS = 4000;
+export const PROBE_TIMEOUT_MS = 8000;
 const MAX_STDERR_TAIL_CHARS = 2000;
 const MAX_STDERR_TAIL_LINES = 20;
 

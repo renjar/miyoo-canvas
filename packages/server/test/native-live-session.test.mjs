@@ -538,3 +538,36 @@ test('[Server] iOS 冷启动首帧轮询到达等待上限后兜底放行不卡�
     mgr.dispose();
   }
 });
+
+test('[Server] /api/native-simulators/status 探活超时返回 unavailable 时若正在 live/streaming 仍保留 booted 与设备信息', async () => {
+  const origin = 'http://miyoo.localhost:48123';
+  const rt = { verifyPageToken: t => t === 'valid-token', load: async () => ({ view: { scenes: [] } }) };
+  const fakeLive = {
+    getAllPlatformStates: () => ({
+      ios: { platform: 'ios', phase: 'streaming', deviceId: 'IOS-LIVE-1', deviceName: 'iPhone 18 Pro', message: '', error: '' },
+      android: { platform: 'android', phase: 'idle', deviceId: '', deviceName: '', message: '', error: '' },
+    }),
+  };
+  const fakeExec = async (cmd, args) => {
+    if (cmd === 'xcode-select') return { stdout: '/Applications/Xcode.app/Contents/Developer\n' };
+    if (cmd === 'xcrun' && args.includes('available')) {
+      const err = new Error('simctl timed out');
+      err.killed = true;
+      throw err;
+    }
+    if (cmd === 'adb') return { stdout: 'List of devices attached\n' };
+    return { stdout: '' };
+  };
+  const res = await handleSurfaceProjectRoutes(
+    { method: 'GET', url: '/api/native-simulators/status?refresh=1', headers: { host: 'miyoo.localhost:48123', 'x-miyoo-page-token': 'valid-token' } },
+    '/api/native-simulators/status',
+    { origin, rt, nativeLive: fakeLive, execFileImpl: fakeExec, hostPlatform: 'darwin' },
+  );
+  assert.equal(res.status, 200);
+  assert.equal(res.body.platforms.ios.installed, true);
+  assert.equal(res.body.platforms.ios.state, 'booted');
+  assert.equal(res.body.platforms.ios.activeDeviceName, 'iPhone 18 Pro');
+  assert.deepEqual(res.body.platforms.ios.devices, [
+    { id: 'IOS-LIVE-1', name: 'iPhone 18 Pro', state: 'Booted', platform: 'ios' },
+  ]);
+});

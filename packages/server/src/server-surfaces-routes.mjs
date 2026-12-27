@@ -200,7 +200,20 @@ function mergeRuntimePlatformState(probed, runtimeState) {
       next.activeDeviceName = runtimeState.deviceName || runtimeState.deviceId;
     }
   } else if (runtimeState.phase === 'streaming' || runtimeState.phase === 'live') {
-    if (next.state !== 'unavailable') next.state = 'booted';
+    if (runtimeState.deviceId) {
+      next.installed = true;
+      next.state = 'booted';
+      if (!Array.isArray(next.devices) || next.devices.length === 0) {
+        next.devices = [{
+          id: runtimeState.deviceId,
+          name: runtimeState.deviceName || runtimeState.deviceId,
+          state: 'Booted',
+          platform: next.platform || 'ios',
+        }];
+      }
+    } else if (next.state !== 'unavailable') {
+      next.state = 'booted';
+    }
     next.error = '';
     if (runtimeState.deviceName || runtimeState.deviceId) {
       next.activeDeviceName = runtimeState.deviceName || runtimeState.deviceId;
