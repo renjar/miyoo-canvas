@@ -38,7 +38,7 @@ test('右列底部状态栏收窄至 22px、垂直居中、已连接移至右侧
   assert.equal(cardBlock.get('margin'), 'var(--spacing-xs) var(--spacing-xs) 0 0', '画布上右收紧至 4px 且底部 0 间距紧挨状态栏');
   const cardShellBlock = blockFor(shellCss, '.workspace-unified-card');
   assert.equal(cardShellBlock.get('box-shadow'), 'none', '去掉画布四周外阴影');
-  assert.equal(cardShellBlock.get('border-radius'), 'var(--rounded-lg) var(--rounded-lg) 0 0', '顶角圆角、底角直角紧贴状态栏');
+  assert.equal(cardShellBlock.get('border-radius'), 'var(--rounded-lg)', '画布主区统一四角圆角');
 
   assert.match(docsBrowserCss, /\.docs-browser-viewport-host > div\s*\{[^}]*flex:\s*1 1 0;[^}]*block-size:\s*100%;/s, '网页文档视口应撑满整个右栏高度');
 
