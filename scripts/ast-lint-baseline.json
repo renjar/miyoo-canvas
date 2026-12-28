@@ -2,10 +2,10 @@
   "version": 1,
   "description": "Oxlint AST 与静默吞错单向棘轮基线：只降不增，新文件上限为 0",
   "totals": {
-    "silent-promise-catch": 307,
-    "no-unused-vars": 62,
+    "silent-promise-catch": 249,
+    "no-unused-vars": 61,
     "react/exhaustive-deps": 45,
-    "no-empty": 27
+    "no-empty": 14
   },
   "files": {
     "packages/canvas/src/agents/agent-catalog-adapter.mjs": {
@@ -321,15 +321,8 @@
     "packages/server/src/changes-delivery-settle.mjs": {
       "silent-promise-catch": 7
     },
-    "packages/server/src/changes-delivery.mjs": {
-      "silent-promise-catch": 14
-    },
     "packages/server/src/changes-http.mjs": {
       "silent-promise-catch": 1
-    },
-    "packages/server/src/changes-mcp.mjs": {
-      "no-empty": 4,
-      "silent-promise-catch": 10
     },
     "packages/server/src/changes-prompt.mjs": {
       "silent-promise-catch": 1
@@ -337,12 +330,6 @@
     "packages/server/src/changes-recovery.mjs": {
       "no-empty": 1,
       "silent-promise-catch": 2
-    },
-    "packages/server/src/changes-store.mjs": {
-      "silent-promise-catch": 1
-    },
-    "packages/server/src/changes.mjs": {
-      "silent-promise-catch": 7
     },
     "packages/server/src/control-process.mjs": {
       "silent-promise-catch": 2
@@ -365,15 +352,6 @@
     },
     "packages/server/src/mock-engine.mjs": {
       "silent-promise-catch": 2
-    },
-    "packages/server/src/orca-direct-queue.mjs": {
-      "no-empty": 5,
-      "silent-promise-catch": 8
-    },
-    "packages/server/src/orca-direct.mjs": {
-      "no-empty": 4,
-      "no-unused-vars": 1,
-      "silent-promise-catch": 18
     },
     "packages/server/src/orca-launch.mjs": {
       "silent-promise-catch": 5

@@ -1,3 +1,4 @@
+import { formatErrorMessage } from '@miyoo/schema/errors';
 import {
   handleAcceptanceVerified,
   isBotOwnedBatch,
@@ -69,7 +70,12 @@ import {
 } from './host-wakeup.mjs';
 import { defaultOrcaDirectManager } from './orca-direct.mjs';
 import { applyBatchPresence, reconcileZombiePresence } from './presence.mjs';
+import { redactHeadersAndSecrets } from './public-proxy-policy.mjs';
 import { SCHEMA_VERSION } from './schema-backup.mjs';
+
+function logChangesError(scope, error) {
+  console.warn(`[miyoo-changes] ${scope}: ${redactHeadersAndSecrets(formatErrorMessage(error))}`);
+}
 
 export {
   BATCH_STATUS,
@@ -112,7 +118,10 @@ export async function loadChangeSheet({
     readOptionalDoc(annotationsFile),
     readOptionalDoc(canvasFile),
     readSafeProfile({ projectReal, profileDir, projectId }),
-    readAllDeliveryReceipts({ projectDir: projectReal, profileDir }).catch(() => ({})),
+    readAllDeliveryReceipts({ projectDir: projectReal, profileDir }).catch(error => {
+      logChangesError('loadChangeSheet-receipts', error);
+      return {};
+    }),
   ]);
   let rawDoc = changesRes?.data ?? emptyChangesDoc(projectId);
   let annotations = annotationsRes?.data ?? null;
@@ -207,7 +216,7 @@ export async function mutateChangeSheetDrafts({
         annotationsDoc.items = updatedAnn.items;
         annotations = updatedAnn;
       }
-    }).catch(() => {});
+    }).catch(error => logChangesError('mutateChangeSheetDrafts-attachAnchorCrop', error));
   }
 
   const hydratedItems = hydrateItemsForView(result.data, annotations, { connectedAgents });
@@ -352,7 +361,10 @@ export async function verifyChangeItems({
   let acceptanceNotifications = [];
   if (verifiedIds.length > 0) {
     try {
-      const deliveries = await readAllDeliveryReceipts({ projectDir: projectReal, profileDir }).catch(() => ({}));
+      const deliveries = await readAllDeliveryReceipts({ projectDir: projectReal, profileDir }).catch(error => {
+        logChangesError('verifyChangeItems-receipts', error);
+        return {};
+      });
       const verifiedItems = (result.data.items ?? []).filter(item => verifiedIds.includes(item.id));
       const acceptanceRes = await handleAcceptanceVerified({
         projectDir: projectReal,
@@ -366,7 +378,9 @@ export async function verifyChangeItems({
         now,
       });
       acceptanceNotifications = acceptanceRes?.notifications ?? [];
-    } catch { /* 验收回调异常不阻断主验收流程 */ }
+    } catch (error) {
+      logChangesError('verifyChangeItems-acceptanceCallback', error);
+    }
   }
 
   const hydratedItems = hydrateItemsForView(result.data, nextAnnotations, { connectedAgents });
@@ -509,7 +523,10 @@ export async function recallChangeItems({
   });
 
   for (const { batch, emptied } of touchedBatches) {
-    const existingReceipt = await readDeliveryReceipt({ projectDir: projectReal, profileDir, batchId: batch.batchId }).catch(() => null);
+    const existingReceipt = await readDeliveryReceipt({ projectDir: projectReal, profileDir, batchId: batch.batchId }).catch(error => {
+      logChangesError('recallChangeItems-readReceipt', error);
+      return null;
+    });
     if (!existingReceipt) continue;
     if (['acked', 'done', 'superseded'].includes(existingReceipt.state)) continue;
     await saveDeliveryReceipt({
@@ -529,11 +546,14 @@ export async function recallChangeItems({
             payloadHash: batch.payloadHash,
             updatedAt: now,
           },
-    }).catch(() => {});
+    }).catch(error => logChangesError('recallChangeItems-saveReceipt', error));
   }
 
   const hydratedItems = hydrateItemsForView(result.data, annotations, { connectedAgents });
-  const deliveries = await readAllDeliveryReceipts({ projectDir: projectReal, profileDir }).catch(() => ({}));
+  const deliveries = await readAllDeliveryReceipts({ projectDir: projectReal, profileDir }).catch(error => {
+    logChangesError('recallChangeItems-readAllReceipts', error);
+    return {};
+  });
   const rollbackResults = [];
   for (const { batch, emptied } of touchedBatches) {
     if (!emptied || !batch?.batchId) continue;
@@ -546,7 +566,10 @@ export async function recallChangeItems({
       batchId: batch.batchId,
       hostAdapter: resolveHostAdapter(hostAdapter),
       reason: 'recalled_by_user',
-    }).catch(() => null);
+    }).catch(error => {
+      logChangesError('recallChangeItems-rollbackBotCheckpoint', error);
+      return null;
+    });
     if (rb && rb.reason !== 'no_checkpoint') rollbackResults.push(rb);
   }
   try {
@@ -581,7 +604,9 @@ export async function recallChangeItems({
         }
       }
     }
-  } catch { /* ignore presence update error */ }
+  } catch (error) {
+    logChangesError('recallChangeItems-presenceUpdate', error);
+  }
   return {
     ok: true,
     statusCode: 200,

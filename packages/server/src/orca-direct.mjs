@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { disposeQuietly, formatErrorMessage } from '@miyoo/schema/errors';
 import { recordSessionTurn } from './agent-sessions.mjs';
 import { resolveHostAdapter } from './host-wakeup.mjs';
 import {
@@ -12,6 +13,7 @@ import {
   normalizeOrcaSessionId,
   sanitizeOrcaCliErrorMessage,
 } from './orca-workspace.mjs';
+import { redactHeadersAndSecrets } from './public-proxy-policy.mjs';
 import {
   computeMessageCursor,
   extractSessionMessages,
@@ -20,6 +22,12 @@ import {
   saveThreadTurn,
   sliceIncrementalMessages,
 } from './thread-store.mjs';
+
+function logDirectError(scope, error) {
+  console.warn(`[miyoo-orca-direct] ${scope}: ${redactHeadersAndSecrets(formatErrorMessage(error))}`);
+}
+const catchDirectVoid = scope => error => logDirectError(scope, error);
+const catchDirectNull = scope => error => { logDirectError(scope, error); return null; };
 
 export { aggregateSplitNotifyResults, enqueueQueuedDirectDelivery };
 
@@ -144,7 +152,12 @@ export function createOrcaDirectManager({
       const expanded = await readObserverLimiter.run(
         () => adapter.readSession({ sessionId, limit: ORCA_DIRECT_EXPANDED_READ_LIMIT, environment, signal }),
         { signal },
-      ).catch(() => null);
+      ).catch(error => {
+        if (error?.name !== 'AbortError' && error?.code !== 'ABORT_ERR') {
+          logDirectError('readSession-expanded', error);
+        }
+        return null;
+      });
       if (expanded?.ok) {
         readRes = expanded;
         allMessages = extractSessionMessages(expanded.raw ?? expanded);
@@ -198,7 +211,11 @@ export function createOrcaDirectManager({
       trackPromise(
         Promise.resolve()
           .then(() => nextEntry.run(controller.signal))
-          .catch(() => {})
+          .catch(error => {
+            if (error?.name !== 'AbortError' && error?.code !== 'ABORT_ERR') {
+              logDirectError(`drainSession(${nextEntry.batchId})`, error);
+            }
+          })
           .finally(() => {
             activeBatchIds.delete(nextEntry.batchId);
             if (activeBySession.get(sessionKey)?.batchId === nextEntry.batchId) {
@@ -225,6 +242,8 @@ export function createOrcaDirectManager({
     presenceHub = null,
     onDirectSettled = null,
     retryAtomicChanges,
+    mutateAtomicChanges = null,
+    withInternalWrite = null,
     readOptionalDoc,
     syncCommentResolutions,
     restoreItemFromNotSentBatch,
@@ -238,12 +257,34 @@ export function createOrcaDirectManager({
     itemId: explicitItemId = null,
     hasActiveSseClients = null,
     onObserverUpdate = null,
-    onSessionReplaced = null,
+    onSessionReplaced: _onSessionReplaced = null,
     signal,
     timeoutSec = waitTimeoutSec,
     rounds = maxWaitRounds,
   }) {
     if (!adapter?.waitForRequest || !requestId) return null;
+    const runPureChangesMutation = async pureMutator => {
+      if (typeof mutateAtomicChanges === 'function') {
+        return mutateAtomicChanges({ changesFile, projectId, withInternalWrite, mutator: pureMutator });
+      }
+      let committedDecision = null;
+      let aborted = false;
+      const saved = await retryAtomicChanges({
+        changesFile,
+        projectId,
+        withInternalWrite,
+        mutator: async current => {
+          const step = await pureMutator(current);
+          committedDecision = step.decision;
+          aborted = Boolean(step.abort);
+          return aborted ? current : step.nextDoc;
+        },
+      });
+      if (!saved) {
+        throw new Error('changes.json 原子落盘未返回结果');
+      }
+      return { persisted: !aborted, doc: saved.data, etag: saved.etag ?? null, decision: committedDecision };
+    };
     const turnId = explicitTurnId || `turn_${batchId.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 40)}_${randomUUID().slice(0, 6)}`;
 
     // 仅在存在活跃轮次、活跃 SSE 客户端且有观察回调时按需自适应退避观察（无活跃客户端零调用）
@@ -295,7 +336,7 @@ export function createOrcaDirectManager({
                   status: 'streaming',
                   source: 'cursor-slice',
                 },
-              }).catch(() => {});
+              }).catch(error => logDirectError('observer-saveThreadTurn', error));
               onObserverUpdate({
                 sceneGroupId,
                 agentId: explicitAgentId,
@@ -322,7 +363,7 @@ export function createOrcaDirectManager({
     try {
       for (let round = 0; round < rounds; round += 1) {
         if (closed || signal?.aborted) return null;
-        const currentDoc = await readOptionalDoc(changesFile).catch(() => null);
+        const currentDoc = await readOptionalDoc(changesFile).catch(catchDirectNull('wait-loop-readOptionalDoc'));
         const currentBatch = currentDoc?.data?.batches?.find(b => b.batchId === batchId);
         if (!currentBatch || !['notified', 'acked'].includes(currentBatch.status)) {
           return null;
@@ -384,137 +425,79 @@ export function createOrcaDirectManager({
       }
       const summaryText = replySummary || 'Agent 已回复，请前往 Orca 会话查看并验收';
 
-      let transitioned = false;
-      let settledAgentId = null;
-      let settledDoc = null;
-      let batchItemIds = [];
-      let batchAnchorIds = [];
-      const saved = await retryAtomicChanges({
-        changesFile,
-        projectId,
-        mutator: async current => {
-          transitioned = false;
-          settledAgentId = null;
-          settledDoc = null;
-          const source = await readOptionalDoc(annotationsFile).catch(() => null);
+      let outcome;
+      try {
+        outcome = await runPureChangesMutation(async current => {
+          const source = await readOptionalDoc(annotationsFile).catch(catchDirectNull('settle-replied-readAnnotations'));
           const synced = syncCommentResolutions(current, source?.data, settleNow);
           const batchIdx = (synced.batches ?? []).findIndex(b => b.batchId === batchId);
           const batch = batchIdx >= 0 ? synced.batches[batchIdx] : null;
-          if (!batch || !['notified', 'acked'].includes(batch.status)) return synced;
-
-          transitioned = true;
-          settledAgentId = batch.agentId ?? null;
+          if (!batch || !['notified', 'acked'].includes(batch.status)) {
+            return { abort: true, decision: { transitioned: false } };
+          }
+          const settledAgentId = batch.agentId ?? null;
           const frozenIds = new Set((batch.frozenItems ?? []).map(fi => fi.id));
-          batchItemIds = [...frozenIds];
-          batchAnchorIds = (batch.frozenItems ?? []).map(fi => fi.anchorId).filter(Boolean);
+          const batchItemIds = [...frozenIds];
+          const batchAnchorIds = (batch.frozenItems ?? []).map(fi => fi.anchorId).filter(Boolean);
           const nextItems = (synced.items ?? []).map(item => {
             if (!frozenIds.has(item.id) && item.activeBatchId !== batchId) return item;
             if (item.status === 'verified' || item.legacyResolved) return item;
             // MCP `miyoo_report_changes` 逐项回执优先覆写，不降级已 done 的精准摘要
             if (item.status === 'done' && item.agentSummary) {
-              return {
-                ...item,
-                turnId: item.turnId ?? turnId,
-                sessionId: item.sessionId ?? sessionId,
-                agentReplyExcerpt: item.agentReplyExcerpt || item.agentSummary,
-              };
+              return { ...item, turnId: item.turnId ?? turnId, sessionId: item.sessionId ?? sessionId, agentReplyExcerpt: item.agentReplyExcerpt || item.agentSummary };
             }
             return {
               ...item,
-              status: 'replied',
-              turnId,
-              sessionId,
-              handledBy: batch.agentId ?? item.handledBy ?? null,
-              agentSummary: summaryText,
-              agentReplyExcerpt: summaryText,
+              status: 'replied', turnId, sessionId, handledBy: batch.agentId ?? item.handledBy ?? null,
+              agentSummary: summaryText, agentReplyExcerpt: summaryText,
               deliveredRevision: item.pendingDeliveredRevision ?? item.revision ?? 1,
-              pendingDeliveredRevision: null,
-              hasUnverifiedFollowUp: false,
-              activeBatchId: null,
-              updatedAt: settleNow,
+              pendingDeliveredRevision: null, hasUnverifiedFollowUp: false, activeBatchId: null, updatedAt: settleNow,
             };
           });
           const nextBatches = synced.batches.map(entry => (entry.batchId === batchId
-            ? {
-                ...entry,
-                turnId,
-                status: 'replied',
-                deliveryState: 'replied',
-                reportedAt: settleNow,
-                errorReason: null,
-                errorMessage: null,
-                updatedAt: settleNow,
-              }
+            ? { ...entry, turnId, status: 'replied', deliveryState: 'replied', reportedAt: settleNow, errorReason: null, errorMessage: null, updatedAt: settleNow }
             : entry));
-          settledDoc = { ...synced, items: nextItems, batches: nextBatches };
-          return settledDoc;
-        },
-      }).catch(() => null);
+          return {
+            nextDoc: { ...synced, items: nextItems, batches: nextBatches },
+            decision: { transitioned: true, settledAgentId, batchItemIds, batchAnchorIds },
+          };
+        });
+      } catch (error) {
+        logDirectError('settle-replied-persist', error);
+        return { ok: false, state: 'persist_failed', turnId, errorMessage: '修改单状态落盘失败，未写入回复归档' };
+      }
 
-      if (transitioned) {
+      if (outcome.persisted && outcome.decision?.transitioned) {
+        const { settledAgentId, batchItemIds, batchAnchorIds } = outcome.decision;
         await saveThreadTurn({
-          projectDir: projectReal,
-          profileDir,
-          projectId,
+          projectDir: projectReal, profileDir, projectId,
           turn: {
-            turnId,
-            batchId,
-            sessionId,
-            agentId: settledAgentId,
-            itemIds: batchItemIds,
-            anchorIds: batchAnchorIds,
-            cursorBefore,
-            cursorAfter,
-            messages: deltaMessages,
-            replyExcerpt: summaryText,
-            status: 'replied',
-            source: 'cursor-slice',
+            turnId, batchId, sessionId, agentId: settledAgentId, itemIds: batchItemIds, anchorIds: batchAnchorIds,
+            cursorBefore, cursorAfter, messages: deltaMessages, replyExcerpt: summaryText, status: 'replied', source: 'cursor-slice',
           },
-        }).catch(() => {});
-        const existingReceipt = await readDeliveryReceipt({ projectDir: projectReal, profileDir, batchId }).catch(() => null);
+        }).catch(catchDirectVoid('settle-replied-saveThreadTurn'));
+        const existingReceipt = await readDeliveryReceipt({ projectDir: projectReal, profileDir, batchId }).catch(catchDirectNull('settle-replied-readReceipt'));
         await recordSessionTurn({
-          projectDir: projectReal,
-          profileDir,
-          projectId,
-          sessionId,
-          addedTokens: estimateTurnTokens({
-            promptText: existingReceipt?.messageText ?? '',
-            deltaMessages,
-            summaryText,
-          }),
+          projectDir: projectReal, profileDir, projectId, sessionId,
+          addedTokens: estimateTurnTokens({ promptText: existingReceipt?.messageText ?? '', deltaMessages, summaryText }),
           now: settleNow,
-        }).catch(() => {});
+        }).catch(catchDirectVoid('settle-replied-recordSessionTurn'));
         if (existingReceipt) {
           await saveDeliveryReceipt({
-            projectDir: projectReal,
-            profileDir,
-            projectId,
+            projectDir: projectReal, profileDir, projectId,
             receipt: { ...existingReceipt, turnId, state: 'replied', updatedAt: settleNow },
-          }).catch(() => {});
+          }).catch(catchDirectVoid('settle-replied-saveReceipt'));
         }
         onMutated?.();
-        settleDirectPresence({
-          presenceHub,
-          agentId: settledAgentId,
-          doc: saved?.data ?? settledDoc,
-        });
-        try {
-          onObserverUpdate?.({
-            sceneGroupId,
-            agentId: settledAgentId ?? explicitAgentId,
-            turnId,
-            batchId,
-            itemId: batchItemIds[0] ?? explicitItemId,
-            sessionId,
-            text: summaryText,
-            status: 'done',
-            updatedAt: settleNow,
-            delta: deltaMessages,
-          });
-        } catch {}
-        try {
-          onDirectSettled?.({ sessionId, agentId: settledAgentId, state: 'replied', turnId });
-        } catch {}
+        settleDirectPresence({ presenceHub, agentId: settledAgentId, doc: outcome.doc });
+        disposeQuietly(() => onObserverUpdate?.({
+          sceneGroupId, agentId: settledAgentId ?? explicitAgentId, turnId, batchId,
+          itemId: batchItemIds[0] ?? explicitItemId, sessionId, text: summaryText, status: 'done', updatedAt: settleNow, delta: deltaMessages,
+        }), catchDirectVoid('settle-replied-onObserverUpdate'));
+        disposeQuietly(
+          () => onDirectSettled?.({ sessionId, agentId: settledAgentId, state: 'replied', turnId }),
+          catchDirectVoid('settle-replied-onDirectSettled'),
+        );
       }
       return { ok: true, state: 'replied', turnId, summary: summaryText, deltaMessages };
     }
@@ -525,106 +508,67 @@ export function createOrcaDirectManager({
     const nextDeliveryState = isUnconfirmedOutcome ? 'notified_unconfirmed' : 'failed_not_sent';
     const nextReceiptState = isUnconfirmedOutcome ? 'unconfirmed' : 'failed_not_sent';
     const errorMessage = buildDirectFailureMessage(reason, finalWait.message);
-    let rolledBack = false;
-    let failedAgentId = null;
-    let failedDoc = null;
-    let failedTurnId = turnId;
-    let failedItemIds = [];
-    let failedAnchorIds = [];
 
     if (reason === 'fenced') {
       await onFenced?.();
     }
 
-    const saved = await retryAtomicChanges({
-      changesFile,
-      projectId,
-      mutator: async current => {
-        rolledBack = false;
-        failedAgentId = null;
-        failedDoc = null;
-        failedTurnId = turnId;
-        failedItemIds = [];
-        failedAnchorIds = [];
-        const source = await readOptionalDoc(annotationsFile).catch(() => null);
+    let rollbackOutcome;
+    try {
+      rollbackOutcome = await runPureChangesMutation(async current => {
+        const source = await readOptionalDoc(annotationsFile).catch(catchDirectNull('settle-rollback-readAnnotations'));
         const synced = syncCommentResolutions(current, source?.data, settleNow);
         const batch = (synced.batches ?? []).find(b => b.batchId === batchId);
-        if (!batch || !['notified', 'acked'].includes(batch.status)) return synced;
-
-        rolledBack = true;
-        failedAgentId = batch.agentId ?? null;
-        failedTurnId = batch.turnId ?? turnId;
-        failedItemIds = (batch.frozenItems ?? []).map(fi => fi?.id).filter(Boolean);
-        failedAnchorIds = (batch.frozenItems ?? []).map(fi => fi?.anchorId).filter(Boolean);
+        if (!batch || !['notified', 'acked'].includes(batch.status)) {
+          return { abort: true, decision: { rolledBack: false } };
+        }
+        const failedAgentId = batch.agentId ?? null;
+        const failedTurnId = batch.turnId ?? turnId;
+        const failedItemIds = (batch.frozenItems ?? []).map(fi => fi?.id).filter(Boolean);
+        const failedAnchorIds = (batch.frozenItems ?? []).map(fi => fi?.anchorId).filter(Boolean);
         const nextItems = (synced.items ?? []).map(item => (
           item.activeBatchId === batchId ? restoreItemFromNotSentBatch(item, settleNow) : item
         ));
         const nextBatches = synced.batches.map(entry => (entry.batchId === batchId
-          ? {
-              ...entry,
-              status: 'delivery_failed',
-              deliveryState: nextDeliveryState,
-              errorReason: reason,
-              errorMessage,
-              updatedAt: settleNow,
-            }
+          ? { ...entry, status: 'delivery_failed', deliveryState: nextDeliveryState, errorReason: reason, errorMessage, updatedAt: settleNow }
           : entry));
-        failedDoc = { ...synced, items: nextItems, batches: nextBatches };
-        return failedDoc;
-      },
-    }).catch(() => null);
+        return {
+          nextDoc: { ...synced, items: nextItems, batches: nextBatches },
+          decision: { rolledBack: true, failedAgentId, failedTurnId, failedItemIds, failedAnchorIds },
+        };
+      });
+    } catch (error) {
+      logDirectError('settle-rollback-persist', error);
+      return { ok: false, state: 'persist_failed', errorMessage: '修改单回退落盘失败，请稍后重试' };
+    }
 
-    if (rolledBack) {
+    if (rollbackOutcome.persisted && rollbackOutcome.decision?.rolledBack) {
+      const { failedAgentId, failedTurnId, failedItemIds, failedAnchorIds } = rollbackOutcome.decision;
       if (failedTurnId) {
         await saveThreadTurn({
-          projectDir: projectReal,
-          profileDir,
-          projectId,
-          turn: {
-            turnId: failedTurnId,
-            batchId,
-            sessionId,
-            agentId: failedAgentId ?? explicitAgentId,
-            itemIds: failedItemIds,
-            anchorIds: failedAnchorIds,
-            status: 'failed',
-            replyExcerpt: errorMessage,
-          },
-        }).catch(() => {});
+          projectDir: projectReal, profileDir, projectId,
+          turn: { turnId: failedTurnId, batchId, sessionId, agentId: failedAgentId ?? explicitAgentId, itemIds: failedItemIds, anchorIds: failedAnchorIds, status: 'failed', replyExcerpt: errorMessage },
+        }).catch(catchDirectVoid('settle-rollback-saveThreadTurn'));
       }
-      const existingReceipt = await readDeliveryReceipt({ projectDir: projectReal, profileDir, batchId }).catch(() => null);
+      const existingReceipt = await readDeliveryReceipt({ projectDir: projectReal, profileDir, batchId }).catch(catchDirectNull('settle-rollback-readReceipt'));
       if (existingReceipt) {
         await saveDeliveryReceipt({
-          projectDir: projectReal,
-          profileDir,
-          projectId,
+          projectDir: projectReal, profileDir, projectId,
           receipt: { ...existingReceipt, state: nextReceiptState, errorReason: reason, updatedAt: settleNow },
-        }).catch(() => {});
+        }).catch(catchDirectVoid('settle-rollback-saveReceipt'));
       }
       onMutated?.();
-      settleDirectPresence({
-        presenceHub,
-        agentId: failedAgentId,
-        doc: saved?.data ?? failedDoc,
-      });
+      settleDirectPresence({ presenceHub, agentId: failedAgentId, doc: rollbackOutcome.doc });
       if (failedTurnId) {
-        try {
-          onObserverUpdate?.({
-            sceneGroupId,
-            agentId: failedAgentId ?? explicitAgentId,
-            turnId: failedTurnId,
-            batchId,
-            itemId: failedItemIds[0] ?? explicitItemId,
-            sessionId,
-            text: errorMessage,
-            status: 'failed',
-            updatedAt: settleNow,
-          });
-        } catch {}
+        disposeQuietly(() => onObserverUpdate?.({
+          sceneGroupId, agentId: failedAgentId ?? explicitAgentId, turnId: failedTurnId, batchId,
+          itemId: failedItemIds[0] ?? explicitItemId, sessionId, text: errorMessage, status: 'failed', updatedAt: settleNow,
+        }), catchDirectVoid('settle-rollback-onObserverUpdate'));
       }
-      try {
-        onDirectSettled?.({ sessionId, agentId: failedAgentId, state: 'delivery_failed' });
-      } catch {}
+      disposeQuietly(
+        () => onDirectSettled?.({ sessionId, agentId: failedAgentId, state: 'delivery_failed' }),
+        catchDirectVoid('settle-rollback-onDirectSettled'),
+      );
     }
     return { ok: false, state: reason, errorMessage };
   }
@@ -635,7 +579,11 @@ export function createOrcaDirectManager({
     if (!sessionKey || !batchId || typeof run !== 'function') return false;
     if (normalizeDeliveryMode(mode) === 'steer') {
       const controller = new AbortController();
-      trackPromise(Promise.resolve().then(() => run(controller.signal)).catch(() => {}));
+      trackPromise(Promise.resolve().then(() => run(controller.signal)).catch(error => {
+        if (error?.name !== 'AbortError' && error?.code !== 'ABORT_ERR') {
+          logDirectError(`steerTask(${batchId})`, error);
+        }
+      }));
       return true;
     }
     let queue = queueBySession.get(sessionKey);
@@ -700,7 +648,10 @@ export function createOrcaDirectManager({
         const { controller } = existing;
         return trackPromise(
           executeWaitAndSettle({ ...params, signal: controller.signal })
-            .catch(() => null)
+            .catch(error => {
+              logDirectError(`startBatchWait-reserved(${params.batchId})`, error);
+              return null;
+            })
             .finally(() => {
               activeBatchIds.delete(params.batchId);
               if (activeBySession.get(sessionKey)?.batchId === params.batchId) {
@@ -715,7 +666,10 @@ export function createOrcaDirectManager({
       activeBatchIds.add(params.batchId);
       return trackPromise(
         executeWaitAndSettle({ ...params, signal: controller.signal })
-          .catch(() => null)
+          .catch(error => {
+            logDirectError(`startBatchWait(${params.batchId})`, error);
+            return null;
+          })
           .finally(() => {
             activeBatchIds.delete(params.batchId);
             if (activeBySession.get(sessionKey)?.batchId === params.batchId) {

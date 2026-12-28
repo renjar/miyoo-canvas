@@ -1,5 +1,6 @@
 import { lstat, realpath } from 'node:fs/promises';
 import path from 'node:path';
+import { formatErrorMessage } from '@miyoo/schema/errors';
 import { patch, read, SCHEMA_VERSION, StoreError, write } from './schema-backup.mjs';
 import { loadProject } from './project.mjs';
 import { markAnnotationRemovedInChanges, syncAnnotationStatusEdit, unmarkAnnotationRemovedInChanges } from './changes.mjs';
@@ -12,8 +13,13 @@ import {
   DEFAULT_MAX_ANNOTATION_BYTES,
   DEFAULT_MAX_ANNOTATION_ITEMS,
 } from './edits-annotations.mjs';
+import { redactHeadersAndSecrets } from './public-proxy-policy.mjs';
 import { sanitizePublicEditResponseBody } from './public-review-guard.mjs';
 import { readJsonBody } from './runtime-utils.mjs';
+
+function logEditsError(scope, error) {
+  console.warn(`[miyoo-edits] ${scope}: ${redactHeadersAndSecrets(formatErrorMessage(error))}`);
+}
 
 export const writable = ['canvas', 'layout', 'annotations'];
 const MiB = 1024 ** 2;
@@ -630,11 +636,16 @@ export async function editDocument(
     requirePageToken = false,
     publicActor = null,
     skipChangesSync = false,
+    withInternalWrite = null,
+    events = null,
     maxAnnotationItems = DEFAULT_MAX_ANNOTATION_ITEMS,
     maxAnnotationBytes = DEFAULT_MAX_ANNOTATION_BYTES,
   },
 ) {
   let file;
+  const internalWrite = typeof withInternalWrite === 'function'
+    ? withInternalWrite
+    : (events?.withInternalWrite ?? events?.stateEngine?.withInternalWrite ?? null);
   try {
     if (request.headers.origin !== origin) reject(403, 'ORIGIN_FORBIDDEN', '', 'Origin 不匹配');
     if (!writable.includes(name)) reject(403, 'PATH_FORBIDDEN', '', '不能写入此路径');
@@ -722,20 +733,29 @@ export async function editDocument(
     const finalize = res => (publicActor && res?.body
       ? { ...res, body: sanitizePublicEditResponseBody(res.body, { knownDirs: knownPublicDirs }) }
       : res);
-    const saved = await (name === 'annotations' ? media.transaction(save) : save());
+    const runSave = () => (name === 'annotations' ? media.transaction(save) : save());
+    const saved = await (typeof internalWrite === 'function'
+      ? internalWrite(name === 'annotations' && !skipChangesSync ? [name, 'changes'] : [name], runSave)
+      : runSave());
     if (!skipChangesSync && saved.status === 200 && name === 'annotations' && body.op === 'delete') {
       const removal = await markAnnotationRemovedInChanges({
         projectDir,
         annotationId: body.id,
         noteText: saved.deletedNote?.text,
-      }).catch(() => ({ changed: false }));
+      }).catch(error => {
+        logEditsError('markAnnotationRemovedInChanges', error);
+        return { changed: false };
+      });
       if (removal.changed) saved.changesMutated = true;
     }
     if (!skipChangesSync && saved.status === 200 && name === 'annotations' && body.op === 'restore' && body.item?.id) {
       const restored = await unmarkAnnotationRemovedInChanges({
         projectDir,
         annotationId: body.item.id,
-      }).catch(() => ({ changed: false }));
+      }).catch(error => {
+        logEditsError('unmarkAnnotationRemovedInChanges', error);
+        return { changed: false };
+      });
       if (restored.changed) saved.changesMutated = true;
     }
     return finalize(saved);
