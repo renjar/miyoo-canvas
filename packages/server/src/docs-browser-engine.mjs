@@ -1,7 +1,9 @@
 import { spawn } from 'node:child_process';
 import { access, mkdir } from 'node:fs/promises';
 import path from 'node:path';
+import { disposeQuietly, formatErrorMessage, ignoreExpectedError, isExpectedErrorCode } from '@miyoo/schema/errors';
 import { miyooHome } from './project-location.mjs';
+import { redactHeadersAndSecrets } from './public-redaction.mjs';
 
 const DEFAULT_IDLE_TIMEOUT_MS = 120_000;
 const DEFAULT_COMMAND_TIMEOUT_MS = 15_000;
@@ -10,6 +12,20 @@ const DEFAULT_WIDTH = 960;
 const DEFAULT_HEIGHT = 720;
 const MAX_DPR = 2;
 const STDERR_TAIL_LIMIT = 4096;
+const FS_CANDIDATE_CODES = ['ENOENT', 'EACCES', 'ENOTDIR'];
+
+function logUnexpected(label, error) {
+  console.error(`[miyoo-docs-browser] ${label}: ${redactHeadersAndSecrets(formatErrorMessage(error))}`);
+}
+
+function isExpectedTargetClosedError(error) {
+  const msg = formatErrorMessage(error);
+  return /Chrome 进程未运行|Chrome 进程已退出|Target closed|Session with given id not found|No target with given id|was destroyed/i.test(msg);
+}
+
+function logCdpUnexpected(label, error) {
+  if (!isExpectedTargetClosedError(error)) logUnexpected(label, error);
+}
 
 export const CHROME_NOT_FOUND_MESSAGE =
   '未找到本机 Chrome / Chromium，请安装 Google Chrome 或通过 MIYOO_CHROME_PATH 指定可执行路径';
@@ -59,10 +75,12 @@ export async function detectChromeExecutable({
   const candidates = getChromeCandidatePaths({ env, platform });
   for (const candidate of candidates) {
     try {
-      await accessFn(candidate);
-      return { ok: true, executable: candidate };
-    } catch {
-      // 继续尝试下一个候选路径。
+      const ok = await ignoreExpectedError(() => accessFn(candidate).then(() => true), FS_CANDIDATE_CODES, false);
+      if (ok) return { ok: true, executable: candidate };
+    } catch (error) {
+      if (!/\bENOENT\b/i.test(formatErrorMessage(error))) {
+        logUnexpected(`探测 Chrome 候选路径失败 (${candidate})`, error);
+      }
     }
   }
   return {
@@ -162,7 +180,7 @@ async function launchChromePipeSession({
   const exitPromise = new Promise(resolve => {
     child.once('close', (code, signal) => {
       closed = true;
-      const tail = stderrTail.read();
+      const tail = redactHeadersAndSecrets(stderrTail.read());
       const suffix = tail ? `（stderr: ${tail.slice(-300)}）` : '';
       const reason = `Chrome 进程已退出（code=${code ?? 'null'}, signal=${signal ?? 'none'}）${suffix}`;
       rejectAllPending(reason);
@@ -173,8 +191,9 @@ async function launchChromePipeSession({
 
   child.on('error', error => {
     closed = true;
-    const tail = stderrTail.read();
-    const detail = tail ? `${error.message}（stderr: ${tail.slice(-300)}）` : error.message;
+    const tail = redactHeadersAndSecrets(stderrTail.read());
+    const baseMsg = redactHeadersAndSecrets(formatErrorMessage(error));
+    const detail = tail ? `${baseMsg}（stderr: ${tail.slice(-300)}）` : baseMsg;
     rejectAllPending(`启动本机 Chrome 失败：${detail}`);
     if (!intentionalClose) onUnexpectedExit?.(`启动本机 Chrome 失败：${detail}`);
   });
@@ -182,15 +201,15 @@ async function launchChromePipeSession({
   const pipeIn = child.stdio?.[3];
   const pipeOut = child.stdio?.[4];
   if (!pipeIn || !pipeOut) {
-    child.kill?.('SIGTERM');
+    disposeQuietly(() => child.kill?.('SIGTERM'), err => { if (!isExpectedErrorCode(err, ['ESRCH'])) logUnexpected('终止异常 Chrome 进程失败', err); });
     throw new Error('无法建立 Chrome CDP 调试管道');
   }
 
   pipeIn.on('error', () => {
-    if (!closed) child.kill?.('SIGTERM');
+    if (!closed) disposeQuietly(() => child.kill?.('SIGTERM'));
   });
   pipeOut.on('error', () => {
-    if (!closed) child.kill?.('SIGTERM');
+    if (!closed) disposeQuietly(() => child.kill?.('SIGTERM'));
   });
   pipeOut.setEncoding('utf8');
   pipeOut.on('data', chunk => {
@@ -202,12 +221,13 @@ async function launchChromePipeSession({
       let msg;
       try {
         msg = JSON.parse(raw);
-      } catch {
+      } catch (err) {
+        if (!(err instanceof SyntaxError)) logUnexpected('解析 CDP 管道消息失败', err);
         continue;
       }
       if (msg.method) {
         for (const listener of eventListeners) {
-          try { listener(msg); } catch { /* 单监听器异常不影响主循环 */ }
+          disposeQuietly(() => listener(msg), err => logUnexpected('CDP 事件监听器异常', err));
         }
         continue;
       }
@@ -225,7 +245,7 @@ async function launchChromePipeSession({
 
   function call(method, params = {}, sessionId = undefined) {
     if (closed) {
-      const tail = stderrTail.read();
+      const tail = redactHeadersAndSecrets(stderrTail.read());
       return Promise.reject(new Error(tail ? `Chrome 进程未运行（${tail.slice(-200)}）` : 'Chrome 进程未运行'));
     }
     const id = ++serial;
@@ -246,26 +266,32 @@ async function launchChromePipeSession({
     });
   }
 
+  let closePromise = null;
   async function close() {
     if (closed) return;
+    if (closePromise) return closePromise;
     intentionalClose = true;
-    try {
+    closePromise = (async () => {
+      let graceTimer = null;
       await Promise.race([
-        call('Browser.close').catch(() => {}),
-        new Promise(resolve => setTimeout(resolve, 600)),
+        disposeQuietly(() => call('Browser.close'), err => logCdpUnexpected('发送 Browser.close 失败', err)),
+        new Promise(resolve => { graceTimer = setTimeout(resolve, 600); graceTimer.unref?.(); }),
       ]);
-    } catch { /* 退回信号终止 */ }
-    if (!closed) {
-      try { child.kill('SIGTERM'); } catch { /* 已退出 */ }
-      const forceTimer = setTimeout(() => {
-        if (!closed) {
-          try { child.kill('SIGKILL'); } catch { /* 已退出 */ }
+      if (graceTimer) clearTimeout(graceTimer);
+      if (!closed) {
+        disposeQuietly(() => child.kill('SIGTERM'), err => { if (!isExpectedErrorCode(err, ['ESRCH'])) logUnexpected('SIGTERM Chrome 失败', err); });
+        const forceTimer = setTimeout(() => {
+          if (!closed) disposeQuietly(() => child.kill('SIGKILL'), err => { if (!isExpectedErrorCode(err, ['ESRCH'])) logUnexpected('SIGKILL Chrome 失败', err); });
+        }, 2000);
+        forceTimer.unref?.();
+        try {
+          await exitPromise;
+        } finally {
+          clearTimeout(forceTimer);
         }
-      }, 2000);
-      forceTimer.unref?.();
-      await exitPromise;
-      clearTimeout(forceTimer);
-    }
+      }
+    })();
+    return closePromise;
   }
 
   return {
@@ -338,28 +364,29 @@ export function createDocsBrowserEngine({
       if (tab.crispTimer === timer) tab.crispTimer = null;
       const session = browserSession;
       if (disposed || !session || session.closed || !tabs.has(tab.tabId)) return;
-      void session.call('Page.captureScreenshot', {
-        format: 'png',
-        fromSurface: true,
-      }, tab.sessionId).then(result => {
-        if (disposed || !tabs.has(tab.tabId)) return;
-        const data = result?.data;
-        if (typeof data === 'string' && data.length > 0) {
-          notifyTab(tab, {
-            type: 'frame',
-            format: 'png',
-            data,
-            metadata: {
-              deviceWidth: tab.viewport.width,
-              deviceHeight: tab.viewport.height,
-              deviceScaleFactor: tab.viewport.dpr,
-              source: 'captureScreenshot',
-            },
-          });
-        }
-      }).catch(() => {
-        // 页面切换或目标已销毁时静默忽略补帧失败。
-      });
+      void disposeQuietly(
+        () => session.call('Page.captureScreenshot', {
+          format: 'png',
+          fromSurface: true,
+        }, tab.sessionId).then(result => {
+          if (disposed || !tabs.has(tab.tabId)) return;
+          const data = result?.data;
+          if (typeof data === 'string' && data.length > 0) {
+            notifyTab(tab, {
+              type: 'frame',
+              format: 'png',
+              data,
+              metadata: {
+                deviceWidth: tab.viewport.width,
+                deviceHeight: tab.viewport.height,
+                deviceScaleFactor: tab.viewport.dpr,
+                source: 'captureScreenshot',
+              },
+            });
+          }
+        }),
+        err => logCdpUnexpected('补帧截图失败', err),
+      );
     }, delayMs);
     timer.unref?.();
     tab.crispTimer = timer;
@@ -375,13 +402,13 @@ export function createDocsBrowserEngine({
     }
     tabs.clear();
     if (session) {
-      await session.close().catch(() => {});
+      await disposeQuietly(() => session.close(), err => logUnexpected('关闭 Chrome 会话失败', err));
     }
   }
 
   function notifyTab(tab, event) {
     for (const listener of tab.listeners) {
-      try { listener(event); } catch { /* 忽略单监听器异常 */ }
+      disposeQuietly(() => listener(event), err => logUnexpected('Tab 事件监听器异常', err));
     }
   }
 
@@ -401,8 +428,8 @@ export function createDocsBrowserEngine({
       tab.canGoBack = canGoBack;
       tab.canGoForward = canGoForward;
       notifyTab(tab, { type: 'nav', url, title, canGoBack, canGoForward });
-    } catch {
-      // Target 正在切换或已销毁时忽略。
+    } catch (error) {
+      logCdpUnexpected('同步导航状态失败', error);
     }
   }
 
@@ -443,7 +470,10 @@ export function createDocsBrowserEngine({
       if (msg.method === 'Page.screencastFrame') {
         const { data, metadata, sessionId: frameSessionId } = msg.params ?? {};
         if (frameSessionId !== undefined) {
-          void session.call('Page.screencastFrameAck', { sessionId: frameSessionId }, matchedTab.sessionId).catch(() => {});
+          void disposeQuietly(
+            () => session.call('Page.screencastFrameAck', { sessionId: frameSessionId }, matchedTab.sessionId),
+            err => logCdpUnexpected('发送 screencastFrameAck 失败', err),
+          );
         }
         if (typeof data === 'string' && data.length > 0) {
           notifyTab(matchedTab, {
@@ -554,7 +584,7 @@ export function createDocsBrowserEngine({
     tabs.set(tabId, tab);
 
     await session.call('Page.enable', {}, sessionId);
-    await session.call('Target.setDiscoverTargets', { discover: true }).catch(() => {});
+    await disposeQuietly(() => session.call('Target.setDiscoverTargets', { discover: true }), err => logCdpUnexpected('开启目标发现失败', err));
     await applyViewportAndScreencast(session, tab);
 
     const safeUrl = normalizeAllowedHttpUrl(url);
@@ -687,8 +717,8 @@ export function createDocsBrowserEngine({
     tabs.delete(tabId);
     const session = browserSession;
     if (session && !session.closed) {
-      await session.call('Page.stopScreencast', {}, tab.sessionId).catch(() => {});
-      await session.call('Target.closeTarget', { targetId: tab.targetId }).catch(() => {});
+      await disposeQuietly(() => session.call('Page.stopScreencast', {}, tab.sessionId), err => logCdpUnexpected('停止投屏失败', err));
+      await disposeQuietly(() => session.call('Target.closeTarget', { targetId: tab.targetId }), err => logCdpUnexpected('关闭目标页失败', err));
     }
     if (tabs.size === 0) {
       scheduleIdleShutdown();
@@ -709,9 +739,11 @@ export function createDocsBrowserEngine({
     };
   }
 
+  let disposePromise = null;
   async function dispose() {
     disposed = true;
-    await stopBrowser();
+    disposePromise ??= stopBrowser();
+    await disposePromise;
   }
 
   return {

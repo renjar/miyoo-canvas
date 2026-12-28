@@ -5,6 +5,8 @@ import http2 from 'node:http2';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
+import { disposeQuietly, formatErrorMessage, ignoreExpectedError, isExpectedErrorCode } from '@miyoo/schema/errors';
+import { redactHeadersAndSecrets } from './public-redaction.mjs';
 import { buildToolExecEnv } from './surface-capture.mjs';
 
 const DEFAULT_RPC_TIMEOUT_MS = 15_000;
@@ -145,23 +147,35 @@ function encodeKeyPressFrame(keycode, direction) {
   return frameGrpc(encodeBytesField(1, Buffer.concat(parts)));
 }
 
+const MAX_STDERR_TAIL_CHARS = 2000;
+
+function logUnexpected(label, error) {
+  console.error(`[miyoo-idb-companion] ${label}: ${redactHeadersAndSecrets(formatErrorMessage(error))}`);
+}
+
+function appendStderrTail(current, chunk) {
+  const next = `${current}${String(chunk ?? '')}`;
+  return next.length > MAX_STDERR_TAIL_CHARS ? next.slice(-MAX_STDERR_TAIL_CHARS) : next;
+}
+
+function formatStderrSuffix(tail) {
+  const cleaned = redactHeadersAndSecrets(String(tail ?? '').trim());
+  return cleaned ? ` (stderr: ${cleaned})` : '';
+}
+
 function resolveCompanionBinary(env = process.env, explicitBinary) {
+  const isExecutable = filePath => ignoreExpectedError(() => {
+    accessSync(filePath, constants.X_OK);
+    return filePath;
+  }, ['ENOENT', 'EACCES', 'ENOTDIR'], null);
   if (typeof explicitBinary === 'string' && explicitBinary.trim()) {
-    try {
-      accessSync(explicitBinary.trim(), constants.X_OK);
-      return explicitBinary.trim();
-    } catch {
-      return null;
-    }
+    return isExecutable(explicitBinary.trim());
   }
   const mergedEnv = buildToolExecEnv(env);
   const dirs = String(mergedEnv.PATH ?? '').split(path.delimiter).filter(Boolean);
   for (const dir of dirs) {
-    const candidate = path.join(dir, 'idb_companion');
-    try {
-      accessSync(candidate, constants.X_OK);
-      return candidate;
-    } catch { /* 继续查找下一目录 */ }
+    const found = isExecutable(path.join(dir, 'idb_companion'));
+    if (found) return found;
   }
   return null;
 }
@@ -172,12 +186,18 @@ function defaultSocketPathForUdid(udid) {
   return path.join(os.tmpdir(), `miyoo-idb-${process.pid}-${shortHash}.sock`);
 }
 
-function waitForSocket(sockPath, isExited, timeoutMs = COMPANION_READY_TIMEOUT_MS) {
+function waitForSocket(sockPath, isExited, timeoutMs = COMPANION_READY_TIMEOUT_MS, getStderrTail = () => '') {
   const deadline = Date.now() + timeoutMs;
+  let retryTimer = null;
   return new Promise((resolve, reject) => {
+    const cancelRetry = () => {
+      if (retryTimer) { clearTimeout(retryTimer); retryTimer = null; }
+    };
     const attempt = () => {
+      retryTimer = null;
       if (isExited()) {
-        reject(new Error('idb_companion 进程提前退出'));
+        cancelRetry();
+        reject(new Error(`idb_companion 进程提前退出${formatStderrSuffix(getStderrTail())}`));
         return;
       }
       const sock = net.connect(sockPath);
@@ -186,16 +206,19 @@ function waitForSocket(sockPath, isExited, timeoutMs = COMPANION_READY_TIMEOUT_M
         sock.destroy();
       };
       sock.once('connect', () => {
+        cancelRetry();
         cleanup();
         resolve();
       });
       sock.once('error', () => {
         cleanup();
         if (Date.now() >= deadline) {
-          reject(new Error(`等待 idb_companion Unix socket 超时: ${sockPath}`));
+          cancelRetry();
+          reject(new Error(`等待 idb_companion Unix socket 超时: ${sockPath}${formatStderrSuffix(getStderrTail())}`));
           return;
         }
-        setTimeout(attempt, COMPANION_POLL_MS).unref?.();
+        retryTimer = setTimeout(attempt, COMPANION_POLL_MS);
+        retryTimer.unref?.();
       });
     };
     attempt();
@@ -207,7 +230,9 @@ function parseGrpcError(status, message) {
   let decoded = String(message ?? '');
   try {
     decoded = decodeURIComponent(decoded);
-  } catch { /* 保持原文 */ }
+  } catch (err) {
+    if (!(err instanceof URIError)) logUnexpected('解码 gRPC 错误消息失败', err);
+  }
   const err = new Error(`gRPC ${Number.isFinite(code) ? code : status}: ${decoded}`.trim());
   err.grpcStatus = Number.isFinite(code) ? code : -1;
   return err;
@@ -274,19 +299,21 @@ function sendGrpcFrames(session, rpcPath, frames, timeoutMs = DEFAULT_RPC_TIMEOU
 
 function destroyEntry(entry) {
   if (!entry) return;
-  try {
-    entry.session?.destroy();
-  } catch { /* 忽略已关闭连接 */ }
+  if (typeof entry.stderrCleanup === 'function') {
+    disposeQuietly(entry.stderrCleanup);
+    entry.stderrCleanup = null;
+  }
+  disposeQuietly(() => entry.session?.destroy(), err => logUnexpected('销毁 HTTP/2 会话失败', err));
   entry.session = null;
   if (entry.child && !entry.childExited) {
-    try {
-      entry.child.kill('SIGTERM');
-    } catch { /* 忽略已退出进程 */ }
+    disposeQuietly(() => entry.child.kill('SIGTERM'), err => {
+      if (!isExpectedErrorCode(err, ['ESRCH'])) logUnexpected('终止 idb_companion 子进程失败', err);
+    });
   }
   if (entry.ownsSocket && entry.sockPath) {
-    try {
-      rmSync(entry.sockPath, { force: true });
-    } catch { /* 忽略清理失败 */ }
+    disposeQuietly(() => rmSync(entry.sockPath, { force: true }), err => {
+      if (!isExpectedErrorCode(err, ['ENOENT'])) logUnexpected('清理 Unix socket 失败', err);
+    });
   }
 }
 
@@ -354,19 +381,23 @@ export function createIdbCompanionPool({
         if (!resolvedBinary) {
           throw new Error('未找到可执行的 idb_companion 二进制');
         }
-        try {
-          rmSync(sockPath, { force: true });
-        } catch { /* 忽略不存在文件 */ }
+        ignoreExpectedError(() => rmSync(sockPath, { force: true }), ['ENOENT']);
+        let stderrTail = '';
         const child = spawnImpl(resolvedBinary, ['--udid', udid, '--grpc-domain-sock', sockPath], {
           stdio: ['ignore', 'ignore', 'pipe'],
           env: buildToolExecEnv(env),
         });
+        const onStderrData = chunk => { stderrTail = appendStderrTail(stderrTail, chunk); };
+        child.stderr?.on?.('data', onStderrData);
+        entry.stderrCleanup = () => {
+          child.stderr?.off?.('data', onStderrData);
+          child.stderr?.resume?.();
+        };
         entry.child = child;
         child.once?.('exit', () => { entry.childExited = true; });
         child.once?.('error', () => { entry.childExited = true; });
-        child.stderr?.resume?.();
         child.unref?.();
-        await waitForSocket(sockPath, () => entry.childExited || disposed);
+        await waitForSocket(sockPath, () => entry.childExited || disposed, COMPANION_READY_TIMEOUT_MS, () => stderrTail);
       }
 
       const session = http2.connect('http://localhost', {
@@ -493,7 +524,11 @@ export function createIdbCompanionPool({
           if (data.length > 2 && data[0] === 0xff && data[1] === 0xd8) {
             onFrame?.(Buffer.from(data));
           }
-        } catch { /* 忽略异常分片，继续解析后续帧 */ }
+        } catch (err) {
+          if (!(err instanceof Error) || !/protobuf|wire type/i.test(err.message)) {
+            logUnexpected('解析 MJPEG 帧失败', err);
+          }
+        }
       }
     });
     req.on('error', err => {
@@ -518,11 +553,14 @@ export function createIdbCompanionPool({
       close() {
         if (closed) return;
         closed = true;
-        try {
+        let stopped = false;
+        disposeQuietly(() => {
           req.write(frameGrpc(encodeBytesField(2, Buffer.alloc(0))));
           req.end();
-        } catch {
-          try { req.close?.(http2.constants.NGHTTP2_CANCEL); } catch { /* 忽略已关闭流 */ }
+          stopped = true;
+        });
+        if (!stopped) {
+          disposeQuietly(() => req.close?.(http2.constants.NGHTTP2_CANCEL));
         }
       },
     };

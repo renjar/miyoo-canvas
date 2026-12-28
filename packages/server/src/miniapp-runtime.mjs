@@ -3,6 +3,7 @@ import { existsSync } from 'node:fs';
 import { lstat, mkdir, readdir, readFile, realpath, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { read, SCHEMA_VERSION, validateDocument } from '@miyoo/schema';
+import { disposeQuietly, formatErrorMessage, ignoreExpectedError, isExpectedErrorCode } from '@miyoo/schema/errors';
 import {
   MINIAPP_LOCAL_SERVICE_ID,
   MINIAPP_RUNTIME_MARKER,
@@ -16,9 +17,15 @@ import {
   resolveSafeMiniappProjectRoot,
 } from './miniapp-sandbox.mjs';
 import { isValidSlug, profileDirFor, projectIdFor, within } from './project-location.mjs';
+import { redactHeadersAndSecrets } from './public-redaction.mjs';
 import { isPlainObject } from './runtime-utils.mjs';
 import { patch, write } from './schema-backup.mjs';
 import { TRUST_DOMAINS, enforceZeroTrustRoute } from './security-gateway.mjs';
+
+const FS_MISSING_CODES = ['ENOENT', 'ENOTDIR'];
+const logUnexpected = (label, error) => {
+  console.error(`[miyoo-miniapp-runtime] ${label}: ${redactHeadersAndSecrets(formatErrorMessage(error))}`);
+};
 
 export {
   MINIAPP_LOCAL_SERVICE_ID,
@@ -120,13 +127,10 @@ const sanitizeServiceId = raw => {
   return id;
 };
 async function readJsonOptional(filePath) {
-  try { return JSON.parse(await readFile(filePath, 'utf8')); } catch (error) {
-    if (error?.code === 'ENOENT') return null;
-    throw error;
-  }
+  return ignoreExpectedError(async () => JSON.parse(await readFile(filePath, 'utf8')), ['ENOENT'], null);
 }
 async function assertNoSymlinkDir(targetPath, label) {
-  const stat = await lstat(targetPath).catch(err => (err.code === 'ENOENT' ? null : Promise.reject(err)));
+  const stat = await ignoreExpectedError(() => lstat(targetPath), ['ENOENT'], null);
   if (!stat) return null;
   if (stat.isSymbolicLink()) throw new Error(`${label} 不得为符号链接：${targetPath}`);
   if (!stat.isDirectory()) throw new Error(`${label} 必须是普通目录：${targetPath}`);
@@ -139,11 +143,17 @@ async function assertManagedCacheDir(paths) {
   if (!within(await realpath(paths.rootDir), await realpath(paths.versionDir))) {
     throw new Error('小程序运行时版本目录越界');
   }
-  const marker = await readJsonOptional(paths.markerFile).catch(() => null);
+  let marker = null;
+  try {
+    marker = await readJsonOptional(paths.markerFile);
+  } catch (error) {
+    if (error instanceof SyntaxError) logUnexpected('运行时标记 JSON 损坏', error);
+    else throw error;
+  }
   if (marker?.managedBy === 'miyoo-canvas' && marker.package === MINIAPP_RUNTIME_PACKAGE && marker.version === paths.version) {
     return { managed: true, exists: true, marker };
   }
-  const entries = await readdir(paths.versionDir).catch(() => []);
+  const entries = await ignoreExpectedError(() => readdir(paths.versionDir), FS_MISSING_CODES, []);
   if (entries.length > 0) throw new Error(`检测到非 MiYoo 托管目录，拒绝覆盖：${paths.versionDir}`);
   return { managed: false, exists: true };
 }
@@ -182,17 +192,17 @@ async function defaultInstallRuntime({ paths, spawnImpl = nodeSpawn, timeoutMs =
     };
     const child = spawnImpl(npmCmd, args, { cwd: paths.versionDir, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
     const timer = setTimeout(() => {
-      try { child.kill('SIGTERM'); } catch { /* ignore */ }
-      const detail = tailBuffer(stderrLines.length ? stderrLines : stdoutLines);
+      disposeQuietly(() => child.kill('SIGTERM'), err => { if (!isExpectedErrorCode(err, ['ESRCH'])) logUnexpected('终止超时 npm 进程失败', err); });
+      const detail = redactHeadersAndSecrets(tailBuffer(stderrLines.length ? stderrLines : stdoutLines));
       finish(new Error(`安装 ${MINIAPP_RUNTIME_PACKAGE}@${paths.version} 超时${detail ? `：${detail}` : ''}`));
     }, timeoutMs);
     timer.unref?.();
     child.stdout?.on('data', chunk => appendLines(stdoutLines, chunk));
     child.stderr?.on('data', chunk => appendLines(stderrLines, chunk));
-    child.once('error', error => finish(new Error(`启动 npm 安装失败：${error?.message || String(error)}`)));
+    child.once('error', error => finish(new Error(`启动 npm 安装失败：${redactHeadersAndSecrets(formatErrorMessage(error))}`)));
     child.once('exit', (code, signal) => {
       if (code === 0) return finish();
-      const detail = tailBuffer(stderrLines.length ? stderrLines : stdoutLines);
+      const detail = redactHeadersAndSecrets(tailBuffer(stderrLines.length ? stderrLines : stdoutLines));
       finish(new Error(`安装 ${MINIAPP_RUNTIME_PACKAGE}@${paths.version} 失败（code=${code ?? 'null'} signal=${signal ?? 'none'}）${detail ? `：${detail}` : ''}`));
     });
   });
@@ -218,7 +228,7 @@ export async function upsertMiniappLocalService({
   const target = profileDir ? path.resolve(profileDir) : profileDirFor(projectId, miyooHomeDir);
   let probe = target;
   while (true) {
-    const stat = await lstat(probe).catch(err => (err.code === 'ENOENT' ? null : Promise.reject(err)));
+    const stat = await ignoreExpectedError(() => lstat(probe), ['ENOENT'], null);
     if (stat) {
       if (stat.isSymbolicLink() || !stat.isDirectory()) throw new Error(`profileDir 及其祖先路径必须是普通目录：${probe}`);
       break;
@@ -230,7 +240,7 @@ export async function upsertMiniappLocalService({
   await mkdir(target, { recursive: true });
   const profileReal = await realpath(target);
   const profileFile = path.join(profileReal, 'profile.json');
-  const existing = await read(profileFile).catch(err => (err?.code === 'ENOENT' || err?.code === 'FILE_MISSING' ? null : Promise.reject(err)));
+  const existing = await ignoreExpectedError(() => read(profileFile), ['ENOENT', 'FILE_MISSING'], null);
   let saved;
   let reused = false;
   if (existing) {
@@ -257,10 +267,19 @@ export async function upsertMiniappLocalService({
 
 function killProcessGroup(child, signal) {
   if (!child || child.exitCode !== null || child.signalCode !== null) return;
-  try {
-    if (process.platform !== 'win32' && child.pid > 0) { process.kill(-child.pid, signal); return; }
-  } catch { /* fallback */ }
-  try { child.kill(signal); } catch { /* ignore */ }
+  let signaled = false;
+  if (process.platform !== 'win32' && child.pid > 0) {
+    disposeQuietly(() => {
+      process.kill(-child.pid, signal);
+      signaled = true;
+    }, err => {
+      if (!isExpectedErrorCode(err, ['ESRCH', 'EPERM'])) logUnexpected('向进程组发送信号失败', err);
+    });
+    if (signaled) return;
+  }
+  disposeQuietly(() => child.kill(signal), err => {
+    if (!isExpectedErrorCode(err, ['ESRCH'])) logUnexpected('向子进程发送信号失败', err);
+  });
 }
 const rejectInvalidTokens = (request, { verifyControlToken, verifyAgentToken }) => {
   const headers = request?.headers ?? {};
@@ -363,7 +382,12 @@ export function createMiniappRuntimeManager(options = {}) {
         for (const line of lines) {
           const trimmed = line.trim();
           if (!trimmed.startsWith('{')) continue;
-          try { const msg = JSON.parse(trimmed); if (msg?.type === 'ready' && msg.url && Number.isInteger(msg.port)) { done(null, msg); return; } } catch { /* ignore */ }
+          try {
+            const msg = JSON.parse(trimmed);
+            if (msg?.type === 'ready' && msg.url && Number.isInteger(msg.port)) { done(null, msg); return; }
+          } catch (error) {
+            if (!(error instanceof SyntaxError)) logUnexpected('解析小程序运行时输出失败', error);
+          }
         }
       });
       child.once('error', error => done(new Error(`拉起小程序运行时子进程失败：${error?.message || String(error)}`)));
@@ -433,15 +457,23 @@ export function createMiniappRuntimeManager(options = {}) {
 
   const stop = async key => { const s = sessions.get(key); if (!s) return { stopped: false }; await s.stop(); return { stopped: true, key }; };
   const stopForProject = async (projectDir, miniappDir = '') => {
-    const info = await sessionKeyFor(projectDir, miniappDir).catch(() => null);
+    const info = await ignoreExpectedError(() => sessionKeyFor(projectDir, miniappDir), FS_MISSING_CODES, null);
     return info ? stop(info.key) : { stopped: false };
   };
-  const stopAll = async () => { await Promise.all([...sessions.values()].map(s => s.stop().catch(() => {}))); sessions.clear(); };
+  let stopAllPromise = null;
+  const stopAll = async () => {
+    if (stopAllPromise) return stopAllPromise;
+    const list = [...sessions.values()];
+    sessions.clear();
+    stopAllPromise = Promise.all(list.map(s => disposeQuietly(() => s.stop(), err => logUnexpected('停止小程序运行时会话失败', err))))
+      .finally(() => { stopAllPromise = null; });
+    await stopAllPromise;
+  };
 
   async function healthCheck({ key = null, projectDir = null, codeRoot = null, miniappDir = '' } = {}) {
     let session = key ? sessions.get(key) : null;
     if (!session && (codeRoot || projectDir)) {
-      const info = await sessionKeyFor(codeRoot || projectDir, miniappDir).catch(() => null);
+      const info = await ignoreExpectedError(() => sessionKeyFor(codeRoot || projectDir, miniappDir), FS_MISSING_CODES, null);
       if (info) session = sessions.get(info.key) ?? null;
     }
     if (!session || session.state !== 'running') return { ok: false, state: 'stopped', error: '小程序本地运行时未启动' };
@@ -456,7 +488,7 @@ export function createMiniappRuntimeManager(options = {}) {
       const pages = Array.isArray(info?.pages) ? info.pages : session.pages;
       return { ok: true, state: 'running', url: session.url, port: session.port, appId: info?.appid ?? session.appId ?? null, baseLibVersion: info?.baseLibVersion ?? session.baseLibVersion ?? null, pageCount: pages.length, pages };
     } catch (error) {
-      return { ok: false, state: 'unreachable', url: session.url, error: error?.message || String(error), stderrTail: session.stderrTail?.() || '' };
+      return { ok: false, state: 'unreachable', url: session.url, error: redactHeadersAndSecrets(formatErrorMessage(error)), stderrTail: redactHeadersAndSecrets(session.stderrTail?.() || '') };
     } finally { clearTimeout(timer); }
   }
 
@@ -470,7 +502,10 @@ export function createMiniappRuntimeManager(options = {}) {
         inspected = await inspectMiniappProject({ projectDir: base, miniappDir });
         const found = sessions.get((await sessionKeyFor(base, miniappDir)).key);
         session = found?.state === 'running' ? toPublicSession(found) : null;
-      } catch { inspected = null; }
+      } catch (error) {
+        if (!isExpectedErrorCode(error, FS_MISSING_CODES)) logUnexpected('查询小程序项目状态失败', error);
+        inspected = null;
+      }
     }
     return {
       ok: true, enabled, package: MINIAPP_RUNTIME_PACKAGE, version: paths.version, cacheDir: paths.versionDir, installed, running: Boolean(session), session,
@@ -501,7 +536,14 @@ export function createMiniappRuntimeManager(options = {}) {
       { origin, isPublicReview: false, verifyPageToken: method === 'POST' ? rt?.verifyPageToken : null, verifyControlToken, verifyAgentToken },
       async () => {
         const queryMiniappDir = new URL(request.url, origin).searchParams.get('miniappDir') || '';
-        const loaded = rt?.load ? await rt.load().catch(() => null) : null;
+        let loaded = null;
+        if (rt?.load) {
+          try {
+            loaded = await rt.load();
+          } catch (error) {
+            logUnexpected('加载项目配置失败', error);
+          }
+        }
         const codeRoot = typeof loaded?.profile?.codeRoot === 'string' && loaded.profile.codeRoot.trim() && profileDir
           ? path.resolve(profileDir, loaded.profile.codeRoot) : meta.projectDir;
         if (isHealthPath) {
@@ -544,7 +586,7 @@ export function createMiniappRuntimeManager(options = {}) {
           }
           return { status: 200, body: { ok: true, action, session, service, pages: session.pages, boardPaths: session.boardPaths } };
         } catch (error) {
-          return { status: 422, body: { ok: false, code: 'MINIAPP_RUNTIME_FAILED', message: error?.message || String(error) } };
+          return { status: 422, body: { ok: false, code: 'MINIAPP_RUNTIME_FAILED', message: redactHeadersAndSecrets(formatErrorMessage(error)) } };
         }
       },
     );
@@ -565,7 +607,9 @@ export function getSharedMiniappRuntime(options = {}) {
     sharedRuntime = createMiniappRuntimeManager(options);
     if (!sharedExitHookInstalled) {
       sharedExitHookInstalled = true;
-      process.once('exit', () => { void sharedRuntime?.stopAll?.(); });
+      process.once('exit', () => {
+        void disposeQuietly(() => sharedRuntime?.stopAll?.(), err => logUnexpected('进程退出回收小程序运行时失败', err));
+      });
     }
   }
   return sharedRuntime;
