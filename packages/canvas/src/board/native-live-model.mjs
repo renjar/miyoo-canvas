@@ -11,6 +11,7 @@ import {
   isValidNativeRoute,
   isValidNativeScheme,
 } from '@miyoo/schema/container';
+import { clamp01 as sharedClamp01 } from '../canvas/shared-utils.mjs';
 
 export const NATIVE_BURST_MS = 2500;
 export const NATIVE_BURST_POLL_MS = 60;
@@ -108,11 +109,7 @@ export function shouldShowNativeLiveStatus({ attachPhase = 'idle', hasLiveCanvas
   return attachPhase === 'live' && !hasLiveCanvasFrame;
 }
 
-function clamp01(value, fallback = 0.5) {
-  const num = Number(value);
-  if (!Number.isFinite(num)) return fallback;
-  return Math.max(0, Math.min(1, num));
-}
+const clamp01 = (value, fallback = 0.5) => sharedClamp01(value, fallback, { coerce: true });
 
 function round4(value) {
   return Math.round(value * 10_000) / 10_000;
