@@ -278,8 +278,14 @@ test('[业务] safeAreaMode：schema 校验、服务级合并与 resolveEffectiv
   assert.equal(resolveEffectiveSafeAreaMode({ boardMode: 'auto', pageViewportFit: 'auto', isAppFullscreen: false }), 'inset');
   assert.equal(resolveEffectiveSafeAreaMode({ boardMode: 'auto', pageViewportFit: 'cover', isAppFullscreen: false }), 'cover');
   assert.equal(resolveEffectiveSafeAreaMode({ boardMode: 'auto', pageViewportFit: 'auto', isAppFullscreen: true }), 'cover');
+  assert.equal(resolveEffectiveSafeAreaMode({ boardMode: 'auto', pageViewportFit: 'cover', pageTopCollision: true, isAppFullscreen: false }), 'inset');
+  assert.equal(resolveEffectiveSafeAreaMode({ boardMode: 'auto', pageViewportFit: 'cover', pageTopCollision: true, isAppFullscreen: true }), 'inset');
+  assert.equal(resolveEffectiveSafeAreaMode({ boardMode: 'cover', pageViewportFit: 'cover', pageTopCollision: true, isAppFullscreen: false }), 'cover');
   assert.equal(resolveEffectiveSafeAreaMode({ boardMode: 'inset', serviceMode: 'cover', pageViewportFit: 'cover' }), 'inset');
   assert.equal(resolveEffectiveSafeAreaMode({ boardMode: 'inset', surfaceKind: 'native-app' }), 'cover');
   assert.equal(resolveEffectiveSafeAreaMode({ boardMode: 'inset', surfaceKind: 'miniapp' }), 'cover');
+  assert.equal(resolveEffectiveSafeAreaMode({ boardMode: 'auto', pageViewportFit: 'cover', pageTopCollision: true, isPc: true }), 'cover');
+  assert.equal(resolveEffectiveSafeAreaMode({ boardMode: 'auto', pageViewportFit: 'cover', pageTopCollision: true, surfaceKind: 'native-app' }), 'cover');
+  assert.equal(resolveEffectiveSafeAreaMode({ boardMode: 'auto', pageViewportFit: 'cover', pageTopCollision: true, surfaceKind: 'miniapp' }), 'cover');
 });
 

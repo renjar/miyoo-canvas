@@ -4,7 +4,7 @@ import cellular from '../../assets/status-cellular.svg';
 import wifi from '../../assets/status-wifi.svg';
 import battery from '../../assets/status-battery.svg';
 import { isAppTabBarActive, isStackActive, normalizeTabBar } from './app-stack.mjs';
-import { useAppStackState, useBridgeShell, useBridgeViewportFit } from './board-bridge';
+import { useAppStackState, useBridgeShell, useBridgeTopCollision, useBridgeViewportFit } from './board-bridge';
 import { resolveLockedStatusAppearance } from './board-status.mjs';
 import { contrastTone, parseStatusBarColor } from './devices.mjs';
 import { BoardCurtainOverlay, BoardInterruptedOverlay, useCurtainReveal } from './curtain-reveal';
@@ -59,15 +59,20 @@ export function DeviceFrame({
   const activeLayerId = stack?.activeLayerId ?? ':single';
   const shell = useBridgeShell(bridges, board.id);
   const liveViewportFit = useBridgeViewportFit(bridges, board.id);
-  const viewportFitCacheRef = useRef({ url: null, fit: null });
+  const liveTopCollision = useBridgeTopCollision(bridges, board.id);
+  const viewportFitCacheRef = useRef({ url: null, fit: null, topCollision: false });
   const sourceUrl = source?.url ?? null;
   if (viewportFitCacheRef.current.url !== sourceUrl) {
-    viewportFitCacheRef.current = { url: sourceUrl, fit: null };
+    viewportFitCacheRef.current = { url: sourceUrl, fit: null, topCollision: false };
   }
   if (liveViewportFit) {
     viewportFitCacheRef.current.fit = liveViewportFit;
   }
+  if (liveTopCollision !== null) {
+    viewportFitCacheRef.current.topCollision = liveTopCollision;
+  }
   const pageViewportFit = liveViewportFit ?? viewportFitCacheRef.current.fit ?? undefined;
+  const pageTopCollision = liveTopCollision ?? viewportFitCacheRef.current.topCollision;
   const isAppFullscreen = isAppFullscreenActive(source?.container, board.context);
   const declaredSafeAreaMode = resolveDeclaredSafeAreaMode({
     boardMode: board.context?.safeAreaMode,
@@ -77,6 +82,7 @@ export function DeviceFrame({
     boardMode: board.context?.safeAreaMode,
     serviceMode: source?.safeAreaMode,
     pageViewportFit,
+    pageTopCollision,
     isAppFullscreen,
     isPc: board.device.isPc,
     surfaceKind: surfaceInfo.kind,
@@ -92,6 +98,7 @@ export function DeviceFrame({
   const defaultTone = board.theme === 'dark' ? 'light' : 'dark';
   const overrideColor = activeLayerIndex === 0 ? parseStatusBarColor(board.context?.statusBarColor) : null;
   let stripBg;
+  let bottomBg;
   let leftTone = defaultTone;
   let rightTone = defaultTone;
   if (overrideColor) {
@@ -102,10 +109,20 @@ export function DeviceFrame({
   } else if (!contentLayout.isInset) {
     leftTone = appearance?.leftTone ?? defaultTone;
     rightTone = appearance?.rightTone ?? defaultTone;
+  } else if (appearance?.topBg) {
+    stripBg = appearance.topBg;
+    leftTone = appearance.leftTone ?? defaultTone;
+    rightTone = appearance.rightTone ?? defaultTone;
   }
-  const bottomTone = contentLayout.isInset || (tabBar && activeLayerIndex === 0)
+  const showTabBottom = Boolean(tabBar && activeLayerIndex === 0);
+  if (contentLayout.isInset && !showTabBottom && appearance?.bottomBg) {
+    bottomBg = appearance.bottomBg;
+  }
+  const bottomTone = showTabBottom
     ? defaultTone
-    : (appearance?.bottomTone ?? defaultTone);
+    : (contentLayout.isInset
+      ? (bottomBg ? (appearance?.bottomTone ?? defaultTone) : defaultTone)
+      : (appearance?.bottomTone ?? defaultTone));
   const hideChromeBars = surfaceInfo.kind === 'native-app';
   const showMiniappCapsule = surfaceInfo.kind === 'miniapp' && surfaceInfo.driver.supportsCapsule && !board.device.isPc;
 
@@ -140,7 +157,7 @@ export function DeviceFrame({
       />
     )}
     {!hideChromeBars && bottom > 0 && kind === 'phone' && <div className="device-home" data-overlay="true" data-tone={bottomTone}
-      style={{ height: bottom }} aria-hidden="true" />}
+      style={{ height: bottom, ...(bottomBg && { background: bottomBg }) }} aria-hidden="true" />}
   </div>;
 
   function renderContent(display, interactive) {
