@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { loadBundledModule } from '../helpers/esbuild-test-helper.mjs';
+import { mountHook } from '../helpers/react-hook-harness.mjs';
 
 test('[业务] AnnotationInput：切多行变宽后同周期重测高度，后续输入不回缩且保持临界防抖（#206）', async t => {
   const { measureAnnotationTextarea } = await loadBundledModule('src/review/annotation-input.jsx', {
@@ -72,18 +72,48 @@ test('[业务] InlineCommentComposer：禁用内层 shape motion，避免与 Exp
     shimReactDom: true,
     jsx: 'automatic',
   });
-  const html = renderToStaticMarkup(React.createElement(InlineCommentComposer, {
+  const { CommentComposerBar } = await loadBundledModule('src/review/comment-components.jsx', {
+    shimReactDom: true,
+    jsx: 'automatic',
+  });
+  const props = {
     text: '测试评论',
     authorProfile: { name: '我' },
     onChangeText: () => {},
     onSubmit: () => {},
     onDismiss: () => {},
-  }));
+  };
+  const html = renderToStaticMarkup(React.createElement(InlineCommentComposer, props));
   assert.match(html, /data-testid="inline-comment-composer"/);
 
-  const inlineSrc = readFileSync(new URL('../../src/review/inline-review.jsx', import.meta.url), 'utf8');
-  const composerSrc = readFileSync(new URL('../../src/review/comment-components.jsx', import.meta.url), 'utf8');
-  assert.match(inlineSrc, /<CommentComposerBar[\s\S]*?animateShape=\{false\}/);
-  assert.match(composerSrc, /useSurfaceShapeMotion\(internalFormRef,\s*\{\s*isMultiline,\s*enabled:\s*animateShape\s*\}\)/);
-  assert.match(composerSrc, /<AnnotationInput[\s\S]*?multiline=\{isMultiline\}/);
+  // 通过挂载 InlineCommentComposer.type 检查实际传递给 CommentComposerBar 的 animateShape 为 false
+  const composerElement = InlineCommentComposer.type(props);
+  assert.equal(composerElement.props.animateShape, false);
+
+  // 验证 CommentComposerBar(animateShape: false) 不会挂载 ResizeObserver 驱动双层高度动画，且向 AnnotationInput 透传 multiline
+  const savedRO = globalThis.ResizeObserver;
+  let observedCount = 0;
+  globalThis.ResizeObserver = class MockRO {
+    observe() { observedCount += 1; }
+    disconnect() {}
+  };
+  try {
+    const barHook = mountHook(CommentComposerBar, [{
+      value: '第一行\n第二行',
+      animateShape: false,
+      onChange: () => {},
+      onSubmit: () => {},
+    }]);
+    barHook.flush();
+    assert.equal(observedCount, 0, 'animateShape=false 时不得启动 ResizeObserver 高度动画');
+    const annotationInputEl = barHook.result.props.children
+      .flat(Infinity)
+      .filter(Boolean)
+      .flatMap(child => (Array.isArray(child?.props?.children) ? child.props.children : [child?.props?.children]))
+      .find(el => el?.props?.label === '评论内容' && 'multiline' in el.props);
+    assert.equal(annotationInputEl?.props?.multiline, true, '多行文本应向 AnnotationInput 透传 multiline=true');
+    barHook.unmount();
+  } finally {
+    globalThis.ResizeObserver = savedRO;
+  }
 });

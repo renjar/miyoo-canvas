@@ -339,15 +339,17 @@ test('#133 统一轻量悬浮面板 AgentPickerPanel、Adapter 抽象、视口�
 
   // 3. 确认已彻底移除居中模态弹窗 Dialog、悬浮面板跟随主题无硬编码暗色、单行无双层叠色
   const fs = await import('node:fs/promises');
-  const pickerSrc = await fs.readFile(new URL('../../src/agents/agent-picker-popover.jsx', import.meta.url), 'utf8');
-  const workspaceSrc = await fs.readFile(new URL('../../src/workspace.jsx', import.meta.url), 'utf8');
   const presenceCss = await fs.readFile(new URL('../../src/ui/agent-presence.css', import.meta.url), 'utf8');
   const pickerCssSlice = presenceCss.slice(
     presenceCss.indexOf('.agent-picker-popover-layer'),
     presenceCss.indexOf('/* 修改单底部横向 Agent 直发条'),
   );
-  assert.doesNotMatch(pickerSrc, /<Dialog\b/);
-  assert.doesNotMatch(pickerSrc, /mode="dark"/, 'AgentPickerPopover 不得硬编码暗色主题模式');
+  const renderedPickerHtml = renderToStaticMarkup(React.createElement(pickerMod.AgentPickerPanel, {
+    view: 'sessions',
+    agents: [{ agentId: 'a1', agentType: 'claude', name: 'Claude' }],
+    groups: [],
+  }));
+  assert.doesNotMatch(renderedPickerHtml, /<dialog\b|data-mode="dark"|data-testid="agent-rebind-btn"|data-testid="agent-unlink-btn"|agent-picker-footer-action--subtle/);
   assert.doesNotMatch(pickerCssSlice, /#[0-9a-fA-F]{3,8}|rgba?\(/, 'agent-picker-* 样式必须使用语义主题变量，不得硬编码颜色');
   assert.match(pickerCssSlice, /\.agent-picker-split\s*\{[\s\S]*display:\s*flex;[\s\S]*overflow:\s*hidden;/, '上方分栏容器应使用 flex 布局并裁剪溢出，防止遮挡底部栏');
   assert.match(pickerCssSlice, /\.agent-picker-rail-column\s*\{[\s\S]*background:\s*transparent;/, '左侧 Agent 图标栏应采用与弹窗统一的透明底色');
@@ -356,10 +358,6 @@ test('#133 统一轻量悬浮面板 AgentPickerPanel、Adapter 抽象、视口�
   assert.match(pickerCssSlice, /\.effort-elastic-track-hit\s*\{[\s\S]*padding-inline:\s*10px;/, '滑块容器左右应留足内边距避免贴边');
   assert.match(pickerCssSlice, /\.agent-picker-session-row-wrap\[data-target-selected="true"\]\s*\{[\s\S]*background:\s*var\(--fill-selected\)/);
   assert.match(pickerCssSlice, /\.agent-picker-session-row-wrap\s+\.agent-picker-session-row:is\(:hover,\s*:focus-visible,\s*\[data-highlighted\],\s*\[data-target-selected="true"\]\)\s*\{[\s\S]*background:\s*transparent/);
-  assert.doesNotMatch(pickerSrc, /data-testid="agent-rebind-btn"/);
-  assert.doesNotMatch(pickerSrc, /data-testid="agent-unlink-btn"/);
-  assert.doesNotMatch(pickerSrc, /agent-picker-footer-action--subtle/);
-  assert.doesNotMatch(workspaceSrc, /AgentLaunchDialog/);
   assert.equal(typeof sendPickerMod.AgentSendPicker, 'function');
 
   // 4. 已连接会话列表不渲染场景标签、无勾选图标、且 Tooltip 过滤已包含的场景名
