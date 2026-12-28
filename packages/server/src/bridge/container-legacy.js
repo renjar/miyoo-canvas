@@ -23,8 +23,12 @@ export function createLegacyBridgeSync({ isAppContainer, container, getClientTyp
     const dispatch = (type, data) => {
       const key = String(type);
       const spec = legacy.calls && Object.hasOwn(legacy.calls, key) ? legacy.calls[key] : null;
-      if (spec) { runNativeAction(spec, data); traceNative('legacy', key + (spec.label ? ' ' + spec.label : ''), true); }
-      else traceNative('legacy', key, false);
+      if (spec) {
+        const ok = runNativeAction(spec, data);
+        traceNative('legacy', key + (spec.label ? ' ' + spec.label : ''), ok !== false);
+      } else {
+        traceNative('legacy', key, false);
+      }
     };
     try {
       if (mountedIos && target !== 'ios' && legacy.webkitHandler && !isForbiddenPrototypeKey(legacy.webkitHandler)) {
@@ -53,7 +57,7 @@ export function createLegacyBridgeSync({ isAppContainer, container, getClientTyp
       }
       if (target === 'ios' && !mountedIos && legacy.webkitHandler && !isForbiddenPrototypeKey(legacy.webkitHandler)) {
         hadWebkitBeforeMount = Object.hasOwn(window, 'webkit') && window.webkit !== undefined;
-        const handlers = { ...(window.webkit?.messageHandlers ?? {}), [legacy.webkitHandler]: { postMessage: message => dispatch(message?.type, message?.shareData) } };
+        const handlers = { ...(window.webkit?.messageHandlers ?? {}), [legacy.webkitHandler]: { postMessage: message => dispatch(message?.type, message?.shareData !== undefined ? message.shareData : message?.data) } };
         Object.defineProperty(window, 'webkit', { configurable: true, value: { ...(window.webkit ?? {}), messageHandlers: handlers } });
         mountedIos = true;
       } else if (

@@ -607,6 +607,14 @@
               "minLength": 1,
               "maxLength": 1024
             },
+            "presentation": {
+              "type": "string",
+              "enum": [
+                "page",
+                "sheet",
+                "modal"
+              ]
+            },
             "snapshotSrc": {
               "type": "string",
               "minLength": 1,
@@ -1418,6 +1426,7 @@
                             "back",
                             "close",
                             "openPage",
+                            "openNative",
                             "none"
                           ]
                         },
@@ -1431,8 +1440,88 @@
                           "type": "string",
                           "enum": [
                             "push",
-                            "present"
+                            "present",
+                            "page",
+                            "sheet",
+                            "modal"
                           ]
+                        },
+                        "route": {
+                          "$ref": "#/$defs/nativeRoute"
+                        },
+                        "routePath": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 256
+                        },
+                        "scheme": {
+                          "$ref": "#/$defs/nativeScheme"
+                        },
+                        "schemePath": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 256
+                        },
+                        "params": {
+                          "type": "object",
+                          "propertyNames": {
+                            "not": {
+                              "enum": [
+                                "__proto__",
+                                "constructor",
+                                "prototype"
+                              ]
+                            }
+                          },
+                          "additionalProperties": {
+                            "anyOf": [
+                              {
+                                "type": "string",
+                                "maxLength": 512
+                              },
+                              {
+                                "type": "number"
+                              },
+                              {
+                                "type": "boolean"
+                              }
+                            ]
+                          }
+                        },
+                        "paramPaths": {
+                          "type": "object",
+                          "propertyNames": {
+                            "not": {
+                              "enum": [
+                                "__proto__",
+                                "constructor",
+                                "prototype"
+                              ]
+                            }
+                          },
+                          "additionalProperties": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 256
+                          }
+                        },
+                        "platform": {
+                          "type": "string",
+                          "enum": [
+                            "ios",
+                            "android",
+                            "harmony"
+                          ]
+                        },
+                        "targetBoardId": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 128
+                        },
+                        "targetTitle": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 128
                         }
                       }
                     }
@@ -1495,6 +1584,7 @@
                           "back",
                           "close",
                           "openPage",
+                          "openNative",
                           "none"
                         ]
                       },
@@ -1511,8 +1601,88 @@
                         "type": "string",
                         "enum": [
                           "push",
-                          "present"
+                          "present",
+                          "page",
+                          "sheet",
+                          "modal"
                         ]
+                      },
+                      "route": {
+                        "$ref": "#/$defs/nativeRoute"
+                      },
+                      "routePath": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 256
+                      },
+                      "scheme": {
+                        "$ref": "#/$defs/nativeScheme"
+                      },
+                      "schemePath": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 256
+                      },
+                      "params": {
+                        "type": "object",
+                        "propertyNames": {
+                          "not": {
+                            "enum": [
+                              "__proto__",
+                              "constructor",
+                              "prototype"
+                            ]
+                          }
+                        },
+                        "additionalProperties": {
+                          "anyOf": [
+                            {
+                              "type": "string",
+                              "maxLength": 512
+                            },
+                            {
+                              "type": "number"
+                            },
+                            {
+                              "type": "boolean"
+                            }
+                          ]
+                        }
+                      },
+                      "paramPaths": {
+                        "type": "object",
+                        "propertyNames": {
+                          "not": {
+                            "enum": [
+                              "__proto__",
+                              "constructor",
+                              "prototype"
+                            ]
+                          }
+                        },
+                        "additionalProperties": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 256
+                        }
+                      },
+                      "platform": {
+                        "type": "string",
+                        "enum": [
+                          "ios",
+                          "android",
+                          "harmony"
+                        ]
+                      },
+                      "targetBoardId": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 128
+                      },
+                      "targetTitle": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 128
                       }
                     }
                   }
@@ -1545,6 +1715,18 @@
           }
         }
       }
+    },
+    "nativeRoute": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 512,
+      "format": "miyoo-native-route"
+    },
+    "nativeScheme": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 1024,
+      "format": "miyoo-native-scheme"
     }
   }
 }

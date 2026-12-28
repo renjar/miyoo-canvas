@@ -68,7 +68,12 @@ export function LiveFrame({
         onStatus('loading');
         setResume(null);
       },
-      { expectAppContainer, onAuthRequired: () => emitBoardAuthRequired(bridges, board.id), onAnchorPoints: (pts, route) => bridges.recordAnchorPoints?.(board.id, pts, route) },
+      {
+        expectAppContainer,
+        onAuthRequired: () => emitBoardAuthRequired(bridges, board.id),
+        onAnchorPoints: (pts, route) => bridges.recordAnchorPoints?.(board.id, pts, route),
+        onOpenNative: payload => bridges.emitOpenNative?.(board.id, payload),
+      },
     );
     // 会话内校验草稿的来源和栈层，不写入修改单。
     frame.pageOwner = JSON.stringify([source.bridgeOrigin, source.url, layerId]);

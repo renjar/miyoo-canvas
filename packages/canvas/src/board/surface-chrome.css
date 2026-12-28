@@ -179,3 +179,32 @@
   font: var(--typography-caption);
   pointer-events: none;
 }
+
+.native-bridge-prompt {
+  position: absolute;
+  inset: auto var(--workspace-gutter) var(--workspace-bottom-clearance) auto;
+  z-index: 7;
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-3);
+  max-inline-size: min(460px, calc(100vw - 2 * var(--workspace-gutter)));
+  padding: var(--spacing-2) var(--spacing-3);
+  background: var(--colors-surface);
+  color: var(--colors-text);
+  font: var(--typography-caption);
+  pointer-events: auto;
+}
+
+.native-bridge-prompt-text {
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.native-bridge-prompt-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-1);
+  flex-shrink: 0;
+}

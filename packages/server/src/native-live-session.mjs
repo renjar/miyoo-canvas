@@ -23,6 +23,7 @@ import {
   LAUNCH_TIMEOUT_MS,
   SCHEME_RE,
   TREE_TIMEOUT_MS,
+  buildDynamicLaunchTarget,
   clamp01,
   computeFrameEtag,
   createIdlePlatformState,
@@ -31,6 +32,7 @@ import {
   makeDeviceError,
   makeNotAttachedError,
   pipeStdin,
+  quoteForRemoteShell,
   runCmd,
   sanitizeLaunchArgs,
 } from './native-live-helpers.mjs';
@@ -222,7 +224,7 @@ export function createNativeLiveSessionManager({
     return fallback();
   }
 
-  async function navigateOrLaunch(session, board, isTargetChanged, { freshlyBooted = false, forceReload = false } = {}) {
+  async function navigateOrLaunch(session, board, isTargetChanged, { freshlyBooted = false, forceReload = false, launchParams = null } = {}) {
     if (!isTargetChanged && !freshlyBooted && !forceReload) return;
     const source = board?.source ?? {};
     const scheme = typeof source.scheme === 'string' ? source.scheme.trim() : '';
@@ -279,12 +281,18 @@ export function createNativeLiveSessionManager({
     }
     if (session.platform === 'android') {
       if (scheme && SCHEME_RE.test(scheme)) {
-        await runAdbAmStart(session, `目标页（${scheme}）`, ['-a', 'android.intent.action.VIEW', '-d', scheme]);
+        await runAdbAmStart(session, `目标页（${scheme}）`, ['-a', 'android.intent.action.VIEW', '-d', quoteForRemoteShell(scheme)]);
         lastLaunchedSignatureByDevice.set(session.deviceId, session.targetSignature);
         return;
       }
       if (bundleOrApp && BUNDLE_OR_APP_ID_RE.test(bundleOrApp) && route && ANDROID_ACTIVITY_RE.test(route) && (route.includes('.') || route.includes('/'))) {
-        await runAdbAmStart(session, `页面 ${bundleOrApp}/${route}`, ['-n', `${bundleOrApp}/${route}`]);
+        const extraArgs = ['-n', `${bundleOrApp}/${route}`];
+        if (launchParams && typeof launchParams === 'object') {
+          for (const [key, val] of Object.entries(launchParams)) {
+            extraArgs.push('--es', key, quoteForRemoteShell(String(val)));
+          }
+        }
+        await runAdbAmStart(session, `页面 ${bundleOrApp}/${route}`, extraArgs);
         lastLaunchedSignatureByDevice.set(session.deviceId, session.targetSignature);
       }
       return;
@@ -399,22 +407,41 @@ export function createNativeLiveSessionManager({
     }
   }
 
-  function buildTargetSignature(board, boardId) {
+  function buildTargetSignature(board, boardId, dynamicTarget = null) {
     const bundleOrApp = typeof board?.source?.bundleId === 'string' && board.source.bundleId.trim()
       ? board.source.bundleId.trim() : (typeof board?.source?.appId === 'string' ? board.source.appId.trim() : '');
     const launchArgs = sanitizeLaunchArgs(board?.source?.liveAttach?.launchArgs);
+    const scheme = dynamicTarget?.scheme ?? (board?.source?.scheme || '');
+    const route = dynamicTarget?.route ?? (board?.source?.route || '');
+    const params = dynamicTarget?.params ? Object.entries(dynamicTarget.params).sort(([a], [b]) => a.localeCompare(b)) : [];
     return {
       bundleOrApp,
-      targetSignature: JSON.stringify([boardId, bundleOrApp, board?.source?.scheme || '', board?.source?.route || '', launchArgs]),
+      targetSignature: JSON.stringify([boardId, bundleOrApp, scheme, route, launchArgs, params]),
     };
   }
 
-  async function attach({ board, viewport, forceReload = false } = {}) {
+  async function attach({ board, viewport, forceReload = false, overrideRoute, overrideScheme, params } = {}) {
     const boardId = typeof board?.id === 'string' ? board.id.trim() : '';
     if (!boardId) throw new TypeError('attach 缺少 board.id');
     const platform = normalizeNativePlatform(board?.source?.platform, 'ios');
     const preferredDeviceId = board?.source?.liveAttach?.deviceId ?? undefined;
-    const { bundleOrApp, targetSignature } = buildTargetSignature(board, boardId);
+    const dynamicTarget = buildDynamicLaunchTarget({
+      source: board?.source ?? {},
+      overrideRoute,
+      overrideScheme,
+      params,
+    });
+    const effectiveBoard = dynamicTarget.hasDynamicOverride
+      ? {
+          ...board,
+          source: {
+            ...board?.source,
+            ...(dynamicTarget.route ? { route: dynamicTarget.route } : {}),
+            ...(dynamicTarget.scheme ? { scheme: dynamicTarget.scheme } : {}),
+          },
+        }
+      : board;
+    const { bundleOrApp, targetSignature } = buildTargetSignature(effectiveBoard, boardId, dynamicTarget);
     boardTargetState.set(boardId, platform);
     const existingAttach = inflightAttachByPlatform.get(platform);
     if (!forceReload && existingAttach && existingAttach.targetSignature === targetSignature) return existingAttach.promise;
@@ -440,16 +467,21 @@ export function createNativeLiveSessionManager({
       const isTargetChanged = Boolean(forceReload || !isWarmTarget);
       const session = isSameDevice ? existing : {
         boardId, platform, deviceId: device.id, deviceName: device.name, targetSignature, logicalViewport,
+        presentation: dynamicTarget.presentation,
         pixelSize: { w: logicalViewport.w * 3, h: logicalViewport.h * 3 },
         lastTapPx: { x: Math.round(logicalViewport.w * 1.5), y: Math.round(logicalViewport.h * 1.5) },
         lastFrameBuf: null, lastFrameMime: 'image/jpeg', lastFrameEtag: null, lastCapturedAt: 0,
         dirty: true, inflightCapture: null, viewerCount: 0, lastActivityAt: Date.now(),
       };
-      Object.assign(session, { boardId, targetSignature, logicalViewport, lastActivityAt: Date.now(), dirty: true });
+      Object.assign(session, {
+        boardId, targetSignature, logicalViewport, presentation: dynamicTarget.presentation,
+        lastActivityAt: Date.now(), dirty: true,
+      });
       sessionsByPlatform.set(platform, session);
-      const launchMeta = await navigateOrLaunch(session, board, isTargetChanged, {
+      const launchMeta = await navigateOrLaunch(session, effectiveBoard, isTargetChanged, {
         freshlyBooted: Boolean(device.freshlyBooted),
         forceReload: Boolean(forceReload),
+        launchParams: dynamicTarget.params,
       }).catch(err => {
         const msg = err?.message || '打开目标应用失败';
         setPlatformState(platform, { phase: 'error', deviceId: session.deviceId, deviceName: session.deviceName, bundleId: bundleOrApp, message: msg, error: msg });
@@ -460,6 +492,9 @@ export function createNativeLiveSessionManager({
       setPlatformState(platform, { phase: 'streaming', deviceId: session.deviceId, deviceName: session.deviceName, bundleId: bundleOrApp, message: '', error: '' });
       return {
         ok: true, phase: 'streaming', boardId, platform, deviceId: session.deviceId, deviceName: session.deviceName,
+        ...(dynamicTarget.presentation ? { presentation: dynamicTarget.presentation } : {}),
+        ...(dynamicTarget.route ? { route: dynamicTarget.route } : {}),
+        ...(dynamicTarget.scheme ? { scheme: dynamicTarget.scheme } : {}),
         warmReconnect: !isTargetChanged && !device.freshlyBooted,
         logicalViewport: session.logicalViewport, pixelSize: session.pixelSize, hasFrame: Boolean(frame), ...(frame ? { frameEtag: frame.etag } : {}),
       };
@@ -730,6 +765,7 @@ export function createNativeLiveSessionManager({
       boardId, attached: Boolean(active), platform, phase: st.phase, message: st.message,
       deviceId: st.deviceId || active?.deviceId || '', deviceName: st.deviceName || active?.deviceName || '',
       bundleId: st.bundleId || '', error: st.error, updatedAt: st.updatedAt,
+      ...(active?.presentation ? { presentation: active.presentation } : {}),
     };
   }
 
