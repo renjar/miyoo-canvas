@@ -135,9 +135,96 @@ export const astryxSelectorBaseline = Object.freeze({
   'review/review-inline.css': 1,
   'ui/icons.css': 5,
   'ui/motion/motion.css': 45,
-  'ui/shell.css': 90,
+  'ui/shell.css': 70,
   'workspace.css': 17,
 });
+
+// L1：存量 ui/ CSS 视觉外观/颜色字面量/过渡与 keyframes 棘轮基线（只减不增；新文件上限为 0）。
+export const uiStyleBaseline = Object.freeze({
+  'ui/agent-presence.css': 77,
+  'ui/branched-menu.css': 21,
+  'ui/companion-entry.css': 46,
+  'ui/companion-session-card.css': 21,
+  'ui/miyoo-status-ring.css': 11,
+  'ui/motion/motion.css': 7,
+  'ui/primitives.css': 5,
+  'ui/service-login.css': 2,
+  'ui/shell.css': 127,
+  'ui/slash-command-menu.css': 3,
+  'ui/spotlight-guide.css': 4,
+  'ui/voice-pill.css': 24,
+});
+
+// L2：存量字阶违规（裸 font-size/em/rem/calc、font 简写字号、裸数字 font-weight、硬编码 font-family）棘轮基线。
+export const fontTokenBaseline = Object.freeze({
+  'inspector/unified-change-sheet.css': 1,
+  'review/review-inline.css': 1,
+  'ui/agent-presence.css': 21,
+  'ui/branched-menu.css': 6,
+  'ui/companion-entry.css': 8,
+  'ui/companion-session-card.css': 3,
+  'ui/shell.css': 12,
+  'ui/slash-command-menu.css': 1,
+  'ui/voice-pill.css': 7,
+  'workspace.css': 17,
+});
+
+// L3a：存量局部暗色主题补丁（[data-theme="dark"] / .dark）棘轮基线（tokens.css 外新文件上限为 0）。
+export const darkThemePatchBaseline = Object.freeze({
+  'ui/agent-presence.css': 1,
+  'ui/companion-entry.css': 11,
+  'ui/companion-session-card.css': 14,
+  'ui/miyoo-status-ring.css': 7,
+  'workspace.css': 1,
+});
+
+// L3b：存量双套 Token 混用（--color-* 与 --colors-*、--radius-* 与 --rounded-*、--font-size-base 与 --typography-*）棘轮基线。
+export const dualTokenBaseline = Object.freeze({
+  'ui/agent-presence.css': 1,
+  'ui/shell.css': 2,
+  'workspace.css': 2,
+});
+
+// L4a：存量 !important 棘轮基线（全仓 CSS 新文件上限为 0）。
+export const importantBaseline = Object.freeze({
+  'ui/agent-presence.css': 1,
+  'ui/branched-menu.css': 1,
+  'ui/miyoo-status-ring.css': 2,
+  'ui/motion/motion.css': 1,
+  'workspace.css': 7,
+});
+
+// L4b：存量可见 border 盒框与硬分割线棘轮基线（tokens.css 与仿真/选区白名单外新文件上限为 0）。
+export const visibleBorderBaseline = Object.freeze({
+  'ui/agent-presence.css': 10,
+  'ui/branched-menu.css': 1,
+  'ui/companion-entry.css': 1,
+  'ui/motion/motion.css': 1,
+  'ui/primitives.css': 1,
+  'ui/service-login.css': 1,
+  'ui/shell.css': 5,
+  'ui/voice-pill.css': 1,
+  'workspace.css': 10,
+});
+
+// L5：存量未包裹 MiYooProvider/OverlayPortal 的裸 createPortal 调用棘轮基线（新文件上限为 0）。
+export const rawPortalBaseline = Object.freeze({
+  'agents/slash-command-menu.jsx': 1,
+  'workspace/global-settings-menu.jsx': 1,
+  'workspace/scene-nav.jsx': 1,
+  'workspace/workspace-left-nav.jsx': 1,
+});
+
+function checkRatchet(errors, { count, baseline, relative, label }) {
+  const limit = Object.hasOwn(baseline, relative) ? baseline[relative] : 0;
+  if (count > limit) {
+    errors.push(
+      limit === 0
+        ? `${relative} 禁止新增 ${label}（发现 ${count} 处）`
+        : `${relative} ${label}超出存量棘轮上限（当前 ${count} 处，上限 ${limit} 处）`,
+    );
+  }
+}
 
 function extractJsxStyleExpressions(source) {
   const expressions = [];
@@ -257,8 +344,11 @@ function inlineStyleViolations(source, relative) {
   return [...found];
 }
 
-function fontTokenViolations(css, relative) {
-  const found = new Set();
+const fontLiteralSize = /(?:^|[\s(,])(?:\d+(?:\.\d+)?|\.\d+)(?:px|em|rem)\b|\bcalc\s*\(/i;
+const bareNumericWeight = /^\d+(?:\.\d+)?$/;
+
+export function fontTokenViolations(css, relative) {
+  const found = [];
   for (const [, selector, body] of css.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
     const parts = selector.trim().split(/,(?![^()]*\))/);
     // 设备仿真状态栏（.device-*）使用固定物理像素模拟真机外观，不随工作台字号缩放。
@@ -268,17 +358,141 @@ function fontTokenViolations(css, relative) {
       if (colon < 0) continue;
       const prop = rawDecl.slice(0, colon).trim().toLowerCase();
       const val = rawDecl.slice(colon + 1).trim();
-      if (!val) continue;
-      if (prop === 'font-family' && !/^(?:inherit|initial|unset|revert|var\(--typography-)/.test(val)) {
-        found.add(`${relative} ${selector.trim()} 硬编码 font-family`);
-      } else if ((prop === 'font-size' || prop === '--bm-font') && /\b\d+(?:\.\d+)?px\b/.test(val) && !val.includes('--ui-font-scale')) {
-        found.add(`${relative} ${selector.trim()} 使用未缩放的裸像素字号`);
-      } else if (prop === 'font' && /\b\d+(?:\.\d+)?px\b/.test(val) && !val.includes('--ui-font-scale') && !/^var\(--typography-/.test(val)) {
-        found.add(`${relative} ${selector.trim()} 在 font 简写中使用裸像素字号`);
+      const cleanVal = val.replace(/!\s*important\b/gi, '').trim();
+      if (!cleanVal) continue;
+      if (prop === 'font-family' && !/^(?:inherit|initial|unset|revert|var\(--typography-)/.test(cleanVal)) {
+        found.push(`${relative} ${selector.trim()} 硬编码 font-family`);
+      } else if ((prop === 'font-size' || prop === '--bm-font') && fontLiteralSize.test(cleanVal)) {
+        found.push(`${relative} ${selector.trim()} 使用裸字号或 calc() 字号`);
+      } else if (prop === 'font' && fontLiteralSize.test(cleanVal) && !/^var\(--typography-/.test(cleanVal)) {
+        found.push(`${relative} ${selector.trim()} 在 font 简写中使用裸字号`);
+      } else if (prop === 'font-weight' && bareNumericWeight.test(cleanVal)) {
+        found.push(`${relative} ${selector.trim()} 使用裸数字 font-weight`);
       }
     }
   }
-  return [...found];
+  return found;
+}
+
+const darkThemeSelectorRe = /\[data-theme=["']dark["']\]|(?:^|[^a-zA-Z0-9_-])\.dark(?![a-zA-Z0-9_-])/;
+
+export function darkThemePatchViolations(css, relative) {
+  if (relative === 'tokens.css') return [];
+  const found = [];
+  for (const [, rawSelector] of css.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+    const sel = rawSelector.trim();
+    if (darkThemeSelectorRe.test(sel)) {
+      found.push(`${relative} ${sel} 禁止在 tokens.css 之外写局部暗色主题补丁`);
+    }
+  }
+  return found;
+}
+
+export function dualTokenViolations(css, relative) {
+  if (relative === 'tokens.css') return [];
+  const found = [];
+  if (/--color-[a-z0-9-]+/.test(css) && /--colors-[a-z0-9-]+/.test(css)) {
+    found.push(`${relative} 混用 Astryx 色板 (--color-*) 与旧 Canvas 色板 (--colors-*)`);
+  }
+  if (/--radius-[a-z0-9-]+/.test(css) && /--rounded-[a-z0-9-]+/.test(css)) {
+    found.push(`${relative} 混用 Astryx 圆角 (--radius-*) 与旧 Canvas 圆角 (--rounded-*)`);
+  }
+  if (/--font-size-base\b/.test(css) && /--typography-[a-z0-9-]+/.test(css)) {
+    found.push(`${relative} 混用 --font-size-base 与 --typography-* 语义字阶`);
+  }
+  return found;
+}
+
+export function importantViolations(css, relative) {
+  const matches = css.match(/!\s*important\b/gi) ?? [];
+  return matches.map(() => `${relative} 禁止使用 !important`);
+}
+
+const borderAllowSelectors = [
+  /^\.board-/,
+  /^\.device-/,
+  /^\.canvas-screen-pin/,
+  /^\.canvas-inspector-color-plane/,
+  /^\.flow-link/,
+];
+const borderPropRe = /^border(?:-(?:top|bottom|left|right|block|block-start|block-end|inline|inline-start|inline-end))?$/;
+
+function isZeroOrTransparentBorder(value) {
+  const clean = value.replace(/!\s*important\b/gi, '').trim().toLowerCase();
+  if (!clean || clean === 'none' || clean === '0' || clean === '0px' || clean === 'transparent' || clean === 'inherit' || clean === 'initial' || clean === 'unset') {
+    return true;
+  }
+  if (/^0(?:px|rem|em)?(?:\s|$)/.test(clean)) return true;
+  if (/^(?:(?:\d+(?:\.\d+)?|\.\d+)(?:px|rem|em)?\s+)?(?:solid|dashed|dotted|double)?\s*transparent$/.test(clean)) {
+    return true;
+  }
+  return false;
+}
+
+export function visibleBorderViolations(css, relative) {
+  if (relative === 'tokens.css') return [];
+  const found = [];
+  for (const [, rawSelector, body] of css.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+    const sel = rawSelector.trim();
+    const parts = sel.split(/,(?![^()]*\))/);
+    if (parts.every(part => borderAllowSelectors.some(re => re.test(part.trim())))) continue;
+    for (const rawDecl of body.split(';')) {
+      const colon = rawDecl.indexOf(':');
+      if (colon < 0) continue;
+      const prop = rawDecl.slice(0, colon).trim().toLowerCase();
+      const val = rawDecl.slice(colon + 1).trim();
+      if (!borderPropRe.test(prop) || isZeroOrTransparentBorder(val)) continue;
+      found.push(`${relative} ${sel} 禁止声明可见 ${prop}`);
+    }
+  }
+  return found;
+}
+
+function extractBalancedCallArgs(source, openParenIndex) {
+  const len = source.length;
+  let i = openParenIndex + 1;
+  let depth = 1;
+  while (i < len && depth > 0) {
+    const ch = source[i];
+    if (ch === '/' && source[i + 1] === '/') {
+      i += 2;
+      while (i < len && source[i] !== '\n') i++;
+      continue;
+    }
+    if (ch === '/' && source[i + 1] === '*') {
+      i += 2;
+      while (i < len && !(source[i] === '*' && source[i + 1] === '/')) i++;
+      i += 2;
+      continue;
+    }
+    if (ch === "'" || ch === '"' || ch === '`') {
+      const q = ch;
+      i++;
+      while (i < len && source[i] !== q) {
+        if (source[i] === '\\') i++;
+        i++;
+      }
+      i++;
+      continue;
+    }
+    if (ch === '(') depth++;
+    else if (ch === ')') depth--;
+    i++;
+  }
+  return source.slice(openParenIndex + 1, i - 1);
+}
+
+export function rawPortalViolations(source, relative) {
+  const clean = source.replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, ' ');
+  const found = [];
+  for (const match of clean.matchAll(/\bcreatePortal\s*\(/g)) {
+    const openIdx = match.index + match[0].length - 1;
+    const args = extractBalancedCallArgs(clean, openIdx);
+    if (!/<MiYooProvider\b/.test(args)) {
+      found.push(`${relative} 禁止裸调 createPortal（须改用 OverlayPortal/AnchoredPanel/SettingsSheet 或包裹 <MiYooProvider>）`);
+    }
+  }
+  return found;
 }
 
 const FOCUS_RING_LIST_SELECTORS = [
@@ -376,37 +590,90 @@ export async function uiBoundaryViolations(root = sourceRoot) {
         }
       }
       const astryxCount = css.match(astryxClassSelector)?.length ?? 0;
-      const astryxLimit = Object.hasOwn(astryxSelectorBaseline, relative) ? astryxSelectorBaseline[relative] : 0;
-      if (astryxCount > astryxLimit) {
-        errors.push(
-          astryxLimit === 0
-            ? `${relative} 禁止新增 .astryx-* 内部类名覆盖（发现 ${astryxCount} 处）`
-            : `${relative} .astryx-* 内部类名覆盖超出存量棘轮上限（当前 ${astryxCount} 处，上限 ${astryxLimit} 处）`,
-        );
-      }
+      checkRatchet(errors, {
+        count: astryxCount,
+        baseline: astryxSelectorBaseline,
+        relative,
+        label: '.astryx-* 内部类名覆盖',
+      });
       errors.push(...capsuleNestingViolations(source, relative));
       errors.push(...focusRingViolations(css, relative));
-      if (relative !== 'tokens.css') errors.push(...fontTokenViolations(css, relative));
+      checkRatchet(errors, {
+        count: importantViolations(css, relative).length,
+        baseline: importantBaseline,
+        relative,
+        label: '!important 声明',
+      });
+      if (relative !== 'tokens.css') {
+        checkRatchet(errors, {
+          count: fontTokenViolations(css, relative).length,
+          baseline: fontTokenBaseline,
+          relative,
+          label: '字阶违规（裸字号/calc()/裸数字 font-weight/硬编码字体族）',
+        });
+        checkRatchet(errors, {
+          count: darkThemePatchViolations(css, relative).length,
+          baseline: darkThemePatchBaseline,
+          relative,
+          label: '局部暗色主题补丁',
+        });
+        checkRatchet(errors, {
+          count: dualTokenViolations(css, relative).length,
+          baseline: dualTokenBaseline,
+          relative,
+          label: '双套 Token 混用',
+        });
+        checkRatchet(errors, {
+          count: visibleBorderViolations(css, relative).length,
+          baseline: visibleBorderBaseline,
+          relative,
+          label: '可见 border 盒框/硬分割线',
+        });
+      }
     }
     if (/\.[jt]sx$/.test(relative)) {
       errors.push(...capsuleNestingViolations(source, relative));
+      checkRatchet(errors, {
+        count: rawPortalViolations(source, relative).length,
+        baseline: rawPortalBaseline,
+        relative,
+        label: '未包裹 MiYooProvider 的裸 createPortal 调用',
+      });
     }
-    if (relative.startsWith('ui/')) continue;
     if (/\.[cm]?[jt]sx?$/.test(relative)) {
       errors.push(...inlineStyleViolations(source, relative));
     }
     if (!relative.endsWith('.css') || relative === 'tokens.css' || relative === 'flow/flow-links.css') continue;
     const css = source.replace(/\/\*[\s\S]*?\*\//g, '');
-    for (const [, property] of css.matchAll(motionDeclaration)) errors.push(relative + ' 使用 ' + property);
-    if (keyframes.test(css)) errors.push(relative + ' 使用 @keyframes');
+    const styleViolations = [];
+    const exemptMotion = relative === 'ui/motion/motion.css';
+    const exemptAppearance = relative === 'ui/primitives.css';
+    if (!exemptMotion) {
+      for (const [, property] of css.matchAll(motionDeclaration)) {
+        styleViolations.push(relative + ' 使用 ' + property);
+      }
+      if (keyframes.test(css)) styleViolations.push(relative + ' 使用 @keyframes');
+    }
     for (const [, selector, body] of css.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
       const parts = selector.trim().split(/,(?![^()]*\))/);
       const original = parts.every(part => originalSelectors.some(item => item.selector.test(part.trim())));
       if (original) continue;
-      if (appearance.test(body)) errors.push(relative + ' ' + selector.trim() + ' 使用 ' + body.match(appearance)[1]);
-      if (body.split(';').some(declaration => paint.test(declaration.split(':').slice(1).join(':')))) {
-        errors.push(relative + ' ' + selector.trim() + ' 使用颜色字面量');
+      if (!exemptAppearance && appearance.test(body)) {
+        styleViolations.push(relative + ' ' + selector.trim() + ' 使用 ' + body.match(appearance)[1]);
       }
+      if (body.split(';').some(declaration => paint.test(declaration.split(':').slice(1).join(':')))) {
+        styleViolations.push(relative + ' ' + selector.trim() + ' 使用颜色字面量');
+      }
+    }
+    if (relative.startsWith('ui/')) {
+      checkRatchet(errors, {
+        count: styleViolations.length,
+        baseline: uiStyleBaseline,
+        relative,
+        label: 'ui/ 样式外观/颜色字面量/过渡与 keyframes 违例',
+      });
+    } else {
+      errors.push(...styleViolations);
     }
   }
   return errors.sort();
