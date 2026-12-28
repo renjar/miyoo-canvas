@@ -2,8 +2,10 @@ import { spawn } from 'node:child_process';
 import { mkdir, readFile, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { disposeQuietly, formatErrorMessage, ignoreExpectedError, isExpectedErrorCode } from '@miyoo/schema/errors';
 import { normalizeNativePlatform } from '@miyoo/schema/surface-model';
 import { createIdbCompanionPool } from './idb-companion-client.mjs';
+import { redactHeadersAndSecrets } from './public-redaction.mjs';
 import {
   ANDROID_ACTIVITY_RE,
   ASCII_PRINTABLE_RE,
@@ -79,26 +81,22 @@ export function createNativeLiveSessionManager({
   const iosCompanion = companionPool !== undefined
     ? companionPool
     : (execFileImpl ? null : createIdbCompanionPool({ spawnImpl }));
+  const activeStreamClosers = new Set();
+  const reportCleanup = label => err => {
+    if (!isExpectedErrorCode(err, ['ENOENT', 'ESRCH'])) console.error(`[miyoo-native-live] ${label}: ${redactHeadersAndSecrets(formatErrorMessage(err))}`);
+  };
+  const logQuiet = (label, err) => {
+    if (!isExpectedErrorCode(err, ['ENOENT', 'ENOTDIR']) && typeof err?.code !== 'number') console.error(`[miyoo-native-live] ${label}: ${redactHeadersAndSecrets(formatErrorMessage(err))}`);
+  };
   let disposed = false;
 
-  function setPlatformState(platform, patch) {
-    const prev = platformStates.get(platform) ?? createIdlePlatformState(platform);
-    const next = { ...prev, ...patch, platform, updatedAt: Date.now() };
+  const setPlatformState = (platform, patch) => {
+    const next = { ...(platformStates.get(platform) ?? createIdlePlatformState(platform)), ...patch, platform, updatedAt: Date.now() };
     platformStates.set(platform, next);
     return next;
-  }
-
-  function getPlatformState(platform) {
-    return { ...(platformStates.get(platform) ?? createIdlePlatformState(platform)) };
-  }
-
-  function getAllPlatformStates() {
-    return {
-      ios: getPlatformState('ios'),
-      android: getPlatformState('android'),
-      harmony: getPlatformState('harmony'),
-    };
-  }
+  };
+  const getPlatformState = platform => ({ ...(platformStates.get(platform) ?? createIdlePlatformState(platform)) });
+  const getAllPlatformStates = () => ({ ios: getPlatformState('ios'), android: getPlatformState('android'), harmony: getPlatformState('harmony') });
 
   let hibernateTimer = null;
   if (Number.isFinite(idleHibernateMs) && idleHibernateMs > 0 && Number.isFinite(checkIntervalMs) && checkIntervalMs > 0) {
@@ -112,14 +110,8 @@ export function createNativeLiveSessionManager({
         sessionsByPlatform.delete(platform);
         lastLaunchedSignatureByDevice.delete(session.deviceId);
         setPlatformState(platform, { phase: 'idle', message: '', error: '' });
-        if (platform === 'ios') {
-          void iosCompanion?.resetTarget?.(session.deviceId)?.catch?.(() => {});
-        }
-        void cleanupSurfaceResources({
-          surface: platform,
-          deviceId: session.deviceId,
-          execFileImpl,
-        }).catch(() => {});
+        if (platform === 'ios') void disposeQuietly(() => iosCompanion?.resetTarget?.(session.deviceId), reportCleanup('休眠重置伴生连接失败'));
+        void disposeQuietly(() => cleanupSurfaceResources({ surface: platform, deviceId: session.deviceId, execFileImpl }), reportCleanup('休眠清理模拟器失败'));
       }
     }, checkIntervalMs);
     hibernateTimer.unref?.();
@@ -151,7 +143,7 @@ export function createNativeLiveSessionManager({
           throw makeDeviceError(errMsg, prep.manualGuides ?? [], { code: prep.status === 'boot_timeout' ? 'BOOT_TIMEOUT' : 'DEVICE_UNAVAILABLE' });
         }
         if (platform === 'ios' && prep.action === 'booted_ios_simulator') {
-          await iosCompanion?.resetTarget?.(prep.device.id)?.catch?.(() => {});
+          await disposeQuietly(() => iosCompanion?.resetTarget?.(prep.device.id), reportCleanup('重置新启动模拟器连接失败'));
           lastLaunchedSignatureByDevice.delete(prep.device.id);
         }
         setPlatformState(platform, { deviceId: prep.device.id, deviceName: prep.device.name || prep.device.id, error: '' });
@@ -160,7 +152,7 @@ export function createNativeLiveSessionManager({
           freshlyBooted: prep.action === 'booted_ios_simulator' || prep.action === 'booted_android_emulator',
         };
       } catch (err) {
-        const errMsg = err?.message || '模拟器启动失败';
+        const errMsg = redactHeadersAndSecrets(formatErrorMessage(err, '模拟器启动失败'));
         setPlatformState(platform, { phase: 'error', message: errMsg, error: errMsg });
         throw err;
       } finally {
@@ -180,13 +172,14 @@ export function createNativeLiveSessionManager({
         const { stdout } = await runCmd(execFileImpl, 'xcrun', ['simctl', 'list', 'devices', 'available', '-j']);
         let parsed = parseSimctlAvailable(stdout);
         if (parsed.booted.length === 0 && parsed.available.length === 0) {
-          const bootedRes = await runCmd(execFileImpl, 'xcrun', ['simctl', 'list', 'devices', 'booted', '-j']).catch(() => ({ stdout: '' }));
-          const bootedOnly = parseSimctlAvailable(bootedRes.stdout).booted;
+          let bootedOut = '';
+          try { bootedOut = (await runCmd(execFileImpl, 'xcrun', ['simctl', 'list', 'devices', 'booted', '-j'])).stdout; } catch (err) { logQuiet('读取已启动 iOS 模拟器失败', err); }
+          const bootedOnly = parseSimctlAvailable(bootedOut).booted;
           if (bootedOnly.length > 0) parsed = { booted: bootedOnly, available: [] };
         }
         const { device: chosen, alreadyBooted } = await selectIosSimulator({ booted: parsed.booted, available: parsed.available, deviceId: safePreferred, bundleId, execFileImpl });
         if (chosen && alreadyBooted) return { id: chosen.id, name: chosen.name || chosen.id };
-      } catch { /* 进入 shared boot */ }
+      } catch (err) { logQuiet('探测在线 iOS 模拟器失败', err); }
       return runSharedBoot('ios', { preferredDeviceId: safePreferred, bundleId });
     }
     if (platform === 'android') {
@@ -197,7 +190,7 @@ export function createNativeLiveSessionManager({
       const online = parseHdcTargets(stdout);
       const match = safePreferred ? online.find(d => d.id === safePreferred) : online[0];
       if (match) return match;
-    } catch { /* 无 hdc */ }
+    } catch (err) { logQuiet('探测鸿蒙设备失败', err); }
     const msg = '未检测到在线的鸿蒙设备/模拟器，请先连接真机或启动 DevEco 模拟器';
     setPlatformState('harmony', { phase: 'error', message: msg, error: msg });
     throw makeDeviceError(msg);
@@ -219,7 +212,7 @@ export function createNativeLiveSessionManager({
     if (iosCompanion?.isAvailable?.()) {
       try {
         return await fn();
-      } catch { /* 回退到 idb CLI */ }
+      } catch (err) { logQuiet('idb_companion 调用失败，回退 CLI', err); }
     }
     return fallback();
   }
@@ -312,24 +305,24 @@ export function createNativeLiveSessionManager({
         try {
           const shot = await iosCompanion.screenshot(session.deviceId, { quality: 0.65, scaleFactor: 0.5 });
           if (shot?.buffer?.length) return { buffer: shot.buffer, mime: shot.mime || 'image/jpeg' };
-        } catch { /* 回退到 simctl io screenshot */ }
+        } catch (err) { logQuiet('idb_companion 截图失败，回退 simctl', err); }
       }
       const tmp = path.join(os.tmpdir(), `miyoo-live-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.jpg`);
       try {
         await runCmd(execFileImpl, 'xcrun', ['simctl', 'io', session.deviceId, 'screenshot', '--type=jpeg', tmp], { encoding: 'buffer' });
-        const buf = await readFile(tmp);
-        return { buffer: buf, mime: 'image/jpeg' };
-      } catch {
+        return { buffer: await readFile(tmp), mime: 'image/jpeg' };
+      } catch (err) {
+        logQuiet('simctl JPEG 截图失败，回退 PNG', err);
         const pngTmp = tmp.replace(/\.jpg$/, '.png');
         try {
           const { stdout } = await runCmd(execFileImpl, 'xcrun', ['simctl', 'io', session.deviceId, 'screenshot', '--type=png', pngTmp], { encoding: 'buffer' });
-          const buf = await readFile(pngTmp).catch(() => stdout);
+          const buf = await ignoreExpectedError(() => readFile(pngTmp), ['ENOENT'], stdout);
           return { buffer: Buffer.isBuffer(buf) ? buf : Buffer.from(buf ?? []), mime: 'image/png' };
         } finally {
-          await rm(pngTmp, { force: true }).catch(() => {});
+          await disposeQuietly(() => rm(pngTmp, { force: true }), reportCleanup('清理 iOS 临时 PNG 失败'));
         }
       } finally {
-        await rm(tmp, { force: true }).catch(() => {});
+        await disposeQuietly(() => rm(tmp, { force: true }), reportCleanup('清理 iOS 临时 JPEG 失败'));
       }
     }
     if (session.platform === 'android') {
@@ -342,11 +335,10 @@ export function createNativeLiveSessionManager({
     try {
       await runCmd(execFileImpl, 'hdc', ['-t', session.deviceId, 'shell', 'snapshot_display', '-f', remote]);
       await runCmd(execFileImpl, 'hdc', ['-t', session.deviceId, 'file', 'recv', remote, local]);
-      const buf = await readFile(local);
-      return { buffer: buf, mime: 'image/jpeg' };
+      return { buffer: await readFile(local), mime: 'image/jpeg' };
     } finally {
-      await rm(local, { force: true }).catch(() => {});
-      await runCmd(execFileImpl, 'hdc', ['-t', session.deviceId, 'shell', 'rm', '-f', remote]).catch(() => {});
+      await disposeQuietly(() => rm(local, { force: true }), reportCleanup('清理 Harmony 临时帧失败'));
+      await disposeQuietly(() => runCmd(execFileImpl, 'hdc', ['-t', session.deviceId, 'shell', 'rm', '-f', remote]), reportCleanup('清理 Harmony 设备临时帧失败'));
     }
   }
 
@@ -371,7 +363,7 @@ export function createNativeLiveSessionManager({
       try {
         const dims = readImageDimensions(buffer);
         session.pixelSize = { w: dims.width, h: dims.height };
-      } catch { /* 保留上次已知尺寸 */ }
+      } catch (err) { logQuiet('解析画面尺寸失败，沿用上次尺寸', err); }
       const etag = computeFrameEtag(buffer);
       session.lastFrameBuf = buffer;
       session.lastFrameMime = mime;
@@ -394,12 +386,16 @@ export function createNativeLiveSessionManager({
     const deadline = Date.now() + maxWaitMs;
     let lastFrame = null;
     while (true) {
-      const frame = await captureFrame({ boardId: session.boardId, force: true }).catch(() => null);
+      let frame = null;
+      try { frame = await captureFrame({ boardId: session.boardId, force: true }); } catch (err) { logQuiet('等待首帧采样失败', err); }
       if (frame) {
         lastFrame = frame;
-        const ready = typeof frameReadyCheck === 'function'
-          ? Boolean(await Promise.resolve(frameReadyCheck(frame, session)).catch(() => false))
-          : !isMostlyBlankLiveFrame(frame.buffer, frame.mime);
+        let ready = false;
+        if (typeof frameReadyCheck === 'function') {
+          try { ready = Boolean(await Promise.resolve(frameReadyCheck(frame, session))); } catch (err) { logQuiet('frameReadyCheck 回调异常', err); }
+        } else {
+          ready = !isMostlyBlankLiveFrame(frame.buffer, frame.mime);
+        }
         if (ready) return frame;
       }
       if (Date.now() >= deadline) return lastFrame;
@@ -452,7 +448,7 @@ export function createNativeLiveSessionManager({
       });
       // 与 simctl launch 并行预热 idb_companion 连接，首帧就绪时可立即 110ms 抓帧
       if (platform === 'ios' && iosCompanion?.isAvailable?.() && typeof iosCompanion.warmup === 'function') {
-        void iosCompanion.warmup(device.id).catch(() => {});
+        void disposeQuietly(() => iosCompanion.warmup(device.id), reportCleanup('预热 idb_companion 失败'));
       }
       const logicalViewport = {
         w: Number(viewport?.w ?? board?.w) > 0 ? Number(viewport?.w ?? board?.w) : 393,
@@ -488,7 +484,12 @@ export function createNativeLiveSessionManager({
         throw err;
       });
       const shouldWaitReady = Boolean(session.platform === 'ios' && launchMeta?.needsReadyWait && (!execFileImpl || waitReadyTimeoutMs !== undefined || typeof frameReadyCheck === 'function'));
-      const frame = shouldWaitReady ? await waitForReadyLaunchFrame(session) : await captureFrame({ boardId, force: true }).catch(() => null);
+      let frame = null;
+      if (shouldWaitReady) {
+        frame = await waitForReadyLaunchFrame(session);
+      } else {
+        try { frame = await captureFrame({ boardId, force: true }); } catch (err) { logQuiet('附着后首帧抓取失败', err); }
+      }
       setPlatformState(platform, { phase: 'streaming', deviceId: session.deviceId, deviceName: session.deviceName, bundleId: bundleOrApp, message: '', error: '' });
       return {
         ok: true, phase: 'streaming', boardId, platform, deviceId: session.deviceId, deviceName: session.deviceName,
@@ -647,7 +648,7 @@ export function createNativeLiveSessionManager({
         const { stdout } = await runCmd(execFileImpl, 'adb', ['-s', session.deviceId, 'shell', 'cat', '/sdcard/miyoo-live-ui.xml']);
         tree = parseAndroidUiAutomatorXml(stdout, { viewport: session.logicalViewport, dpr });
       } finally {
-        await runCmd(execFileImpl, 'adb', ['-s', session.deviceId, 'shell', 'rm', '-f', '/sdcard/miyoo-live-ui.xml']).catch(() => {});
+        await disposeQuietly(() => runCmd(execFileImpl, 'adb', ['-s', session.deviceId, 'shell', 'rm', '-f', '/sdcard/miyoo-live-ui.xml']), reportCleanup('清理 Android 临时控件树失败'));
       }
     } else {
       const dpr = session.logicalViewport.w > 0 ? session.pixelSize.w / session.logicalViewport.w : 3;
@@ -656,7 +657,7 @@ export function createNativeLiveSessionManager({
         const { stdout } = await runCmd(execFileImpl, 'hdc', ['-t', session.deviceId, 'shell', 'cat', '/data/local/tmp/miyoo-live-layout.json']);
         tree = parseHarmonyArkUiLayoutJson(stdout, { viewport: session.logicalViewport, dpr });
       } finally {
-        await runCmd(execFileImpl, 'hdc', ['-t', session.deviceId, 'shell', 'rm', '-f', '/data/local/tmp/miyoo-live-layout.json']).catch(() => {});
+        await disposeQuietly(() => runCmd(execFileImpl, 'hdc', ['-t', session.deviceId, 'shell', 'rm', '-f', '/data/local/tmp/miyoo-live-layout.json']), reportCleanup('清理 Harmony 临时布局失败'));
       }
     }
     if (tree && nativeSurfaces?.setUiTree) {
@@ -668,10 +669,7 @@ export function createNativeLiveSessionManager({
   function subscribeFrames({ boardId, onFrame, onError } = {}) {
     const session = findSessionByBoardId(boardId);
     if (!session) throw makeNotAttachedError(boardId);
-    let closed = false;
-    let streamHandle = null;
-    let pollTimer = null;
-    let lastPushedEtag = '';
+    let closed = false, streamHandle = null, pollTimer = null, lastPushedEtag = '';
     session.viewerCount = (session.viewerCount || 0) + 1;
     session.lastActivityAt = Date.now();
     const emitFrame = (buffer, mime = 'image/jpeg') => {
@@ -694,8 +692,18 @@ export function createNativeLiveSessionManager({
       };
       void tick();
     };
+    const closeSub = () => {
+      if (closed) return;
+      closed = true;
+      activeStreamClosers.delete(closeSub);
+      session.viewerCount = Math.max(0, (session.viewerCount || 1) - 1);
+      if (pollTimer) { clearTimeout(pollTimer); pollTimer = null; }
+      disposeQuietly(() => streamHandle?.close?.(), reportCleanup('关闭 MJPEG 流失败'));
+      streamHandle = null;
+    };
+    activeStreamClosers.add(closeSub);
     // 先立即推送首帧，确保静止屏幕也能 <100ms 出画面
-    void captureFrame({ boardId, force: true }).then(f => emitFrame(f.buffer, f.mime)).catch(() => {}).finally(async () => {
+    void disposeQuietly(() => captureFrame({ boardId, force: true }).then(f => emitFrame(f.buffer, f.mime)), err => { if (!closed) logQuiet('订阅首帧抓取失败', err); }).finally(async () => {
       if (closed) return;
       if (session.platform === 'ios' && typeof iosCompanion?.openMjpegStream === 'function' && iosCompanion.isAvailable?.()) {
         try {
@@ -704,18 +712,11 @@ export function createNativeLiveSessionManager({
             onError: () => { if (!closed) { streamHandle = null; startFallbackLoop(); } },
           });
           return;
-        } catch { /* 回退到轻量轮询推流 */ }
+        } catch (err) { logQuiet('打开 MJPEG 流失败，回退轮询', err); }
       }
       startFallbackLoop();
     });
-    return () => {
-      if (closed) return;
-      closed = true;
-      session.viewerCount = Math.max(0, (session.viewerCount || 1) - 1);
-      if (pollTimer) { clearTimeout(pollTimer); pollTimer = null; }
-      streamHandle?.close?.();
-      streamHandle = null;
-    };
+    return closeSub;
   }
 
   function detach({ boardId } = {}) {
@@ -750,7 +751,7 @@ export function createNativeLiveSessionManager({
     for (const stopped of res.stopped ?? []) {
       lastLaunchedSignatureByDevice.delete(stopped.id);
       if (sessionsByPlatform.get(platform)?.deviceId === stopped.id) sessionsByPlatform.delete(platform);
-      if (platform === 'ios') await iosCompanion?.resetTarget?.(stopped.id)?.catch?.(() => {});
+      if (platform === 'ios') await disposeQuietly(() => iosCompanion?.resetTarget?.(stopped.id), reportCleanup('停止模拟器后重置伴生连接失败'));
     }
     setPlatformState(platform, { phase: 'idle', message: '', error: '' });
     return res;
@@ -776,11 +777,14 @@ export function createNativeLiveSessionManager({
       boardId: s.boardId, platform: s.platform, deviceId: s.deviceId, deviceName: s.deviceName, lastActivityAt: s.lastActivityAt,
     })),
     dispose() {
+      if (disposed) return;
       disposed = true;
       if (hibernateTimer) { clearInterval(hibernateTimer); hibernateTimer = null; }
+      for (const closeSub of [...activeStreamClosers]) disposeQuietly(closeSub, reportCleanup('关闭订阅失败'));
+      activeStreamClosers.clear();
       sessionsByPlatform.clear(); lastLaunchedSignatureByDevice.clear(); platformStates.clear();
       inflightBootByPlatform.clear(); inflightAttachByPlatform.clear(); boardTargetState.clear();
-      iosCompanion?.dispose?.();
+      disposeQuietly(() => iosCompanion?.dispose?.(), reportCleanup('释放 idb_companion 池失败'));
     },
   };
 }
