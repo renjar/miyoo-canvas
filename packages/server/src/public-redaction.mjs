@@ -1,3 +1,4 @@
+// @ts-check
 import { CORE_KNOWN_TOKEN_RE, CORE_URL_USERINFO_RE } from '@miyoo/schema/redaction';
 
 const SENSITIVE_KEY_RE = /^(?:cookie|set-cookie|authorization|proxy-authorization|x-api-key|x-auth-token|x-access-token|x-session-id|x-session-key|x-csrf-token|x-xsrf-token|viewtoken|reviewtoken|synctoken|sessionsecret|password|passwd|secret|token|apikey|accesskey|secretkey|privatekey)$/i;
@@ -9,6 +10,9 @@ const URL_USERINFO_RE = new RegExp(CORE_URL_USERINFO_RE.source.replace('https?:\
 
 /**
  * 脱敏日志与错误对象/字符串中的 Cookie、Authorization、Bearer/Basic/JWT 及常见机密值。
+ * @param {any} input
+ * @param {readonly string[]} [secrets]
+ * @returns {any}
  */
 export function redactHeadersAndSecrets(input, secrets = []) {
   if (input === null || input === undefined) return input;
@@ -33,6 +37,7 @@ export function redactHeadersAndSecrets(input, secrets = []) {
     return input.map(item => redactHeadersAndSecrets(item, secrets));
   }
   if (typeof input === 'object') {
+    /** @type {Record<string, any>} */
     const out = {};
     for (const [key, value] of Object.entries(input)) {
       const compactKey = key.toLowerCase().replace(/[-_\s]+/g, '');

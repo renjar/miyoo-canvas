@@ -1,3 +1,4 @@
+// @ts-check
 import {
   authorizeOrcaBoundCaller,
   resolveBatchBinding,
@@ -8,35 +9,52 @@ import { expectedOrcaAgentId } from './runtime-utils.mjs';
 
 const SUPPORTED_HOSTS = new Set(['orca', 'custom-adapter']);
 
+/**
+ * 构造统一的宿主唤醒失败结果对象。
+ * @param {string} reason
+ * @param {string} message
+ * @param {{ definiteNotSent?: boolean, unconfirmed?: boolean, [key: string]: any }} [extra]
+ */
 export function failResult(reason, message, { definiteNotSent = true, unconfirmed = false, ...extra } = {}) {
   return { ok: false, definiteNotSent, unconfirmed, reason, message, ...extra };
 }
 
+/** @type {Readonly<Record<string, any>>} */
 export const ORCA_ADAPTER_CAPABILITIES = Object.freeze({
   defaultHost: 'orca',
+  /** @param {any} host */
   supportsHost(host) {
     return host === 'orca';
   },
+  /** @param {any} agent */
   isWakeableAgent(agent) {
     return Boolean(agent?.sessionId);
   },
   resolveConnectedTarget: resolveOrcaConnectedTarget,
+  /** @param {any} params */
   resolveBatchBinding(params) {
     return resolveBatchBinding(params);
   },
+  /** @param {any} routing */
   hasTargetAddress(routing) {
     return Boolean(routing?.targetAddress ?? routing?.sessionId);
   },
+  /** @param {any} routing */
   getTargetCacheKey(routing) {
     const addr = routing?.targetAddress ?? routing?.sessionId ?? null;
     return addr ? `${addr}:${routing?.environment ?? ''}` : null;
   },
+  /**
+   * @param {any} receipt
+   * @param {any} routing
+   */
   matchesDeliveryReceipt(receipt, routing) {
     const addr = routing?.targetAddress ?? routing?.sessionId ?? null;
     if (!addr) return true;
     if (!receipt) return false;
     return receipt.targetAddress === addr || receipt.sessionId === addr;
   },
+  /** @param {any} routing */
   buildReceiptTarget(routing) {
     const isBot = routing.kind === 'bot';
     const addr = routing.targetAddress ?? routing.sessionId ?? null;
@@ -52,11 +70,15 @@ export const ORCA_ADAPTER_CAPABILITIES = Object.freeze({
       mode: routing.mode === 'steer' ? 'steer' : 'enqueue',
     };
   },
+  /**
+   * @param {any} receipt
+   * @param {{ caller?: any, routing?: any, payloadHash?: any, textHash?: any }} [ctx]
+   */
   canReplayDelivery(receipt, { caller, routing, payloadHash, textHash } = {}) {
     const normalizedReceipt = receipt
       ? { ...receipt, sessionId: receipt.sessionId ?? receipt.targetAddress ?? null }
       : receipt;
-    return canReplayHostDelivery(normalizedReceipt, {
+    return canReplayHostDelivery(normalizedReceipt, /** @type {any} */ ({
       caller,
       host: routing?.host,
       sessionId: routing?.targetAddress ?? routing?.sessionId ?? null,
@@ -64,8 +86,9 @@ export const ORCA_ADAPTER_CAPABILITIES = Object.freeze({
       now: Boolean(routing?.now || routing?.mode === 'steer'),
       payloadHash,
       textHash,
-    });
+    }));
   },
+  /** @param {{ batch?: any, receipt?: any }} [ctx] */
   deriveOwnerIdentity({ batch, receipt } = {}) {
     const sessionAgentId = typeof receipt?.sessionId === 'string' && receipt.sessionId.trim()
       ? expectedOrcaAgentId(receipt.sessionId.trim())
@@ -78,12 +101,14 @@ export const ORCA_ADAPTER_CAPABILITIES = Object.freeze({
       extraFields: sessionAgentId && sessionAgentId !== agentId ? { sessionAgentId } : null,
     };
   },
+  /** @param {any} owner */
   extractOwnerAgentIds(owner) {
     const ids = [];
     if (owner?.agentId) ids.push(owner.agentId);
     if (owner?.sessionAgentId) ids.push(owner.sessionAgentId);
     return ids;
   },
+  /** @param {{ batch?: any, trustedCaller?: any }} [ctx] */
   canMatchBatchCandidate({ batch, trustedCaller } = {}) {
     if (!batch?.agentId) return false;
     const trustedAgentId = typeof trustedCaller?.agentId === 'string' && trustedCaller.agentId.trim()
@@ -92,6 +117,7 @@ export const ORCA_ADAPTER_CAPABILITIES = Object.freeze({
     if (trustedAgentId && batch.agentId !== trustedAgentId) return false;
     return true;
   },
+  /** @param {{ batch?: any, receipt?: any, trustedCaller?: any }} [ctx] */
   matchBatchIdentity({ batch, receipt, trustedCaller } = {}) {
     if (!batch?.agentId) return null;
     const trustedAgentId = typeof trustedCaller?.agentId === 'string' && trustedCaller.agentId.trim()
@@ -132,6 +158,10 @@ export const ORCA_ADAPTER_CAPABILITIES = Object.freeze({
   authorizeCaller: authorizeOrcaBoundCaller,
 });
 
+/**
+ * 规整并补全宿主唤醒适配器能力接口（缺省回退 Orca 默认实现）。
+ * @param {any} hostAdapter
+ */
 export function resolveHostAdapter(hostAdapter) {
   const hasInspectTarget = typeof hostAdapter?.inspectTarget === 'function';
   const hasInspectSession = typeof hostAdapter?.inspectSession === 'function';
@@ -139,6 +169,7 @@ export function resolveHostAdapter(hostAdapter) {
   const hasSendToBot = typeof hostAdapter?.sendToBot === 'function';
   const hasListBots = typeof hostAdapter?.listBots === 'function';
   const hasSend = typeof hostAdapter?.send === 'function';
+  /** @param {string} name */
   const cap = name => (
     typeof hostAdapter?.[name] === 'function'
       ? hostAdapter[name].bind(hostAdapter)
@@ -155,6 +186,7 @@ export function resolveHostAdapter(hostAdapter) {
     canEnsureBotTools: typeof hostAdapter?.ensureBotTools === 'function',
     canNotifyAcceptance: typeof hostAdapter?.notifyAcceptance === 'function',
     canBuildCoordinatorHint: typeof hostAdapter?.buildCoordinatorHint === 'function',
+    /** @param {any} host */
     supportsHost(host) {
       if (typeof hostAdapter?.supportsHost === 'function') {
         return Boolean(hostAdapter.supportsHost(host));
@@ -175,6 +207,7 @@ export function resolveHostAdapter(hostAdapter) {
     canMatchBatchCandidate: cap('canMatchBatchCandidate'),
     matchBatchIdentity: cap('matchBatchIdentity'),
     authorizeCaller: cap('authorizeCaller'),
+    /** @param {any} routing */
     inspectTarget(routing) {
       if (routing?.kind === 'bot' && !hasInspectTarget) {
         return Promise.resolve({ ok: true, verified: false, kind: 'bot' });
@@ -188,6 +221,10 @@ export function resolveHostAdapter(hostAdapter) {
       }
       return Promise.resolve({ ok: true, verified: false });
     },
+    /**
+     * @param {any} routing
+     * @param {{ text?: string, retryRequestId?: string | null, mode?: string, subject?: string, type?: string }} [options]
+     */
     sendToTarget(routing, { text, retryRequestId = null, mode = undefined, subject = undefined, type = undefined } = {}) {
       const explicitMode = mode !== undefined ? mode : routing?.mode;
       const effectiveMode = explicitMode === 'steer' ? 'steer' : 'enqueue';

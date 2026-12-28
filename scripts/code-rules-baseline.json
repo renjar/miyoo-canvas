@@ -1,11 +1,7 @@
 {
   "maxTestLines": 800,
   "deepImports": [],
-  "circularDeps": [
-    "packages/canvas/src/board/snapshot-controller.mjs <-> packages/canvas/src/board/snapshot-store.mjs",
-    "packages/server/src/agent-sessions-view.mjs <-> packages/server/src/agent-sessions.mjs <-> packages/server/src/host-wakeup.mjs <-> packages/server/src/wakeup-message.mjs",
-    "packages/server/src/public-auth.mjs <-> packages/server/src/public-proxy-policy.mjs <-> packages/server/src/public-review-guard.mjs"
-  ],
+  "circularDeps": [],
   "oversizedTests": {
     "packages/canvas/test/canvas/section-history.test.mjs": 1546,
     "packages/canvas/test/inspector/unified-change-sheet.test.mjs": 1682,
