@@ -131,7 +131,7 @@ html[data-input-modality="keyboard"] .slash-command-item:focus-visible {
 
 .slash-command-item-desc {
   font: var(--typography-caption);
-  font-weight: 300;
+  font-weight: var(--font-weight-regular);
   color: var(--colors-text-secondary);
   overflow: hidden;
   text-overflow: ellipsis;

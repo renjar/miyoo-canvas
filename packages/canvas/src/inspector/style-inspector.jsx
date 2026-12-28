@@ -383,7 +383,7 @@ export function StyleInspector({
     (styles.sharedCount > 1 || canExpand) && (
       <HStack gap={0.5} align="center">
         {styles.sharedCount > 1 && (
-          <span data-testid="shared-style-count" className="inspector-shared-count" style={{ fontSize: 11, fontVariantNumeric: 'tabular-nums', opacity: 0.72, padding: '0 4px' }}>
+          <span data-testid="shared-style-count" className="inspector-shared-count">
             {styles.sharedCount}
           </span>
         )}

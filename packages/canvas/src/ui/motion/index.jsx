@@ -6,9 +6,6 @@ import './motion.css';
 
 export {
   SETTINGS_MOTION_SPEC,
-  getSettingsPanelMotionProps,
-  SettingsPanelSurface,
-  SettingsNavItem,
   SettingsCategoryStage,
 } from './settings-stack.jsx';
 export { animateMotionValue, AnimatePresence, BOARD_SWAP_SPRING, createWorldSpringController, LayoutGroup, motion, useMotionValue, useReducedMotion, useSpring, useTransform };

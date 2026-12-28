@@ -142,8 +142,7 @@
   pointer-events: auto;
   box-shadow: none;
 }
-.flow-link-delete [data-glyph],
-.flow-link-delete .astryx-icon {
+.flow-link-delete [data-glyph] {
   display: grid;
   place-items: center;
   width: var(--delete-icon-size);

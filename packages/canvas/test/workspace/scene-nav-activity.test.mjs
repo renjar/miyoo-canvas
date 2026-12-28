@@ -116,6 +116,8 @@ async function loadMockedSceneModule(entry) {
             export const TextInput = props => ({ type: 'TextInput', props });
             export const ContextMenu = props => ({ type: 'ContextMenu', props });
             export const Tooltip = props => ({ type: 'Tooltip', props });
+            export const OverlayPortal = ({ children }) => children;
+            export const canvasTheme = {};
             export const BranchedTreeSvg = () => null;
             export const MiyooStatusRing = props => ({ type: 'MiyooStatusRing', props });
             export const LayoutGroup = ({ children }) => children;

@@ -8,7 +8,6 @@
 
 .workspace-scene-heading .ui-panel-title {
   font: var(--typography-title);
-  font-size: calc(14px * var(--ui-font-scale, 1));
 }
 
 /* 极简左侧场景菜单样式与动效（对齐 Astryx SideNav / shell-side-nav 两条纵线与满宽行规范） */
@@ -259,7 +258,7 @@ html[data-input-modality="keyboard"] .bm-section-toggle:focus-visible {
 }
 
 .bm-item-row[data-active="true"] {
-  font-weight: 500;
+  font-weight: var(--font-weight-medium);
   color: var(--bm-accent);
 }
 
@@ -283,7 +282,6 @@ html[data-input-modality="keyboard"] .bm-section-toggle:focus-visible {
   inline-size: auto;
   letter-spacing: -0.015em;
   font: var(--typography-body);
-  font-size: calc(14px * var(--ui-font-scale, 1));
   pointer-events: none;
   cursor: grabbing;
 }
@@ -320,7 +318,6 @@ html[data-input-modality="keyboard"] .bm-section-toggle:focus-visible {
   background: transparent;
   color: inherit;
   font: var(--typography-body);
-  font-size: calc(14px * var(--ui-font-scale, 1));
   font-weight: inherit;
   text-align: start;
   cursor: pointer;
@@ -488,7 +485,7 @@ html[data-input-modality="keyboard"] .bm-item-icon-slot .scene-nav-icon-trigger:
   gap: var(--spacing-xxs);
 }
 .scene-activity-tooltip-heading {
-  font-weight: 500;
+  font-weight: var(--font-weight-medium);
 }
 .scene-activity-tooltip-row {
   display: inline-flex;
@@ -525,7 +522,7 @@ html[data-input-modality="keyboard"] .bm-item-icon-slot .scene-nav-icon-trigger:
   max-inline-size: min(520px, 85vw);
   padding: var(--spacing-sm) var(--spacing-md);
   border-radius: var(--rounded-full);
-  border: 1px solid var(--edge-weak);
+  border: 0;
   background: var(--glass-surface-opaque, var(--colors-surface));
   color: var(--colors-text);
   box-shadow: var(--elevation-float);
@@ -547,7 +544,7 @@ html[data-input-modality="keyboard"] .bm-item-icon-slot .scene-nav-icon-trigger:
   line-height: 0;
 }
 .empty-scene-agent-name {
-  font-weight: 600;
+  font-weight: var(--font-weight-semibold);
   white-space: nowrap;
 }
 .empty-scene-agent-status {
@@ -558,7 +555,7 @@ html[data-input-modality="keyboard"] .bm-item-icon-slot .scene-nav-icon-trigger:
 @media (prefers-reduced-motion: reduce) {
   .scene-working-ring-svg {
     display: none;
-    animation: none !important;
+    animation: none;
   }
   .scene-working-ring-dot {
     display: block;

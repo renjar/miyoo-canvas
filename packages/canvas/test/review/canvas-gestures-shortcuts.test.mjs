@@ -461,7 +461,7 @@ test('[业务] #130L Figma 原生 Z 键框选放大：不与 Cmd/Ctrl+Z 冲突�
   assert.match(workspaceCss, /\.canvas-plane\[data-mode="zoom"\]:not\(\[data-space-pan\]\)\s*\{[^}]*cursor:\s*zoom-in/);
   assert.match(workspaceCss, /\.canvas-plane\[data-mode="zoom"\]\[data-zoom-out\]:not\(\[data-space-pan\]\)\s*\{[^}]*cursor:\s*zoom-out/);
   assert.match(workspaceCss, /\.canvas-plane\[data-mode="zoom"\][\s\S]*\.board-live-frame[\s\S]*pointer-events:\s*none/);
-  assert.match(shellCss, /\.canvas-zoom-box\s*\{[^}]*border:/);
+  assert.match(shellCss, /\.canvas-zoom-box\s*\{[^}]*box-shadow:\s*inset 0 0 0 1\.5px/);
   assert.match(bridgeSelection, /sendSignal\(BRIDGE_PAGE_TYPES\.SHORTCUT,\s*\{\s*key:\s*'z'\s*\}\)/);
   assert.match(bridgeMessaging, /signal\(BRIDGE_PAGE_TYPES\.SHORTCUT,\s*\{\s*key:\s*'z-up'\s*\}\)/);
 });
