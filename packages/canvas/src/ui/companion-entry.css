@@ -137,22 +137,8 @@
   border-radius: inherit;
   pointer-events: none;
   opacity: 0;
-  background: radial-gradient(
-    circle at 30% 24%,
-    color-mix(in srgb, var(--colors-white) 96%, var(--colors-inspect) 4%) 0%,
-    color-mix(in srgb, var(--colors-surface) 92%, var(--colors-review) 8%) 68%,
-    color-mix(in srgb, var(--colors-surface) 86%, var(--colors-inspect) 14%) 100%
-  );
+  background: var(--companion-pill-bg);
   transition: opacity var(--motion-base) var(--ease-out);
-}
-
-:root[data-theme="dark"] .companion-morph-surface:not(.companion-morph-surface--pin)::before {
-  background: radial-gradient(
-    circle at 32% 24%,
-    color-mix(in srgb, var(--colors-inspect) 24%, var(--colors-surface)) 0%,
-    color-mix(in srgb, var(--colors-review) 14%, var(--colors-surface)) 58%,
-    color-mix(in srgb, var(--colors-surface) 92%, var(--colors-black)) 100%
-  );
 }
 
 .companion-morph-surface[data-stage="pill"]::before {
@@ -161,42 +147,13 @@
 
 .companion-morph-surface[data-stage="pill"] {
   min-block-size: 44px;
-  box-shadow:
-    inset 0 1px 1px color-mix(in srgb, var(--colors-white) 86%, transparent),
-    0 0 0 1px color-mix(in srgb, var(--colors-inspect) 18%, transparent),
-    0 6px 18px color-mix(in srgb, var(--colors-inspect) 18%, transparent),
-    0 2px 8px color-mix(in srgb, var(--colors-review) 14%, transparent),
-    0 2px 6px var(--glass-shadow-popup);
+  box-shadow: var(--companion-pill-shadow);
   transition: box-shadow var(--motion-base) var(--ease-out);
-}
-
-:root[data-theme="dark"] .companion-morph-surface[data-stage="pill"] {
-  box-shadow:
-    inset 0 1px 1px color-mix(in srgb, var(--colors-white) 16%, transparent),
-    0 0 0 1px color-mix(in srgb, var(--colors-inspect) 34%, transparent),
-    0 0 22px color-mix(in srgb, var(--colors-inspect) 34%, transparent),
-    0 4px 16px color-mix(in srgb, var(--colors-review) 24%, transparent),
-    0 6px 18px color-mix(in srgb, var(--colors-black) 48%, transparent);
 }
 
 .companion-morph-surface[data-stage="pill"][data-pill-hovered="true"],
 .companion-morph-surface[data-stage="pill"][data-dragging="true"] {
-  box-shadow:
-    inset 0 1px 1.5px color-mix(in srgb, var(--colors-white) 92%, transparent),
-    0 0 0 1px color-mix(in srgb, var(--colors-inspect) 34%, transparent),
-    0 8px 24px color-mix(in srgb, var(--colors-inspect) 28%, transparent),
-    0 3px 12px color-mix(in srgb, var(--colors-review) 22%, transparent),
-    0 3px 8px var(--glass-shadow-popup);
-}
-
-:root[data-theme="dark"] .companion-morph-surface[data-stage="pill"][data-pill-hovered="true"],
-:root[data-theme="dark"] .companion-morph-surface[data-stage="pill"][data-dragging="true"] {
-  box-shadow:
-    inset 0 1px 1.5px color-mix(in srgb, var(--colors-white) 24%, transparent),
-    0 0 0 1px color-mix(in srgb, var(--colors-inspect) 52%, transparent),
-    0 0 28px color-mix(in srgb, var(--colors-inspect) 48%, transparent),
-    0 4px 20px color-mix(in srgb, var(--colors-review) 34%, transparent),
-    0 8px 24px color-mix(in srgb, var(--colors-black) 56%, transparent);
+  box-shadow: var(--companion-pill-hover-shadow);
 }
 
 .companion-morph-surface[data-stage="pill"][data-draggable="true"] {
@@ -258,11 +215,7 @@
 }
 
 .companion-pill-btn:hover {
-  background: color-mix(in srgb, var(--colors-inspect) 6%, transparent);
-}
-
-:root[data-theme="dark"] .companion-pill-btn:hover {
-  background: color-mix(in srgb, var(--colors-white) 6%, transparent);
+  background: var(--companion-pill-btn-hover);
 }
 
 .companion-pill-ask-dot {
@@ -273,7 +226,7 @@
   block-size: 9px;
   border-radius: var(--rounded-full);
   background: var(--colors-warning);
-  border: 1.5px solid var(--colors-surface);
+  box-shadow: 0 0 0 1.5px var(--colors-surface);
 }
 
 .companion-pill-btn[data-voice-ready="true"] {
@@ -373,7 +326,7 @@
 
 .companion-style-diff-after {
   color: var(--colors-text);
-  font-weight: 500;
+  font-weight: var(--font-weight-medium);
   font-family: var(--typography-mono-family);
   max-inline-size: 96px;
 }
@@ -390,7 +343,7 @@
   background: transparent;
   color: var(--colors-text-secondary);
   font: var(--typography-caption);
-  font-weight: 500;
+  font-weight: var(--font-weight-medium);
   cursor: pointer;
   transition: background-color var(--motion-fast) var(--ease-out), color var(--motion-fast) var(--ease-out);
 }
@@ -513,45 +466,28 @@ html[data-input-modality="keyboard"] .companion-delete-draft-btn:focus-visible {
 .companion-capsule-icon-btn {
   padding: 0;
   color: color-mix(in srgb, var(--colors-text) 82%, transparent);
-  background: color-mix(in srgb, var(--colors-text) 6%, transparent);
+  background: var(--surface-input-bg);
   border: 0;
   border-radius: var(--rounded-full);
 }
 
-:root[data-theme="dark"] .companion-capsule .companion-capsule-icon-btn.ui-icon-button,
-:root[data-theme="dark"] .companion-capsule-icon-btn {
-  background: color-mix(in srgb, var(--colors-text) 9%, transparent);
-}
-
 .companion-capsule .companion-capsule-icon-btn.ui-icon-button:not(:disabled, [aria-disabled="true"]):hover,
 .companion-capsule-icon-btn:not(:disabled, [aria-disabled="true"]):hover {
-  background: color-mix(in srgb, var(--colors-text) 11%, transparent);
+  background: var(--surface-input-hover-bg);
   color: var(--colors-text);
-}
-
-:root[data-theme="dark"] .companion-capsule .companion-capsule-icon-btn.ui-icon-button:not(:disabled, [aria-disabled="true"]):hover,
-:root[data-theme="dark"] .companion-capsule-icon-btn:not(:disabled, [aria-disabled="true"]):hover {
-  background: color-mix(in srgb, var(--colors-text) 14%, transparent);
 }
 
 .companion-capsule .companion-capsule-icon-btn.ui-icon-button:not(:disabled, [aria-disabled="true"]):active,
 .companion-capsule-icon-btn:not(:disabled, [aria-disabled="true"]):active,
 .companion-capsule .companion-capsule-icon-btn.ui-icon-button[aria-expanded="true"],
 .companion-capsule-icon-btn[aria-expanded="true"] {
-  background: color-mix(in srgb, var(--colors-text) 15%, transparent);
+  background: var(--surface-selected-bg);
   color: var(--colors-text);
-}
-
-:root[data-theme="dark"] .companion-capsule .companion-capsule-icon-btn.ui-icon-button:not(:disabled, [aria-disabled="true"]):active,
-:root[data-theme="dark"] .companion-capsule-icon-btn:not(:disabled, [aria-disabled="true"]):active,
-:root[data-theme="dark"] .companion-capsule .companion-capsule-icon-btn.ui-icon-button[aria-expanded="true"],
-:root[data-theme="dark"] .companion-capsule-icon-btn[aria-expanded="true"] {
-  background: color-mix(in srgb, var(--colors-text) 18%, transparent);
 }
 
 .companion-capsule .companion-capsule-icon-btn.ui-icon-button:is(:disabled, [aria-disabled="true"]),
 .companion-capsule-icon-btn:is(:disabled, [aria-disabled="true"]) {
-  background: color-mix(in srgb, var(--colors-text) 4%, transparent);
+  background: var(--surface-card-subtle);
   color: var(--colors-text-disabled);
   cursor: not-allowed;
 }
@@ -559,17 +495,13 @@ html[data-input-modality="keyboard"] .companion-delete-draft-btn:focus-visible {
 /* 回显 Bot 头像或 Agent 图标时：去掉灰底，内容 100% 撑满圆形按钮容器（仅基于语义属性，零私有覆盖） */
 .companion-capsule .companion-capsule-icon-btn.ui-icon-button[data-has-echo="true"],
 .companion-capsule-icon-btn[data-has-echo="true"],
-:root[data-theme="dark"] .companion-capsule .companion-capsule-icon-btn.ui-icon-button[data-has-echo="true"],
-:root[data-theme="dark"] .companion-capsule-icon-btn[data-has-echo="true"],
 .companion-capsule .companion-capsule-icon-btn.ui-icon-button[data-has-echo="true"]:is(:disabled, [aria-disabled="true"]),
 .companion-capsule-icon-btn[data-has-echo="true"]:is(:disabled, [aria-disabled="true"]) {
   background: transparent;
 }
 
 .companion-capsule .companion-capsule-icon-btn.ui-icon-button[data-has-echo="true"]:not(:disabled, [aria-disabled="true"]):is(:hover, :active, [aria-expanded="true"]),
-.companion-capsule-icon-btn[data-has-echo="true"]:not(:disabled, [aria-disabled="true"]):is(:hover, :active, [aria-expanded="true"]),
-:root[data-theme="dark"] .companion-capsule .companion-capsule-icon-btn.ui-icon-button[data-has-echo="true"]:not(:disabled, [aria-disabled="true"]):is(:hover, :active, [aria-expanded="true"]),
-:root[data-theme="dark"] .companion-capsule-icon-btn[data-has-echo="true"]:not(:disabled, [aria-disabled="true"]):is(:hover, :active, [aria-expanded="true"]) {
+.companion-capsule-icon-btn[data-has-echo="true"]:not(:disabled, [aria-disabled="true"]):is(:hover, :active, [aria-expanded="true"]) {
   background: transparent;
   opacity: 0.86;
 }
@@ -596,11 +528,11 @@ html[data-input-modality="keyboard"] .companion-delete-draft-btn:focus-visible {
 }
 
 .companion-capsule-icon-btn[data-has-echo="true"] .agent-target-icon--bot-initial {
-  font-size: calc(12px * var(--ui-font-scale, 1));
+  font: var(--typography-label);
 }
 
 .companion-capsule-icon-btn[data-has-echo="true"] .agent-target-icon--initial {
-  font-size: calc(12px * var(--ui-font-scale, 1));
+  font: var(--typography-label);
   box-shadow: none;
 }
 
@@ -643,10 +575,7 @@ html[data-input-modality="keyboard"] .companion-delete-draft-btn:focus-visible {
   resize: none;
   background: transparent;
   color: var(--colors-text);
-  font-family: var(--typography-family);
-  font-size: calc(14px * var(--ui-font-scale, 1));
-  font-weight: 400;
-  line-height: 20px;
+  font: var(--typography-body);
 }
 
 .companion-capsule[data-multiline="true"] .companion-capsule-input {
@@ -679,11 +608,7 @@ html[data-input-modality="keyboard"] .companion-delete-draft-btn:focus-visible {
   padding-inline: var(--spacing-sm);
   padding-block-start: 1px;
   padding-block-end: 6px;
-  background: color-mix(in srgb, var(--colors-text) 4.5%, transparent);
-}
-
-:root[data-theme="dark"] .companion-capsule-drawer-wrap > .companion-capsule-drawer {
-  background: color-mix(in srgb, var(--colors-text) 7%, transparent);
+  background: var(--surface-card-subtle);
 }
 
 .companion-capsule-drawer-wrap > .companion-capsule-drawer[data-collapsed="true"] {
@@ -692,11 +617,7 @@ html[data-input-modality="keyboard"] .companion-delete-draft-btn:focus-visible {
 }
 
 .companion-capsule-drawer-wrap > .companion-capsule-drawer[data-collapsed="true"]:hover {
-  background: color-mix(in srgb, var(--colors-text) 7%, transparent);
-}
-
-:root[data-theme="dark"] .companion-capsule-drawer-wrap > .companion-capsule-drawer[data-collapsed="true"]:hover {
-  background: color-mix(in srgb, var(--colors-text) 10%, transparent);
+  background: var(--surface-hover-bg);
 }
 
 .companion-capsule-drawer-wrap > .companion-capsule-drawer .companion-context-drawer-toggle {
@@ -746,10 +667,7 @@ html[data-input-modality="keyboard"] .companion-delete-draft-btn:focus-visible {
 .empty-canvas-chat-title {
   margin: 0;
   color: var(--colors-text);
-  font-family: var(--typography-family);
-  font-size: var(--text-heading-2-size);
-  font-weight: var(--text-heading-2-weight);
-  line-height: var(--text-heading-2-leading);
+  font: var(--typography-panel-title);
   letter-spacing: -0.02em;
 }
 
@@ -805,23 +723,22 @@ html[data-input-modality="keyboard"] .companion-delete-draft-btn:focus-visible {
   gap: var(--spacing-xxs);
   padding: var(--spacing-sm);
   border-radius: var(--rounded-hover-card-item);
-  border: 1px solid transparent;
-  background: var(--fill-hover);
+  border: 0;
+  background: var(--surface-card-subtle);
   color: var(--colors-text);
   text-align: start;
   cursor: pointer;
   font: var(--typography-body-sm);
-  transition: background-color var(--motion-fast) var(--ease-out),
-    border-color var(--motion-fast) var(--ease-out);
+  transition: background-color var(--motion-fast) var(--ease-out);
 }
 
 .companion-ask-option:hover:not(:disabled):not([data-selected="true"]) {
-  background: var(--fill-selected);
+  background: var(--surface-hover-bg);
 }
 
 .companion-ask-option[data-selected="true"] {
-  border-color: var(--colors-primary);
-  background: var(--fill-selected);
+  background: var(--surface-selected-bg);
+  font-weight: var(--font-weight-semibold);
 }
 
 .companion-ask-footer {
@@ -923,8 +840,7 @@ html[data-input-modality="keyboard"] .companion-delete-draft-btn:focus-visible {
   color: var(--colors-on-primary);
   box-shadow: 0 0 0 1.5px var(--colors-cursor-outline);
   font: var(--typography-caption);
-  font-size: calc(11px * var(--ui-font-scale, 1));
-  font-weight: 600;
+  font-weight: var(--font-weight-semibold);
   font-variant-numeric: tabular-nums;
 }
 

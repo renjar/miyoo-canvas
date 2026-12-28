@@ -486,8 +486,8 @@ test('颜色输入组内嵌文本输入清除重复底色与内阴影，且覆�
   const controls = await readFile(path.join(canvasRoot, 'src/ui/controls.jsx'), 'utf8');
   const canvasThemeCss = await readFile(path.join(canvasRoot, '../../node_modules/@zhoujieh/miyoo-design/themes/canvas/canvas.css'), 'utf8');
   const genericRule = /:is\(\[data-astryx-theme='canvas'\],\s*\.ui-anchored-panel\)\s*:is\([^)]*\.astryx-text-input[^)]*\)\s*\{\s*background-color:\s*var\(--surface-input-bg\);/;
-  const colorFieldReset = /\.ui-panel-grid\s+\.canvas-inspector-color-field\s+\.astryx-text-input\s*\{[^}]*background-color:\s*transparent;\s*box-shadow:\s*none;/;
+  const colorFieldReset = /\.ui-panel-grid\s+\.canvas-inspector-color-field\s+\.ui-input\s*\{[^}]*background-color:\s*transparent;\s*box-shadow:\s*none;/;
   assert.match(controls, /import '@zhoujieh\/miyoo-design\/themes\/canvas\.css';/, 'controls.jsx 须引入单源 canvas.css');
   assert.match(canvasThemeCss, genericRule, '通用控件底色规则须已下沉至 canvas.css 原生皮肤');
-  assert.match(shell, colorFieldReset, '颜色输入组内 .astryx-text-input 应声明 background-color: transparent 与 box-shadow: none');
+  assert.match(shell, colorFieldReset, '颜色输入组内 .ui-input 应声明 background-color: transparent 与 box-shadow: none');
 });

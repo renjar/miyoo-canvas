@@ -41,6 +41,7 @@ export function ReviewAuthorEditor({
   error: controlledError,
   onErrorChange,
   showHeader = true,
+  layout = 'vertical',
   defaultName = '我',
 }) {
   const [internalError, setInternalError] = useState('');
@@ -68,6 +69,36 @@ export function ReviewAuthorEditor({
     }
   }
 
+  const portraitGrid = (
+    <div id={avatarGroupId} className="review-portrait-grid" role="group" aria-label="预设头像">
+      {PRESET_PORTRAITS.map(preset => {
+        const selected = avatar?.kind === 'preset' && avatar.id === preset.id;
+        return <button key={preset.id} type="button" className="review-portrait-option"
+          data-portrait-id={preset.id} data-selected={selected ? 'true' : undefined}
+          aria-label={preset.label} aria-pressed={selected}
+          disabled={disabled || uploading}
+          onClick={() => { setError(''); onSelectPreset?.(preset.id); }}>
+          <ReviewAvatar name={name} src={preset.src} size={32} />
+        </button>;
+      })}
+      <IconButton
+        size="sm"
+        variant="ghost"
+        className="review-portrait-option review-portrait-upload"
+        data-testid="review-avatar-upload"
+        data-selected={isCustomUpload ? 'true' : undefined}
+        label="上传头像"
+        tooltip="上传头像"
+        aria-pressed={isCustomUpload}
+        isDisabled={disabled || uploading}
+        onClick={() => fileInputRef.current?.click()}
+        icon={<Glyph name="Plus" size={16} />}
+      />
+    </div>
+  );
+
+  const nameValue = name === defaultName && profile?.rawName === '' ? '' : (profile?.rawName ?? name);
+
   return <VStack gap={1.5} className="review-author-popover" data-testid="review-author-popover">
     {showHeader && <HStack gap={1} align="center">
       <ReviewAvatar name={name} avatar={avatar} size={32} />
@@ -76,39 +107,33 @@ export function ReviewAuthorEditor({
         <Text type="caption" color="secondary">标记、评论、回复与修改单保持同步</Text>
       </VStack>
     </HStack>}
-    <FormLayout>
-      <TextInput size="sm" width="100%" label="昵称"
-        value={name === defaultName && profile?.rawName === '' ? '' : (profile?.rawName ?? name)}
-        placeholder={defaultName} isDisabled={disabled} onChange={value => onChangeName?.(value)} />
-      <FormField label="头像" inputID={avatarGroupId} isGroupLabel width="100%"
-        status={error ? { type: 'error', message: error } : undefined}>
-        <div id={avatarGroupId} className="review-portrait-grid" role="group" aria-label="预设头像">
-          {PRESET_PORTRAITS.map(preset => {
-            const selected = avatar?.kind === 'preset' && avatar.id === preset.id;
-            return <button key={preset.id} type="button" className="ui-icon-button review-portrait-option"
-              data-portrait-id={preset.id} data-selected={selected || undefined}
-              aria-label={preset.label} aria-pressed={selected}
-              disabled={disabled || uploading}
-              onClick={() => { setError(''); onSelectPreset?.(preset.id); }}>
-              <ReviewAvatar name={name} src={preset.src} size={32} />
-            </button>;
-          })}
-          <IconButton
-            size="sm"
-            variant="ghost"
-            className="review-portrait-option review-portrait-upload"
-            data-testid="review-avatar-upload"
-            data-selected={isCustomUpload || undefined}
-            label="上传头像"
-            tooltip="上传头像"
-            aria-pressed={isCustomUpload}
-            isDisabled={disabled || uploading}
-            onClick={() => fileInputRef.current?.click()}
-            icon={<Glyph name="Plus" size={16} />}
-          />
+    {layout === 'horizontal' ? (
+      <div className="global-settings-fields-stack">
+        <div className="global-settings-row">
+          <span className="global-settings-field-label">昵称</span>
+          <TextInput size="lg" width="100%" label="昵称" isLabelHidden
+            value={nameValue} placeholder={defaultName} isDisabled={disabled}
+            onChange={value => onChangeName?.(value)} />
         </div>
-      </FormField>
-    </FormLayout>
+        <div className="global-settings-row">
+          <span className="global-settings-field-label">头像</span>
+          <VStack gap={0.5}>
+            {portraitGrid}
+            {error && <Text type="caption" color="danger">{error}</Text>}
+          </VStack>
+        </div>
+      </div>
+    ) : (
+      <FormLayout>
+        <TextInput size="lg" width="100%" label="昵称"
+          value={nameValue} placeholder={defaultName} isDisabled={disabled}
+          onChange={value => onChangeName?.(value)} />
+        <FormField label="头像" inputID={avatarGroupId} isGroupLabel width="100%"
+          status={error ? { type: 'error', message: error } : undefined}>
+          {portraitGrid}
+        </FormField>
+      </FormLayout>
+    )}
     <input ref={fileInputRef} type="file" accept={AVATAR_ACCEPT} hidden
       aria-label="上传自定义头像" onChange={handleFileChange} />
     {isCustomUpload && onResetAvatar && <HStack gap={1} align="center" justify="end">

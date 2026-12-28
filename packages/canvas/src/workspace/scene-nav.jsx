@@ -1,9 +1,9 @@
 import React, { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
 import { DndContext, DragOverlay, MeasuringStrategy, MouseSensor, TouchSensor, pointerWithin, rectIntersection, useDroppable, useSensor, useSensors } from '@dnd-kit/core';
 import { SortableContext, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable';
 import { Glyph } from '../ui/icons';
-import { ContextMenu, SideNavSection, Tooltip } from '../ui/controls';
+import { OverlayPortal } from '../ui';
+import { ContextMenu, SideNavSection, Tooltip, canvasTheme } from '../ui/controls';
 import { LayoutGroup, animateMotionValue, motion, reducedMotion, useMotionValue } from '../ui/motion';
 import { collectVisibleNavSceneIds, handleSceneNavKeyDown, shouldJumpHighlightPill } from '../ui/use-sliding-highlight.mjs';
 import { usePanelState } from '../ui/use-panel-state';
@@ -703,9 +703,9 @@ export function Scenes({
             })}
           </SideNavSection>
         </LayoutGroup>
-        {typeof document !== 'undefined' && typeof createPortal === 'function'
-          ? createPortal(overlayNode, document.body)
-          : overlayNode}
+        <OverlayPortal theme={canvasTheme} disabled={typeof document === 'undefined'}>
+          {overlayNode}
+        </OverlayPortal>
       </DndContext>
     </nav>
   );

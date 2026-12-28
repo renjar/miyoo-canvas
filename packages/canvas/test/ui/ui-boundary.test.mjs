@@ -188,7 +188,7 @@ test('棘轮门禁：未登记 CSS 禁止任何 .astryx-* 覆盖，存量基线�
   const okErrors = await withTempSrc({
     'inspector/comment-only.css': '/* .astryx-button { opacity: 1; } */\n.panel { color: var(--colors-text); }\n',
     'ui/new-clean.css': '/* .astryx-popover */\n.ui-clean { color: var(--colors-text); }\n',
-    'flow/flow-links.css': '.flow-link .astryx-badge { color: var(--colors-text); }\n',
+    'flow/flow-links.css': '.flow-link { color: var(--colors-text); }\n',
     'review/review-inline.css': '.review-box { color: var(--colors-text); }\n',
     'ui/icons.css': Array.from({ length: astryxSelectorBaseline['ui/icons.css'] }, (_, i) => `.astryx-icon-${i} { display: inline-flex; }`).join('\n'),
   }, uiBoundaryViolations);
@@ -197,14 +197,14 @@ test('棘轮门禁：未登记 CSS 禁止任何 .astryx-* 覆盖，存量基线�
   const badErrors = await withTempSrc({
     'inspector/new-override.css': '.panel .astryx-button { padding: 0; }\n',
     'ui/new-override.css': '.astryx-dialog, .astryx-popover { padding: 0; }\n',
-    'flow/flow-links.css': '.flow-link .astryx-badge, .flow-link .astryx-tag { color: var(--colors-text); }\n',
+    'flow/flow-links.css': '.flow-link .astryx-badge { color: var(--colors-text); }\n',
     'ui/icons.css': Array.from({ length: astryxSelectorBaseline['ui/icons.css'] + 1 }, (_, i) => `.astryx-icon-${i} { display: inline-flex; }`).join('\n'),
   }, uiBoundaryViolations);
 
   assert.deepEqual(badErrors, [
-    'flow/flow-links.css .astryx-* 内部类名覆盖超出存量棘轮上限（当前 2 处，上限 1 处）',
+    'flow/flow-links.css 禁止新增 .astryx-* 内部类名覆盖（发现 1 处）',
     'inspector/new-override.css 禁止新增 .astryx-* 内部类名覆盖（发现 1 处）',
-    'ui/icons.css .astryx-* 内部类名覆盖超出存量棘轮上限（当前 6 处，上限 5 处）',
+    `ui/icons.css .astryx-* 内部类名覆盖超出存量棘轮上限（当前 ${astryxSelectorBaseline['ui/icons.css'] + 1} 处，上限 ${astryxSelectorBaseline['ui/icons.css']} 处）`,
     'ui/new-override.css 禁止新增 .astryx-* 内部类名覆盖（发现 2 处）',
   ]);
 });
@@ -269,16 +269,19 @@ test('L1 棘轮与按需豁免：motion.css 仅豁免过渡/keyframes，primitiv
   ]);
 });
 
-test('L2 棘轮：存量文件只减不增', async () => {
+test('L2 棘轮：存量已清零，全仓零容忍字阶违规', async () => {
+  assert.deepEqual(fontTokenBaseline, {});
   const badErrors = await withTempSrc({
-    'review/review-inline.css': Array.from({ length: fontTokenBaseline['review/review-inline.css'] + 1 }, (_, i) => `.r-${i} { font-weight: 600; }`).join('\n'),
+    'review/review-inline.css': '.r-0 { font-weight: 600; }\n',
   }, uiBoundaryViolations);
   assert.deepEqual(badErrors, [
-    'review/review-inline.css 字阶违规（裸字号/calc()/裸数字 font-weight/硬编码字体族）超出存量棘轮上限（当前 2 处，上限 1 处）',
+    'review/review-inline.css 禁止新增 字阶违规（裸字号/calc()/裸数字 font-weight/硬编码字体族）（发现 1 处）',
   ]);
 });
 
 test('L3 拦截局部暗色主题补丁与双套 Token 混用，放行统一新 Token 与 tokens.css', async () => {
+  assert.deepEqual(darkThemePatchBaseline, {});
+  assert.deepEqual(dualTokenBaseline, {});
   const okErrors = await withTempSrc({
     'tokens.css': ':root[data-theme="dark"] { --colors-text: #F4F4F5; --color-text-primary: #F4F4F5; }\n',
     'panel/unified.css': '.p { color: var(--color-text-primary); background: var(--surface-card-bg); border-color: var(--status-info-fg); fill: var(--chart-series-1); font: var(--typography-body); }\n',
@@ -291,20 +294,20 @@ test('L3 拦截局部暗色主题补丁与双套 Token 混用，放行统一新 
     'panel/mix-color.css': '.x { color: var(--color-text-primary); background: var(--colors-surface); }\n',
     'panel/mix-radius.css': '.y { --a: var(--radius-element); --b: var(--rounded-sm); }\n',
     'panel/mix-font.css': '.z { font-size: var(--font-size-base); font: var(--typography-body); }\n',
-    'ui/agent-presence.css': Array.from({ length: darkThemePatchBaseline['ui/agent-presence.css'] + 1 }, (_, i) => `[data-theme="dark"] .a-${i} { color: var(--colors-text); }`).join('\n')
-      + '\n.m { color: var(--color-text-primary); background: var(--colors-surface); border-radius: var(--radius-element); padding: var(--rounded-sm); }\n',
+    'ui/agent-presence.css': '[data-theme="dark"] .a-0 { color: var(--colors-text); }\n.m { color: var(--color-text-primary); background: var(--colors-surface); }\n',
   }, uiBoundaryViolations);
   assert.deepEqual(badErrors, [
     'panel/dark-attr.css 禁止新增 局部暗色主题补丁（发现 3 处）',
     'panel/mix-color.css 禁止新增 双套 Token 混用（发现 1 处）',
     'panel/mix-font.css 禁止新增 双套 Token 混用（发现 1 处）',
     'panel/mix-radius.css 禁止新增 双套 Token 混用（发现 1 处）',
-    `ui/agent-presence.css 双套 Token 混用超出存量棘轮上限（当前 2 处，上限 ${dualTokenBaseline['ui/agent-presence.css']} 处）`,
-    `ui/agent-presence.css 局部暗色主题补丁超出存量棘轮上限（当前 2 处，上限 ${darkThemePatchBaseline['ui/agent-presence.css']} 处）`,
+    'ui/agent-presence.css 禁止新增 双套 Token 混用（发现 1 处）',
+    'ui/agent-presence.css 禁止新增 局部暗色主题补丁（发现 1 处）',
   ]);
 });
 
 test('L4 拦截 !important 与可见 border 盒框/硬分割线，放行 0/none/transparent 与白名单选择器', async () => {
+  assert.deepEqual(importantBaseline, {});
   const okErrors = await withTempSrc({
     'tokens.css': ':root { --colors-border: #E4E4E7; }\n',
     'panel/borderless.css': [
@@ -326,36 +329,36 @@ test('L4 拦截 !important 与可见 border 盒框/硬分割线，放行 0/none/
       '.sec { border-block-start: 1px solid var(--colors-border); }',
       '.imp { color: var(--colors-text) !important; }',
     ].join('\n'),
-    'ui/service-login.css': '.a { border: 1px solid var(--colors-border); }\n.b { border-top: 1px solid var(--colors-border); }\n',
-    'ui/branched-menu.css': '.a { color: var(--colors-text) !important; }\n.b { display: block !important; }\n',
+    'workspace.css': Array.from({ length: visibleBorderBaseline['workspace.css'] + 1 }, (_, i) => `.w-${i} { border: 1px solid var(--colors-border); }`).join('\n'),
+    'ui/branched-menu.css': '.a { color: var(--colors-text) !important; }\n',
   }, uiBoundaryViolations);
   assert.deepEqual(badErrors, [
     'panel/bad-border.css 禁止新增 !important 声明（发现 1 处）',
     'panel/bad-border.css 禁止新增 可见 border 盒框/硬分割线（发现 3 处）',
     'tokens.css 禁止新增 !important 声明（发现 1 处）',
-    `ui/branched-menu.css !important 声明超出存量棘轮上限（当前 2 处，上限 ${importantBaseline['ui/branched-menu.css']} 处）`,
-    `ui/service-login.css 可见 border 盒框/硬分割线超出存量棘轮上限（当前 2 处，上限 ${visibleBorderBaseline['ui/service-login.css']} 处）`,
+    'ui/branched-menu.css 禁止新增 !important 声明（发现 1 处）',
+    `workspace.css 可见 border 盒框/硬分割线超出存量棘轮上限（当前 ${visibleBorderBaseline['workspace.css'] + 1} 处，上限 ${visibleBorderBaseline['workspace.css']} 处）`,
   ]);
 });
 
-test('L5 拦截未包裹 MiYooProvider/OverlayPortal 的裸 createPortal，放行安全挂载与存量棘轮', async () => {
+test('L5 拦截未包裹 MiYooProvider/OverlayPortal 的裸 createPortal，存量已清零', async () => {
+  assert.deepEqual(rawPortalBaseline, {});
   const okErrors = await withTempSrc({
     'panel/safe-provider.jsx': 'export const A = () => createPortal(<MiYooProvider><div /></MiYooProvider>, document.body);\n',
     'panel/safe-overlay.jsx': 'export const B = () => <OverlayPortal><div /></OverlayPortal>;\n',
     'panel/safe-anchored.jsx': 'export const C = () => <AnchoredPanel><div /></AnchoredPanel>;\n',
     'panel/comment-only.jsx': '// createPortal(<div />, document.body)\nexport const D = () => null;\n',
-    'workspace/scene-nav.jsx': 'export const E = () => createPortal(<div />, document.body);\n',
   }, uiBoundaryViolations);
   assert.deepEqual(okErrors, []);
 
   const badErrors = await withTempSrc({
     'panel/new-raw-portal.jsx': 'export const Bad = () => createPortal(<div />, document.body);\n',
     'panel/new-raw-target.tsx': 'export const Bad2 = ({ el }) => createPortal(<Modal />, el);\n',
-    'workspace/scene-nav.jsx': 'export const A = () => createPortal(<div />, document.body);\nexport const B = () => createPortal(<span />, document.body);\n',
+    'workspace/scene-nav.jsx': 'export const A = () => createPortal(<div />, document.body);\n',
   }, uiBoundaryViolations);
   assert.deepEqual(badErrors, [
     'panel/new-raw-portal.jsx 禁止新增 未包裹 MiYooProvider 的裸 createPortal 调用（发现 1 处）',
     'panel/new-raw-target.tsx 禁止新增 未包裹 MiYooProvider 的裸 createPortal 调用（发现 1 处）',
-    `workspace/scene-nav.jsx 未包裹 MiYooProvider 的裸 createPortal 调用超出存量棘轮上限（当前 2 处，上限 ${rawPortalBaseline['workspace/scene-nav.jsx']} 处）`,
+    'workspace/scene-nav.jsx 禁止新增 未包裹 MiYooProvider 的裸 createPortal 调用（发现 1 处）',
   ]);
 });

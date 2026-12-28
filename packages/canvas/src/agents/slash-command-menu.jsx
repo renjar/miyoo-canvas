@@ -9,8 +9,9 @@ import React, {
   useRef,
   useState,
 } from 'react';
-import { createPortal } from 'react-dom';
 import { Glyph } from '../ui/icons';
+import { OverlayPortal } from '../ui';
+import { canvasTheme } from '../ui/controls';
 import { animateMotionValue, motion, MOTION_DURATION, MOTION_EASE, MOTION_PRESETS, useMotionValue, useReducedMotion } from '../ui/motion';
 import {
   applySlashSelection,
@@ -593,7 +594,7 @@ export const SlashCommandMenu = forwardRef(function SlashCommandMenu({
   );
 
   if (usePortal) {
-    return createPortal(menuNode, document.body);
+    return <OverlayPortal theme={canvasTheme}>{menuNode}</OverlayPortal>;
   }
   return menuNode;
 });
