@@ -201,7 +201,7 @@ export function defineProjectRoute(spec) {
     ? spec.match
     : compilePatternMatcher(/** @type {RoutePattern} */ (spec.pattern));
   const publicPolicy = validatePublicPolicy(id, spec.publicPolicy);
-  if (spec.handle !== undefined && typeof spec.handle !== 'function') {
+  if (spec.handle !== undefined && spec.handle !== null && typeof spec.handle !== 'function') {
     throw new TypeError(`项目路由 "${id}" 的 handle 必须为函数`);
   }
   return Object.freeze({

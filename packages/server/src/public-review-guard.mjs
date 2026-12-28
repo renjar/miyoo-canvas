@@ -1,7 +1,12 @@
+// @ts-check
 import { createHash } from 'node:crypto';
 import { stripPublicAnchorFields } from '@miyoo/schema/element-anchor';
 import { summarizeIdentities } from './identities.mjs';
 import { isValidSlug } from './project-location.mjs';
+import {
+  PROJECT_ROUTE_REGISTRY,
+  createPublicProjectRouteChecker,
+} from './project-routes-registry.mjs';
 import { redactHeadersAndSecrets } from './public-redaction.mjs';
 
 export const LOCAL_CAPABILITIES = Object.freeze([
@@ -27,6 +32,10 @@ export const PUBLIC_COMMENTER_CAPABILITIES = Object.freeze([
 const UI_ASSET_RE = /^\/ui\/[\w.-]+\.(?:js|css|svg|png|woff2?|ttf)$/;
 const ABSOLUTE_PATH_RE = /(?:\/(?:Users|home|srv|var|tmp|private|etc|opt|root|Volumes)\/[^\s"'`<>)]+|[A-Za-z]:\\[^\s"'`<>)]+)/g;
 
+/**
+ * @param {{ isPublicReview: boolean, role?: string | null }} params
+ * @returns {string[]}
+ */
 export function capabilitiesFor({ isPublicReview, role = null }) {
   if (!isPublicReview) return [...LOCAL_CAPABILITIES];
   if (role === 'commenter') return [...PUBLIC_COMMENTER_CAPABILITIES];
@@ -36,6 +45,8 @@ export function capabilitiesFor({ isPublicReview, role = null }) {
 
 /**
  * 公网评审模式根路径 Default-Deny 白名单：仅放行静态 UI 资源与合法项目入口 `/<slug>...`。
+ * @param {string} method
+ * @param {string} pathname
  */
 export function checkPublicRootRoute(method, pathname) {
   if (UI_ASSET_RE.test(pathname)) {
@@ -60,114 +71,15 @@ export function checkPublicRootRoute(method, pathname) {
 }
 
 /**
- * 公网评审模式项目内路由 Default-Deny 白名单：除显式白名单外一律物理拒绝（403/404）。
+ * 公网评审模式项目内路由 Default-Deny 白名单：由 `PROJECT_ROUTE_REGISTRY` 单一真源编译派生，
+ * 除显式白名单外一律物理拒绝（403/404）。
  */
-export function checkPublicProjectRoute(method, subpath) {
-  if (subpath === '/') {
-    return method === 'GET'
-      ? { allowed: true, auth: 'page' }
-      : { allowed: false, status: 405, allow: 'GET' };
-  }
-  if (subpath === '/api/auth') {
-    return method === 'POST'
-      ? { allowed: true, auth: 'login', rateKey: 'auth' }
-      : { allowed: false, status: 405, allow: 'POST' };
-  }
-  if (subpath === '/api/auth/logout') {
-    return method === 'POST'
-      ? { allowed: true, auth: 'logout', rateKey: 'auth' }
-      : { allowed: false, status: 405, allow: 'POST' };
-  }
-  if (subpath.startsWith('/assets/')) {
-    return method === 'GET' || method === 'HEAD'
-      ? { allowed: true, auth: 'view' }
-      : { allowed: false, status: 405, allow: 'GET, HEAD' };
-  }
-  if (subpath === '/api/canvas') {
-    return method === 'GET'
-      ? { allowed: true, auth: 'view' }
-      : { allowed: false, status: 403 };
-  }
-  if (subpath === '/api/project-icon') {
-    return method === 'GET' || method === 'HEAD'
-      ? { allowed: true, auth: 'view' }
-      : { allowed: false, status: 405, allow: 'GET, HEAD' };
-  }
-  if (subpath === '/api/native-surfaces' || subpath === '/api/miniapp-sandbox') {
-    return method === 'GET'
-      ? { allowed: true, auth: 'view' }
-      : { allowed: false, status: 403 };
-  }
-  if (subpath === '/api/requirement-board') {
-    return method === 'GET'
-      ? { allowed: true, auth: 'view' }
-      : { allowed: false, status: 403 };
-  }
-  if (subpath === '/api/requirement-board/metrics') {
-    return { allowed: false, status: 403 };
-  }
-  if (subpath === '/api/events') {
-    return method === 'GET'
-      ? { allowed: true, auth: 'view', rateKey: 'sse' }
-      : { allowed: false, status: 403 };
-  }
-  if (subpath === '/api/frame-context') {
-    return method === 'POST'
-      ? { allowed: true, auth: 'view' }
-      : { allowed: false, status: 403 };
-  }
-  if (subpath === '/api/annotations/media') {
-    if (method === 'GET' || method === 'HEAD') {
-      return { allowed: true, auth: 'view' };
-    }
-    if (method === 'POST') {
-      return { allowed: true, auth: 'write', rateKey: 'media' };
-    }
-    return { allowed: false, status: 403 };
-  }
-  if (subpath === '/api/snapshot-image') {
-    return method === 'POST'
-      ? { allowed: true, auth: 'view', rateKey: 'snapshot-image' }
-      : { allowed: false, status: 403 };
-  }
-  if (subpath === '/api/snapshot-asset') {
-    return method === 'POST'
-      ? { allowed: true, auth: 'view', rateKey: 'snapshot-asset' }
-      : { allowed: false, status: 403 };
-  }
-  if (subpath === '/api/voice/summarize') {
-    return method === 'POST'
-      ? { allowed: true, auth: 'write', rateKey: 'voice' }
-      : { allowed: false, status: 403 };
-  }
-  if (subpath === '/api/voice/stt-browser' || subpath.startsWith('/api/voice/stt-browser/')) {
-    return { allowed: false, status: 403 };
-  }
-  if (subpath === '/api/docs-browser' || subpath.startsWith('/api/docs-browser/')) {
-    return { allowed: false, status: 403 };
-  }
-  if (subpath === '/api/agent-capabilities' || subpath.startsWith('/api/agent-capabilities/')) {
-    return { allowed: false, status: 403 };
-  }
-  if (subpath === '/api/ask-user' || subpath.startsWith('/api/ask-user/') || subpath === '/api/threads') {
-    return { allowed: false, status: 403 };
-  }
-  if (subpath === '/api/annotations') {
-    return method === 'PATCH'
-      ? { allowed: true, auth: 'write', rateKey: 'annotations' }
-      : { allowed: false, status: 403 };
-  }
-  if (subpath === '/api/sync/annotations') {
-    return method === 'GET' || method === 'PUT'
-      ? { allowed: true, auth: 'sync', rateKey: 'sync' }
-      : { allowed: false, status: 405, allow: 'GET, PUT' };
-  }
-  return {
-    allowed: false,
-    status: subpath === '/api' || subpath.startsWith('/api/') ? 403 : 404,
-  };
-}
+export const checkPublicProjectRoute = createPublicProjectRouteChecker(PROJECT_ROUTE_REGISTRY);
 
+/**
+ * @param {string} text
+ * @param {string[]} [knownDirs]
+ */
 function scrubHostPaths(text, knownDirs = []) {
   if (typeof text !== 'string' || !text) return text;
   let out = text;
@@ -182,6 +94,8 @@ function scrubHostPaths(text, knownDirs = []) {
 /**
  * 公网评审模式编辑/冲突响应脱敏：递归剥离 `body.data` 中的 `sourceHint`/堆栈/本机目录，
  * 并对 `body.diagnostics` 与错误消息应用宿主机路径与凭据脱敏。
+ * @param {any} body
+ * @param {{ knownDirs?: string[] }} [opts]
  */
 export function sanitizePublicEditResponseBody(body, { knownDirs = [] } = {}) {
   if (!body || typeof body !== 'object' || Array.isArray(body)) return body;
@@ -190,7 +104,7 @@ export function sanitizePublicEditResponseBody(body, { knownDirs = [] } = {}) {
     next.data = stripPublicAnchorFields(next.data, { knownDirs });
   }
   if (Array.isArray(next.diagnostics)) {
-    next.diagnostics = next.diagnostics.map(item => (
+    next.diagnostics = next.diagnostics.map((/** @type {any} */ item) => (
       item && typeof item === 'object'
         ? {
             ...item,
@@ -207,14 +121,60 @@ export function sanitizePublicEditResponseBody(body, { knownDirs = [] } = {}) {
   return next;
 }
 
+/** @param {any} session */
 function deriveViewerScope(session) {
   const visitorKey = typeof session?.visitorKey === 'string' ? session.visitorKey.trim() : '';
   if (!visitorKey) return null;
   return createHash('sha256').update(`miyoo-viewer-scope:${visitorKey}`).digest('hex').slice(0, 16);
 }
 
+/** @param {any} doc */
+function stripPublicCanvasTransientFields(doc) {
+  if (!doc || typeof doc !== 'object') return doc ?? null;
+  if (!Array.isArray(doc.scenes)) return doc;
+  let mutated = false;
+  const scenes = doc.scenes.map((/** @type {any} */ scene) => {
+    if (!scene || typeof scene !== 'object') return scene;
+    const keys = Object.keys(scene);
+    if (!keys.some(key => key === 'x-agent-status' || key.startsWith('x-agent-'))) return scene;
+    mutated = true;
+    /** @type {Record<string, any>} */
+    const cleaned = {};
+    for (const key of keys) {
+      if (key === 'x-agent-status' || key.startsWith('x-agent-')) continue;
+      cleaned[key] = scene[key];
+    }
+    return cleaned;
+  });
+  return mutated ? { ...doc, scenes } : doc;
+}
+
+/**
+ * @param {any} doc
+ * @param {string[]} knownDirs
+ */
+function sanitizePublicCanvasDoc(doc, knownDirs) {
+  if (!doc || typeof doc !== 'object') return doc ?? null;
+  return stripPublicAnchorFields(stripPublicCanvasTransientFields(doc), { knownDirs });
+}
+
 /**
  * 组装 `/<slug>/api/canvas` 响应体与统一能力门控 runtime 对象，并在公网模式下彻底剔除宿主机路径。
+ * @param {{
+ *   data: any,
+ *   routing: any,
+ *   meta: any,
+ *   oversizedServices?: any[],
+ *   layoutExternalChange?: any,
+ *   isPublicReview?: boolean,
+ *   session?: any,
+ *   sessionSecret?: string | null,
+ *   maxMediaBytes?: number | null,
+ *   voiceSummarizeEnabled?: boolean,
+ *   voiceRuntime?: any,
+ *   browserStt?: any,
+ *   projectIcon?: any,
+ * }} params
  */
 export function buildCanvasApiResponse({
   data,
@@ -235,7 +195,7 @@ export function buildCanvasApiResponse({
   const capabilities = capabilitiesFor({ isPublicReview, role: session?.role ?? null });
   const viewerAuthorId = isPublicReview ? (session?.viewerAuthorId ?? null) : null;
   const viewerScope = isPublicReview ? deriveViewerScope(session) : null;
-  const mediaLimitField = Number.isInteger(maxMediaBytes) && maxMediaBytes > 0 ? { maxMediaBytes } : {};
+  const mediaLimitField = Number.isInteger(maxMediaBytes) && /** @type {number} */ (maxMediaBytes) > 0 ? { maxMediaBytes } : {};
   const enabled = voiceRuntime ? Boolean(voiceRuntime.voiceSummarizeEnabled) : Boolean(voiceSummarizeEnabled);
   const voiceCapabilityField = {
     voiceSummarizeEnabled: enabled,
@@ -251,7 +211,7 @@ export function buildCanvasApiResponse({
   const baseSummary = routing?.summary ?? null;
   let runtimeInfo;
   if (isPublicReview) {
-    const safeServices = (baseSummary?.services ?? []).map(service => ({
+    const safeServices = (baseSummary?.services ?? []).map((/** @type {any} */ service) => ({
       id: service.id,
       proxy: service.proxy !== false,
       proxyOrigin: service.proxyOrigin ?? null,
@@ -311,33 +271,9 @@ export function buildCanvasApiResponse({
     };
   }
 
-function stripPublicCanvasTransientFields(doc) {
-  if (!doc || typeof doc !== 'object') return doc ?? null;
-  if (!Array.isArray(doc.scenes)) return doc;
-  let mutated = false;
-  const scenes = doc.scenes.map(scene => {
-    if (!scene || typeof scene !== 'object') return scene;
-    const keys = Object.keys(scene);
-    if (!keys.some(key => key === 'x-agent-status' || key.startsWith('x-agent-'))) return scene;
-    mutated = true;
-    const cleaned = {};
-    for (const key of keys) {
-      if (key === 'x-agent-status' || key.startsWith('x-agent-')) continue;
-      cleaned[key] = scene[key];
-    }
-    return cleaned;
-  });
-  return mutated ? { ...doc, scenes } : doc;
-}
-
-function sanitizePublicCanvasDoc(doc, knownDirs) {
-  if (!doc || typeof doc !== 'object') return doc ?? null;
-  return stripPublicAnchorFields(stripPublicCanvasTransientFields(doc), { knownDirs });
-}
-
   const knownDirs = [meta.projectDir, meta.profileDir].filter(Boolean);
   const diagnostics = Array.isArray(data.diagnostics)
-    ? data.diagnostics.map(item => ({
+    ? data.diagnostics.map((/** @type {any} */ item) => ({
       ...item,
       message: redactHeadersAndSecrets(scrubHostPaths(item.message, knownDirs)),
     }))
