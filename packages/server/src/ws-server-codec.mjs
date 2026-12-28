@@ -1,14 +1,26 @@
+// @ts-check
 import { createHash } from 'node:crypto';
 
 const WS_GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
 const DEFAULT_MAX_PAYLOAD_BYTES = 8 * 1024 * 1024;
 
+/**
+ * @param {string} key
+ * @returns {string}
+ */
 function computeAcceptKey(key) {
   return createHash('sha1').update(`${key}${WS_GUID}`, 'utf8').digest('base64');
 }
 
+/**
+ * @param {number} opcode
+ * @param {Buffer | Uint8Array | string} payloadBuf
+ * @returns {Buffer}
+ */
 function encodeFrame(opcode, payloadBuf) {
-  const payload = Buffer.isBuffer(payloadBuf) ? payloadBuf : Buffer.from(payloadBuf ?? '');
+  const payload = Buffer.isBuffer(payloadBuf)
+    ? payloadBuf
+    : (typeof payloadBuf === 'string' ? Buffer.from(payloadBuf, 'utf8') : Buffer.from(payloadBuf ?? []));
   const len = payload.length;
   let header;
   if (len < 126) {
@@ -29,6 +41,13 @@ function encodeFrame(opcode, payloadBuf) {
   return Buffer.concat([header, payload]);
 }
 
+/**
+ * @param {Buffer} buf
+ * @param {number} start
+ * @param {number} length
+ * @param {number} maskOffset
+ * @returns {Buffer}
+ */
 function decodeMaskedPayload(buf, start, length, maskOffset) {
   const out = Buffer.allocUnsafe(length);
   for (let i = 0; i < length; i += 1) {
@@ -40,6 +59,10 @@ function decodeMaskedPayload(buf, start, length, maskOffset) {
 /**
  * 零外部依赖的轻量 RFC 6455 服务端 WebSocket 升级与帧编解码器。
  * 仅用于本机同源控制与投屏通道（支持文本帧、分片重组、Ping/Pong 与 Close）。
+ * @param {import('./server-types-b.d.mts').HttpRequest | any} request
+ * @param {import('./server-types-b.d.mts').UpgradeSocket | any} socket
+ * @param {Buffer | Uint8Array | null | undefined} head
+ * @param {{ maxPayloadBytes?: number }} [options]
  */
 export function acceptWebSocketUpgrade(request, socket, head, { maxPayloadBytes = DEFAULT_MAX_PAYLOAD_BYTES } = {}) {
   const upgradeHeader = String(request.headers.upgrade ?? '').toLowerCase();
@@ -60,14 +83,23 @@ export function acceptWebSocketUpgrade(request, socket, head, { maxPayloadBytes 
   );
   socket.setNoDelay?.(true);
 
+  /** @type {Set<(message: string | Buffer) => void>} */
   const messageListeners = new Set();
+  /** @type {Set<(code: number, reason: string) => void>} */
   const closeListeners = new Set();
+  /** @type {Buffer} */
   let buffer = Buffer.alloc(0);
+  /** @type {Buffer[]} */
   let fragmentedChunks = [];
   let fragmentedLength = 0;
+  /** @type {number | null} */
   let fragmentedOpcode = null;
   let closed = false;
 
+  /**
+   * @param {number} [code]
+   * @param {string} [reason]
+   */
   function emitClose(code = 1000, reason = '') {
     if (closed) return;
     closed = true;
@@ -78,6 +110,11 @@ export function acceptWebSocketUpgrade(request, socket, head, { maxPayloadBytes 
     messageListeners.clear();
   }
 
+  /**
+   * @param {number} opcode
+   * @param {Buffer | Uint8Array | string} payload
+   * @returns {boolean}
+   */
   function sendRawFrame(opcode, payload) {
     if (closed || socket.destroyed || !socket.writable) return false;
     try {
@@ -190,7 +227,7 @@ export function acceptWebSocketUpgrade(request, socket, head, { maxPayloadBytes 
     }
   }
 
-  socket.on('data', chunk => {
+  socket.on('data', /** @param {Buffer} chunk */ chunk => {
     if (closed) return;
     buffer = buffer.length ? Buffer.concat([buffer, chunk]) : chunk;
     processBuffer();
@@ -205,6 +242,7 @@ export function acceptWebSocketUpgrade(request, socket, head, { maxPayloadBytes 
   }
 
   return {
+    /** @param {any} data */
     send(data) {
       if (typeof data === 'string') return sendRawFrame(0x1, Buffer.from(data, 'utf8'));
       if (Buffer.isBuffer(data)) return sendRawFrame(0x2, data);
@@ -212,10 +250,12 @@ export function acceptWebSocketUpgrade(request, socket, head, { maxPayloadBytes 
     },
     close,
     isOpen: () => !closed && !socket.destroyed && socket.writable,
+    /** @param {(message: string | Buffer) => void} listener */
     onMessage(listener) {
       messageListeners.add(listener);
       return () => messageListeners.delete(listener);
     },
+    /** @param {(code: number, reason: string) => void} listener */
     onClose(listener) {
       closeListeners.add(listener);
       return () => closeListeners.delete(listener);

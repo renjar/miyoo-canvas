@@ -1,3 +1,4 @@
+// @ts-check
 import { randomBytes } from 'node:crypto';
 import net from 'node:net';
 import { readJsonBody } from './runtime-utils.mjs';
@@ -9,8 +10,15 @@ const minTtlMs = 5_000;
 const maxTtlMs = 300_000;
 const fields = ['previewId', 'serviceId', 'origin', 'agentName', 'label', 'ttlMs'];
 const loopbackHosts = new Set(['127.0.0.1', 'localhost', '[::1]']);
+/**
+ * @param {unknown} value
+ * @param {number} min
+ * @param {number} max
+ * @returns {value is string}
+ */
 const chars = (value, min, max) => typeof value === 'string' && [...value].length >= min && [...value].length <= max;
 
+/** @param {unknown} value @returns {value is string} */
 export const validPreviewId = value =>
   typeof value === 'string' &&
   value.length >= 2 &&
@@ -18,6 +26,7 @@ export const validPreviewId = value =>
   !value.includes('--') &&
   /^(?!xn-)[a-z0-9]+(?:-[a-z0-9]+)*$/.test(value);
 
+/** @param {unknown} value @returns {URL | null} */
 export function loopbackOrigin(value) {
   if (typeof value !== 'string') return null;
   const url = URL.parse(value);
@@ -26,12 +35,14 @@ export function loopbackOrigin(value) {
 }
 
 class PreviewError extends Error {
+  /** @param {number} status @param {string} message */
   constructor(status, message) {
     super(message);
     this.status = status;
   }
 }
 
+/** @returns {Promise<number | null>} */
 export async function probeFreePort() {
   return new Promise(resolve => {
     const srv = net.createServer();
@@ -45,6 +56,7 @@ export async function probeFreePort() {
   });
 }
 
+/** @param {Map<string, any>} existing @returns {string} */
 function generatePreviewId(existing) {
   for (let attempt = 0; attempt < 32; attempt++) {
     const candidate = 'p-' + randomBytes(4).toString('hex');
@@ -53,6 +65,12 @@ function generatePreviewId(existing) {
   throw new PreviewError(500, '无法生成唯一预览 ID');
 }
 
+/**
+ * @param {any} input
+ * @param {any} context
+ * @param {Map<string, any>} existing
+ * @param {{ minTtlMs: number, maxTtlMs: number }} limits
+ */
 function validate(input, context, existing, limits) {
   if (!input || typeof input !== 'object' || Array.isArray(input) || Object.keys(input).some(key => !fields.includes(key))) {
     throw new PreviewError(400, '预览登记字段无效');
@@ -62,7 +80,7 @@ function validate(input, context, existing, limits) {
   const summary = context?.routing?.summary;
   const projectSlug = summary?.slug;
   const service = typeof serviceId === 'string'
-    ? summary?.services?.find(item => item.id === serviceId)
+    ? summary?.services?.find(/** @param {any} item */ item => item.id === serviceId)
     : undefined;
   if (!host || !projectSlug || !service || service.proxy === false) {
     throw new PreviewError(400, 'serviceId 未匹配已启用的代理服务');
@@ -97,12 +115,17 @@ function validate(input, context, existing, limits) {
   };
 }
 
+/**
+ * @param {(snapshot: { previews: any[] }) => void} [broadcast]
+ * @param {{ minTtlMs?: number, maxTtlMs?: number, pruneIntervalMs?: number }} [options]
+ */
 export function createPreviewHub(broadcast = () => {}, options = {}) {
   const limits = {
     minTtlMs: options.minTtlMs ?? minTtlMs,
     maxTtlMs: options.maxTtlMs ?? maxTtlMs,
   };
   const pruneIntervalMs = options.pruneIntervalMs ?? 1000;
+  /** @type {Map<string, any>} */
   const previews = new Map();
 
   function prune(now = Date.now()) {
@@ -129,12 +152,14 @@ export function createPreviewHub(broadcast = () => {}, options = {}) {
   return {
     active,
     snapshot,
+    /** @param {string} id */
     get(id) {
       const entry = previews.get(id);
       if (!entry || entry.expiresAt <= Date.now()) return undefined;
       const { ttlMs: _ttlMs, ...pub } = entry;
       return { ...pub };
     },
+    /** @param {any} input @param {any} context */
     upsert(input, context) {
       const now = Date.now();
       prune(now);
@@ -148,6 +173,7 @@ export function createPreviewHub(broadcast = () => {}, options = {}) {
       const { ttlMs: _ttlMs, ...pub } = record;
       return pub;
     },
+    /** @param {string} id */
     remove(id) {
       if (!validPreviewId(id)) throw new PreviewError(400, 'previewId 格式无效');
       const existed = previews.delete(id);
@@ -161,6 +187,7 @@ export function createPreviewHub(broadcast = () => {}, options = {}) {
   };
 }
 
+/** @param {any} request */
 function readBody(request) {
   return readJsonBody(request, {
     maxBytes,
@@ -171,6 +198,12 @@ function readBody(request) {
   });
 }
 
+/**
+ * @param {any} hub
+ * @param {any} request
+ * @param {string} pathname
+ * @param {{ origin: string, host: string, load: () => Promise<any> }} options
+ */
 export async function handlePreviews(hub, request, pathname, { origin, host, load }) {
   const collection = pathname === '/api/previews';
   const allow = collection ? 'GET, POST' : 'DELETE';

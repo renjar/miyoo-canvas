@@ -1,3 +1,4 @@
+// @ts-check
 import { createHash } from 'node:crypto';
 import { lstat, readFile, realpath } from 'node:fs/promises';
 import path from 'node:path';
@@ -13,6 +14,7 @@ export const MIN_DYNAMIC_GZIP_BYTES = 16 * 1024;
 export const MAX_SYNTHETIC_ETAG_BYTES = 4 * 1024 * 1024;
 export const MAX_SAFE_AREA_CSS_CACHE_ENTRIES = 64;
 
+/** @type {Record<string, string>} */
 const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',
   '.htm': 'text/html; charset=utf-8',
@@ -54,10 +56,12 @@ const HASHED_HEX_ASSET_RE = /(?:^|\/)[^/]+[.-](?=[0-9a-f]{8,}\.)(?=[0-9a-f]*[a-f
 const HASHED_VITE_ASSET_RE = /(?:^|\/)[^/]+[.-](?=[A-Za-z0-9]{8}\.)(?=[A-Za-z0-9]*[0-9])(?=[A-Za-z0-9]*[A-Z])(?=[A-Za-z0-9]*[a-z])[A-Za-z0-9]{8}\.(?:js|mjs|cjs|css|woff2?|png|jpe?g|webp|avif|svg|wasm)$/;
 const COMPRESSIBLE_STATIC_MIME_RE = /^(?:text\/(?:javascript|css|plain|xml)|application\/(?:x-)?javascript|application\/(?:ecmascript|json|xml)|image\/svg\+xml)(?:\s*;|$)/i;
 
+/** @param {unknown} pathname */
 export function isHmrPath(pathname) {
   return typeof pathname === 'string' && HMR_PATH_RE.test(pathname);
 }
 
+/** @param {unknown} pathname @param {{ rewriteCss?: boolean }} [opts] */
 export function isStaticCacheablePath(pathname, { rewriteCss = false } = {}) {
   if (typeof pathname !== 'string' || !pathname) return false;
   if (HMR_PATH_RE.test(pathname)) return false;
@@ -65,12 +69,14 @@ export function isStaticCacheablePath(pathname, { rewriteCss = false } = {}) {
   return !(rewriteCss && /\.css$/i.test(pathname));
 }
 
+/** @param {unknown} pathname */
 export function isHashedImmutableStaticPath(pathname) {
   if (typeof pathname !== 'string' || !pathname || HMR_PATH_RE.test(pathname)) return false;
   return HASHED_HEX_ASSET_RE.test(pathname) || HASHED_VITE_ASSET_RE.test(pathname);
 }
 
 // 上游自己声明 `Vary: Cookie` / `*` 说明响应随登录态变化，不能按「内容哈希恒定」长缓存。
+/** @param {unknown} existingVary */
 function varyBlocksImmutable(existingVary) {
   const raw = Array.isArray(existingVary) ? existingVary.join(',') : String(existingVary ?? '');
   return raw.split(',').some(item => {
@@ -81,12 +87,14 @@ function varyBlocksImmutable(existingVary) {
 
 export const IMMUTABLE_CACHE_CONTROL = 'private, max-age=31536000, immutable';
 
+/** @param {unknown} pathname @param {unknown} upstreamVary */
 export function staticCacheControlFor(pathname, upstreamVary) {
   return isHashedImmutableStaticPath(pathname) && !varyBlocksImmutable(upstreamVary)
     ? IMMUTABLE_CACHE_CONTROL
     : 'private, no-cache';
 }
 
+/** @param {unknown} existing @param {string[]} [required] */
 export function mergeVaryHeader(existing, required = ['Accept-Encoding', 'Cookie']) {
   const raw = Array.isArray(existing) ? existing.join(',') : String(existing ?? '');
   const tokens = raw.split(',').map(item => item.trim()).filter(Boolean);
@@ -103,12 +111,14 @@ export function mergeVaryHeader(existing, required = ['Accept-Encoding', 'Cookie
 
 /**
  * 按已写入的 Cache-Control 合并 Vary：长缓存哈希资源只依赖 Accept-Encoding（内容与 Cookie 无关）；其余保持 Accept-Encoding + Cookie。
+ * @param {Record<string, any>} headers
  */
 export function mergeResponseVary(headers) {
   const immutable = String(headers['cache-control'] ?? '') === IMMUTABLE_CACHE_CONTROL;
   return immutable ? mergeVaryHeader(headers.vary, ['Accept-Encoding']) : mergeVaryHeader(headers.vary);
 }
 
+/** @param {unknown} acceptEncoding */
 export function acceptsGzip(acceptEncoding) {
   if (typeof acceptEncoding !== 'string' || !acceptEncoding.trim()) return false;
   for (const part of acceptEncoding.split(',')) {
@@ -125,12 +135,14 @@ export function acceptsGzip(acceptEncoding) {
   return false;
 }
 
+/** @param {unknown} contentType */
 export function isCompressibleStaticMime(contentType) {
   return typeof contentType === 'string' && COMPRESSIBLE_STATIC_MIME_RE.test(contentType.trim());
 }
 
+/** @param {unknown} etag @returns {string} */
 export function appendGzipEtag(etag) {
-  if (typeof etag !== 'string') return etag;
+  if (typeof etag !== 'string') return String(etag ?? '');
   const trimmed = etag.trim();
   const match = /^(W\/)?"([^"]*)"$/.exec(trimmed);
   if (!match) return etag;
@@ -139,6 +151,7 @@ export function appendGzipEtag(etag) {
   return `${weak}"${inner}-gz"`;
 }
 
+/** @param {unknown} ifNoneMatchHeader */
 export function normalizeUpstreamIfNoneMatch(ifNoneMatchHeader) {
   if (typeof ifNoneMatchHeader !== 'string' || !ifNoneMatchHeader.includes('-gz"')) {
     return ifNoneMatchHeader;
@@ -146,6 +159,7 @@ export function normalizeUpstreamIfNoneMatch(ifNoneMatchHeader) {
   return ifNoneMatchHeader.replace(/((?:W\/)?"[^"]*)-gz"/g, '$1"');
 }
 
+/** @param {unknown} rawTag */
 function normalizeEtagForCompare(rawTag) {
   const trimmed = String(rawTag ?? '').trim();
   const match = /^(?:W\/)?"([^"]*)"$/.exec(trimmed);
@@ -153,6 +167,7 @@ function normalizeEtagForCompare(rawTag) {
   return match[1];
 }
 
+/** @param {unknown} ifNoneMatchHeader @param {string | undefined} etag */
 export function matchesIfNoneMatch(ifNoneMatchHeader, etag) {
   const raw = String(ifNoneMatchHeader ?? '').trim();
   if (!raw || !etag) return false;
@@ -166,17 +181,20 @@ export function matchesIfNoneMatch(ifNoneMatchHeader, etag) {
   return false;
 }
 
+/** @param {Buffer | Uint8Array | string} buffer */
 export function computeWeakEtag(buffer) {
   const digest = createHash('sha256').update(buffer).digest('hex').slice(0, 16);
   return `W/"${digest}"`;
 }
 
+/** @param {any} safeArea @param {boolean} [rewriteEnabled] */
 export function formatSafeAreaKey(safeArea, rewriteEnabled = true) {
   if (!rewriteEnabled) return 'off';
   const area = safeArea ?? {};
   return `${Number(area.top) || 0},${Number(area.right) || 0},${Number(area.bottom) || 0},${Number(area.left) || 0}`;
 }
 
+/** @param {string} rewrittenCss @param {string} [safeAreaKey] */
 export function buildSafeAreaCssEtag(rewrittenCss, safeAreaKey = '') {
   const digest = createHash('sha256')
     .update(`${String(safeAreaKey ?? '')}\0${rewrittenCss}`, 'utf8')
@@ -185,6 +203,7 @@ export function buildSafeAreaCssEtag(rewrittenCss, safeAreaKey = '') {
   return `W/"${digest}-sa"`;
 }
 
+/** @param {any} service @param {string} upstreamPath @param {string} upstreamToken @param {string} safeAreaKey */
 export function buildSafeAreaCssCacheKey(service, upstreamPath, upstreamToken, safeAreaKey) {
   const scope = service?.origin || service?.staticRoot || '';
   return `${service?.id ?? ''}\0${scope}\0${upstreamPath ?? ''}\0${upstreamToken ?? ''}\0${safeAreaKey ?? ''}`;
@@ -192,11 +211,13 @@ export function buildSafeAreaCssCacheKey(service, upstreamPath, upstreamToken, s
 
 /**
  * 代理侧轻量安全区改写 CSS 内存 LRU 缓存（默认上限 64 项）。
+ * @param {{ maxEntries?: number }} [opts]
  */
 export function createSafeAreaCssCache({ maxEntries = MAX_SAFE_AREA_CSS_CACHE_ENTRIES } = {}) {
   const limit = Number.isInteger(maxEntries) && maxEntries > 0 ? maxEntries : MAX_SAFE_AREA_CSS_CACHE_ENTRIES;
   const store = new Map();
   return {
+    /** @param {string} key */
     get(key) {
       if (!key) return null;
       const entry = store.get(key);
@@ -205,6 +226,7 @@ export function createSafeAreaCssCache({ maxEntries = MAX_SAFE_AREA_CSS_CACHE_EN
       store.set(key, entry);
       return entry;
     },
+    /** @param {string} key @param {any} value */
     set(key, value) {
       if (!key || !value) return;
       if (store.has(key)) store.delete(key);
@@ -214,6 +236,7 @@ export function createSafeAreaCssCache({ maxEntries = MAX_SAFE_AREA_CSS_CACHE_EN
       }
       store.set(key, value);
     },
+    /** @param {string} key */
     delete(key) {
       if (!key) return false;
       return store.delete(key);
@@ -229,10 +252,12 @@ export function createSafeAreaCssCache({ maxEntries = MAX_SAFE_AREA_CSS_CACHE_EN
 
 const defaultSafeAreaCssCache = createSafeAreaCssCache();
 
+/** @param {any} boardContext @param {any} runtime */
 export function resolveSafeAreaCssCache(boardContext, runtime) {
   return boardContext?.cssCache ?? runtime?.cssCache ?? defaultSafeAreaCssCache;
 }
 
+/** @param {Record<string, any>} headers */
 function applyGzipHeaders(headers) {
   delete headers['content-length'];
   delete headers['accept-ranges'];
@@ -245,6 +270,7 @@ function applyGzipHeaders(headers) {
 
 /**
  * 输出安全区改写后的 CSS 响应：支持 64 项 LRU、W/"<sha256前16位>-sa" ETag、304 短路与 >16KB 按需动态 gzip。
+ * @param {Record<string, any>} params
  */
 export async function sendSafeAreaCssResponse({
   request,
@@ -321,6 +347,7 @@ export async function sendSafeAreaCssResponse({
   response.writeHead(200, headers).end(bodyBuf);
 }
 
+/** @param {any} tapTrafficResponse @param {any} tapContext @param {Buffer} rawBuffer @param {Record<string, any>} originalHeaders */
 function tapBufferedTraffic(tapTrafficResponse, tapContext, rawBuffer, originalHeaders) {
   if (!tapContext?.traffic || !tapTrafficResponse) return;
   const tapStream = Readable.from([rawBuffer]);
@@ -330,6 +357,7 @@ function tapBufferedTraffic(tapTrafficResponse, tapContext, rawBuffer, originalH
 
 /**
  * 流式/有界缓冲转发代理非改写响应：处理无 ETag 开发服弱 ETag 补全（<=4MB）与 >16KB 静态文本按需动态 gzip。
+ * @param {Record<string, any>} params
  */
 export async function streamProxyStaticResponse({
   request,
@@ -488,6 +516,7 @@ export async function streamProxyStaticResponse({
   await pipeline(result, response);
 }
 
+/** @param {string} pathname */
 function decodeStaticSegments(pathname) {
   let decoded;
   try {
@@ -504,6 +533,7 @@ function decodeStaticSegments(pathname) {
   return rawSegments;
 }
 
+/** @param {string} rootReal @param {string[]} segments */
 async function resolveSafeFile(rootReal, segments) {
   const candidate = segments.length ? path.join(rootReal, ...segments) : path.join(rootReal, 'index.html');
   if (!within(rootReal, candidate)) return { kind: 'forbidden' };
@@ -511,7 +541,7 @@ async function resolveSafeFile(rootReal, segments) {
   try {
     stat = await lstat(candidate);
   } catch (error) {
-    if (error.code === 'ENOENT' || error.code === 'ENOTDIR') return { kind: 'missing' };
+    if (/** @type {any} */ (error).code === 'ENOENT' || /** @type {any} */ (error).code === 'ENOTDIR') return { kind: 'missing' };
     throw error;
   }
   let target = candidate;
@@ -520,7 +550,7 @@ async function resolveSafeFile(rootReal, segments) {
     try {
       stat = await lstat(target);
     } catch (error) {
-      if (error.code === 'ENOENT') return { kind: 'missing' };
+      if (/** @type {any} */ (error).code === 'ENOENT') return { kind: 'missing' };
       throw error;
     }
   }
@@ -528,7 +558,7 @@ async function resolveSafeFile(rootReal, segments) {
   try {
     resolved = await realpath(target);
   } catch (error) {
-    if (error.code === 'ENOENT') return { kind: 'missing' };
+    if (/** @type {any} */ (error).code === 'ENOENT') return { kind: 'missing' };
     throw error;
   }
   if (!within(rootReal, resolved)) return { kind: 'forbidden' };
@@ -537,6 +567,7 @@ async function resolveSafeFile(rootReal, segments) {
   return { kind: 'file', filePath: resolved, stat: realStat };
 }
 
+/** @param {string} pathname @param {unknown} acceptHeader */
 function shouldSpaFallback(pathname, acceptHeader) {
   const ext = path.extname(pathname).toLowerCase();
   if (!ext) return true;
@@ -546,6 +577,12 @@ function shouldSpaFallback(pathname, acceptHeader) {
 
 /**
  * 将管理员受控静态构建目录挂载为上游服务（支持 SPA fallback、路径穿越与符号链接越界拦截，以及桥脚本/安全区改写）。
+ * @param {any} request
+ * @param {any} response
+ * @param {any} service
+ * @param {any} runtime
+ * @param {any} boardContext
+ * @param {any} helpers
  */
 export async function serveStaticUpstream(request, response, service, runtime, boardContext, helpers) {
   if (response.destroyed) return;
@@ -587,8 +624,9 @@ export async function serveStaticUpstream(request, response, service, runtime, b
     return;
   }
 
-  const ext = path.extname(target.filePath).toLowerCase();
+  const ext = path.extname(target.filePath ?? '').toLowerCase();
   const contentType = MIME_TYPES[ext] ?? 'application/octet-stream';
+  /** @type {Record<string, any>} */
   const headers = {
     'content-type': contentType,
     'cache-control': 'no-store',
@@ -608,7 +646,7 @@ export async function serveStaticUpstream(request, response, service, runtime, b
     const cssCache = resolveSafeAreaCssCache(boardContext, runtime);
     const cacheKey = fileEtag ? buildSafeAreaCssCacheKey(service, rawPath, fileEtag, safeAreaKey) : null;
     const cached = allowCssCache && cacheKey ? cssCache.get(cacheKey) : null;
-    const rawText = cached ? null : (await readFile(target.filePath)).toString('utf8');
+    const rawText = cached ? null : (await readFile(target.filePath ?? '')).toString('utf8');
     await sendSafeAreaCssResponse({
       request,
       response,
@@ -647,7 +685,7 @@ export async function serveStaticUpstream(request, response, service, runtime, b
     }
   }
 
-  const rawBuffer = await readFile(target.filePath);
+  const rawBuffer = await readFile(target.filePath ?? '');
 
   if (request.method === 'HEAD') {
     headers['content-length'] = String(rawBuffer.length);

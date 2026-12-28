@@ -1,14 +1,17 @@
+// @ts-check
 import { createHash } from 'node:crypto';
 import { buildScenarioProxyContext } from './proxy-scenarios.mjs';
 import { acquirePublicProxyUpgrade, rejectUpgradeSocket, verifyProxyUpgradeSession } from './public-auth.mjs';
 import { checkPublicProxyWsWriteGate, isScenarioOnlyContext } from './public-proxy-policy.mjs';
 
+/** @param {unknown} value @returns {string} */
 function tokenDigest(value) {
   return typeof value === 'string' && value
     ? createHash('sha256').update(value, 'utf8').digest('hex')
     : '';
 }
 
+/** @param {any} projectConfig @returns {string} */
 function projectTokenPair(projectConfig) {
   return `${tokenDigest(projectConfig?.viewToken)}:${tokenDigest(projectConfig?.reviewToken)}`;
 }
@@ -18,9 +21,14 @@ function projectTokenPair(projectConfig) {
  * 内存仅保存口令 SHA-256 摘要，绝不驻留明文 Token。
  */
 export function createPublicWsRegistry() {
+  /** @type {Map<any, { socket: any, slug: string | null, visitorKey: string | null, tokenPair: string }>} */
   const entries = new Map();
 
-  function track(socket, { slug, visitorKey = null, projectConfig = null } = {}) {
+  /**
+   * @param {any} socket
+   * @param {{ slug?: string | null, visitorKey?: string | null, projectConfig?: any }} [meta]
+   */
+  function track(socket, { slug = null, visitorKey = null, projectConfig = null } = {}) {
     if (!socket || socket.destroyed) return () => {};
     const record = {
       socket,
@@ -34,6 +42,7 @@ export function createPublicWsRegistry() {
     return untrack;
   }
 
+  /** @param {(record: { socket: any, slug: string | null, visitorKey: string | null, tokenPair: string }) => boolean} predicate */
   function disconnectMatching(predicate) {
     let closed = 0;
     for (const [socket, record] of [...entries]) {
@@ -50,11 +59,14 @@ export function createPublicWsRegistry() {
   return {
     track,
     size: () => entries.size,
+    /** @param {string} slug @param {string | null | undefined} visitorKey */
     disconnectVisitor: (slug, visitorKey) => {
       if (!visitorKey) return 0;
       return disconnectMatching(record => record.slug === slug && record.visitorKey === visitorKey);
     },
+    /** @param {string} slug */
     disconnectProject: slug => disconnectMatching(record => record.slug === slug),
+    /** @param {string} slug @param {any} projectConfig */
     disconnectStale: (slug, projectConfig) => {
       const currentPair = projectTokenPair(projectConfig);
       return disconnectMatching(record => record.slug === slug && record.tokenPair !== currentPair);
@@ -63,10 +75,12 @@ export function createPublicWsRegistry() {
   };
 }
 
+/** @param {any} socket */
 function isUsableSocket(socket) {
   return Boolean(socket && !socket.destroyed && !socket.readableEnded && socket.writable);
 }
 
+/** @param {unknown} url */
 function extractUpgradePathname(url) {
   return typeof url === 'string' && url.startsWith('/') && !url.startsWith('//') && !/[\\#]/.test(url)
     ? url.split('?', 1)[0]
@@ -80,6 +94,7 @@ function extractUpgradePathname(url) {
  * 3) 会话验签 + 角色写门控（writePolicy / viewerWritePolicy）；
  * 4) 单 IP wsConcurrent 并发限流（超限 429）；
  * 5) 访客隔离 Jar 注入 + 剥离内部 Cookie + 101 响应 Set-Cookie Vault 拦截，并登记登出/轮换清理句柄。
+ * @param {any} params
  */
 export async function handleWsUpgradeRequest({
   request,
@@ -145,6 +160,7 @@ export async function handleWsUpgradeRequest({
     if (!pathname) {
       return rejectUpgradeSocket(socket, 400, 'Bad Request');
     }
+    if (!publicSession) return;
     const isScenarioOnly = isScenarioOnlyContext({
       isPublicReview: true,
       service: resolved.service,

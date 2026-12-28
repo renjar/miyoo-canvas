@@ -1,3 +1,4 @@
+// @ts-check
 import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { access, readdir } from 'node:fs/promises';
@@ -44,17 +45,16 @@ const INSTALL_TIMEOUT_MS = 180_000;
 const FS_OPTIONAL_CODES = ['ENOENT', 'ENOTDIR'];
 const EXPECTED_PROBE_MSG_RE = /\b(?:ENOENT|not\s+(?:found|installed)|No such file|command not found|unable to find utility)\b/i;
 
+/** @param {string} label @param {unknown} error */
 function reportUnexpected(label, error) {
   if (isExpectedErrorCode(error, FS_OPTIONAL_CODES)) return;
   const msg = formatErrorMessage(error);
-  if (typeof error?.code === 'number' || EXPECTED_PROBE_MSG_RE.test(msg)) return;
+  if (typeof /** @type {any} */ (error)?.code === 'number' || EXPECTED_PROBE_MSG_RE.test(msg)) return;
   console.error(`[miyoo-surface-doctor] ${label}: ${redactHeadersAndSecrets(msg)}`);
 }
-
-function probeQuietly(promise, label) {
-  return promise.catch(error => reportUnexpected(label, error));
-}
-
+/** @param {Promise<any>} promise @param {string} label */
+function probeQuietly(promise, label) { return promise.catch(error => reportUnexpected(label, error)); }
+/** @param {string} target */
 async function pathReadable(target) {
   try {
     return await ignoreExpectedError(() => access(target).then(() => true), FS_OPTIONAL_CODES, false);
@@ -63,10 +63,11 @@ async function pathReadable(target) {
     return false;
   }
 }
-
+/** @param {string | null | undefined} projectDir @param {string} fileName */
 async function hasProjectFileShallow(projectDir, fileName) {
   if (!projectDir) return false;
   if (await pathReadable(path.join(projectDir, fileName))) return true;
+  /** @type {import('node:fs').Dirent[]} */
   let entries = [];
   try {
     entries = await ignoreExpectedError(() => readdir(projectDir, { withFileTypes: true }), FS_OPTIONAL_CODES, []);
@@ -80,7 +81,7 @@ async function hasProjectFileShallow(projectDir, fileName) {
   }
   return false;
 }
-
+/** @param {any} execFileImpl */
 async function detectInstallers(execFileImpl) {
   const result = { pipx: false, pip: false, brew: false, gem: false };
   await Promise.all([
@@ -92,9 +93,7 @@ async function detectInstallers(execFileImpl) {
   return result;
 }
 
-/**
- * 只读体检本机多端运行与采集环境，按三档安全边界输出自动动作、需确认补装计划与人工协助指引。
- */
+/** 只读体检本机多端运行与采集环境。 @param {Record<string, any>} [opts] */
 export async function diagnoseSurfaceEnvironment({
   projectDir = null,
   detectedSurfaces = [],
@@ -117,28 +116,33 @@ export async function diagnoseSurfaceEnvironment({
   }
 
   let xcodePath = '';
+  /** @type {{ booted: any[], available: any[] }} */
   let iosDevices = { booted: [], available: [] };
   let hasIdb = false;
   let hasPod = false;
   let adbAvailable = false;
+  /** @type {{ online: any[], unauthorized: any[], offline: any[] }} */
   let androidStates = { online: [], unauthorized: [], offline: [] };
+  /** @type {string[]} */
   let androidAvds = [];
   let hasJava = false;
   let hdcAvailable = false;
+  /** @type {any[]} */
   let harmonyTargets = [];
   let hasHvigor = false;
+  /** @type {any} */
   let miniappProbe = { detected: false };
   const wechatCliPath = '/Applications/wechatwebdevtools.app/Contents/MacOS/cli';
   const hasWechatCli = isDarwin && existsSync(wechatCliPath);
 
   const tasks = [
     probeQuietly(runProbe(execFileImpl, 'adb', ['devices', '-l'])
-      .then(({ stdout }) => { adbAvailable = true; androidStates = parseAdbDeviceStates(stdout); }), '探测 adb 设备失败'),
+      .then(/** @param {any} r */ ({ stdout }) => { adbAvailable = true; androidStates = parseAdbDeviceStates(stdout); }), '探测 adb 设备失败'),
     probeQuietly(runProbe(execFileImpl, 'emulator', ['-list-avds'])
-      .then(({ stdout }) => { androidAvds = parseAvdList(stdout); }), '读取 AVD 列表失败'),
+      .then(/** @param {any} r */ ({ stdout }) => { androidAvds = parseAvdList(stdout); }), '读取 AVD 列表失败'),
     probeQuietly(runProbe(execFileImpl, 'java', ['-version']).then(() => { hasJava = true; }), '探测 java 失败'),
     probeQuietly(runProbe(execFileImpl, 'hdc', ['list', 'targets'])
-      .then(({ stdout }) => { hdcAvailable = true; harmonyTargets = parseHdcTargets(stdout); }), '探测 hdc 目标失败'),
+      .then(/** @param {any} r */ ({ stdout }) => { hdcAvailable = true; harmonyTargets = parseHdcTargets(stdout); }), '探测 hdc 目标失败'),
     probeQuietly(runProbe(execFileImpl, 'hvigorw', ['--version']).then(() => { hasHvigor = true; }), '探测 hvigorw 失败'),
     probeQuietly(probeSurfaceEnvironment({ projectDir: projectDir || undefined, miniappDir, execFileImpl })
       .then(res => { if (res?.miniapp) miniappProbe = res.miniapp; }), '探测小程序环境失败'),
@@ -146,17 +150,19 @@ export async function diagnoseSurfaceEnvironment({
   if (isDarwin) {
     tasks.push(
       probeQuietly(runProbe(execFileImpl, 'xcode-select', ['-p'])
-        .then(({ stdout }) => { xcodePath = String(stdout ?? '').trim(); }), '探测 Xcode 路径失败'),
+        .then(/** @param {any} r */ ({ stdout }) => { xcodePath = String(stdout ?? '').trim(); }), '探测 Xcode 路径失败'),
       probeQuietly(runProbe(execFileImpl, 'xcrun', ['simctl', 'list', 'devices', 'available', '-j'])
-        .then(({ stdout }) => { iosDevices = parseSimctlAvailable(stdout); }), '探测 iOS 模拟器列表失败'),
+        .then(/** @param {any} r */ ({ stdout }) => { iosDevices = parseSimctlAvailable(stdout); }), '探测 iOS 模拟器列表失败'),
       probeQuietly(runProbe(execFileImpl, 'idb', ['--help']).then(() => { hasIdb = true; }), '探测 idb 失败'),
       probeQuietly(runProbe(execFileImpl, 'pod', ['--version']).then(() => { hasPod = true; }), '探测 CocoaPods 失败'),
     );
   }
-
   const [installers] = await Promise.all([detectInstallers(execFileImpl), ...tasks]);
+  /** @type {any[]} */
   const autoActions = [];
+  /** @type {any[]} */
   const consentActions = [];
+  /** @type {any[]} */
   const manualGuides = [];
 
   // 1) Web
@@ -441,9 +447,7 @@ export async function diagnoseSurfaceEnvironment({
   };
 }
 
-/**
- * 零风险自动拉起本机已安装的 iOS 模拟器或 Android AVD（绝不修改业务代码、绝不绕过设备 USB 授权）。
- */
+/** 零风险自动拉起 iOS 模拟器或 Android AVD。 @param {Record<string, any>} [opts] */
 export async function autoPrepareSurface({
   surface,
   deviceId,
@@ -502,7 +506,7 @@ export async function autoPrepareSurface({
     try {
       await runProbe(execFileImpl, 'xcrun', ['simctl', 'boot', chosen.id], 20_000);
     } catch (err) {
-      const detail = formatStderrTail(err?.stderr || err?.message);
+      const detail = formatStderrTail(/** @type {any} */ (err)?.stderr || /** @type {any} */ (err)?.message);
       if (!/Unable to boot device in current state:\s*Booted/i.test(detail)) {
         return {
           ok: false,
@@ -516,7 +520,7 @@ export async function autoPrepareSurface({
     try {
       await runProbe(execFileImpl, 'xcrun', ['simctl', 'bootstatus', chosen.id, '-b'], maxWaitMs);
     } catch (err) {
-      const detail = formatStderrTail(err?.stderr || err?.message);
+      const detail = formatStderrTail(/** @type {any} */ (err)?.stderr || /** @type {any} */ (err)?.message);
       return {
         ok: false,
         status: 'boot_timeout',
@@ -534,6 +538,7 @@ export async function autoPrepareSurface({
   }
 
   if (surface === 'android') {
+    /** @type {{ online: any[], unauthorized: any[], offline: any[] }} */
     let adbStates = { online: [], unauthorized: [], offline: [] };
     try {
       const { stdout } = await runProbe(execFileImpl, 'adb', ['devices', '-l']);
@@ -583,6 +588,7 @@ export async function autoPrepareSurface({
         )],
       };
     }
+    /** @type {string[]} */
     let avds = [];
     try {
       const { stdout } = await runProbe(execFileImpl, 'emulator', ['-list-avds']);
@@ -615,6 +621,7 @@ export async function autoPrepareSurface({
 
     let stderrBuf = '';
     let spawnFailure = '';
+    /** @type {any} */
     let child = null;
     try {
       child = spawnImpl('emulator', ['-avd', avdName, '-no-snapshot-save'], {
@@ -628,15 +635,16 @@ export async function autoPrepareSurface({
         status: 'error',
         surface,
         avdName,
-        message: `无法启动 Android 模拟器 ${avdName}：${formatStderrTail(err?.message) || 'spawn 失败'}`,
+        message: `无法启动 Android 模拟器 ${avdName}：${formatStderrTail(/** @type {any} */ (err)?.message) || 'spawn 失败'}`,
       };
     }
+    /** @param {unknown} chunk */
     const onStderrData = chunk => { stderrBuf = appendStderrTail(stderrBuf, chunk); };
     child?.stderr?.on?.('data', onStderrData);
-    child?.once?.('error', err => {
+    child?.once?.('error', /** @param {any} err */ err => {
       spawnFailure = err?.message || 'emulator 进程启动失败';
     });
-    child?.once?.('exit', (code, signal) => {
+    child?.once?.('exit', /** @param {any} code @param {any} signal */ (code, signal) => {
       if (!spawnFailure) {
         spawnFailure = `emulator 进程提前退出（code=${code ?? 'null'}${signal ? `, signal=${signal}` : ''}）`;
       }
@@ -663,9 +671,7 @@ export async function autoPrepareSurface({
   throw new Error(`auto_prepare 仅支持 ios 或 android，收到：${String(surface)}`);
 }
 
-/**
- * 白名单本机工具补装（硬锁：缺少 confirm: true 或 planHash 不一致时一律拒绝执行任何命令）。
- */
+/** 白名单本机工具补装。 @param {Record<string, any>} [opts] */
 export async function installHostToolWithConsent({
   toolId,
   confirm = false,
@@ -702,7 +708,7 @@ export async function installHostToolWithConsent({
 
   const stepsRun = [];
   for (const [cmd, args] of rawPlan.steps) {
-    await runProbe(execFileImpl, cmd, args, INSTALL_TIMEOUT_MS);
+    await runProbe(execFileImpl, /** @type {string} */ (cmd), /** @type {string[]} */ (args), INSTALL_TIMEOUT_MS);
     stepsRun.push([cmd, ...args].join(' '));
   }
   return {
@@ -714,9 +720,7 @@ export async function installHostToolWithConsent({
   };
 }
 
-/**
- * 采集完成后关闭已拉起的 iOS 模拟器或 Android 模拟器（严禁关闭物理 USB 真机）。
- */
+/** 采集完成后关闭已拉起的模拟器。 @param {Record<string, any>} [opts] */
 export async function cleanupSurfaceResources({
   surface = 'all',
   deviceId,

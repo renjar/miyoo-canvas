@@ -1,3 +1,4 @@
+// @ts-check
 import { execFile, spawn as nodeSpawn } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
 import { chmodSync, createWriteStream, existsSync, lstatSync, mkdirSync, readdirSync, renameSync, rmSync } from 'node:fs';
@@ -89,20 +90,17 @@ const SUBMIT_LONG_MARKER_RE = /(?:首先|其次|再次|最后|另外|还有|以�
 const SUBMIT_SPLIT_RE = /(?:[。！？!?；;]+|\n+|(?=(?:首先|其次|最后|另外|还有|第一|第二|第三|第四|再就是|顺便)))/;
 
 export class VoicePolishError extends Error {
-  constructor(status, code, message) {
-    super(message);
-    this.status = status;
-    this.code = code;
-  }
+  /** @param {number} status @param {string} code @param {string} message */
+  constructor(status, code, message) { super(message); this.status = status; this.code = code; }
 }
-
+/** @param {unknown} rawHostname */
 export function isAllowedPolishHost(rawHostname) {
   if (typeof rawHostname !== 'string') return false;
   const host = rawHostname.trim().toLowerCase().replace(/\.+$/, '');
   if (!host || host.includes('..') || !/^[a-z0-9.-]+$/.test(host)) return false;
   return ALLOWED_EXACT_HOSTS.has(host) || ALLOWED_SUFFIXES.some(s => host.length > s.length && host.endsWith(s));
 }
-
+/** @param {unknown} rawUrl @param {{ isAllowedHost?: (host: string) => boolean }} [opts] */
 export function validatePolishDownloadUrl(rawUrl, { isAllowedHost = isAllowedPolishHost } = {}) {
   try {
     return validateBrowserSttUrl(rawUrl, { isAllowedHost });
@@ -113,12 +111,12 @@ export function validatePolishDownloadUrl(rawUrl, { isAllowedHost = isAllowedPol
     throw error;
   }
 }
-
+/** @param {unknown} miyooHomeDir */
 function resolvePolishRootDir(miyooHomeDir) {
   const base = typeof miyooHomeDir === 'string' && miyooHomeDir.trim() ? path.resolve(miyooHomeDir.trim()) : miyooHome();
   return path.join(base, 'voice-runtime', 'polish');
 }
-
+/** @param {string} rootDir @param {string[]} [relSegments] @param {{ create?: boolean }} [opts] */
 function walkSafePath(rootDir, relSegments = [], { create = false } = {}) {
   if (create) mkdirSync(path.dirname(rootDir), { recursive: true });
   const rootStat = lstatSync(rootDir, { throwIfNoEntry: false });
@@ -147,9 +145,11 @@ function walkSafePath(rootDir, relSegments = [], { create = false } = {}) {
   return current;
 }
 
+/** @param {unknown} rawHotwords @returns {string[]} */
 export function sanitizePolishHotwords(rawHotwords) {
   if (!Array.isArray(rawHotwords)) return [];
   const seen = new Set();
+  /** @type {string[]} */
   const out = [];
   for (const item of rawHotwords) {
     if (typeof item !== 'string') continue;
@@ -163,10 +163,11 @@ export function sanitizePolishHotwords(rawHotwords) {
   }
   return out;
 }
-
+/** @param {unknown} rawLocked @returns {string[]} */
 function normalizeLockedSegments(rawLocked) {
   if (!Array.isArray(rawLocked)) return [];
   const seen = new Set();
+  /** @type {string[]} */
   const out = [];
   for (const seg of rawLocked) {
     if (typeof seg !== 'string' || !seg.length || seg.length > 500 || seen.has(seg)) continue;
@@ -177,11 +178,13 @@ function normalizeLockedSegments(rawLocked) {
   // 最长优先匹配，避免短片段抢先切碎长锁定文本
   return out.sort((a, b) => b.length - a.length);
 }
-
+/** @param {string} text @param {string[]} [lockedSegments] */
 export function splitLockedSegments(text, lockedSegments = []) {
   const locked = normalizeLockedSegments(lockedSegments);
   if (!text || !locked.length) return { spans: [{ locked: false, text }], maskedText: text, tokens: [] };
+  /** @type {Array<{ locked: boolean, text: string, placeholder?: string }>} */
   const spans = [];
+  /** @type {Array<{ placeholder: string, text: string }>} */
   const tokens = [];
   let maskedText = '';
   let buf = '';
@@ -204,7 +207,7 @@ export function splitLockedSegments(text, lockedSegments = []) {
   flush();
   return { spans, maskedText, tokens };
 }
-
+/** @param {string} text @param {Array<{ placeholder: string, text: string }>} tokens */
 function restoreLockedTokens(text, tokens) {
   if (!tokens.length) return { ok: true, text };
   let cursor = 0;
@@ -220,7 +223,7 @@ function restoreLockedTokens(text, tokens) {
   LOCK_PLACEHOLDER_RE.lastIndex = 0;
   return LOCK_PLACEHOLDER_RE.test(out) ? { ok: false, text: '' } : { ok: true, text: out };
 }
-
+/** @param {string} text */
 function normalizePunctuation(text) {
   return text
     .replace(/\s*([，。！？；：、])\s*/g, '$1')
@@ -231,7 +234,7 @@ function normalizePunctuation(text) {
     .replace(/\s{2,}/g, ' ')
     .trim();
 }
-
+/** @param {string} text @param {string[]} [hotwords] */
 function applyHomophoneRules(text, hotwords = []) {
   const hotwordSet = new Set(hotwords.map(item => item.toLowerCase()));
   let out = text;
@@ -246,7 +249,7 @@ function applyHomophoneRules(text, hotwords = []) {
   }
   return out;
 }
-
+/** @param {string} rawSpan @param {string[]} [hotwords] */
 function cleanupUnlockedSpan(rawSpan, hotwords = []) {
   if (!rawSpan) return '';
   let out = rawSpan
@@ -263,6 +266,7 @@ function cleanupUnlockedSpan(rawSpan, hotwords = []) {
     .replace(/\s{2,}/g, ' ');
 }
 
+/** @param {string} text @param {{ hotwords?: string[], lockedSegments?: string[] }} [opts] */
 export function deterministicPausePolish(text, { hotwords = [], lockedSegments = [] } = {}) {
   const safeHotwords = sanitizePolishHotwords(hotwords);
   const { spans } = splitLockedSegments(String(text || ''), lockedSegments);
@@ -271,16 +275,15 @@ export function deterministicPausePolish(text, { hotwords = [], lockedSegments =
   if (!spans[spans.length - 1]?.locked) result = result.replace(/[，、,\s]+$/, '');
   return !result && spans.every(s => !s.locked) ? normalizePunctuation(String(text || '')) : result;
 }
-
-// 每个汉字计 1，每个英文/数字词计 2，避免「欧卡→Orca」「派丁→Padding」误触发防扩写
+/** @param {string} text */
 function measureSemanticUnits(text) {
   const stripped = String(text || '').replace(/[\s\p{P}\p{S}]+/gu, '');
   const asciiTokens = stripped.match(/[A-Za-z0-9]+/g) ?? [];
   return [...stripped.replace(/[A-Za-z0-9]+/g, '')].length + asciiTokens.length * 2;
 }
-
+/** @param {string} text */
 const measureNonSpaceLength = text => [...String(text || '').replace(/\s+/g, '')].length;
-
+/** @param {string} inputText @param {string} outputText */
 export function isWithinPauseLengthGuardrail(inputText, outputText) {
   const inTrim = String(inputText || '').trim();
   const outTrim = String(outputText || '').trim();
@@ -289,7 +292,7 @@ export function isWithinPauseLengthGuardrail(inputText, outputText) {
   const inRaw = measureNonSpaceLength(inTrim);
   return measureNonSpaceLength(outTrim) <= inRaw + Math.max(6, Math.ceil(inRaw * 0.15));
 }
-
+/** @param {string} text */
 export function isShortSubmitUtterance(text) {
   const trimmed = String(text || '').trim();
   if (!trimmed) return true;
@@ -297,7 +300,7 @@ export function isShortSubmitUtterance(text) {
   const markers = trimmed.match(SUBMIT_LONG_MARKER_RE) ?? [];
   return measureNonSpaceLength(trimmed) <= 60 && sentences.length <= 2 && markers.length <= 1;
 }
-
+/** @param {string} text @param {{ hotwords?: string[], lockedSegments?: string[] }} [opts] */
 export function deterministicSubmitStructure(text, { hotwords = [], lockedSegments = [] } = {}) {
   const cleaned = deterministicPausePolish(text, { hotwords, lockedSegments });
   if (!cleaned || isShortSubmitUtterance(cleaned)) return cleaned;
@@ -307,16 +310,16 @@ export function deterministicSubmitStructure(text, { hotwords = [], lockedSegmen
     .filter(Boolean);
   return parts.length <= 1 ? cleaned : parts.map(p => `- ${p}`).join('\n');
 }
-
+/** @param {unknown} raw */
 const stripThinkAndFences = raw => String(raw || '')
   .replace(THINK_BLOCK_RE, '').replace(/^```(?:text|markdown)?\s*/i, '').replace(/\s*```$/i, '').trim();
-
+/** @param {Record<string, any>} params @returns {Promise<any>} */
 function defaultPinnedHttpsStream({ url, pinnedAddress, pinnedFamily, signal, timeoutMs }) {
   return new Promise((resolve, reject) => {
     const req = https.request(url, {
       method: 'GET',
       headers: { 'User-Agent': 'MiYoo-Canvas/voice-local-polish', Accept: '*/*' },
-      lookup: (_h, opts, cb) => (typeof opts === 'function' ? opts(null, pinnedAddress, pinnedFamily)
+      lookup: (_h, opts, cb) => (typeof opts === 'function' ? /** @type {any} */ (opts)(null, pinnedAddress, pinnedFamily)
         : opts?.all ? cb(null, [{ address: pinnedAddress, family: pinnedFamily }]) : cb(null, pinnedAddress, pinnedFamily)),
       servername: url.hostname,
       signal,
@@ -326,7 +329,7 @@ function defaultPinnedHttpsStream({ url, pinnedAddress, pinnedFamily, signal, ti
     req.end();
   });
 }
-
+/** @param {string} initialUrl @param {Record<string, any>} opts */
 async function openValidatedDownloadStream(initialUrl, { signal, timeoutMs, lookupAll, requestImpl, isAllowedHost }) {
   let currentUrl = initialUrl;
   for (let hop = 0; hop <= MAX_REDIRECTS; hop += 1) {
@@ -353,6 +356,7 @@ async function openValidatedDownloadStream(initialUrl, { signal, timeoutMs, look
   throw new VoicePolishError(502, 'POLISH_BAD_REDIRECT', '重定向次数超过上限');
 }
 
+/** @param {Record<string, any>} params */
 async function streamAndVerifyAsset({ responseStream, targetPath, expectedSize, expectedSha256, signal, onBytes }) {
   const partPath = `${targetPath}.part.${randomBytes(6).toString('hex')}`;
   const hash = createHash('sha256');
@@ -361,6 +365,7 @@ async function streamAndVerifyAsset({ responseStream, targetPath, expectedSize, 
   try {
     await new Promise((resolve, reject) => {
       let settled = false; let ended = false;
+      /** @param {any} err */
       const fail = err => {
         if (settled) return;
         settled = true;
@@ -373,7 +378,7 @@ async function streamAndVerifyAsset({ responseStream, targetPath, expectedSize, 
       responseStream.on('error', fail);
       responseStream.on('close', () => { if (!settled && !ended) fail(new VoicePolishError(502, 'POLISH_STREAM_CLOSED', '下载连接中断')); });
       writeStream.on('error', fail);
-      responseStream.on('data', chunk => {
+      responseStream.on('data', /** @param {any} chunk */ chunk => {
         if (settled) return;
         const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
         written += buf.length;
@@ -382,7 +387,7 @@ async function streamAndVerifyAsset({ responseStream, targetPath, expectedSize, 
         if (!writeStream.write(buf)) { responseStream.pause?.(); writeStream.once('drain', () => responseStream.resume?.()); }
       });
       responseStream.on('end', () => { ended = true; if (!settled) writeStream.end(); });
-      writeStream.on('finish', () => { settled = true; signal?.removeEventListener?.('abort', onAbort); resolve(); });
+      writeStream.on('finish', () => { settled = true; signal?.removeEventListener?.('abort', onAbort); resolve(undefined); });
     });
     if (written !== expectedSize) throw new VoicePolishError(502, 'POLISH_SIZE_MISMATCH', `文件体积不匹配（预期 ${expectedSize}，实际 ${written}）`);
     if (hash.digest('hex') !== expectedSha256) throw new VoicePolishError(502, 'POLISH_SHA256_MISMATCH', '文件 SHA-256 校验失败');
@@ -397,6 +402,7 @@ async function streamAndVerifyAsset({ responseStream, targetPath, expectedSize, 
   }
 }
 
+/** @param {string} dir @param {string} targetName @returns {string} */
 function findRegularExecutable(dir, targetName) {
   const stat = lstatSync(dir, { throwIfNoEntry: false });
   if (!stat || stat.isSymbolicLink() || !stat.isDirectory()) return '';
@@ -409,18 +415,19 @@ function findRegularExecutable(dir, targetName) {
   }
   return '';
 }
-
+/** @returns {Promise<number>} */
 function defaultAllocatePort() {
   return new Promise((resolve, reject) => {
     const probe = net.createServer();
     probe.once('error', reject);
     probe.listen(0, '127.0.0.1', () => {
-      const port = probe.address()?.port ?? 0;
+      const addr = probe.address();
+      const port = addr && typeof addr === 'object' ? addr.port : 0;
       probe.close(err => (err ? reject(err) : resolve(port)));
     });
   });
 }
-
+/** @param {{ port: number, payload: any, timeoutMs: number, signal?: AbortSignal }} params @returns {Promise<{ status: number, text: string }>} */
 function defaultLoopbackChatRequest({ port, payload, timeoutMs, signal }) {
   return new Promise((resolve, reject) => {
     const body = JSON.stringify(payload);
@@ -428,6 +435,7 @@ function defaultLoopbackChatRequest({ port, payload, timeoutMs, signal }) {
       hostname: '127.0.0.1', port, path: '/v1/chat/completions', method: 'POST',
       headers: { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(body, 'utf8') }, signal,
     }, res => {
+      /** @type {Buffer[]} */
       const chunks = []; let total = 0;
       res.on('data', c => {
         total += c.length;
@@ -441,20 +449,20 @@ function defaultLoopbackChatRequest({ port, payload, timeoutMs, signal }) {
     req.on('error', reject); req.end(body);
   });
 }
-
+/** @param {string} archivePath @param {string} destDir */
 const defaultExtractArchive = (archivePath, destDir) => new Promise((resolve, reject) => {
   execFile('/usr/bin/tar', ['-xzf', archivePath, '-C', destDir], { shell: false, timeout: 30_000 },
-    err => (err ? reject(new VoicePolishError(500, 'POLISH_EXTRACT_FAILED', '解压本地顺句运行时失败')) : resolve()));
+    err => (err ? reject(new VoicePolishError(500, 'POLISH_EXTRACT_FAILED', '解压本地顺句运行时失败')) : resolve(undefined)));
 });
-
+/** @param {string} rawText */
 function extractChatText(rawText) {
   let outer;
   try { outer = JSON.parse(rawText); } catch { return ''; }
   const content = outer?.choices?.[0]?.message?.content;
   if (typeof content === 'string') return content;
-  return Array.isArray(content) ? content.map(p => (typeof p?.text === 'string' ? p.text : '')).join('') : '';
+  return Array.isArray(content) ? content.map(/** @param {any} p */ p => (typeof p?.text === 'string' ? p.text : '')).join('') : '';
 }
-
+/** @param {any} request @param {string} origin @param {{ verifyPageToken?: any, requireOrigin?: boolean }} opts */
 function assertInboundPolishAuth(request, origin, { verifyPageToken, requireOrigin }) {
   if (request.headers.host !== new URL(origin).host) throw new VoicePolishError(421, 'HOST_MISMATCH', 'Host 不匹配');
   const fetchSite = request.headers['sec-fetch-site'];
@@ -474,9 +482,11 @@ function assertInboundPolishAuth(request, origin, { verifyPageToken, requireOrig
   }
 }
 
+/** @param {any} request */
 async function readPolishRequestBody(request) {
   const len = Number(request.headers['content-length']);
   if (Number.isFinite(len) && len > MAX_POLISH_REQUEST_BYTES) throw new VoicePolishError(413, 'POLISH_BODY_TOO_LARGE', '顺句请求体不能超过 64 KiB');
+  /** @type {Buffer[]} */
   const chunks = []; let total = 0;
   for await (const chunk of request) {
     const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
@@ -494,7 +504,7 @@ async function readPolishRequestBody(request) {
   if (!text || text.length > MAX_TRANSCRIPT_LENGTH) throw new VoicePolishError(400, 'POLISH_INVALID_TEXT', `text 长度须在 1 到 ${MAX_TRANSCRIPT_LENGTH} 字之间`);
   return { mode, text, hotwords: sanitizePolishHotwords(parsed.hotwords), lockedSegments: normalizeLockedSegments(parsed.lockedSegments) };
 }
-
+/** @param {number} port @param {{ timeoutMs?: number, intervalMs?: number, probeTimeoutMs?: number, shouldAbort?: () => boolean }} [opts] */
 export async function waitForPolishHealth(port, { timeoutMs = 15_000, intervalMs = 100, probeTimeoutMs = 1000, shouldAbort = () => false } = {}) {
   const deadline = Date.now() + timeoutMs;
   const checkOnce = () => new Promise(resolve => {
@@ -509,7 +519,7 @@ export async function waitForPolishHealth(port, { timeoutMs = 15_000, intervalMs
   }
   return false;
 }
-
+/** @param {Record<string, any>} [opts] */
 export function createLocalPolishManager({
   miyooHomeDir, manifest = LOCAL_POLISH_MANIFEST, manifestVersion = LOCAL_POLISH_MANIFEST_VERSION, modelId = LOCAL_POLISH_MODEL_ID,
   idleTimeoutMs = DEFAULT_POLISH_IDLE_MS, requestTimeoutMs = DEFAULT_POLISH_TIMEOUT_MS, downloadTimeoutMs = DOWNLOAD_TIMEOUT_MS,
@@ -518,13 +528,16 @@ export function createLocalPolishManager({
   allocatePort = defaultAllocatePort, spawnImpl = nodeSpawn, chatRequestImpl = defaultLoopbackChatRequest,
   waitReadyImpl = waitForPolishHealth, setTimer = setTimeout, clearTimer = clearTimeout, now = Date.now, logger = console,
 } = {}) {
-  const totalBytes = manifest.reduce((sum, item) => sum + item.size, 0);
+  const totalBytes = manifest.reduce(/** @param {number} sum @param {any} item */ (sum, item) => sum + item.size, 0);
   const supported = platform === 'darwin' && arch === 'arm64';
   let state = 'not_installed'; let downloadedBytes = 0; let lastError = '';
-  let downloadPromise = null; let downloadAbort = null;
-  let childProc = null; let childPort = 0; let startPromise = null; let idleTimer = null; let lastActivityAt = 0;
-
+  /** @type {Promise<any> | null} */ let downloadPromise = null;
+  /** @type {AbortController | null} */ let downloadAbort = null;
+  /** @type {any} */ let childProc = null; let childPort = 0;
+  /** @type {Promise<any> | null} */ let startPromise = null;
+  /** @type {any} */ let idleTimer = null; let lastActivityAt = 0;
   const versionDir = () => path.join(resolvePolishRootDir(miyooHomeDir), manifestVersion);
+  /** @param {any} entry */
   const entryPath = entry => walkSafePath(resolvePolishRootDir(miyooHomeDir), [manifestVersion, ...entry.key.split('/')]);
 
   function inspectDisk() {
@@ -604,7 +617,7 @@ export function createLocalPolishManager({
               let fileBytes = 0;
               try {
                 const stream = await openValidatedDownloadStream(url, { signal: controller.signal, timeoutMs: downloadTimeoutMs, lookupAll, requestImpl: downloadRequestImpl, isAllowedHost });
-                await streamAndVerifyAsset({ responseStream: stream, targetPath, expectedSize: entry.size, expectedSha256: entry.sha256, signal: controller.signal, onBytes: d => { fileBytes += d; downloadedBytes = completed + fileBytes; } });
+                await streamAndVerifyAsset({ responseStream: stream, targetPath, expectedSize: entry.size, expectedSha256: entry.sha256, signal: controller.signal, onBytes: /** @param {number} d */ d => { fileBytes += d; downloadedBytes = completed + fileBytes; } });
                 ok = true; break;
               } catch (err) {
                 downloadedBytes = completed; lastErr = err;
@@ -651,7 +664,7 @@ export function createLocalPolishManager({
         const proc = spawnImpl(disk.binaryPath, ['--host', '127.0.0.1', '--port', String(port), '-m', disk.modelPath, '-c', '2048', '-ngl', '99', '--no-webui'], { stdio: 'ignore', shell: false });
         childProc = proc; childPort = port;
         const clearChild = () => { if (childProc === proc) { childProc = null; childPort = 0; stopIdleTimer(); } };
-        proc.on?.('error', err => { procFailed = true; clearChild(); logger?.error?.(`[miyoo-voice-polish] 启动失败: ${trimVoiceString(err?.message) || '未知错误'}`); });
+        proc.on?.('error', /** @param {any} err */ err => { procFailed = true; clearChild(); logger?.error?.(`[miyoo-voice-polish] 启动失败: ${trimVoiceString(err?.message) || '未知错误'}`); });
         proc.once?.('exit', () => { procFailed = true; clearChild(); });
         const ready = await waitReadyImpl(port, { shouldAbort: () => procFailed || childProc !== proc });
         if (!ready || procFailed || childProc !== proc) { shutdownProcess(); return null; }
@@ -661,7 +674,7 @@ export function createLocalPolishManager({
     })();
     return startPromise;
   }
-
+  /** @param {any} payload */
   async function callLocalChat(payload) {
     const server = await ensureServerRunning();
     if (!server) return null;
@@ -674,13 +687,14 @@ export function createLocalPolishManager({
       return resp && resp.status >= 200 && resp.status < 300 ? String(resp.text || '') : null;
     } finally { clearTimer(timer); }
   }
-
+  /** @param {{ mode: string, text: string, hotwords?: string[], lockedSegments?: string[] }} params */
   async function polish({ mode, text, hotwords = [], lockedSegments = [] }) {
     const startedAt = now();
     const safeHotwords = sanitizePolishHotwords(hotwords);
     const runtimeState = getStatus().state;
     // 未安装且平台受支持时在后台静默触发一次拉取，不阻塞当前降级返回
     if (autoStartDownload && supported && runtimeState === 'not_installed' && !downloadPromise) startDownload();
+    /** @param {Record<string, any>} extra */
     const meta = extra => ({ ok: true, mode, latencyMs: Math.max(0, now() - startedAt), runtimeState, ...extra });
 
     if (mode === 'submit' && isShortSubmitUtterance(text)) {
@@ -734,8 +748,10 @@ export function createLocalPolishManager({
 
 const defaultPolishManager = createLocalPolishManager();
 
+/** @param {any} request @param {any} response @param {Record<string, any>} [ctx] */
 export async function handleVoicePolishRequest(request, response, ctx = {}) {
   const { origin = 'http://127.0.0.1:47631', verifyPageToken, isPublicReview = false, subpath = null, manager = defaultPolishManager, logger = console } = ctx;
+  /** @param {number} status @param {any} body @param {Record<string, any>} [extraHeaders] */
   const sendJson = (status, body, extraHeaders = {}) => {
     if (response.writableEnded || response.destroyed) return;
     response.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', ...extraHeaders });
@@ -766,7 +782,7 @@ export async function handleVoicePolishRequest(request, response, ctx = {}) {
       sendJson(error.status, { code: error.code, message: error.message }, error.status === 405 ? { Allow: 'GET, POST' } : error.status === 413 ? { Connection: 'close' } : {});
       return;
     }
-    logger?.error?.(`[miyoo-voice-polish] 请求失败: ${trimVoiceString(error?.message) || '未知错误'}`);
+    logger?.error?.(`[miyoo-voice-polish] 请求失败: ${trimVoiceString(/** @type {any} */ (error)?.message) || '未知错误'}`);
     sendJson(500, { code: 'POLISH_INTERNAL_ERROR', message: '本地顺句服务异常' });
   }
 }

@@ -1,3 +1,4 @@
+// @ts-check
 import {
   findSessionByAgentId,
   getBotSelection,
@@ -17,16 +18,15 @@ import { expectedOrcaAgentId } from './runtime-utils.mjs';
 
 export const MAX_WAKEUP_ENVELOPE_CHARS = 6000;
 
+/** @param {unknown} value @param {number} [maxLen] */
 function truncateText(value, maxLen = 40) {
   const cleaned = String(value ?? '').replace(/[\r\n\x00-\x1f\x7f]+/g, ' ').replace(/\s+/g, ' ').trim();
   if (!cleaned) return '';
   return cleaned.length > maxLen ? `${cleaned.slice(0, maxLen - 1)}…` : cleaned;
 }
-
-function sanitizeProjectLabel(projectName) {
-  return truncateText(projectName, 60);
-}
-
+/** @param {unknown} projectName */
+function sanitizeProjectLabel(projectName) { return truncateText(projectName, 60); }
+/** @param {any} item @param {{ seenAnchorIds?: Set<string> | null, cropPathById?: Map<string, string> | null }} [opts] */
 function formatAnchorEssence(item, { seenAnchorIds = null, cropPathById = null } = {}) {
   const anchor = item?.anchor && typeof item.anchor === 'object' ? item.anchor : null;
   if (!anchor) return '';
@@ -39,15 +39,15 @@ function formatAnchorEssence(item, { seenAnchorIds = null, cropPathById = null }
   const parts = [];
   const frames = anchor.topology?.frames ?? anchor.frames ?? [];
   if (Array.isArray(frames) && frames.length) {
-    parts.push(`iframe:${frames.map(f => truncateText(f.selector, 40)).join('>')}`);
+    parts.push(`iframe:${frames.map(/** @param {any} f */ f => truncateText(f.selector, 40)).join('>')}`);
   }
   const sem = anchor.element?.semanticClasses ?? [];
   if (Array.isArray(sem) && sem.length) {
     parts.push(`cls:.${sem.slice(0, 3).join('.')}`);
   }
-  const trailSteps = (anchor.trail ?? []).filter(s => s && s.kind !== 'navigate');
+  const trailSteps = (anchor.trail ?? []).filter(/** @param {any} s */ s => s && s.kind !== 'navigate');
   if (trailSteps.length) {
-    parts.push(`路径:${trailSteps.slice(-2).map(s => truncateText(s.target?.text || s.kind, 20)).join('→')}`);
+    parts.push(`路径:${trailSteps.slice(-2).map(/** @param {any} s */ s => truncateText(s.target?.text || s.kind, 20)).join('→')}`);
   }
   const sh = anchor.sourceHint;
   if (sh && (sh.file || sh.components?.length)) {
@@ -62,7 +62,7 @@ function formatAnchorEssence(item, { seenAnchorIds = null, cropPathById = null }
   }
   return parts.length ? `（${parts.join(' | ')}）` : '';
 }
-
+/** @param {any} item @param {{ fullBody?: boolean, seenAnchorIds?: Set<string> | null, cropPathById?: Map<string, string> | null }} [opts] */
 function describeChangeItem(item, { fullBody = false, seenAnchorIds = null, cropPathById = null } = {}) {
   if (!item || typeof item !== 'object') return '一处画板修改';
   const board = truncateText(item.sceneTitle || item.sceneId || '画板', fullBody ? 40 : 24);
@@ -92,6 +92,7 @@ function describeChangeItem(item, { fullBody = false, seenAnchorIds = null, crop
 const IDLE_AGENT_STATES = new Set(['done', 'idle', 'completed']);
 const ACTIVE_AGENT_STATES = new Set(['working', 'running', 'in_progress', 'busy']);
 
+/** @param {any} preflight */
 export function isAgentIdleFromPreflight(preflight) {
   const raw = preflight?.data;
   if (!raw || typeof raw !== 'object') return false;
@@ -99,12 +100,12 @@ export function isAgentIdleFromPreflight(preflight) {
   const places = Array.isArray(data.places)
     ? data.places
     : (Array.isArray(data.panes) ? data.panes : null);
-  const validPlaces = places ? places.filter(p => p && typeof p === 'object') : [];
+  const validPlaces = places ? places.filter(/** @param {any} p */ p => p && typeof p === 'object') : [];
   if (validPlaces.length > 0) {
-    const placeStates = validPlaces.map(p => String(p.state ?? p.status ?? '').trim().toLowerCase());
-    if (placeStates.some(s => ACTIVE_AGENT_STATES.has(s))) return false;
+    const placeStates = validPlaces.map(/** @param {any} p */ p => String(p.state ?? p.status ?? '').trim().toLowerCase());
+    if (placeStates.some(/** @param {string} s */ s => ACTIVE_AGENT_STATES.has(s))) return false;
     if (placeStates.some(Boolean)) {
-      return placeStates.every(s => IDLE_AGENT_STATES.has(s));
+      return placeStates.every(/** @param {string} s */ s => IDLE_AGENT_STATES.has(s));
     }
   }
   const status = String(
@@ -112,7 +113,7 @@ export function isAgentIdleFromPreflight(preflight) {
   ).trim().toLowerCase();
   return IDLE_AGENT_STATES.has(status);
 }
-
+/** @param {any} adapter @param {any} routing @param {Map<string, any>} preflightCache @param {any} sanitizeError */
 export async function getCachedPreflight(adapter, routing, preflightCache, sanitizeError) {
   const key = adapter.getTargetCacheKey(routing);
   if (!key || !adapter.canInspectTarget) return null;
@@ -126,7 +127,7 @@ export async function getCachedPreflight(adapter, routing, preflightCache, sanit
         definiteNotSent: true,
         unconfirmed: false,
         reason: 'preflight_failed',
-        message: sanitizeError(err?.message, '宿主会话预检异常，消息尚未发出'),
+        message: sanitizeError(/** @type {any} */ (err)?.message, '宿主会话预检异常，消息尚未发出'),
       };
     }
     if (preflight && !preflight.ok) {
@@ -136,7 +137,7 @@ export async function getCachedPreflight(adapter, routing, preflightCache, sanit
   }
   return preflight;
 }
-
+/** @param {{ pendingNotifiedBatches?: any[], agentIsIdle?: boolean, nowMs?: number, reminderThrottleMs?: number }} [opts] */
 export function computeReminderThrottleState({
   pendingNotifiedBatches = [],
   agentIsIdle = false,
@@ -154,7 +155,7 @@ export function computeReminderThrottleState({
     shouldSendIdleReminder: Boolean(agentIsIdle && !withinThrottle),
   };
 }
-
+/** @param {Record<string, any>} [opts] */
 export async function prefetchQueuedTargetPreflight({
   adapter,
   changesFile,
@@ -194,14 +195,14 @@ export async function prefetchQueuedTargetPreflight({
     now,
   });
   let preDeliverable = selectDeliverableItems(preSynced.items);
-  if (body.serviceId) preDeliverable = preDeliverable.filter(item => item.serviceId === body.serviceId);
+  if (body.serviceId) preDeliverable = preDeliverable.filter(/** @param {any} item */ item => item.serviceId === body.serviceId);
   if (body.sceneIds?.length) {
     const sceneSet = new Set(body.sceneIds);
-    preDeliverable = preDeliverable.filter(item => sceneSet.has(item.sceneId));
+    preDeliverable = preDeliverable.filter(/** @param {any} item */ item => sceneSet.has(item.sceneId));
   }
   if (body.itemIds?.length) {
     const itemSet = new Set(body.itemIds);
-    preDeliverable = preDeliverable.filter(item => itemSet.has(item.id));
+    preDeliverable = preDeliverable.filter(/** @param {any} item */ item => itemSet.has(item.id));
   }
   if (!preDeliverable.length) return;
   const plan = resolveDispatchPlan({
@@ -218,7 +219,7 @@ export async function prefetchQueuedTargetPreflight({
     hostAdapter,
   });
   const routings = plan.ok
-    ? plan.groups.map(group => group.routing)
+    ? plan.groups.map(/** @param {any} group */ group => group.routing)
     : (() => {
         const fallback = resolveRoutingFn({
           profile,
@@ -236,14 +237,14 @@ export async function prefetchQueuedTargetPreflight({
         return fallback.ok ? [fallback] : [];
       })();
   for (const preRouting of routings) {
-    if (preSynced.batches.some(b => (
+    if (preSynced.batches.some(/** @param {any} b */ b => (
       b.agentId === preRouting.agentId && b.status === 'notified' && b.hasHostReceipt
     ))) {
       await getCachedPreflight(adapter, preRouting, preflightCache, sanitizeError);
     }
   }
 }
-
+/** @param {any} primary @param {any} extraList */
 function collectAgentTargets(primary, extraList) {
   const set = new Set();
   if (primary) set.add(primary);
@@ -254,19 +255,19 @@ function collectAgentTargets(primary, extraList) {
   }
   return set;
 }
-
+/** @param {Set<any>} a @param {Set<any>} b */
 function setsIntersect(a, b) {
   for (const value of a) {
     if (b.has(value)) return true;
   }
   return false;
 }
-
+/** @param {any} target @param {{ connectedAgents?: any[], agentSessions?: any }} [opts] */
 function resolveConnectionModeForTarget(target, { connectedAgents = [], agentSessions = null } = {}) {
   if (!target?.ok) return target;
   if (target.connectionMode === 'orca-direct' || target.connectionMode === 'mcp') return target;
   const sid = normalizeOrcaSessionId(target.sessionId ?? target.targetAddress);
-  const conn = (connectedAgents ?? []).find(agent => (
+  const conn = (connectedAgents ?? []).find(/** @param {any} agent */ agent => (
     (agent?.agentId && target.agentId && agent.agentId === target.agentId)
     || (sid && normalizeOrcaSessionId(agent?.sessionId) === sid)
   ));
@@ -279,7 +280,7 @@ function resolveConnectionModeForTarget(target, { connectedAgents = [], agentSes
   }
   return { ...target, connectionMode: 'mcp' };
 }
-
+/** @param {any} session @param {{ connectedAgents?: any[] }} [opts] */
 function resolveSessionRecordTarget(session, { connectedAgents = [] } = {}) {
   if (!session?.sessionId) return null;
   const sid = normalizeOrcaSessionId(session.sessionId);
@@ -303,15 +304,16 @@ function resolveSessionRecordTarget(session, { connectedAgents = [] } = {}) {
   };
 }
 
+/** @param {any} hostAdapter */
 function hasCustomBatchResolver(hostAdapter) {
   return typeof hostAdapter?.resolveBatchBinding === 'function'
     && hostAdapter.resolveBatchBinding !== resolveBatchBinding;
 }
-
+/** @param {any} res */
 function isProfileHardError(res) {
   return Boolean(res && !res.ok && res.reason !== 'unbound' && res.reason !== 'empty');
 }
-
+/** @param {any[]} items @param {{ wakeable: any[], boardOwners: any, adapter: any, connectedAgents: any[], agentSessions: any }} ctx */
 function resolveItemsHeuristic(items, { wakeable, boardOwners, adapter, connectedAgents, agentSessions }) {
   if (!wakeable.length) return null;
   if (wakeable.length === 1) {
@@ -359,10 +361,9 @@ function resolveItemsHeuristic(items, { wakeable, boardOwners, adapter, connecte
   return null;
 }
 
-function resolveItemHeuristic(item, ctx) {
-  return resolveItemsHeuristic(item ? [item] : [], ctx);
-}
-
+/** @param {any} item @param {any} ctx */
+function resolveItemHeuristic(item, ctx) { return resolveItemsHeuristic(item ? [item] : [], ctx); }
+/** @param {any} agent @param {any} adapter */
 function isEligibleHeuristicAgent(agent, adapter) {
   if (!adapter.isWakeableAgent(agent)) return false;
   if (agent.connectionMode !== 'orca-direct') return true;
@@ -372,13 +373,7 @@ function isEligibleHeuristicAgent(agent, adapter) {
   return false;
 }
 
-/**
- * 单条修改项的权威路由解析（总管优先，无可用总管时无缝回退既有 6 级单会话路由）：
- * 0. 显式目标（`targetBotId` / `targetAgentId` 命中总管或会话）；
- * 1. 项目/场景已记忆总管（`sceneBots[sceneId]` > `sceneBots[groupId]` > `selectedBot`）；
- * 2. 默认首个可用总管（当 `availableBots` 含可用总管且宿主支持 `sendToBot`）；
- * 3. 回退既有单会话路由（profile 画板绑定 > 分组会话绑定 > 服务绑定 > 启发式 > 默认绑定）。
- */
+/** 单条修改项的权威路由解析（总管优先，无可用总管时无缝回退 6 级单会话路由）。 @param {Record<string, any>} [opts] @returns {any} */
 export function resolveItemRouting({
   item,
   profile,
@@ -400,6 +395,7 @@ export function resolveItemRouting({
   const resolvedGroupId = item?.sceneId === ':overview'
     ? ':overview'
     : (item?.sceneId ? resolveBoardGroupId(canvas, item.sceneId) : null);
+  /** @param {any} result */
   const withGroupId = result => (result?.ok ? { ...result, groupId: result.groupId ?? resolvedGroupId, mode: result.mode ?? normalizedMode } : result);
 
   const botsList = Array.isArray(availableBots) ? availableBots : null;
@@ -416,7 +412,7 @@ export function resolveItemRouting({
     }
     const botTarget = resolveBotRoutingTarget(
       matched ?? { host: adapter.defaultHost, kind: 'bot', botId: targetBotId, targetAddress: targetBotId },
-      { availableBots: botsList, defaultHost: adapter.defaultHost, mode: normalizedMode },
+      /** @type {any} */ ({ availableBots: botsList, defaultHost: adapter.defaultHost, mode: normalizedMode }),
     );
     if (!botTarget) {
       return { ok: false, reason: 'offline', message: `指定总管不可用 (${targetBotId})` };
@@ -429,11 +425,11 @@ export function resolveItemRouting({
     if (canUseBots && botsList) {
       const matchedBot = botsList.find(b => b && (b.id === targetAgentId || b.targetAddress === targetAgentId));
       if (matchedBot) {
-        const botTarget = resolveBotRoutingTarget(matchedBot, { availableBots: botsList, defaultHost: adapter.defaultHost, mode: normalizedMode });
+        const botTarget = resolveBotRoutingTarget(matchedBot, /** @type {any} */ ({ availableBots: botsList, defaultHost: adapter.defaultHost, mode: normalizedMode }));
         if (botTarget) return withGroupId(botTarget);
       }
     }
-    const connected = connectedAgents.find(agent => agent.agentId === targetAgentId);
+    const connected = connectedAgents.find(/** @param {any} agent */ agent => agent.agentId === targetAgentId);
     if (connected) {
       const target = adapter.resolveConnectedTarget(connected);
       if (!target?.ok) return target;
@@ -455,23 +451,23 @@ export function resolveItemRouting({
 
   // 1.5) 项目/场景已记忆总管（无可用总管时自动降级回单会话）
   if (canUseBots) {
-    const rememberedBot = getBotSelection(agentSessions, { sceneId: item?.sceneId ?? null, groupId: resolvedGroupId });
+    const rememberedBot = getBotSelection(agentSessions, /** @type {any} */ ({ sceneId: item?.sceneId ?? null, groupId: resolvedGroupId }));
     if (rememberedBot && adapter.supportsHost(rememberedBot.host)) {
-      const botTarget = resolveBotRoutingTarget(rememberedBot, {
+      const botTarget = resolveBotRoutingTarget(rememberedBot, /** @type {any} */ ({
         availableBots: botsList,
         defaultHost: adapter.defaultHost,
         mode: normalizedMode,
-      });
+      }));
       if (botTarget) return withGroupId(botTarget);
     }
     // 1.6) 默认首个可用总管（仅在调用方提供了 availableBots 且存在可用总管时生效）
     const firstAvailable = botsList?.find(isAvailableBot) ?? null;
     if (firstAvailable && adapter.supportsHost(firstAvailable.host)) {
-      const botTarget = resolveBotRoutingTarget(firstAvailable, {
+      const botTarget = resolveBotRoutingTarget(firstAvailable, /** @type {any} */ ({
         availableBots: botsList,
         defaultHost: adapter.defaultHost,
         mode: normalizedMode,
-      });
+      }));
       if (botTarget) return withGroupId(botTarget);
     }
   }
@@ -484,13 +480,13 @@ export function resolveItemRouting({
     if (customExplicit.ok) return withGroupId(resolveConnectionModeForTarget(customExplicit, { connectedAgents, agentSessions }));
     if (isProfileHardError(customExplicit)) return customExplicit;
   } else {
-    const sceneBound = resolveAuthoritativeBinding({
+    const sceneBound = resolveAuthoritativeBinding(/** @type {any} */ ({
       profile,
       projectId,
       sceneId: item?.sceneId ?? null,
       serviceId: null,
       includeDefault: false,
-    });
+    }));
     if (sceneBound.ok) return withGroupId(resolveConnectionModeForTarget(sceneBound, { connectedAgents, agentSessions }));
     if (isProfileHardError(sceneBound)) return sceneBound;
   }
@@ -510,21 +506,21 @@ export function resolveItemRouting({
   if (effectiveServiceId) {
     const serviceBound = customResolver
       ? adapter.resolveBatchBinding({ profile, projectId, items: item ? [item] : [], serviceId: effectiveServiceId, includeDefault: false })
-      : resolveAuthoritativeBinding({ profile, projectId, sceneId: null, serviceId: effectiveServiceId, includeDefault: false });
+      : resolveAuthoritativeBinding(/** @type {any} */ ({ profile, projectId, sceneId: null, serviceId: effectiveServiceId, includeDefault: false }));
     if (serviceBound.ok) return withGroupId(resolveConnectionModeForTarget(serviceBound, { connectedAgents, agentSessions }));
     if (isProfileHardError(serviceBound)) return serviceBound;
   }
 
   // 5) 现有启发式（working / boardOwners / owned / recent / 唯一可唤醒；
   //    仅纳入实时 MCP 会话，或已绑定分组 / 仍在 Orca 列表中存在的直发会话，防止未绑定幽灵记录污染唯一启发式）
-  const wakeable = connectedAgents.filter(agent => isEligibleHeuristicAgent(agent, adapter));
+  const wakeable = connectedAgents.filter(/** @param {any} agent */ agent => isEligibleHeuristicAgent(agent, adapter));
   const heuristic = resolveItemHeuristic(item, { wakeable, boardOwners, adapter, connectedAgents, agentSessions });
   if (heuristic) return withGroupId(heuristic);
 
   // 6) profile.json 默认绑定（defaultAgent）
   const defaultBound = customResolver
     ? adapter.resolveBatchBinding({ profile, projectId, items: item ? [item] : [], serviceId, includeDefault: true })
-    : resolveAuthoritativeBinding({ profile, projectId, sceneId: null, serviceId: null, includeDefault: true });
+    : resolveAuthoritativeBinding(/** @type {any} */ ({ profile, projectId, sceneId: null, serviceId: null, includeDefault: true }));
   if (defaultBound.ok) return withGroupId(resolveConnectionModeForTarget(defaultBound, { connectedAgents, agentSessions }));
   if (isProfileHardError(defaultBound)) return defaultBound;
 
@@ -534,9 +530,7 @@ export function resolveItemRouting({
   return defaultBound;
 }
 
-/**
- * 按 6 级路由优先级将一批待派发条目拆分为按目标会话分组的派单计划（跨分组/多目标自动拆批）。
- */
+/** 按 6 级路由优先级拆分为按目标会话分组的派单计划。 @param {Record<string, any>} [opts] @returns {any} */
 export function resolveDispatchPlan({
   profile,
   projectId,
@@ -576,7 +570,9 @@ export function resolveDispatchPlan({
   }
 
   const buckets = new Map();
+  /** @type {any[]} */
   const ambiguousItems = [];
+  /** @type {any} */
   let firstAmbiguous = null;
   for (const item of items) {
     const resolved = resolveItemRouting({
@@ -612,7 +608,7 @@ export function resolveDispatchPlan({
   }
   if (ambiguousItems.length > 0) {
     const adapter = resolveHostAdapter(hostAdapter);
-    const wakeable = connectedAgents.filter(agent => isEligibleHeuristicAgent(agent, adapter));
+    const wakeable = connectedAgents.filter(/** @param {any} agent */ agent => isEligibleHeuristicAgent(agent, adapter));
     const batchFallback = resolveItemsHeuristic(items, { wakeable, boardOwners, adapter, connectedAgents, agentSessions });
     if (!batchFallback?.ok) return firstAmbiguous;
     const key = `${batchFallback.host ?? 'orca'}:${batchFallback.agentId}:${batchFallback.targetAddress ?? batchFallback.sessionId ?? ''}`;
@@ -631,6 +627,7 @@ export function resolveDispatchPlan({
   };
 }
 
+/** @param {Record<string, any>} [params] */
 export function resolveDispatchRouting(params = {}) {
   const plan = resolveDispatchPlan(params);
   if (!plan.ok) return plan;
@@ -643,12 +640,7 @@ export function resolveDispatchRouting(params = {}) {
   };
 }
 
-/**
- * 生成面向 Agent 的自然中文唤醒消息：
- * - MCP 首次派单（protocolSent=false）：发完整 MCP 协议指引；同会话续派/催单（protocolSent=true）瘦身为极简边界头 + 条目 + 短收尾；
- * - 免 MCP 直发（connectionMode='orca-direct'）：正文含全部修改条目 + 用户标注安全边界说明 + 「改完回复一句做了什么」，严禁暴露 changes.json 路径或要求调 MCP；
- * - 不包含 batchId、agentId、payloadHash 等机器字段。
- */
+/** 生成面向 Agent 的自然中文唤醒消息（支持 MCP / 免 MCP 双模）。 @param {Record<string, any>} [opts] */
 export function formatWakeupBatchMessage({
   projectName = null,
   frozenItems = [],
@@ -711,6 +703,7 @@ export function formatWakeupBatchMessage({
     ? '若需新建或重做多个页面，请优先调用 miyoo_plan_boards 一次批量先落占位骨架（x-agent-status: "building"；第一排 row: 0 排核心主线从左往右，分支/弹窗/二级子页/异常态用 branchOf 或 row: 1, 2... 往下分多行排布，禁止排成一长排），再逐页写码并自动同步点亮（Web 调 miyoo_upsert_board 填真实路由，小程序/原生 App 调 miyoo_capture_surface 自动采集上墙，无需用户提醒）。'
     : '';
 
+  /** @param {any[]} parts */
   const buildResult = parts => {
     const joined = parts.filter(Boolean).join('\n');
     const budget = Math.max(800, Number(maxChars) || MAX_WAKEUP_ENVELOPE_CHARS);
@@ -726,7 +719,7 @@ export function formatWakeupBatchMessage({
   const genericCoordinatorRules = injectBotRules ? buildGenericCoordinatorRules({ previewId }) : '';
   const adapterHint = (!explicitHint && injectBotRules && hostAdapter)
     ? (() => {
-        const resolved = resolveHostAdapter(hostAdapter);
+        const resolved = /** @type {any} */ (resolveHostAdapter(hostAdapter));
         return typeof resolved.buildCoordinatorHint === 'function'
           ? String(resolved.buildCoordinatorHint({ bot, projectName: safeName || null, previewId: previewId ?? null }) ?? '').trim()
           : '';
@@ -745,6 +738,7 @@ export function formatWakeupBatchMessage({
   return buildResult([capabilityHeader, header, ...lines, sharedPart, realPageGuard, skeletonHint, genericCoordinatorRules, safeCoordinatorHint, toolPart]);
 }
 
+/** @param {any[]} batches @param {string} agentId */
 export function resolveAutoBatchIdForAck(batches, agentId) {
   const mine = (batches ?? []).filter(b => b && b.agentId === agentId);
   const pending = mine.find(b => ['notified', 'sending', 'unconfirmed'].includes(b.status));
@@ -752,16 +746,16 @@ export function resolveAutoBatchIdForAck(batches, agentId) {
   const acked = mine.find(b => b.status === 'acked');
   return acked ? acked.batchId : null;
 }
-
+/** @param {any[]} batches @param {string} agentId @param {any[]} [results] */
 export function resolveAutoBatchIdForReport(batches, agentId, results = []) {
   const mine = (batches ?? []).filter(b => b && b.agentId === agentId);
   const resultIds = new Set((results ?? []).map(r => r?.id).filter(Boolean));
   const ackedList = mine.filter(b => b.status === 'acked');
   if (ackedList.length) {
-    const matched = ackedList.find(b => (b.frozenItems ?? []).some(fi => resultIds.has(fi.id)));
+    const matched = ackedList.find(b => (b.frozenItems ?? []).some(/** @param {any} fi */ fi => resultIds.has(fi.id)));
     return (matched ?? ackedList[0]).batchId;
   }
-  const doneMatch = mine.find(b => b.status === 'done' && (b.frozenItems ?? []).some(fi => resultIds.has(fi.id)));
+  const doneMatch = mine.find(b => b.status === 'done' && (b.frozenItems ?? []).some(/** @param {any} fi */ fi => resultIds.has(fi.id)));
   if (doneMatch) return doneMatch.batchId;
   const notified = mine.find(b => ['notified', 'sending', 'unconfirmed'].includes(b.status));
   return notified ? notified.batchId : null;

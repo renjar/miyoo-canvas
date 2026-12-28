@@ -1,3 +1,4 @@
+// @ts-check
 import { createHash, randomBytes } from 'node:crypto';
 import { lookup as dnsLookup } from 'node:dns';
 import {
@@ -6,6 +7,7 @@ import {
 import https from 'node:https';
 import { isIP } from 'node:net';
 import path from 'node:path';
+import { disposeQuietly } from '@miyoo/schema/errors';
 import { miyooHome } from './project-location.mjs';
 import { isBlockedIp } from './snapshot-image.mjs';
 import { isTunFakeIp } from './voice-browser-stt.mjs';
@@ -32,6 +34,7 @@ export const VOICE_RUNTIME_ALLOWED_HOST_SUFFIXES = Object.freeze([
 const ALLOWED_EXACT_SET = new Set(VOICE_RUNTIME_ALLOWED_EXACT_HOSTS);
 
 export class VoiceRuntimeError extends Error {
+  /** @param {number} status @param {string} code @param {string} message */
   constructor(status, code, message) {
     super(message);
     this.name = 'VoiceRuntimeError';
@@ -40,6 +43,7 @@ export class VoiceRuntimeError extends Error {
   }
 }
 
+/** @param {unknown} rawHostname */
 export function isAllowedVoiceRuntimeHost(rawHostname) {
   if (typeof rawHostname !== 'string') return false;
   const host = rawHostname.trim().toLowerCase().replace(/\.+$/, '');
@@ -48,6 +52,7 @@ export function isAllowedVoiceRuntimeHost(rawHostname) {
   return VOICE_RUNTIME_ALLOWED_HOST_SUFFIXES.some(suffix => host.length > suffix.length && host.endsWith(suffix));
 }
 
+/** @param {unknown} miyooHomeDir @param {string} [namespace] */
 export function resolveVoiceRuntimeRoot(miyooHomeDir, namespace = '') {
   const base = typeof miyooHomeDir === 'string' && miyooHomeDir.trim()
     ? path.resolve(miyooHomeDir.trim()) : miyooHome();
@@ -59,6 +64,7 @@ export function resolveVoiceRuntimeRoot(miyooHomeDir, namespace = '') {
   return path.join(root, namespace);
 }
 
+/** @param {string} rootDir @param {string[]} [relSegments] */
 export function assertNoSymlinkSegments(rootDir, relSegments = []) {
   const rootStat = lstatSync(rootDir, { throwIfNoEntry: false });
   if (rootStat && (rootStat.isSymbolicLink() || !rootStat.isDirectory())) {
@@ -78,6 +84,7 @@ export function assertNoSymlinkSegments(rootDir, relSegments = []) {
   return current;
 }
 
+/** @param {string} rootDir @param {string[]} [relDirSegments] */
 export function ensureSafeRuntimeDir(rootDir, relDirSegments = []) {
   const parentDir = path.dirname(rootDir);
   mkdirSync(path.dirname(parentDir), { recursive: true });
@@ -115,6 +122,7 @@ export function ensureSafeRuntimeDir(rootDir, relDirSegments = []) {
   return current;
 }
 
+/** @param {unknown} rawUrl @param {{ isAllowedHost?: (host: string) => boolean }} [opts] */
 export function validateVoiceRuntimeUrl(rawUrl, { isAllowedHost = isAllowedVoiceRuntimeHost } = {}) {
   if (typeof rawUrl !== 'string' || !rawUrl || rawUrl.length > 4096 || UNSAFE_URL_CHARS.test(rawUrl)) {
     throw new VoiceRuntimeError(400, 'RUNTIME_URL_INVALID', '下载地址格式无效');
@@ -135,11 +143,14 @@ export function validateVoiceRuntimeUrl(rawUrl, { isAllowedHost = isAllowedVoice
   return { parsed, hostname };
 }
 
+/** @param {string} hostname @param {any} [options] @returns {Promise<any>} */
 const defaultLookupAll = (hostname, options = { all: true, verbatim: true }) =>
   new Promise((resolve, reject) => dnsLookup(hostname, options, (err, addrs) => (err ? reject(err) : resolve(addrs ?? []))));
 
+/** @param {string} address */
 const isBlockedRuntimeIp = address => isBlockedIp(address) && !isTunFakeIp(address);
 
+/** @param {{ hostname: string }} target @param {any} [lookupAll] */
 export async function resolveVoiceRuntimePinnedAddresses(target, lookupAll = defaultLookupAll) {
   let records;
   try { records = await lookupAll(target.hostname, { all: true, verbatim: true }); }
@@ -159,6 +170,7 @@ export async function resolveVoiceRuntimePinnedAddresses(target, lookupAll = def
   return validated;
 }
 
+/** @param {any} request @param {string} origin @param {{ verifyPageToken?: any, requirePageToken?: boolean, requireOrigin?: boolean }} [opts] */
 export function assertVoiceInboundSecurity(request, origin, {
   verifyPageToken, requirePageToken = true, requireOrigin = false,
 } = {}) {
@@ -190,6 +202,7 @@ export function assertVoiceInboundSecurity(request, origin, {
   }
 }
 
+/** @param {any} request @param {number} [maxBytes] */
 export async function readVoiceJsonBody(request, maxBytes = 256 * 1024) {
   if (request.body && typeof request.body === 'object' && !Buffer.isBuffer(request.body)) return request.body;
   const chunks = [];
@@ -213,13 +226,14 @@ export async function readVoiceJsonBody(request, maxBytes = 256 * 1024) {
   }
 }
 
+/** @param {Record<string, any>} params @returns {Promise<any>} */
 function defaultPinnedHttpsRequest({ url, pinnedAddress, pinnedFamily, signal, timeoutMs }) {
   return new Promise((resolve, reject) => {
     const req = https.request(url, {
       method: 'GET',
       headers: { 'User-Agent': 'MiYoo-Canvas/voice-runtime', Accept: '*/*' },
       lookup: (_host, opts, cb) => {
-        if (typeof opts === 'function') return opts(null, pinnedAddress, pinnedFamily);
+        if (typeof opts === 'function') return /** @type {any} */ (opts)(null, pinnedAddress, pinnedFamily);
         if (opts && opts.all) return cb(null, [{ address: pinnedAddress, family: pinnedFamily }]);
         return cb(null, pinnedAddress, pinnedFamily);
       },
@@ -232,6 +246,7 @@ function defaultPinnedHttpsRequest({ url, pinnedAddress, pinnedFamily, signal, t
   });
 }
 
+/** @param {string} initialUrl @param {Record<string, any>} opts */
 async function openValidatedStream(initialUrl, { signal, timeoutMs, lookupAll, requestImpl, isAllowedHost }) {
   let currentUrl = initialUrl;
   for (let hop = 0; hop <= MAX_REDIRECTS; hop += 1) {
@@ -258,6 +273,7 @@ async function openValidatedStream(initialUrl, { signal, timeoutMs, lookupAll, r
   throw new VoiceRuntimeError(502, 'RUNTIME_TOO_MANY_REDIRECTS', '重定向次数超过上限');
 }
 
+/** @param {Record<string, any>} params */
 async function streamAndVerifyToFile({ responseStream, targetPath, expectedSize, expectedSha256, maxBytes = DEFAULT_MAX_FILE_BYTES, signal, onChunkBytes }) {
   const partPath = `${targetPath}.part.${randomBytes(6).toString('hex')}`;
   const hash = createHash('sha256');
@@ -268,7 +284,7 @@ async function streamAndVerifyToFile({ responseStream, targetPath, expectedSize,
   const cleanupPart = async () => {
     try {
       if (!writeStream.closed) {
-        const closed = new Promise(resolve => writeStream.once('close', resolve));
+        const closed = new Promise(resolve => writeStream.once('close', () => resolve(undefined)));
         writeStream.destroy();
         await closed;
       }
@@ -280,6 +296,7 @@ async function streamAndVerifyToFile({ responseStream, targetPath, expectedSize,
     await new Promise((resolve, reject) => {
       let settled = false;
       let streamEnded = false;
+      /** @param {any} err */
       const fail = err => {
         if (settled) return;
         settled = true;
@@ -289,10 +306,10 @@ async function streamAndVerifyToFile({ responseStream, targetPath, expectedSize,
       const onAbort = () => fail(new VoiceRuntimeError(499, 'RUNTIME_DOWNLOAD_CANCELLED', '已取消下载'));
       if (signal?.aborted) { onAbort(); return; }
       signal?.addEventListener?.('abort', onAbort, { once: true });
-      responseStream.on('error', err => fail(err));
+      responseStream.on('error', /** @param {any} err */ err => fail(err));
       responseStream.on('close', () => { if (!settled && !streamEnded) fail(new VoiceRuntimeError(502, 'RUNTIME_STREAM_CLOSED', '下载连接意外中断')); });
       writeStream.on('error', err => fail(err));
-      responseStream.on('data', chunk => {
+      responseStream.on('data', /** @param {any} chunk */ chunk => {
         if (settled) return;
         const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
         bytesWritten += buf.length;
@@ -302,7 +319,7 @@ async function streamAndVerifyToFile({ responseStream, targetPath, expectedSize,
         if (!writeStream.write(buf)) { responseStream.pause?.(); writeStream.once('drain', () => responseStream.resume?.()); }
       });
       responseStream.on('end', () => { streamEnded = true; if (!settled) writeStream.end(); });
-      writeStream.on('finish', () => { if (settled) return; settled = true; signal?.removeEventListener?.('abort', onAbort); resolve(); });
+      writeStream.on('finish', () => { if (settled) return; settled = true; signal?.removeEventListener?.('abort', onAbort); resolve(undefined); });
     });
 
     if (Number.isInteger(expectedSize) && expectedSize > 0 && bytesWritten !== expectedSize) {
@@ -322,14 +339,19 @@ async function streamAndVerifyToFile({ responseStream, targetPath, expectedSize,
   }
 }
 
+/** @param {Record<string, any>} [opts] */
 export function createIdleProcessReaper({
   idleTimeoutMs = DEFAULT_VOICE_RUNTIME_IDLE_MS, startProcess, stopProcess, onStateChange,
   now = () => Date.now(), setTimeoutImpl = setTimeout, clearTimeoutImpl = clearTimeout,
 } = {}) {
   const effectiveIdleMs = Number.isFinite(idleTimeoutMs) && idleTimeoutMs >= 0 ? idleTimeoutMs : DEFAULT_VOICE_RUNTIME_IDLE_MS;
+  /** @type {any} */
   let handle = null;
+  /** @type {Promise<any> | null} */
   let startPromise = null;
+  /** @type {Promise<boolean> | null} */
   let stopPromise = null;
+  /** @type {any} */
   let idleTimer = null;
   let activeCount = 0;
   let lastUsedAt = 0;
@@ -348,7 +370,7 @@ export function createIdleProcessReaper({
 
   async function ensureRunning() {
     if (disposed) throw new VoiceRuntimeError(503, 'RUNTIME_DISPOSED', '本地语音运行时已销毁');
-    if (stopPromise) await stopPromise.catch(() => {});
+    if (stopPromise) await disposeQuietly(stopPromise);
     if (handle) { lastUsedAt = now(); clearTimer(); return handle; }
     if (startPromise) return await startPromise;
     if (typeof startProcess !== 'function') throw new VoiceRuntimeError(503, 'RUNTIME_RUNNER_MISSING', '未提供本地语音工作进程启动器');
@@ -373,7 +395,7 @@ export function createIdleProcessReaper({
 
   async function unload(reason = 'manual') {
     clearTimer();
-    if (startPromise) await startPromise.catch(() => {});
+    if (startPromise) await disposeQuietly(startPromise);
     if (!handle) return false;
     if (stopPromise) return await stopPromise;
     const current = handle;
@@ -393,6 +415,7 @@ export function createIdleProcessReaper({
   return { ensureRunning, acquire, release, touch, unload, dispose, getState };
 }
 
+/** @param {Record<string, any>} [opts] */
 export function createVoiceRuntimeManager({
   miyooHomeDir, namespace = 'asr', manifest = [], manifestVersion = 'v1', modelId = '',
   platformSupported = true, unsupportedReason = '当前设备暂不支持本地原生语音运行时',
@@ -401,10 +424,13 @@ export function createVoiceRuntimeManager({
   postInstall = undefined, logger = console,
 } = {}) {
   if (!SAFE_SEGMENT_RE.test(manifestVersion)) throw new VoiceRuntimeError(400, 'RUNTIME_INVALID_VERSION', '非法语音运行时版本号');
-  const totalBytes = manifest.reduce((sum, item) => sum + (Number.isInteger(item.size) && item.size > 0 ? item.size : 0), 0);
+  const totalBytes = manifest.reduce(/** @param {number} sum @param {any} item */ (sum, item) => sum + (Number.isInteger(item.size) && item.size > 0 ? item.size : 0), 0);
 
+  /** @type {Promise<any> | null} */
   let activePromise = null;
+  /** @type {AbortController | null} */
   let activeAbort = null;
+  /** @type {Promise<any> | null} */
   let clearPromise = null;
   let state = platformSupported ? 'idle' : 'unsupported';
   let downloadedBytes = 0;
@@ -413,9 +439,11 @@ export function createVoiceRuntimeManager({
 
   const runtimeRoot = () => resolveVoiceRuntimeRoot(miyooHomeDir, namespace);
   const versionDir = () => assertNoSymlinkSegments(runtimeRoot(), [manifestVersion]);
+  /** @param {any} entry */
   const entryFilePath = entry => assertNoSymlinkSegments(runtimeRoot(), [manifestVersion, ...entry.key.split('/')]);
   const markerFilePath = () => assertNoSymlinkSegments(runtimeRoot(), [manifestVersion, READY_MARKER_FILE]);
 
+  /** @param {string} dir */
   function cleanupStalePartFiles(dir) {
     const stat = lstatSync(dir, { throwIfNoEntry: false });
     if (!stat || stat.isSymbolicLink() || !stat.isDirectory()) return;
@@ -430,6 +458,7 @@ export function createVoiceRuntimeManager({
     }
   }
 
+  /** @param {string} root */
   function cleanupObsoleteVersionDirs(root) {
     const rootStat = lstatSync(root, { throwIfNoEntry: false });
     if (!rootStat || rootStat.isSymbolicLink() || !rootStat.isDirectory()) return;
@@ -439,7 +468,7 @@ export function createVoiceRuntimeManager({
       const stat = lstatSync(full, { throwIfNoEntry: false });
       if (!stat || stat.isSymbolicLink() || !stat.isDirectory()) continue;
       try { rmSync(full, { recursive: true, force: true }); }
-      catch (err) { logger?.error?.(`[miyoo-voice-runtime] 清理旧版本缓存失败: ${err?.message || '未知错误'}`); }
+      catch (err) { logger?.error?.(`[miyoo-voice-runtime] 清理旧版本缓存失败: ${/** @type {any} */ (err)?.message || '未知错误'}`); }
     }
   }
 
@@ -469,6 +498,13 @@ export function createVoiceRuntimeManager({
     return { allReady: allReady && Boolean(marker), presentBytes, marker };
   }
 
+  /**
+   * @param {string} st
+   * @param {number} bytes
+   * @param {string} file
+   * @param {string} err
+   * @param {boolean} offlineReady
+   */
   const formatStatus = (st, bytes, file, err, offlineReady) => ({
     state: st, namespace, modelId, manifestVersion, totalBytes, downloadedBytes: bytes,
     progress: offlineReady ? 1 : (totalBytes > 0 ? Math.max(0, Math.min(1, bytes / totalBytes)) : 0),
@@ -531,12 +567,12 @@ export function createVoiceRuntimeManager({
               entryDone = await streamAndVerifyToFile({
                 responseStream: stream, targetPath, expectedSize: entry.size, expectedSha256: entry.sha256,
                 maxBytes: entry.maxBytes || DEFAULT_MAX_FILE_BYTES, signal: controller.signal,
-                onChunkBytes: delta => { fileProgress += delta; downloadedBytes = completedBytes + fileProgress; },
+                onChunkBytes: /** @param {number} delta */ delta => { fileProgress += delta; downloadedBytes = completedBytes + fileProgress; },
               });
               break;
             } catch (err) {
               downloadedBytes = completedBytes;
-              if (controller.signal.aborted || err?.code === 'RUNTIME_DOWNLOAD_CANCELLED') throw err;
+              if (controller.signal.aborted || /** @type {any} */ (err)?.code === 'RUNTIME_DOWNLOAD_CANCELLED') throw err;
               lastAttemptError = err;
             }
           }
@@ -558,12 +594,12 @@ export function createVoiceRuntimeManager({
         cleanupObsoleteVersionDirs(root);
         state = 'ready'; downloadedBytes = totalBytes || completedBytes; currentFile = ''; lastError = '';
       } catch (error) {
-        if (controller.signal.aborted || error?.code === 'RUNTIME_DOWNLOAD_CANCELLED') {
+        if (controller.signal.aborted || /** @type {any} */ (error)?.code === 'RUNTIME_DOWNLOAD_CANCELLED') {
           const latest = inspectDiskState();
           state = latest.allReady ? 'ready' : 'idle'; downloadedBytes = latest.presentBytes; currentFile = ''; lastError = '';
         } else {
           const msg = error instanceof VoiceRuntimeError ? error.message : '本地语音组件下载失败，请检查网络后重试';
-          logger?.error?.(`[miyoo-voice-runtime:${namespace}] 下载失败: ${error?.message || msg}`);
+          logger?.error?.(`[miyoo-voice-runtime:${namespace}] 下载失败: ${/** @type {any} */ (error)?.message || msg}`);
           state = 'error'; currentFile = ''; lastError = msg;
         }
       } finally {
@@ -576,7 +612,7 @@ export function createVoiceRuntimeManager({
   }
 
   async function cancelDownload() {
-    if (activeAbort) { const pending = activePromise; activeAbort.abort(); if (pending) await pending.catch(() => {}); }
+    if (activeAbort) { const pending = activePromise; activeAbort.abort(); if (pending) await disposeQuietly(pending); }
     if (!platformSupported) return getStatus();
     const disk = inspectDiskState();
     state = disk.allReady ? 'ready' : 'idle'; downloadedBytes = disk.presentBytes; currentFile = ''; lastError = '';
@@ -585,25 +621,24 @@ export function createVoiceRuntimeManager({
 
   async function clearCache() {
     if (clearPromise) return await clearPromise;
-    const clearing = (async () => {
-      try {
-        await cancelDownload();
-        const root = runtimeRoot();
-        const rootStat = lstatSync(root, { throwIfNoEntry: false });
-        if (rootStat) {
-          if (rootStat.isSymbolicLink() || !rootStat.isDirectory()) throw new VoiceRuntimeError(500, 'RUNTIME_UNSAFE_PATH', '语音运行时根目录路径不安全');
-          rmSync(root, { recursive: true, force: true });
-        }
-        state = platformSupported ? 'idle' : 'unsupported'; downloadedBytes = 0; currentFile = ''; lastError = platformSupported ? '' : unsupportedReason;
-        return getStatus();
-      } finally { if (clearPromise === clearing) clearPromise = null; }
+    const runClear = (async () => {
+      await cancelDownload();
+      const root = runtimeRoot();
+      const rootStat = lstatSync(root, { throwIfNoEntry: false });
+      if (rootStat) {
+        if (rootStat.isSymbolicLink() || !rootStat.isDirectory()) throw new VoiceRuntimeError(500, 'RUNTIME_UNSAFE_PATH', '语音运行时根目录路径不安全');
+        rmSync(root, { recursive: true, force: true });
+      }
+      state = platformSupported ? 'idle' : 'unsupported'; downloadedBytes = 0; currentFile = ''; lastError = platformSupported ? '' : unsupportedReason;
+      return getStatus();
     })();
-    clearPromise = clearing;
-    return await clearing;
+    clearPromise = runClear;
+    try { return await runClear; } finally { if (clearPromise === runClear) clearPromise = null; }
   }
 
+  /** @param {string} manifestKey */
   function resolveAssetPath(manifestKey) {
-    const entry = manifest.find(item => item.key === manifestKey);
+    const entry = manifest.find(/** @param {any} item */ item => item.key === manifestKey);
     if (!entry) throw new VoiceRuntimeError(404, 'RUNTIME_ASSET_NOT_FOUND', '本地语音资产不存在');
     const filePath = entryFilePath(entry);
     const stat = lstatSync(filePath, { throwIfNoEntry: false });

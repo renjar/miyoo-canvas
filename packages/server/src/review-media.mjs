@@ -1,3 +1,4 @@
+// @ts-check
 import { randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
 import { link, lstat, mkdir, open, readdir, realpath, rm } from 'node:fs/promises';
@@ -6,6 +7,7 @@ import path from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { fileURLToPath } from 'node:url';
 import { crc32 } from 'node:zlib';
+import { disposeQuietly, ignoreExpectedError } from '@miyoo/schema/errors';
 import { projectScope, within } from './project.mjs';
 
 const MiB = 1024 ** 2;
@@ -17,11 +19,14 @@ const MAX_AUDIO_DURATION_MS = 10 * 60 * 1000;
 const DEFAULT_MAX_TOTAL_MEDIA_BYTES = 500 * MiB;
 const day = 24 * 60 * 60 * 1000;
 const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i;
+/** @param {unknown} id @returns {id is string} */
 const validId = id => typeof id === 'string' && uuid.test(id);
 const pngSignature = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
 const sofMarkers = new Set([0xc0, 0xc1, 0xc2, 0xc3, 0xc5, 0xc6, 0xc7, 0xc9, 0xca, 0xcb, 0xcd, 0xce, 0xcf]);
+/** @param {unknown} value @returns {any[]} */
 const list = value => Array.isArray(value) ? value : [];
 
+/** @type {Readonly<Record<string, Readonly<{ kind: string, mime: string, ext: string, defaultName: string }>>>} */
 export const MEDIA_MIME_SPECS = Object.freeze({
   'video/mp4': Object.freeze({ kind: 'video', mime: 'video/mp4', ext: 'mp4', defaultName: '视频.mp4' }),
   'audio/webm': Object.freeze({ kind: 'audio', mime: 'audio/webm', ext: 'webm', defaultName: '语音.webm' }),
@@ -30,20 +35,24 @@ export const MEDIA_MIME_SPECS = Object.freeze({
 });
 const ALLOWED_MEDIA_EXTS = new Set(Object.values(MEDIA_MIME_SPECS).map(spec => spec.ext));
 
+/** @param {unknown} raw @returns {string} */
 export function normalizeMediaMime(raw) {
   if (typeof raw !== 'string') return '';
   return raw.split(';', 1)[0].trim().toLowerCase();
 }
 
+/** @param {string} id @param {string} [ext] */
 const mediaPath = (id, ext = 'mp4') => id.toLowerCase() + '.' + ext;
 
 export class MediaError extends Error {
+  /** @param {number} status @param {string} message */
   constructor(status, message) {
     super(message);
     this.status = status;
   }
 }
 
+/** @param {Buffer} bytes @param {string} mime @returns {number[]} */
 function imageDimensions(bytes, mime) {
   if (mime === 'image/png') {
     if (bytes.length < 33 || !bytes.subarray(0, 8).equals(pngSignature) ||
@@ -68,6 +77,7 @@ function imageDimensions(bytes, mime) {
   return [];
 }
 
+/** @param {any} input */
 function cleanImage({ id, name, mime, dataUrl, width, height }) {
   name = typeof name === 'string' ? name.replace(/\p{Cc}/gu, '').trim() : '';
   const match = typeof dataUrl === 'string' && dataUrl.length <= Math.ceil(MiB / 3) * 4 + 32 &&
@@ -81,6 +91,7 @@ function cleanImage({ id, name, mime, dataUrl, width, height }) {
   return { id, kind: 'image', name, mime, width, height, dataUrl };
 }
 
+/** @param {Buffer} bytes */
 function inspectIsoBmffBoxes(bytes) {
   let ftyp = false, moov = false, mdat = false, moof = false;
   for (let at = 0; at < bytes.length;) {
@@ -105,16 +116,19 @@ function inspectIsoBmffBoxes(bytes) {
   return { ftyp, moov, mdat, moof };
 }
 
+/** @param {Buffer} bytes */
 export function validMp4(bytes) {
   const boxes = inspectIsoBmffBoxes(bytes);
   return Boolean(boxes && boxes.ftyp && boxes.moov && boxes.mdat);
 }
 
+/** @param {Buffer} bytes */
 export function validAudioMp4(bytes) {
   const boxes = inspectIsoBmffBoxes(bytes);
   return Boolean(boxes && boxes.ftyp && boxes.moov && (boxes.mdat || boxes.moof));
 }
 
+/** @param {Buffer} bytes @param {number} offset */
 function readEbmlVintSize(bytes, offset) {
   if (offset >= bytes.length) return null;
   const first = bytes[offset];
@@ -138,6 +152,7 @@ function readEbmlVintSize(bytes, offset) {
 
 /**
  * 纯 Buffer 校验 WebM EBML 魔数（0x1A45DFA3）+ EBML 头含 DocType="webm" + 紧随 Segment（0x18538067）。
+ * @param {Buffer} bytes
  */
 export function validWebm(bytes) {
   if (!Buffer.isBuffer(bytes) || bytes.length < 20) return false;
@@ -179,11 +194,13 @@ export function validWebm(bytes) {
     && bytes[headerEnd + 3] === 0x67;
 }
 
+/** @param {Buffer} bytes */
 export function validWebp(bytes) {
   if (!Buffer.isBuffer(bytes) || bytes.length < 12 || bytes.length > DEFAULT_MAX_CROP_BYTES) return false;
   return bytes.toString('ascii', 0, 4) === 'RIFF' && bytes.toString('ascii', 8, 12) === 'WEBP';
 }
 
+/** @param {Buffer} bytes @param {string} mime */
 export function validMediaBytes(bytes, mime) {
   const baseMime = normalizeMediaMime(mime);
   if (baseMime === 'video/mp4') return validMp4(bytes);
@@ -193,7 +210,9 @@ export function validMediaBytes(bytes, mime) {
   return false;
 }
 
+/** @param {any} data */
 function mediaReferences(data) {
+  /** @type {Map<string, any>} */
   const refs = new Map();
   for (const item of list(data?.items)) {
     for (const anchorCandidate of [item?.['x-anchor'], item?.anchor]) {
@@ -215,6 +234,7 @@ function mediaReferences(data) {
   return refs;
 }
 
+/** @param {string} file */
 async function openRegular(file) {
   try {
     const handle = await open(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
@@ -226,21 +246,23 @@ async function openRegular(file) {
     }
     await handle.close();
   } catch (error) {
-    if (!['ENOENT', 'ENOTDIR', 'ELOOP'].includes(error.code)) throw error;
+    if (!['ENOENT', 'ENOTDIR', 'ELOOP'].includes(/** @type {any} */ (error).code)) throw error;
   }
 }
 
+/** @param {string} file @returns {Promise<string>} */
 async function resolvedLocation(file) {
   try {
     return await realpath(file);
   } catch (error) {
-    if (error.code !== 'ENOENT') throw error;
+    if (/** @type {any} */ (error).code !== 'ENOENT') throw error;
     // A dangling symlink must not be treated as a missing directory component.
     if (await lstat(file).catch(failure => { if (failure.code !== 'ENOENT') throw failure; })) throw error;
     return path.join(await resolvedLocation(path.dirname(file)), path.basename(file));
   }
 }
 
+/** @param {number} bytes */
 function formatBytesLimit(bytes) {
   if (bytes >= MiB && bytes % MiB === 0) return `${bytes / MiB} MiB`;
   if (bytes >= MiB) return `${(bytes / MiB).toFixed(1).replace(/\.0$/, '')} MiB`;
@@ -248,6 +270,7 @@ function formatBytesLimit(bytes) {
   return `${bytes} 字节`;
 }
 
+/** @param {any} request @param {number} maxBytes @param {string} [label] */
 async function uploadBytes(request, maxBytes, label = '视频') {
   const tooLarge = () => new MediaError(413, `${label}不能超过 ${formatBytesLimit(maxBytes)}`);
   if (Number(request.headers['content-length']) > maxBytes) throw tooLarge();
@@ -261,6 +284,7 @@ async function uploadBytes(request, maxBytes, label = '视频') {
   return Buffer.concat(chunks, length);
 }
 
+/** @param {string | undefined} header @param {number} size */
 function byteRange(header, size) {
   if (header === undefined) return { start: 0, end: size - 1 };
   const match = /^bytes=(\d*)-(\d*)$/.exec(header);
@@ -270,12 +294,13 @@ function byteRange(header, size) {
   const total = BigInt(size);
   if (first === null) {
     if (last === 0n) return;
-    return { start: last >= total ? 0 : size - Number(last), end: size - 1 };
+    return { start: last !== null && last >= total ? 0 : size - Number(last), end: size - 1 };
   }
   if (first >= total || (last !== null && last < first)) return;
   return { start: Number(first), end: last === null || last >= total ? size - 1 : Number(last) };
 }
 
+/** @param {Record<string, any>} options */
 export function createReviewMedia({
   projectDir,
   descDir,
@@ -293,10 +318,16 @@ export function createReviewMedia({
     : DEFAULT_MAX_AUDIO_BYTES;
   const runtime = path.resolve(homeDir || process.env.MIYOO_HOME || path.join(os.homedir(), '.miyoo'), 'review-media');
   const repository = fileURLToPath(new URL('../../../', import.meta.url));
+  /** @type {Promise<void>} */
   let tail = Promise.resolve();
+  /**
+   * @template T
+   * @param {() => Promise<T> | T} action
+   * @returns {Promise<T>}
+   */
   function transaction(action) {
     const next = tail.then(action);
-    tail = next.catch(() => {});
+    tail = Promise.resolve(disposeQuietly(next));
     return next;
   }
 
@@ -310,6 +341,7 @@ export function createReviewMedia({
     return dir;
   }
 
+  /** @param {any} attachments */
   async function sanitize(attachments) {
     if (!Array.isArray(attachments) || attachments.length > 4) throw new MediaError(422, '每条回复最多添加 4 个附件');
     const ids = new Set();
@@ -327,6 +359,7 @@ export function createReviewMedia({
         if (!handle) throw new MediaError(422, spec.kind === 'audio' ? '音频尚未上传或已失效' : '视频尚未上传或已失效');
         await handle.close();
         const name = typeof item.name === 'string' ? item.name.replace(/[\\/\p{Cc}]/gu, '').trim().slice(0, 120) : '';
+        /** @type {Record<string, any>} */
         const cleaned = { id: item.id, kind: spec.kind, name: name || spec.defaultName, mime: spec.mime };
         if (spec.kind === 'audio' && item.durationMs !== undefined) {
           if (typeof item.durationMs !== 'number' || !Number.isFinite(item.durationMs) || item.durationMs <= 0 || item.durationMs > MAX_AUDIO_DURATION_MS) {
@@ -340,6 +373,7 @@ export function createReviewMedia({
     return clean;
   }
 
+  /** @param {string} dir @param {string | null} [excludeName] */
   async function currentMediaBytes(dir, excludeName = null) {
     const entries = await readdir(dir, { withFileTypes: true }).catch(error => {
       if (error.code === 'ENOENT') return [];
@@ -351,12 +385,13 @@ export function createReviewMedia({
       const dot = entry.name.lastIndexOf('.');
       const ext = dot > 0 ? entry.name.slice(dot + 1) : '';
       if (!ALLOWED_MEDIA_EXTS.has(ext)) continue;
-      const info = await lstat(path.join(dir, entry.name)).catch(() => null);
+      const info = await ignoreExpectedError(lstat(path.join(dir, entry.name)), ['ENOENT', 'ENOTDIR', 'ELOOP', 'EACCES'], null);
       if (info?.isFile()) total += info.size;
     }
     return total;
   }
 
+  /** @param {string} id @param {Buffer} bytes @param {string} [ext] */
   async function publish(id, bytes, ext = 'mp4') {
     const dir = await directory();
     await mkdir(dir, { recursive: true, mode: 0o700 });
@@ -402,7 +437,7 @@ export function createReviewMedia({
       try {
         await link(tmp, target);
       } catch (error) {
-        if (error.code !== 'EEXIST') throw error;
+        if (/** @type {any} */ (error).code !== 'EEXIST') throw error;
         const userFile = await openRegular(target);
         if (!userFile) throw new MediaError(409, '媒体 ID 已被占用');
         try {
@@ -420,6 +455,11 @@ export function createReviewMedia({
     }
   }
 
+  /**
+   * @param {any} current
+   * @param {any} previous
+   * @param {{ deferRemoved?: boolean }} [options]
+   */
   async function collect(current, previous, { deferRemoved = false } = {}) {
     const live = mediaReferences(current);
     const removed = deferRemoved ? new Map() : mediaReferences(previous);
@@ -439,22 +479,23 @@ export function createReviewMedia({
       try {
         if ((!token && removedSpec?.ext === ext) || Date.now() - (await lstat(file)).mtimeMs > day) await rm(file, { force: true });
       } catch (error) {
-        if (error.code !== 'ENOENT') throw error;
+        if (/** @type {any} */ (error).code !== 'ENOENT') throw error;
       }
     }));
   }
 
+  /** @param {{ targetIds?: unknown[], protectedIds?: unknown[] }} [options] */
   async function cleanupUnreferenced({ targetIds = [], protectedIds = [] } = {}) {
     const targets = new Set(
       (Array.isArray(targetIds) ? targetIds : [])
         .filter(id => typeof id === 'string' && validId(id))
-        .map(id => id.toLowerCase()),
+        .map(id => /** @type {string} */ (id).toLowerCase()),
     );
     if (targets.size === 0) return [];
     const protectedSet = new Set(
       (Array.isArray(protectedIds) ? protectedIds : [])
         .filter(id => typeof id === 'string' && validId(id))
-        .map(id => id.toLowerCase()),
+        .map(id => /** @type {string} */ (id).toLowerCase()),
     );
     let live = new Map();
     const annotations = await openRegular(path.join(descDir, 'annotations.json'));
@@ -473,6 +514,7 @@ export function createReviewMedia({
       if (error.code === 'ENOENT') return [];
       throw error;
     });
+    /** @type {string[]} */
     const removedIds = [];
     await Promise.all(entries.map(async entry => {
       if (!entry.isFile()) return;
@@ -484,13 +526,14 @@ export function createReviewMedia({
         await rm(path.join(dir, entry.name), { force: true });
         removedIds.push(normalized);
       } catch (error) {
-        if (error.code !== 'ENOENT') throw error;
+        if (/** @type {any} */ (error).code !== 'ENOENT') throw error;
       }
     }));
     return removedIds;
   }
 
   async function readAllLiveMediaRefs() {
+    /** @type {Map<string, any>} */
     const refs = new Map();
     for (const fileName of ['annotations.json', 'changes.json']) {
       const handle = await openRegular(path.join(descDir, fileName));
@@ -507,6 +550,7 @@ export function createReviewMedia({
     return refs;
   }
 
+  /** @param {string} id */
   async function referencedFile(id) {
     const dir = await directory();
     const refs = await readAllLiveMediaRefs();
@@ -517,6 +561,12 @@ export function createReviewMedia({
     return { handle, mime: spec.mime };
   }
 
+  /**
+   * @param {any} request
+   * @param {any} response
+   * @param {string} origin
+   * @param {{ verifyPageToken?: ((token: string) => boolean) | null, requirePageToken?: boolean }} [options]
+   */
   async function handle(request, response, origin, { verifyPageToken = null, requirePageToken = false } = {}) {
     try {
       const parsedUrl = new URL(request.url, origin);
@@ -599,6 +649,7 @@ export function createReviewMedia({
     }
   }
 
+  /** @param {string} id */
   async function resolveCropPath(id) {
     if (!validId(id)) return null;
     try {

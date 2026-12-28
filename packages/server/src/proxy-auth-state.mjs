@@ -1,3 +1,4 @@
+// @ts-check
 import {
   hasCookieNamed,
   isInternalMiyooCookieName,
@@ -18,6 +19,7 @@ const NON_AUTH_NOISE_COOKIE_RE = /^(?:_ga(?:_.*)?|_gid|_gat(?:_.*)?|_gcl_.*|_fbp
  * 组装暴露给前端 runtime.services 的最小安全登录配置：
  * - 仅透出 loginPath 与 hasLoggedInCookieCheck 布尔标志，绝不暴露 Cookie 名或凭据配置；
  * - scenario-only 或未开启代理的服务强制不开放登录入口。
+ * @param {any} service
  */
 export function buildServiceLoginSummary(service) {
   if (!isLoginEligibleService(service)) return {};
@@ -31,10 +33,13 @@ export function buildServiceLoginSummary(service) {
  * 为已鉴权的项目 HTML 壳构建 connect-src 白名单：
  * 仅精确放行同时满足 isLoginEligibleService、hasLoggedInCookieCheck 与合法 proxyOrigin 的来源，
  * 去重且严禁通配符；无符合服务时返回 null（保持 default-src 'self'，不额外放宽）。
+ * @param {any} routing
+ * @returns {string | null}
  */
 export function buildAuthStateConnectSrc(routing) {
   const services = routing?.summary?.services;
   if (!Array.isArray(services) || !services.length) return null;
+  /** @type {Set<string>} */
   const origins = new Set();
   for (const service of services) {
     if (!isLoginEligibleService(service) || !service.hasLoggedInCookieCheck || !service.proxyOrigin) continue;
@@ -49,6 +54,10 @@ export function buildAuthStateConnectSrc(routing) {
   return origins.size ? `'self' ${[...origins].join(' ')}` : null;
 }
 
+/**
+ * @param {unknown} raw
+ * @param {() => number} currentNow
+ */
 function parseSetCookieEntry(raw, currentNow) {
   if (typeof raw !== 'string') return null;
   const parts = raw.split(';');
@@ -80,6 +89,8 @@ function parseSetCookieEntry(raw, currentNow) {
  * 判断代理上游返回的 Set-Cookie 是否真正构成身份态变化：
  * - 过滤 _ga / CSRF 等非身份追踪 Cookie 与同值续期；
  * - 若服务声明了 loggedInCookie 或当前画板存在受管身份 Cookie，则仅当对应 Cookie 的值或存活态发生真实变更时返回 true。
+ * @param {{ setCookies?: any, requestCookieHeader?: string, service?: any, managedCookieNames?: Set<string> | string[] | null, observedChanged?: boolean | null, now?: () => number }} params
+ * @returns {boolean}
  */
 export function shouldNotifyAuthChanged({
   setCookies,
@@ -92,7 +103,7 @@ export function shouldNotifyAuthChanged({
   const list = Array.isArray(setCookies) ? setCookies : (setCookies ? [setCookies] : []);
   if (!list.length) return false;
   const currentNow = typeof now === 'function' ? now : Date.now;
-  const parsed = list.map(raw => parseSetCookieEntry(raw, currentNow)).filter(Boolean);
+  const parsed = list.map(raw => parseSetCookieEntry(raw, currentNow)).filter(entry => entry !== null);
   if (!parsed.length) return false;
 
   const loggedInCookie = isValidLoggedInCookieName(service?.loggedInCookie) ? service.loggedInCookie : null;
@@ -115,7 +126,13 @@ export function shouldNotifyAuthChanged({
   ));
 }
 
+/**
+ * @param {any} boardContext
+ * @param {any} runtime
+ * @returns {Set<string> | null}
+ */
 export function collectManagedCookieNames(boardContext, runtime) {
+  /** @type {Set<string>} */
   const names = new Set();
   if (typeof boardContext?.identitySession?.cookieHeader === 'string') {
     for (const name of parseCookieString(boardContext.identitySession.cookieHeader).keys()) {
@@ -134,6 +151,11 @@ export function collectManagedCookieNames(boardContext, runtime) {
   return names.size ? names : null;
 }
 
+/**
+ * @param {any} service
+ * @param {any} boardContext
+ * @returns {string | null}
+ */
 export function resolveIsolatedBoardId(service, boardContext) {
   const boardId = typeof boardContext?.boardId === 'string' && boardContext.boardId ? boardContext.boardId : null;
   if (!boardId) return null;
@@ -148,6 +170,8 @@ export function resolveIsolatedBoardId(service, boardContext) {
 
 /**
  * 代理收到 Set-Cookie 后按收窄规则通知快照失效；b-- 隔离画板仅定向失效自身。
+ * @param {{ request?: any, responseHeaders?: Record<string, any>, service?: any, runtime?: any, boardContext?: any, observedChanged?: boolean | null }} params
+ * @returns {boolean}
  */
 export function notifyProxyAuthChanged({ request, responseHeaders, service, runtime, boardContext, observedChanged = null }) {
   if (!responseHeaders?.['set-cookie']?.length || typeof boardContext?.onAuthChanged !== 'function') return false;
@@ -180,8 +204,10 @@ export function createReloadEpochStore({
   now = Date.now,
 } = {}) {
   const currentNow = typeof now === 'function' ? now : Date.now;
+  /** @type {Map<string, { expiresAt: number, serviceId: string | null, isolated: boolean, timer: NodeJS.Timeout | null }>} */
   const entries = new Map();
 
+  /** @param {string} boardId */
   function removeEntry(boardId) {
     const existing = entries.get(boardId);
     if (!existing) return;
@@ -195,6 +221,10 @@ export function createReloadEpochStore({
     }
   }
 
+  /**
+   * @param {string} boardId
+   * @param {{ serviceId?: string | null, isolated?: boolean }} [meta]
+   */
   function mark(boardId, { serviceId = null, isolated = false } = {}) {
     if (typeof boardId !== 'string' || !boardId) return 0;
     const ts = currentNow();
@@ -215,6 +245,9 @@ export function createReloadEpochStore({
     return expiresAt;
   }
 
+  /**
+   * @param {{ serviceId?: string | null, boardId?: string | null, resolvedBoardId?: string | null, requestUrl?: string, referer?: string, isIsolatedSubdomain?: boolean }} [params]
+   */
   function isActive({
     serviceId = null,
     boardId = null,
@@ -227,6 +260,7 @@ export function createReloadEpochStore({
     const ts = currentNow();
     prune(ts);
     if (!entries.size) return false;
+    /** @param {string | null | undefined} id */
     const isBoardLive = id => {
       const entry = id ? entries.get(id) : null;
       return Boolean(entry && entry.expiresAt > ts);
@@ -247,6 +281,11 @@ export function createReloadEpochStore({
     return false;
   }
 
+  /**
+   * @param {any} request
+   * @param {any} response
+   * @param {{ boardId: string, origin: string, isPublicReview?: boolean, verifyPageToken?: any, load: () => Promise<any>, send: any, json: any }} options
+   */
   async function handleRoute(request, response, { boardId, origin, isPublicReview, verifyPageToken, load, send, json }) {
     if (isPublicReview) {
       return json(response, 403, { ok: false, code: 'PUBLIC_ROUTE_FORBIDDEN', message: '公网评审模式禁止访问该接口' });
@@ -266,7 +305,7 @@ export function createReloadEpochStore({
       return json(response, 400, { ok: false, message: '缺少有效的 boardId' });
     }
     const data = await load();
-    const board = (data?.view ?? data?.canvas)?.scenes?.find(item => item.id === boardId);
+    const board = (data?.view ?? data?.canvas)?.scenes?.find(/** @param {any} item */ item => item.id === boardId);
     if (!board) return json(response, 404, { ok: false, message: '未找到对应的画板' });
     mark(boardId, {
       serviceId: isProxiedServiceSource(board?.source) ? board.source.service : null,
@@ -290,6 +329,11 @@ export function createReloadEpochStore({
   return { mark, isActive, handleRoute, clear, size };
 }
 
+/**
+ * @param {any} request
+ * @param {any} runtime
+ * @returns {Record<string, string> | null}
+ */
 function corsHeadersFor(request, runtime) {
   const origin = request.headers.origin;
   if (!origin || !runtime?.canvasOrigin) return null;
@@ -301,6 +345,12 @@ function corsHeadersFor(request, runtime) {
   };
 }
 
+/**
+ * @param {any} response
+ * @param {number} status
+ * @param {any} body
+ * @param {Record<string, any>} [extraHeaders]
+ */
 function writeJson(response, status, body, extraHeaders = {}) {
   if (response.destroyed || response.headersSent) return;
   const payload = JSON.stringify(body);
@@ -320,6 +370,11 @@ function writeJson(response, status, body, extraHeaders = {}) {
  * - 仅判定 Cookie 头是否包含 loggedInCookie，返回 { ok: true, hasLoginCookie: boolean | null }；
  * - 绝不返回任何 Cookie 值或 Cookie 名；
  * - CORS 仅精确放行画布主源 runtime.canvasOrigin 且 Allow-Credentials: true。
+ * @param {any} request
+ * @param {any} response
+ * @param {any} service
+ * @param {any} runtime
+ * @param {Record<string, any>} [boardContext]
  */
 export function handleAuthStateRequest(request, response, service, runtime, boardContext = {}) {
   if (response.destroyed) return;

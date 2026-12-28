@@ -1,3 +1,4 @@
+// @ts-check
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { lstat, readFile, realpath, stat } from 'node:fs/promises';
@@ -5,7 +6,15 @@ import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { RESERVED_SERVICE_IDS, SERVICE_ID_PATTERN, SLUG_PATTERN } from '@miyoo/schema/board-subdomain';
+import { ignoreExpectedError } from '@miyoo/schema/errors';
 
+const EXPECTED_FS_CODES = ['ENOENT', 'ENOTDIR', 'EACCES', 'ELOOP'];
+
+/**
+ * @param {string} base
+ * @param {string} target
+ * @returns {boolean}
+ */
 export function within(base, target) {
   const relative = path.relative(base, target);
   return relative !== '..' && !relative.startsWith('..' + path.sep) && !path.isAbsolute(relative);
@@ -23,6 +32,7 @@ export const RESERVED_SLUGS = new Set([
   'admin', 'favicon.ico', 'robots.txt', 'canvas', 'www', 'miyoo', 'localhost',
 ]);
 
+/** @param {unknown} raw @returns {string} */
 export function normalizeSlugSegment(raw) {
   return String(raw ?? '')
     .toLowerCase()
@@ -30,6 +40,11 @@ export function normalizeSlugSegment(raw) {
     .replace(/^-+|-+$/g, '');
 }
 
+/**
+ * @param {string} slug
+ * @param {number} [maxLen]
+ * @returns {string}
+ */
 export function truncateSlug(slug, maxLen = SLUG_MAX_LENGTH) {
   if (typeof slug !== 'string') return '';
   if (slug.length <= maxLen) return slug.replace(/^-+|-+$/g, '');
@@ -44,6 +59,7 @@ export function truncateSlug(slug, maxLen = SLUG_MAX_LENGTH) {
   return slice.replace(/^-+|-+$/g, '');
 }
 
+/** @param {unknown} slug @returns {slug is string} */
 export function isValidSlug(slug) {
   return typeof slug === 'string' &&
     slug.length >= SLUG_MIN_LENGTH &&
@@ -55,6 +71,11 @@ export function isValidSlug(slug) {
     !RESERVED_SLUGS.has(slug);
 }
 
+/**
+ * @param {string} projectDir
+ * @param {string | undefined} [explicitSlug]
+ * @returns {string}
+ */
 export function deriveBaseSlug(projectDir, explicitSlug) {
   if (explicitSlug !== undefined) {
     if (!isValidSlug(explicitSlug)) {
@@ -88,14 +109,21 @@ export function deriveBaseSlug(projectDir, explicitSlug) {
 
 export const DEFAULT_SERVER_PORT = 47631;
 
+/** @param {string | undefined} [overrideHome] @returns {string} */
 export function miyooHome(overrideHome) {
   return path.resolve(overrideHome || process.env.MIYOO_HOME || path.join(os.homedir(), '.miyoo'));
 }
 
+/** @param {string | undefined} [overrideHome] @returns {string} */
 export function runtimeDir(overrideHome) {
   return path.join(miyooHome(overrideHome), 'runtime');
 }
 
+/**
+ * @param {number} [port]
+ * @param {string | undefined} [overrideHome]
+ * @returns {string}
+ */
 export function lockFilePath(port = DEFAULT_SERVER_PORT, overrideHome) {
   if (!Number.isInteger(port) || port < 1 || port > 65535) {
     throw new Error('锁文件端口无效：' + port);
@@ -103,18 +131,22 @@ export function lockFilePath(port = DEFAULT_SERVER_PORT, overrideHome) {
   return path.join(runtimeDir(overrideHome), `server.${port}.lock`);
 }
 
+/** @param {string | undefined} [overrideHome] @returns {string} */
 export function recentProjectsFilePath(overrideHome) {
   return path.join(miyooHome(overrideHome), 'recent-projects.json');
 }
 
+/** @param {string | undefined} [overrideHome] @returns {string} */
 export function legacyLockFilePath(overrideHome) {
   return path.join(runtimeDir(overrideHome), 'server.lock');
 }
 
+/** @param {string | undefined} [overrideHome] @returns {string} */
 export function legacyProbeLockFilePath(overrideHome) {
   return path.join(runtimeDir(overrideHome), 'detached.lock');
 }
 
+/** @param {string} mainRoot @returns {string} */
 export function projectIdFor(mainRoot) {
   const normalized = path.resolve(mainRoot);
   const hash8 = createHash('sha256').update(normalized).digest('hex').slice(0, 8);
@@ -132,6 +164,11 @@ export function projectIdFor(mainRoot) {
   return id;
 }
 
+/**
+ * @param {string} projectId
+ * @param {string | undefined} [overrideHome]
+ * @returns {string}
+ */
 export function profileDirFor(projectId, overrideHome) {
   if (typeof projectId !== 'string' || !projectIdPattern.test(projectId) || reservedIds.has(projectId) || projectId.length > 30) {
     throw new Error('项目 ID 无效：' + projectId);
@@ -153,7 +190,12 @@ const BROAD_SYSTEM_DIRS = new Set([
   '/usr',
 ]);
 
-/** 判断目录是否为系统根、宽泛公共目录或用户家目录及其祖先。 */
+/**
+ * 判断目录是否为系统根、宽泛公共目录或用户家目录及其祖先。
+ * @param {string} dir
+ * @param {string} [homeDir]
+ * @returns {Promise<boolean>}
+ */
 export async function isBroadSystemOrHomeDir(dir, homeDir = os.homedir()) {
   if (typeof dir !== 'string' || !dir.trim()) return true;
   const dirResolved = path.resolve(dir);
@@ -174,6 +216,7 @@ export async function isBroadSystemOrHomeDir(dir, homeDir = os.homedir()) {
   return false;
 }
 
+/** @param {string} dir */
 async function hasCanvasManifest(dir) {
   try {
     const entry = await lstat(path.join(dir, 'canvas', 'canvas.json'));
@@ -186,6 +229,9 @@ async function hasCanvasManifest(dir) {
 /**
  * 从 `startDir` 向上逐级查找最近包含 `canvas/canvas.json` 的项目根目录。
  * 遇到文件系统根目录、`$HOME` 或宽泛系统目录（如 `/Users`、`/tmp`、`/var`）时立即停止，防越界劫持。
+ * @param {string} startDir
+ * @param {{ homeDir?: string, stopAt?: string | null }} [options]
+ * @returns {Promise<string | null>}
  */
 export async function findNearestCanvasProjectRoot(startDir, { homeDir = os.homedir(), stopAt = null } = {}) {
   if (typeof startDir !== 'string' || !startDir.trim()) return null;
@@ -204,6 +250,10 @@ export async function findNearestCanvasProjectRoot(startDir, { homeDir = os.home
   return null;
 }
 
+/**
+ * @param {string} targetDir
+ * @returns {Promise<{ ok: true, mainReal: string, toplevelReal: string, isWorktree: boolean } | { ok: false, notice: string }>}
+ */
 async function resolveGitRoot(targetDir) {
   try {
     const { stdout } = await execFileAsync(
@@ -227,14 +277,16 @@ async function resolveGitRoot(targetDir) {
     const rawToplevel = rawToplevelOut.trim();
     const toplevelReal = await realpath(path.resolve(targetDir, rawToplevel));
     const commonCandidate = path.resolve(targetDir, rawCommonDir);
-    const commonStat = await lstat(commonCandidate).catch(() => null);
+    const commonStat = await ignoreExpectedError(lstat(commonCandidate), EXPECTED_FS_CODES, null);
     if (!commonStat?.isDirectory() || path.basename(commonCandidate) !== '.git') {
       return { ok: false, notice: 'Git common-dir 指向异常，已回退到当前目录' };
     }
     const commonReal = await realpath(commonCandidate);
     const mainCandidate = path.dirname(commonCandidate);
-    const mainReal = await realpath(mainCandidate).catch(() => null);
-    const mainGitReal = mainReal ? await realpath(path.join(mainReal, '.git')).catch(() => null) : null;
+    const mainReal = await ignoreExpectedError(realpath(mainCandidate), EXPECTED_FS_CODES, null);
+    const mainGitReal = mainReal
+      ? await ignoreExpectedError(realpath(path.join(mainReal, '.git')), EXPECTED_FS_CODES, null)
+      : null;
     if (!mainReal || mainGitReal !== commonReal) {
       return { ok: false, notice: 'Git 主检出目录校验异常，已回退到当前目录' };
     }
@@ -249,6 +301,10 @@ async function resolveGitRoot(targetDir) {
   }
 }
 
+/**
+ * @param {string} rawProject
+ * @param {{ homeDir?: string, preferNearestCanvas?: boolean }} [options]
+ */
 export async function resolveProjectLocation(rawProject, { homeDir = os.homedir(), preferNearestCanvas = true } = {}) {
   const inputDir = await realpath(path.resolve(rawProject));
   if (preferNearestCanvas) {
@@ -286,6 +342,12 @@ export async function resolveProjectLocation(rawProject, { homeDir = os.homedir(
   };
 }
 
+/**
+ * @param {string} baseDir
+ * @param {string} rawRelative
+ * @param {{ exactName?: string }} [options]
+ * @returns {Promise<string>}
+ */
 export async function assertSafeRelativeSubpath(baseDir, rawRelative, { exactName } = {}) {
   if (typeof rawRelative !== 'string' || !rawRelative.trim()) {
     throw new Error('路径参数不能为空');
@@ -323,6 +385,12 @@ export async function assertSafeRelativeSubpath(baseDir, rawRelative, { exactNam
   return target;
 }
 
+/**
+ * @param {string} baseDir
+ * @param {string} targetPath
+ * @param {{ expectDir?: boolean, expectFile?: boolean }} [options]
+ * @returns {Promise<string>}
+ */
 export async function assertSafeExistingTarget(baseDir, targetPath, { expectDir = false, expectFile = false } = {}) {
   const baseReal = await realpath(baseDir);
   const rel = path.relative(baseReal, targetPath);
@@ -356,8 +424,10 @@ export async function assertSafeExistingTarget(baseDir, targetPath, { expectDir 
   return targetPath;
 }
 
+/** @param {string} rawPath */
 export async function resolvePathThroughExistingAncestor(rawPath) {
   let probe = path.resolve(rawPath);
+  /** @type {string[]} */
   const missing = [];
   for (;;) {
     const entry = await lstat(probe).catch(error => (error.code === 'ENOENT' ? null : Promise.reject(error)));
@@ -375,6 +445,8 @@ export async function resolvePathThroughExistingAncestor(rawPath) {
 
 /**
  * 校验本机 profile 目录绝不落入项目仓库（含祖先 realpath 解析、macOS /tmp 别名归一化、符号链接穿越防护）。
+ * @param {string} projectDir
+ * @param {string} rawProfileDir
  */
 export async function resolveSafeLocalProfileDir(projectDir, rawProfileDir) {
   const projectReal = await realpath(projectDir);
@@ -407,7 +479,7 @@ export async function resolveSafeLocalProfileDir(projectDir, rawProfileDir) {
   // 逐级检查已存在祖先是否途经项目仓库（防止 projectDir/link-out/sub 绕过）。
   let cur = existingPath;
   for (;;) {
-    const curReal = await realpath(cur).catch(() => null);
+    const curReal = await ignoreExpectedError(realpath(cur), EXPECTED_FS_CODES, null);
     if (curReal && (within(projectReal, curReal) || within(descReal, curReal))) {
       throw Object.assign(new Error('安全边界拒绝：场景账号凭据严禁写入项目仓库目录'), { status: 403 });
     }
@@ -436,6 +508,8 @@ export async function resolveSafeLocalProfileDir(projectDir, rawProfileDir) {
 
 /**
  * 校验项目目录下是否存在有效的 canvas/canvas.json 文件（普通文件且可解析为 JSON 对象）。
+ * @param {string | undefined | null} projectDir
+ * @returns {Promise<boolean>}
  */
 export async function hasValidCanvasProject(projectDir) {
   if (!projectDir || typeof projectDir !== 'string' || !projectDir.trim()) return false;

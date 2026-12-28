@@ -1,3 +1,4 @@
+// @ts-check
 import { lstat, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { createAgentCapabilitiesService } from './agent-capabilities.mjs';
@@ -12,21 +13,31 @@ import { listThreadTurns, readThreadTurn } from './thread-store.mjs';
 const defaultCapabilitiesService = createAgentCapabilitiesService();
 const MAX_BOARD_COUNT_CACHE = 256;
 // canvasFilePath -> { mtimeMs, size, ino, boardCount }
+/** @type {Map<string, { mtimeMs: number, size: number, ino: number, boardCount: number }>} */
 const boardCountCache = new Map();
 
 export function clearBoardCountCache() {
   boardCountCache.clear();
 }
 
+/**
+ * @param {string} filePath
+ * @param {{ mtimeMs: number, size: number, ino: number, boardCount: number }} entry
+ */
 function cacheBoardCountEntry(filePath, entry) {
   if (boardCountCache.has(filePath)) boardCountCache.delete(filePath);
   boardCountCache.set(filePath, entry);
   while (boardCountCache.size > MAX_BOARD_COUNT_CACHE) {
     const oldest = boardCountCache.keys().next().value;
-    boardCountCache.delete(oldest);
+    if (oldest !== undefined) boardCountCache.delete(oldest);
   }
 }
 
+/**
+ * @param {string} projectDir
+ * @param {(filePath: string) => Promise<any>} [readJsonFile]
+ * @returns {Promise<number>}
+ */
 async function readCachedBoardCount(projectDir, readJsonFile = readOptionalJsonFile) {
   const canvasFile = path.join(projectDir, 'canvas', 'canvas.json');
   let st = null;
@@ -55,13 +66,19 @@ async function readCachedBoardCount(projectDir, readJsonFile = readOptionalJsonF
   return boardCount;
 }
 
+/**
+ * @param {any} rt
+ * @param {string | null | undefined} agentId
+ * @returns {string[]}
+ */
 function resolveMappedSessionIdsForAgent(rt, agentId) {
   if (!agentId) return [];
   const doc = rt?.events?.sessionsBridge?.getSessionDoc?.() ?? null;
+  /** @type {Set<string>} */
   const out = new Set();
   for (const [sid, entry] of Object.entries(doc?.sessions ?? {})) {
     if (!entry) continue;
-    if (entry.agentId === agentId || expectedOrcaAgentId(sid) === agentId) {
+    if (/** @type {any} */ (entry).agentId === agentId || expectedOrcaAgentId(sid) === agentId) {
       out.add(sid);
     }
   }
@@ -70,6 +87,11 @@ function resolveMappedSessionIdsForAgent(rt, agentId) {
   return [...out];
 }
 
+/**
+ * @param {any} request
+ * @param {number} [maxBytes]
+ * @returns {Promise<any>}
+ */
 export async function readJsonBodyLimited(request, maxBytes = 64 * 1024) {
   const chunks = [];
   let size = 0;
@@ -81,6 +103,10 @@ export async function readJsonBodyLimited(request, maxBytes = 64 * 1024) {
   return JSON.parse(Buffer.concat(chunks).toString('utf8'));
 }
 
+/**
+ * @param {string} filePath
+ * @returns {Promise<any>}
+ */
 export async function readOptionalJsonFile(filePath) {
   try {
     return JSON.parse(await readFile(filePath, 'utf8'));
@@ -89,6 +115,9 @@ export async function readOptionalJsonFile(filePath) {
   }
 }
 
+/**
+ * @param {{ syncRegistry: () => Promise<any>, getVisibleMetas: () => Promise<any[]>, runtimes: Map<string, any>, isPublicReview?: boolean, readJsonFile?: (filePath: string) => Promise<any> }} params
+ */
 export async function buildProjectsListPayload({
   syncRegistry,
   getVisibleMetas,
@@ -120,6 +149,9 @@ export async function buildProjectsListPayload({
 /**
  * 分发本地协作接口（`/api/ask-user`、`/api/threads`、`/api/agent-capabilities`），
  * 统一接入 `security-gateway.mjs` 声明式零信任网关（信任域核验 + 同源 + PageToken + 出站递归脱敏）。
+ * @param {any} request
+ * @param {string} subpath
+ * @param {{ origin: string, meta: any, rt: any, profileDir?: string, isPublicReview?: boolean, readJsonBody: any, verifyControlToken?: any, capabilitiesResolver?: any }} options
  */
 export async function handleV14ProjectRoute(request, subpath, {
   origin,
@@ -131,6 +163,7 @@ export async function handleV14ProjectRoute(request, subpath, {
   verifyControlToken = null,
   capabilitiesResolver = null,
 }) {
+  /** @param {unknown} token */
   const verifyAgentToken = token => Boolean(typeof token === 'string' && token && rt?.events?.agents?.getByLeaseToken?.(token));
   const knownDirs = [meta?.projectDir, profileDir].filter(Boolean);
 
@@ -230,7 +263,7 @@ export async function handleV14ProjectRoute(request, subpath, {
       () => {
         const resolver = typeof capabilitiesResolver === 'function'
           ? capabilitiesResolver
-          : (req, ctx) => defaultCapabilitiesService.handleRequest(req, ctx);
+          : /** @param {any} req @param {any} ctx */ (req, ctx) => defaultCapabilitiesService.handleRequest(req, ctx);
         return resolver(request, {
           origin,
           meta,

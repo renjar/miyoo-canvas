@@ -1,3 +1,4 @@
+// @ts-check
 import { lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -13,13 +14,16 @@ const VALID_ACTOR_KINDS = new Set(['human', 'agent']);
 const READONLY_ERR_CODES = new Set(['EACCES', 'EROFS', 'EPERM']);
 const EXPECTED_FS_ABSENT_CODES = new Set(['ENOENT', 'ENOTDIR']);
 
+/** @type {Map<string, any>} */
 const ledgerCache = new Map();
 
+/** @param {string} scope @param {unknown} error */
 function logLedgerWarning(scope, error) {
   const detail = redactHeadersAndSecrets(formatErrorMessage(error));
   console.warn(`[miyoo-sqlite-ledger] ${scope}: ${detail}`);
 }
 
+/** @param {string} raw @param {any} fallback @param {string | null} scope */
 function parseJsonWithWarning(raw, fallback, scope) {
   try {
     return JSON.parse(raw);
@@ -29,15 +33,19 @@ function parseJsonWithWarning(raw, fallback, scope) {
   }
 }
 
+/** @param {unknown} error */
 function isBusyError(error) {
-  const msg = String(error?.message ?? error?.errstr ?? '').toLowerCase();
-  return msg.includes('database is locked') || msg.includes('database table is locked') || error?.errcode === 5 || error?.errcode === 6;
+  const err = /** @type {any} */ (error);
+  const msg = String(err?.message ?? err?.errstr ?? '').toLowerCase();
+  return msg.includes('database is locked') || msg.includes('database table is locked') || err?.errcode === 5 || err?.errcode === 6;
 }
 
+/** @param {unknown} error */
 function isReadonlyOpenError(error) {
   if (!error) return false;
-  if (READONLY_ERR_CODES.has(error.code)) return true;
-  const msg = String(error.message ?? error.errstr ?? '').toLowerCase();
+  const err = /** @type {any} */ (error);
+  if (READONLY_ERR_CODES.has(err.code)) return true;
+  const msg = String(err.message ?? err.errstr ?? '').toLowerCase();
   return msg.includes('readonly') || msg.includes('read-only') || msg.includes('unable to open database file') || msg.includes('attempt to write a readonly database');
 }
 
@@ -45,6 +53,10 @@ function isReadonlyOpenError(error) {
  * 轻量 SQLite BUSY 重试（不阻塞 Node 主线程）：
  * 同进程本就单线程同步访问 DatabaseSync，跨进程锁竞争由 SQLite C 层 `PRAGMA busy_timeout = 3000` 退避；
  * 此处仅针对 `SQLITE_BUSY_SNAPSHOT` 等不走 busy_timeout 的瞬态返回做有限次无自旋重试。
+ * @template T
+ * @param {() => T} fn
+ * @param {number} [maxAttempts]
+ * @returns {T}
  */
 function withSqliteRetry(fn, maxAttempts = 4) {
   for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
@@ -65,6 +77,7 @@ function withSqliteRetry(fn, maxAttempts = 4) {
  * - 无 profileDir 时返回 `{ mode: 'memory', key }`，绝不在项目仓库写任何文件；
  * - profileDir 指向符号链接或位于 projectDir 内时抛出显式错误（防污染 Git 仓库与软链越界）；
  * - profileDir 为只读文件系统时安全降级为 `:memory:`。
+ * @param {{ projectDir?: string | null, profileDir?: string | null }} [params]
  */
 function resolveSafeLedgerTarget({ projectDir = null, profileDir = null } = {}) {
   if (!profileDir) {
@@ -86,7 +99,7 @@ function resolveSafeLedgerTarget({ projectDir = null, profileDir = null } = {}) 
   try {
     parentStat = lstatSync(parentDir);
   } catch (error) {
-    if (error?.code !== 'ENOENT') {
+    if (/** @type {any} */ (error)?.code !== 'ENOENT') {
       if (isReadonlyOpenError(error)) {
         return { mode: 'memory', cacheKey: `readonly:${resolvedProfile}`, dbPath: ':memory:', profileReal: null };
       }
@@ -120,7 +133,7 @@ function resolveSafeLedgerTarget({ projectDir = null, profileDir = null } = {}) 
   try {
     existingDbStat = lstatSync(dbPath);
   } catch (error) {
-    if (error?.code !== 'ENOENT') throw error;
+    if (/** @type {any} */ (error)?.code !== 'ENOENT') throw error;
   }
   if (existingDbStat && (existingDbStat.isSymbolicLink() || !existingDbStat.isFile())) {
     throw new Error('运行库文件必须是普通文件');
@@ -190,6 +203,7 @@ const SCHEMA_DDL = `
   CREATE INDEX IF NOT EXISTS idx_delivery_receipts_state ON delivery_receipts(state);
 `;
 
+/** @param {string} dbPath @param {boolean} isMemory */
 function initDatabase(dbPath, isMemory) {
   const db = new DatabaseSync(dbPath);
   try {
@@ -208,6 +222,7 @@ function initDatabase(dbPath, isMemory) {
   }
 }
 
+/** @param {DatabaseSync} db */
 function buildStatements(db) {
   return {
     getMeta: db.prepare('SELECT value FROM ledger_meta WHERE key = ?'),
@@ -273,6 +288,10 @@ function buildStatements(db) {
   };
 }
 
+/**
+ * @param {any} ledger
+ * @param {string | null} [profileReal]
+ */
 export function absorbLegacyThreadFiles(ledger, profileReal = ledger?.profileReal) {
   if (!ledger || ledger.legacyMigrated || !profileReal) return 0;
   ledger.legacyMigrated = true;
@@ -291,6 +310,7 @@ export function absorbLegacyThreadFiles(ledger, profileReal = ledger?.profileRea
 
   const entries = ignoreExpectedError(() => readdirSync(dirReal, { withFileTypes: true }), EXPECTED_FS_ABSENT_CODES, []);
 
+  /** @type {any[]} */
   const imported = [];
   for (const entry of entries) {
     if (!entry.isFile() || !entry.name.endsWith('.json') || entry.name === 'index.json') continue;
@@ -305,7 +325,7 @@ export function absorbLegacyThreadFiles(ledger, profileReal = ledger?.profileRea
       const turnId = typeof parsed.turnId === 'string' && SAFE_TURN_ID_RE.test(parsed.turnId) ? parsed.turnId : rawTurnId;
       imported.push({ ...parsed, turnId });
     } catch (error) {
-      if (!EXPECTED_FS_ABSENT_CODES.has(error?.code)) {
+      if (!EXPECTED_FS_ABSENT_CODES.has(/** @type {any} */ (error)?.code)) {
         logLedgerWarning(`skip-corrupt-legacy-thread(${entry.name})`, error);
       }
     }
@@ -343,6 +363,10 @@ export function absorbLegacyThreadFiles(ledger, profileReal = ledger?.profileRea
   return imported.length;
 }
 
+/**
+ * @param {{ projectDir?: string | null, profileDir?: string | null, create?: boolean }} [params]
+ * @returns {any}
+ */
 export function openLedger({ projectDir = null, profileDir = null, create = true } = {}) {
   if (!create && !profileDir) {
     const target = resolveSafeLedgerTarget({ projectDir, profileDir: null });
@@ -372,7 +396,7 @@ export function openLedger({ projectDir = null, profileDir = null, create = true
       const hasLegacyDir = Boolean(ignoreExpectedError(() => lstatSync(path.join(profReal, 'threads')), EXPECTED_FS_ABSENT_CODES, null)?.isDirectory());
       if (!hasDb && !hasLegacyDir && !ledgerCache.has(`file:${dbCandidate}`)) return null;
     } catch (error) {
-      if (error?.code === 'ENOENT') return null;
+      if (/** @type {any} */ (error)?.code === 'ENOENT') return null;
       throw error;
     }
   }
@@ -421,6 +445,7 @@ export function openLedger({ projectDir = null, profileDir = null, create = true
   return ledger;
 }
 
+/** @param {{ projectDir?: string | null, profileDir?: string | null }} [params] */
 export function closeLedger({ projectDir = null, profileDir = null } = {}) {
   try {
     const target = resolveSafeLedgerTarget({ projectDir, profileDir });
@@ -447,6 +472,7 @@ export function closeAllLedgers() {
   return closed;
 }
 
+/** @param {{ projectDir?: string | null, profileDir?: string | null, turnId: string }} params */
 export function getLedgerThreadTurn({ projectDir = null, profileDir = null, turnId }) {
   const ledger = openLedger({ projectDir, profileDir, create: false });
   if (!ledger) return null;
@@ -455,6 +481,12 @@ export function getLedgerThreadTurn({ projectDir = null, profileDir = null, turn
   return parseJsonWithWarning(row.payload_json, null, 'getLedgerThreadTurn-parse');
 }
 
+/**
+ * @template T
+ * @param {any} ledger
+ * @param {() => T} fn
+ * @returns {T}
+ */
 function runInTransaction(ledger, fn) {
   return withSqliteRetry(() => {
     ledger.db.exec('BEGIN IMMEDIATE;');
@@ -469,6 +501,7 @@ function runInTransaction(ledger, fn) {
   });
 }
 
+/** @param {{ projectDir?: string | null, profileDir?: string | null, payload: any, maxTurns?: number }} params */
 export function upsertLedgerThreadTurn({ projectDir = null, profileDir = null, payload, maxTurns = 300 }) {
   const ledger = openLedger({ projectDir, profileDir });
   const retentionLimit = Math.max(1, Number(maxTurns) || 300);
@@ -492,9 +525,11 @@ export function upsertLedgerThreadTurn({ projectDir = null, profileDir = null, p
   return payload;
 }
 
+/** @param {{ projectDir?: string | null, profileDir?: string | null, maxTurns?: number }} [params] */
 export function compactLedgerThreadTurns({ projectDir = null, profileDir = null, maxTurns = 300 } = {}) {
   const ledger = openLedger({ projectDir, profileDir });
   const retentionLimit = Math.max(1, Number(maxTurns) || 300);
+  /** @type {string[]} */
   const evictedTurnIds = [];
   const kept = runInTransaction(ledger, () => {
     const total = Number(ledger.stmts.countTurns.get()?.cnt ?? 0);
@@ -511,6 +546,9 @@ export function compactLedgerThreadTurns({ projectDir = null, profileDir = null,
   return { kept, evicted: evictedTurnIds.length, evictedTurnIds };
 }
 
+/**
+ * @param {{ projectDir?: string | null, profileDir?: string | null, normSessionId?: string | null, cleanAgentId?: string | null, allowedSessionIds?: Set<string> | null, anchorId?: string | null, itemId?: string | null, limit?: number }} [params]
+ */
 export function listLedgerThreadTurns({
   projectDir = null,
   profileDir = null,
@@ -558,6 +596,7 @@ export function listLedgerThreadTurns({
   return parsed;
 }
 
+/** @param {any} row */
 function parseOpRow(row) {
   if (!row) return null;
   const command = parseJsonWithWarning(row.command_json, row.command_json, null);
@@ -579,6 +618,7 @@ function parseOpRow(row) {
   };
 }
 
+/** @param {Record<string, any>} [params] */
 export function appendOpLog({
   projectDir = null, profileDir = null, actorKind = 'human', actorId = null, rev = null,
   doc = 'canvas', opType = null, sceneId = null, footprint = null, command,
@@ -611,6 +651,7 @@ export function appendOpLog({
   };
 }
 
+/** @param {Record<string, any>} [params] */
 export function listOpLog({
   projectDir = null, profileDir = null, actorKind = null, actorId = null,
   doc = null, sceneId = null, includeUndone = true, limit = 100,
@@ -631,6 +672,7 @@ export function listOpLog({
   return rows.map(parseOpRow).filter(Boolean);
 }
 
+/** @param {any} [firstArg] @param {Record<string, any>} [secondArg] */
 export function getOpLogSince(firstArg = {}, secondArg = {}) {
   const opts = typeof firstArg === 'number' ? { ...secondArg, sinceRev: firstArg } : (firstArg ?? {});
   const { projectDir = null, profileDir = null, sinceRev, rev, actorKind = null, includeUndone = true, limit = 500 } = opts;
@@ -647,12 +689,14 @@ export function getOpLogSince(firstArg = {}, secondArg = {}) {
   return rows.map(parseOpRow).filter(Boolean);
 }
 
+/** @param {{ projectDir?: string | null, profileDir?: string | null, opId?: number, undone?: boolean }} [params] */
 export function markOpLogUndone({ projectDir = null, profileDir = null, opId, undone = true } = {}) {
   const ledger = openLedger({ projectDir, profileDir });
   const res = withSqliteRetry(() => ledger.stmts.markOpUndone.run(undone ? 1 : 0, Number(opId)));
   return Number(res.changes) > 0;
 }
 
+/** @param {{ projectDir?: string | null, profileDir?: string | null, projectId?: string | null, receipt: any }} params */
 export function upsertLedgerDeliveryReceipt({ projectDir = null, profileDir = null, projectId = null, receipt }) {
   if (!isObject(receipt) || typeof receipt.batchId !== 'string' || !receipt.batchId) return null;
   const ledger = openLedger({ projectDir, profileDir });
@@ -678,6 +722,7 @@ export function upsertLedgerDeliveryReceipt({ projectDir = null, profileDir = nu
   return receipt;
 }
 
+/** @param {{ projectDir?: string | null, profileDir?: string | null, batchId: string }} params */
 export function getLedgerDeliveryReceipt({ projectDir = null, profileDir = null, batchId }) {
   if (typeof batchId !== 'string' || !batchId) return null;
   const ledger = openLedger({ projectDir, profileDir });
@@ -686,9 +731,11 @@ export function getLedgerDeliveryReceipt({ projectDir = null, profileDir = null,
   return parseJsonWithWarning(row.receipt_json, null, 'getLedgerDeliveryReceipt-parse');
 }
 
+/** @param {{ projectDir?: string | null, profileDir?: string | null }} [params] */
 export function listLedgerDeliveryReceipts({ projectDir = null, profileDir = null } = {}) {
   const ledger = openLedger({ projectDir, profileDir });
   const rows = ledger.stmts.listReceipts.all();
+  /** @type {Record<string, any>} */
   const map = {};
   for (const row of rows) {
     if (!row?.batch_id || !row.receipt_json) continue;

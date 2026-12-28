@@ -1,3 +1,4 @@
+// @ts-check
 import { isStackActive } from '@miyoo/schema/app-stack';
 import { resolveBoardRuntimeContext } from '@miyoo/schema/container';
 import { deviceGeometry, resolveBoardDefaults } from '@miyoo/schema/layout';
@@ -5,6 +6,11 @@ import { isProxiedServiceSource } from '@miyoo/schema/surface-model';
 
 const ZERO_SAFE_AREA = { top: 0, right: 0, bottom: 0, left: 0 };
 
+/**
+ * @param {any} geom
+ * @param {any} [service]
+ * @param {any} [board]
+ */
 function toSafeAreaResult(geom, service = null, board = null) {
   const ctx = resolveBoardRuntimeContext({ service, board, device: geom });
   return {
@@ -13,7 +19,9 @@ function toSafeAreaResult(geom, service = null, board = null) {
   };
 }
 
+/** @param {any} service */
 function collectContainerQueryParams(service) {
+  /** @type {Set<string>} */
   const keys = new Set();
   const fullscreenParam = service?.container?.fullscreen?.param;
   if (typeof fullscreenParam === 'string' && fullscreenParam) keys.add(fullscreenParam);
@@ -26,6 +34,12 @@ function collectContainerQueryParams(service) {
   return keys;
 }
 
+/**
+ * @param {string} value
+ * @param {any} service
+ * @param {Set<string>} containerQueryKeys
+ * @param {{ stripContainer?: boolean, sortParams?: boolean, trimSlash?: boolean }} [options]
+ */
 function normalizeMatchUrl(value, service, containerQueryKeys, { stripContainer = false, sortParams = false, trimSlash = false } = {}) {
   const parsed = URL.parse(value, 'http://localhost');
   if (!parsed) return null;
@@ -47,6 +61,11 @@ function normalizeMatchUrl(value, service, containerQueryKeys, { stripContainer 
   return pathname + (query ? '?' + query : '');
 }
 
+/**
+ * @param {any[]} list
+ * @param {(scene: any) => any} geomOf
+ * @param {any} service
+ */
 function resolveUnanimousGeometry(list, geomOf, service) {
   if (!list.length) return null;
   const first = toSafeAreaResult(geomOf(list[0]), service, list[0]);
@@ -65,9 +84,18 @@ function resolveUnanimousGeometry(list, geomOf, service) {
   return first;
 }
 
+/**
+ * @param {any} data
+ * @param {any} service
+ * @param {any} preview
+ * @param {string} requestUrl
+ * @param {string | undefined | null} refererHeader
+ * @param {string | undefined | null} boardId
+ */
 export function resolveProxyBoardContext(data, service, preview, requestUrl, refererHeader, boardId) {
   if (!service) return { isPc: false, safeArea: { ...ZERO_SAFE_AREA } };
   const doc = data?.view ?? data?.canvas;
+  /** @type {any[]} */
   const scenes = doc?.scenes ?? [];
   const candidates = scenes.filter(scene => {
     if (!isProxiedServiceSource(scene.source) || scene.source.service !== service.id) return false;
@@ -79,12 +107,14 @@ export function resolveProxyBoardContext(data, service, preview, requestUrl, ref
   }
 
   const containerQueryKeys = collectContainerQueryParams(service);
+  /** @param {any} scene */
   const geomOf = scene => deviceGeometry(
     scene,
     data?.layout?.nodes?.[scene.id],
     resolveBoardDefaults(scene, doc),
     data?.devices,
   );
+  /** @param {string | null | undefined} target */
   const pathMatch = target => {
     if (!target) return [];
     const exactTarget = normalizeMatchUrl(target, service, containerQueryKeys);
@@ -106,7 +136,7 @@ export function resolveProxyBoardContext(data, service, preview, requestUrl, ref
 
   const refUrl = refererHeader ? URL.parse(refererHeader) : null;
   const sameOriginRef = Boolean(refUrl && (!service.proxyOrigin || refUrl.origin === service.proxyOrigin));
-  const refPath = sameOriginRef ? refUrl.pathname + refUrl.search : null;
+  const refPath = sameOriginRef && refUrl ? refUrl.pathname + refUrl.search : null;
   // 仅宿主确认的 ID 能选容器，且必须同时属于该服务、该预览并启用桥。路径只供资源样式改写。
   const enabled = candidates.filter(scene => scene.embed?.bridge !== false);
   const canBind = enabled.length > 0;

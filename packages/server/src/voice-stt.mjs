@@ -1,3 +1,4 @@
+// @ts-check
 import { execFile } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { chmod, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
@@ -16,6 +17,7 @@ import {
   trimVoiceString,
 } from './voice-config.mjs';
 
+/** @type {Readonly<Record<string, string>>} */
 const AUDIO_EXT_BY_MIME = Object.freeze({
   'audio/webm': 'webm',
   'audio/mp4': 'm4a',
@@ -25,12 +27,14 @@ const AUDIO_EXT_BY_MIME = Object.freeze({
 const UNSAFE_MULTIPART_HEADER_RE = /[\r\n"]/;
 const UNSAFE_MULTIPART_VALUE_RE = /[\r\n]/;
 
+/** @param {string} audioMime */
 function extForAudioMime(audioMime) {
   return Object.hasOwn(AUDIO_EXT_BY_MIME, audioMime) ? AUDIO_EXT_BY_MIME[audioMime] : 'webm';
 }
 
 /**
  * 构造标准 Whisper 转写端点 URL，兼容带/不带 `/v1` 与 `/audio/transcriptions` 结尾。
+ * @param {string} apiBaseUrl
  */
 export function buildWhisperTargetUrl(apiBaseUrl) {
   const base = trimVoiceString(apiBaseUrl).replace(/\/+$/, '');
@@ -51,6 +55,7 @@ export function buildWhisperTargetUrl(apiBaseUrl) {
 /**
  * 手写轻量规范 `multipart/form-data` 载荷（零第三方依赖），包含音频文件与标准 Whisper 字段。
  */
+/** @param {Record<string, any>} params */
 export function buildMultipartFormData({
   audioBytes,
   audioMime = 'audio/webm',
@@ -67,8 +72,11 @@ export function buildMultipartFormData({
   }
   const ext = extForAudioMime(audioMime);
   const filename = `audio.${ext}`;
+  /** @type {Buffer[]} */
   const chunks = [];
+  /** @param {string} text */
   const pushText = text => chunks.push(Buffer.from(text, 'utf8'));
+  /** @param {string} name @param {unknown} rawValue */
   const pushField = (name, rawValue) => {
     const value = trimVoiceString(rawValue);
     if (!value) return;
@@ -103,6 +111,7 @@ export function buildMultipartFormData({
  * - 严禁使用浏览器传入的任何 STT 头，仅使用服务端解析配置；
  * - STT Key 全量加入脱敏集合，错误日志先脱敏再截断。
  */
+/** @param {Record<string, any>} params */
 export async function transcribeViaHttpWhisper({
   sttConfig,
   audioBytes,
@@ -113,7 +122,7 @@ export async function transcribeViaHttpWhisper({
   requestImpl,
   signal,
   secretsToRedact = [],
-  scrubText = text => String(text || ''),
+  scrubText = /** @param {string} text @param {any} [_secrets] */ (text, _secrets) => String(text || ''),
   logger = console,
   language = 'zh',
 }) {
@@ -174,13 +183,11 @@ export async function transcribeViaHttpWhisper({
  * - 监听外层 `signal` 的 `abort` 事件，立即发送 `killSignal`（默认 `SIGKILL`）并销毁 stdio；
  * - 仅在子进程触发 `close`（或启动期 `error`）后才 settle，保证 `rm(tmpDir)` 与并发信号量释放无竞态。
  */
+/** @param {string} file @param {string[]} args @param {Record<string, any>} [options] */
 export function defaultExecFilePromise(file, args, options = {}) {
   const { signal, killSignal = 'SIGKILL', ...execOpts } = options || {};
   if (signal?.aborted) {
-    const abortErr = new Error('The operation was aborted');
-    abortErr.name = 'AbortError';
-    abortErr.code = 'ABORT_ERR';
-    return Promise.reject(abortErr);
+    throw Object.assign(new Error('The operation was aborted'), { name: 'AbortError', code: 'ABORT_ERR' });
   }
   return new Promise((resolve, reject) => {
     let aborted = false;
@@ -190,16 +197,11 @@ export function defaultExecFilePromise(file, args, options = {}) {
       settled = true;
       if (signal) signal.removeEventListener('abort', onAbort);
       if (aborted) {
-        const abortErr = new Error('The operation was aborted');
-        abortErr.name = 'AbortError';
-        abortErr.code = 'ABORT_ERR';
-        reject(abortErr);
+        reject(Object.assign(new Error('The operation was aborted'), { name: 'AbortError', code: 'ABORT_ERR' }));
         return;
       }
       if (error) {
-        error.stdout = stdout;
-        error.stderr = stderr;
-        reject(error);
+        reject(Object.assign(error, { stdout, stderr }));
       } else {
         resolve({ stdout: String(stdout || ''), stderr: String(stderr || '') });
       }
@@ -222,6 +224,7 @@ export function defaultExecFilePromise(file, args, options = {}) {
   });
 }
 
+/** @param {any} sttConfig @param {{ inputPath: string, tmpDir: string, language?: string }} opts */
 function buildLocalCliInvocation(sttConfig, { inputPath, tmpDir, language = 'zh' }) {
   const cliPath = trimVoiceString(sttConfig?.cliPath);
   if (!isSafeAbsolutePath(cliPath)) {
@@ -279,6 +282,7 @@ function buildLocalCliInvocation(sttConfig, { inputPath, tmpDir, language = 'zh'
  * - 非 WAV 输入且 `needsWav` 为真时返回 422 `VOICE_AUDIO_NEEDS_WAV` 通知前端自动转 WAV 重试；
  * - 绑定 AbortSignal 与 timeoutMs，超时/断连立即 `SIGKILL` 并等待子进程退出。
  */
+/** @param {Record<string, any>} params */
 export async function transcribeViaLocalCli({
   sttConfig,
   audioBytes,
@@ -287,7 +291,7 @@ export async function transcribeViaLocalCli({
   signal,
   execFileImpl = defaultExecFilePromise,
   secretsToRedact = [],
-  scrubText = text => String(text || ''),
+  scrubText = /** @param {string} text @param {any} [_secrets] */ (text, _secrets) => String(text || ''),
   logger = console,
   language = 'zh',
 }) {
@@ -325,17 +329,18 @@ export async function transcribeViaLocalCli({
       });
       stdout = String(result?.stdout || '');
     } catch (error) {
+      const err = /** @type {any} */ (error);
       if (signal?.aborted) {
         if (signal.reason instanceof VoiceSummarizeError) throw signal.reason;
         throw new VoiceSummarizeError(499, 'VOICE_ABORTED', '语音转写请求已取消');
       }
-      if (error?.name === 'AbortError' || error?.code === 'ABORT_ERR') {
+      if (err?.name === 'AbortError' || err?.code === 'ABORT_ERR') {
         throw new VoiceSummarizeError(499, 'VOICE_ABORTED', '语音转写请求已取消');
       }
-      if (error?.killed || error?.signal === 'SIGTERM' || error?.signal === 'SIGKILL') {
+      if (err?.killed || err?.signal === 'SIGTERM' || err?.signal === 'SIGKILL') {
         throw new VoiceSummarizeError(504, 'VOICE_STT_TIMEOUT', '本地语音转写超时');
       }
-      const safeErr = scrubText(String(error?.stderr || error?.message || '未知错误').slice(0, 4096), secretsToRedact).slice(0, 300);
+      const safeErr = scrubText(String(err?.stderr || err?.message || '未知错误').slice(0, 4096), secretsToRedact).slice(0, 300);
       logger?.error?.(`[miyoo-voice-stt] 本地转写执行失败: ${safeErr}`);
       throw new VoiceSummarizeError(502, 'VOICE_STT_FAILED', '本地语音转写失败');
     }
@@ -344,7 +349,7 @@ export async function transcribeViaLocalCli({
     try {
       rawText = await readFile(outputFile, 'utf8');
     } catch (readErr) {
-      if (readErr?.code !== 'ENOENT') throw readErr;
+      if (/** @type {any} */ (readErr)?.code !== 'ENOENT') throw readErr;
       // 输出文本文件未生成时降级读取 stdout
       rawText = stdout;
     }
@@ -357,6 +362,7 @@ export async function transcribeViaLocalCli({
 
 /**
  * 统一服务端 STT 调度入口：根据 `sttConfig.transport` 分发到 HTTP Whisper 或本机离线 CLI。
+ * @param {any} options
  */
 export async function transcribeVoiceAudio(options) {
   const { sttConfig } = options;

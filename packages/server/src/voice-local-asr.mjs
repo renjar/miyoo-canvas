@@ -1,3 +1,4 @@
+// @ts-check
 import { execFile, spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { lstatSync } from 'node:fs';
@@ -33,6 +34,7 @@ const SPECIAL_TOKEN_ONLY_RE = /^(?:\s|<unk>|<sil>|\[blank\]|\[noise\]|\(silence\
 const MODEL_REPO = 'csukuangfj/sherpa-onnx-streaming-zipformer-bilingual-zh-en-2023-02-20';
 const RUNTIME_ARCHIVE_NAME = `sherpa-onnx-v${VOICE_ASR_RUNTIME_VERSION}-osx-arm64-shared-no-tts.tar.bz2`;
 
+/** @param {string} filename */
 function hfModelUrls(filename) {
   return Object.freeze([
     `https://hf-mirror.com/${MODEL_REPO}/resolve/main/${filename}`,
@@ -90,9 +92,7 @@ export function isVoiceAsrPlatformSupported(platform = process.platform, arch = 
   return platform === 'darwin' && arch === 'arm64';
 }
 
-/**
- * 计算单声道 Float32 PCM 片段的 RMS/峰值能量，用于静音拦截与防幻觉。
- */
+/** 计算单声道 Float32 PCM 片段能量。 @param {any} samples @param {{ rmsThreshold?: number, peakThreshold?: number }} [opts] */
 export function analyzePcmSilence(samples, {
   rmsThreshold = SILENCE_RMS_THRESHOLD,
   peakThreshold = SILENCE_PEAK_THRESHOLD,
@@ -117,9 +117,7 @@ export function analyzePcmSilence(samples, {
   };
 }
 
-/**
- * 判断转写结果是否为空、纯标点或无意义占位词。
- */
+/** 判断转写结果是否为空、纯标点或无意义占位词。 @param {unknown} rawText */
 export function isEmptyOrNoiseTranscript(rawText) {
   if (typeof rawText !== 'string') return true;
   const trimmed = rawText.trim();
@@ -128,11 +126,7 @@ export function isEmptyOrNoiseTranscript(rawText) {
   if (SPECIAL_TOKEN_ONLY_RE.test(trimmed)) return true;
   return false;
 }
-
-/**
- * 将 Base64 编码的音频分片解码为 Float32Array PCM。
- * 支持 `pcm_f32le`、`pcm_s16le`、`wav`（16-bit PCM WAV 自动剥离头部）。
- */
+/** 将 Base64 编码的音频分片解码为 Float32Array PCM。 @param {unknown} chunkBase64 @param {string} [format] */
 export function decodeAudioChunkToFloat32(chunkBase64, format = 'pcm_f32le') {
   if (typeof chunkBase64 !== 'string' || !chunkBase64.trim()) {
     return new Float32Array(0);
@@ -189,6 +183,7 @@ export function decodeAudioChunkToFloat32(chunkBase64, format = 'pcm_f32le') {
   return out;
 }
 
+/** @returns {Promise<number>} */
 async function allocateFreePort() {
   return await new Promise((resolve, reject) => {
     const server = net.createServer();
@@ -201,7 +196,7 @@ async function allocateFreePort() {
     });
   });
 }
-
+/** @param {{ versionDir: string, entries: any[] }} params */
 async function extractSherpaArchive({ versionDir, entries }) {
   const archiveEntry = entries.find(e => e.key.endsWith('.tar.bz2'));
   if (!archiveEntry) return;
@@ -212,7 +207,7 @@ async function extractSherpaArchive({ versionDir, entries }) {
     maxBuffer: 4 * 1024 * 1024,
   });
 }
-
+/** @param {string} versionDir */
 function resolveSherpaPaths(versionDir) {
   const serverBin = assertNoSymlinkSegments(versionDir, ['runtime', 'extracted', 'bin', 'sherpa-onnx-online-websocket-server']);
   const encoder = assertNoSymlinkSegments(versionDir, ['model', 'encoder-epoch-99-avg-1.int8.onnx']);
@@ -227,7 +222,7 @@ function resolveSherpaPaths(versionDir) {
   }
   return { serverBin, encoder, decoder, joiner, tokens };
 }
-
+/** @param {string[]} segments */
 function joinTranscriptSegments(segments) {
   let out = '';
   for (const raw of segments) {
@@ -239,13 +234,10 @@ function joinTranscriptSegments(segments) {
   }
   return out;
 }
-
 const MAX_WORKER_STDERR_BYTES = 512;
-
-function sanitizeWorkerStderr(buf) {
-  return buf.toString('utf8').replace(/\s+/g, ' ').trim();
-}
-
+/** @param {Buffer} buf */
+function sanitizeWorkerStderr(buf) { return buf.toString('utf8').replace(/\s+/g, ' ').trim(); }
+/** @param {string} versionDir @param {{ spawnImpl?: any, logger?: any }} [opts] */
 export function defaultStartSherpaWorker(versionDir, { spawnImpl = spawn, logger = console } = {}) {
   return (async () => {
     const paths = resolveSherpaPaths(versionDir);
@@ -256,13 +248,11 @@ export function defaultStartSherpaWorker(versionDir, { spawnImpl = spawn, logger
       `--decoder=${paths.decoder}`, `--joiner=${paths.joiner}`,
       '--model-type=zipformer', '--max-batch-size=4', '--loop-interval-ms=10',
     ], { stdio: ['ignore', 'ignore', 'pipe'], windowsHide: true });
-
-    let ready = false;
-    let exited = false;
-    let spawnError = null;
-    let stderrChunks = [];
+    let ready = false, exited = false;
+    /** @type {any} */ let spawnError = null;
+    /** @type {Buffer[]} */ let stderrChunks = [];
     let stderrBytes = 0;
-
+    /** @param {any} chunk */
     const onStderrData = chunk => {
       if (ready || !chunk) return;
       const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
@@ -293,6 +283,7 @@ export function defaultStartSherpaWorker(versionDir, { spawnImpl = spawn, logger
       child.stderr?.resume?.();
     };
 
+    /** @param {string} reason */
     const logStartupStderr = reason => {
       if (stderrBytes === 0) return;
       const snippet = sanitizeWorkerStderr(Buffer.concat(stderrChunks, stderrBytes));
@@ -307,7 +298,7 @@ export function defaultStartSherpaWorker(versionDir, { spawnImpl = spawn, logger
     child.stderr?.resume?.();
     child.unref?.();
 
-    child.on?.('error', err => { exited = true; spawnError = err; });
+    child.on?.('error', /** @param {any} err */ err => { exited = true; spawnError = err; });
     child.once?.('exit', () => {
       exited = true;
       if (!ready) logStartupStderr('启动后异常退出');
@@ -331,16 +322,16 @@ export function defaultStartSherpaWorker(versionDir, { spawnImpl = spawn, logger
         if (exited || child.killed) return;
         child.kill('SIGTERM');
         await new Promise(resolve => {
-          const timer = setTimeout(() => { try { child.kill('SIGKILL'); } catch { /* 已退出忽略 */ } resolve(); }, 2000);
+          const timer = setTimeout(() => { try { child.kill('SIGKILL'); } catch { /* 已退出忽略 */ } resolve(undefined); }, 2000);
           timer.unref?.();
-          child.once('exit', () => { clearTimeout(timer); resolve(); });
+          child.once('exit', () => { clearTimeout(timer); resolve(undefined); });
         });
       },
       async openSession() { return createSherpaWsSession(`ws://127.0.0.1:${port}`); },
     };
   })();
 }
-
+/** @param {number} port @param {() => boolean} isExited @param {number} timeoutMs @param {() => any} [getSpawnError] */
 function waitForPortReady(port, isExited, timeoutMs, getSpawnError = () => null) {
   const deadline = Date.now() + timeoutMs;
   return new Promise((resolve, reject) => {
@@ -359,7 +350,7 @@ function waitForPortReady(port, isExited, timeoutMs, getSpawnError = () => null)
         return;
       }
       const socket = net.createConnection({ host: '127.0.0.1', port });
-      socket.once('connect', () => { socket.destroy(); resolve(); });
+      socket.once('connect', () => { socket.destroy(); resolve(undefined); });
       socket.once('error', () => {
         socket.destroy();
         const timer = setTimeout(attempt, 80);
@@ -369,7 +360,7 @@ function waitForPortReady(port, isExited, timeoutMs, getSpawnError = () => null)
     attempt();
   });
 }
-
+/** @param {string} wsUrl @param {{ WebSocketImpl?: any, chunkSettleMs?: number, finishTimeoutMs?: number }} [opts] */
 export async function createSherpaWsSession(wsUrl, {
   WebSocketImpl = globalThis.WebSocket,
   chunkSettleMs = 20,
@@ -380,10 +371,14 @@ export async function createSherpaWsSession(wsUrl, {
     throw new VoiceRuntimeError(503, 'ASR_WS_UNAVAILABLE', '当前运行时缺少 WebSocket 支持');
   }
   const ws = new WS(wsUrl);
+  /** @type {string[]} */
   const committedSegments = [];
   let activeSegment = '';
+  /** @type {any} */
   let lastCommittedSegmentId = null;
+  /** @type {any} */
   let lastError = null;
+  /** @type {((text: string) => void) | null} */
   let resolveFinish = null;
   const currentText = () => joinTranscriptSegments([...committedSegments, activeSegment]);
   const settleFinish = () => {
@@ -396,11 +391,11 @@ export async function createSherpaWsSession(wsUrl, {
   await new Promise((resolve, reject) => {
     const timer = setTimeout(() => reject(new VoiceRuntimeError(504, 'ASR_SESSION_TIMEOUT', '连接本地语音引擎超时')), 5000);
     timer.unref?.();
-    ws.addEventListener('open', () => { clearTimeout(timer); resolve(); }, { once: true });
+    ws.addEventListener('open', () => { clearTimeout(timer); resolve(undefined); }, { once: true });
     ws.addEventListener('error', () => { clearTimeout(timer); reject(new VoiceRuntimeError(502, 'ASR_SESSION_ERROR', '连接本地语音引擎失败')); }, { once: true });
   });
 
-  ws.addEventListener('message', event => {
+  ws.addEventListener('message', /** @param {any} event */ event => {
     const raw = String(event.data ?? '');
     if (raw.trim() === 'Done!') { settleFinish(); return; }
     let payload;
@@ -419,10 +414,11 @@ export async function createSherpaWsSession(wsUrl, {
     }
     if (payload.is_eof === true) settleFinish();
   });
-  ws.addEventListener('error', err => { lastError = err; });
+  ws.addEventListener('error', /** @param {any} err */ err => { lastError = err; });
   ws.addEventListener('close', () => { settleFinish(); });
 
   return {
+    /** @param {Float32Array} float32Samples */
     async pushChunk(float32Samples) {
       if (lastError) throw new VoiceRuntimeError(502, 'ASR_SESSION_ERROR', '本地语音引擎连接异常');
       if (float32Samples.length > 0 && ws.readyState === WS.OPEN) {
@@ -453,9 +449,7 @@ export async function createSherpaWsSession(wsUrl, {
   };
 }
 
-/**
- * 创建本地流式 ASR 服务（后台静默下载 + 闲置休眠 + 低延迟增量会话 + 静音空单拦截）。
- */
+/** 创建本地流式 ASR 服务。 @param {Record<string, any>} [opts] */
 export function createVoiceLocalAsrService({
   miyooHomeDir,
   manifest = VOICE_ASR_MANIFEST,
@@ -505,6 +499,7 @@ export function createVoiceLocalAsrService({
     clearTimeoutImpl,
   });
 
+  /** @type {Map<string, any>} */
   const sessions = new Map();
 
   function sweepExpiredSessions() {
@@ -587,13 +582,14 @@ export function createVoiceLocalAsrService({
     };
   }
 
+  /** @param {string} [sessionId] */
   function getSessionOrThrow(sessionId) {
     if (typeof sessionId !== 'string' || !sessionId || !sessions.has(sessionId)) {
       throw new VoiceRuntimeError(404, 'ASR_SESSION_NOT_FOUND', '流式听写会话不存在或已过期');
     }
     return sessions.get(sessionId);
   }
-
+  /** @param {{ sessionId?: string, audioBase64?: string, format?: string }} [opts] */
   async function pushChunk({ sessionId, audioBase64 = '', format } = {}) {
     sweepExpiredSessions();
     const session = getSessionOrThrow(sessionId);
@@ -638,9 +634,10 @@ export function createVoiceLocalAsrService({
     };
   }
 
+  /** @param {{ sessionId?: string }} [opts] */
   async function finishSession({ sessionId } = {}) {
     const session = getSessionOrThrow(sessionId);
-    sessions.delete(sessionId);
+    sessions.delete(sessionId ?? '');
     try {
       // 全段静音或无音频时直接短路，杜绝任何幻觉文本
       if (!session.hasSpeech || session.totalSamples === 0) {
@@ -658,12 +655,14 @@ export function createVoiceLocalAsrService({
     }
   }
 
+  /** @param {{ sessionId?: string }} [opts] */
   async function cancelSession({ sessionId } = {}) {
-    const session = sessions.get(sessionId);
+    const key = sessionId ?? '';
+    const session = sessions.get(key);
     if (!session) {
       return { sessionId: String(sessionId || ''), status: 'cancelled', empty: true, text: '' };
     }
-    sessions.delete(sessionId);
+    sessions.delete(key);
     try {
       await session.runner?.cancel?.();
     } finally {
@@ -691,7 +690,9 @@ export function createVoiceLocalAsrService({
     await reaper.dispose();
   }
 
+  /** @param {any} request @param {any} response @param {Record<string, any>} [ctx] */
   async function handle(request, response, ctx = {}) {
+    /** @param {number} status @param {any} body @param {Record<string, any>} [extraHeaders] */
     const sendJson = (status, body, extraHeaders = {}) => {
       if (response.writableEnded || response.destroyed) return;
       response.writeHead(status, {
@@ -751,7 +752,7 @@ export function createVoiceLocalAsrService({
         );
         return;
       }
-      logger?.error?.(`[miyoo-voice-asr] 请求处理失败: ${error?.message || '未知错误'}`);
+      logger?.error?.(`[miyoo-voice-asr] 请求处理失败: ${/** @type {any} */ (error)?.message || '未知错误'}`);
       sendJson(500, { code: 'ASR_INTERNAL_ERROR', message: '本地流式语音服务异常' });
     }
   }
@@ -773,6 +774,7 @@ export function createVoiceLocalAsrService({
 
 const defaultServices = new Map();
 
+/** @param {string | null | undefined} miyooHomeDir */
 function getDefaultAsrService(miyooHomeDir) {
   const key = typeof miyooHomeDir === 'string' && miyooHomeDir.trim()
     ? path.resolve(miyooHomeDir.trim())
@@ -782,10 +784,7 @@ function getDefaultAsrService(miyooHomeDir) {
   }
   return defaultServices.get(key);
 }
-
-/**
- * 供服务端路由表直接挂载的 `/api/voice/stream/*` 统一处理函数。
- */
+/** 供服务端路由表直接挂载的 `/api/voice/stream/*` 统一处理函数。 @param {any} request @param {any} response @param {Record<string, any>} [ctx] */
 export async function handleVoiceStreamRequest(request, response, ctx = {}) {
   const service = ctx.service || getDefaultAsrService(ctx.miyooHomeDir);
   return await service.handle(request, response, ctx);

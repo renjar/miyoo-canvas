@@ -1,3 +1,4 @@
+// @ts-check
 import { createHash, randomBytes } from 'node:crypto';
 import { lookup as dnsLookup } from 'node:dns';
 import {
@@ -12,6 +13,7 @@ import {
 import https from 'node:https';
 import { isIP } from 'node:net';
 import path from 'node:path';
+import { disposeQuietly } from '@miyoo/schema/errors';
 import { miyooHome } from './project-location.mjs';
 import { isBlockedIp, parseIpv6Groups } from './snapshot-image.mjs';
 import {
@@ -28,20 +30,17 @@ const FORBIDDEN_AGENT_HEADERS = ['x-miyoo-agent', 'x-miyoo-agent-token', 'x-miyo
 const UNSAFE_URL_CHARS = /[\s\x00-\x1f\x7f\\]/;
 
 export class BrowserSttError extends Error {
-  constructor(status, code, message) {
-    super(message);
-    this.status = status;
-    this.code = code;
-  }
+  /** @param {number} status @param {string} code @param {string} message */
+  constructor(status, code, message) { super(message); this.status = status; this.code = code; }
 }
-
+/** @param {unknown} miyooHomeDir */
 function resolveCacheRoot(miyooHomeDir) {
   const base = typeof miyooHomeDir === 'string' && miyooHomeDir.trim()
     ? path.resolve(miyooHomeDir.trim())
     : miyooHome();
   return path.join(base, 'stt-browser');
 }
-
+/** @param {string} rootDir @param {string[]} relSegments */
 function assertNoSymlinkSegments(rootDir, relSegments) {
   const rootStat = lstatSync(rootDir, { throwIfNoEntry: false });
   if (rootStat && (rootStat.isSymbolicLink() || !rootStat.isDirectory())) {
@@ -60,7 +59,7 @@ function assertNoSymlinkSegments(rootDir, relSegments) {
   }
   return current;
 }
-
+/** @param {string} rootDir @param {string[]} relDirSegments */
 function ensureSafeDir(rootDir, relDirSegments) {
   const rootParent = path.dirname(rootDir);
   mkdirSync(rootParent, { recursive: true });
@@ -90,9 +89,7 @@ function ensureSafeDir(rootDir, relDirSegments) {
   return current;
 }
 
-/**
- * 校验下载或重定向 URL：仅允许 https、白名单域名、无认证信息与危险字符、禁止私网/回环 IP。
- */
+/** 校验下载或重定向 URL：仅允许 https、白名单域名、无认证信息与危险字符、禁止私网/回环 IP。 @param {unknown} rawUrl @param {{ isAllowedHost?: (host: string) => boolean }} [opts] */
 export function validateBrowserSttUrl(rawUrl, { isAllowedHost = isAllowedBrowserSttHost } = {}) {
   if (typeof rawUrl !== 'string' || !rawUrl || rawUrl.length > 4096 || UNSAFE_URL_CHARS.test(rawUrl)) {
     throw new BrowserSttError(400, 'STT_URL_INVALID', '下载地址格式无效');
@@ -126,10 +123,10 @@ export function validateBrowserSttUrl(rawUrl, { isAllowedHost = isAllowedBrowser
   return { parsed, hostname, ipKind: 0 };
 }
 
+/** @param {string} hostname @param {any} [options] @returns {Promise<any>} */
 const defaultLookupAll = (hostname, options = { all: true, verbatim: true }) =>
   new Promise((resolve, reject) => dnsLookup(hostname, options, (err, addrs) => (err ? reject(err) : resolve(addrs ?? []))));
-
-/** 仅匹配代理 TUN Fake-IP（198.18.0.0/15）及其 IPv4-mapped IPv6（::ffff:c612/c613）。 */
+/** 仅匹配代理 TUN Fake-IP（198.18.0.0/15）及其 IPv4-mapped IPv6（::ffff:c612/c613）。 @param {unknown} address */
 export function isTunFakeIp(address) {
   if (typeof address !== 'string' || !address || address.includes('%')) return false;
   const trimmed = address.trim();
@@ -140,10 +137,9 @@ export function isTunFakeIp(address) {
   const g = parseIpv6Groups(host);
   return Boolean(g && g[0] === 0 && g[1] === 0 && g[2] === 0 && g[3] === 0 && g[4] === 0 && g[5] === 0xffff && (g[6] === 0xc612 || g[6] === 0xc613));
 }
-
+/** @param {string} address */
 const isBlockedBrowserSttIp = address => isBlockedIp(address) && !isTunFakeIp(address);
-
-/** 为白名单 HTTPS 域名解析并固定地址：仅放行 TUN Fake-IP，其余受限地址全部拦截。 */
+/** 为白名单 HTTPS 域名解析并固定地址：仅放行 TUN Fake-IP，其余受限地址全部拦截。 @param {{ hostname: string, ipKind?: number }} target @param {any} [lookupAll] */
 export async function resolveBrowserSttPinnedAddresses(target, lookupAll = defaultLookupAll) {
   if (target.ipKind) {
     if (isBlockedIp(target.hostname)) throw new BrowserSttError(403, 'STT_SSRF_BLOCKED', '禁止访问私网或回环地址');
@@ -164,47 +160,28 @@ export async function resolveBrowserSttPinnedAddresses(target, lookupAll = defau
   return validated;
 }
 
+/** @param {Record<string, any>} params @returns {Promise<any>} */
 function defaultPinnedHttpsRequest({ url, pinnedAddress, pinnedFamily, signal, timeoutMs }) {
   return new Promise((resolve, reject) => {
     const req = https.request(url, {
       method: 'GET',
-      headers: {
-        'User-Agent': 'MiYoo-Canvas/browser-stt',
-        Accept: '*/*',
-      },
+      headers: { 'User-Agent': 'MiYoo-Canvas/browser-stt', Accept: '*/*' },
       // DNS Pinning：强制连接到已校验公网 IP，并保持 SNI 为原始 hostname
       lookup: (_host, opts, cb) => {
-        if (typeof opts === 'function') {
-          opts(null, pinnedAddress, pinnedFamily);
-          return;
-        }
-        if (opts && opts.all) {
-          cb(null, [{ address: pinnedAddress, family: pinnedFamily }]);
-          return;
-        }
+        if (typeof opts === 'function') { /** @type {any} */ (opts)(null, pinnedAddress, pinnedFamily); return; }
+        if (opts && opts.all) { cb(null, [{ address: pinnedAddress, family: pinnedFamily }]); return; }
         cb(null, pinnedAddress, pinnedFamily);
       },
       servername: url.hostname,
       signal,
-    }, res => {
-      resolve(res);
-    });
-
-    req.setTimeout(timeoutMs, () => {
-      req.destroy(new BrowserSttError(504, 'STT_DOWNLOAD_TIMEOUT', '下载超时'));
-    });
+    }, res => resolve(res));
+    req.setTimeout(timeoutMs, () => req.destroy(new BrowserSttError(504, 'STT_DOWNLOAD_TIMEOUT', '下载超时')));
     req.on('error', reject);
     req.end();
   });
 }
-
-async function openValidatedStream(initialUrl, {
-  signal,
-  timeoutMs = REQUEST_TIMEOUT_MS,
-  lookupAll,
-  requestImpl = defaultPinnedHttpsRequest,
-  isAllowedHost = isAllowedBrowserSttHost,
-}) {
+/** @param {string} initialUrl @param {Record<string, any>} opts */
+async function openValidatedStream(initialUrl, { signal, timeoutMs = REQUEST_TIMEOUT_MS, lookupAll, requestImpl = defaultPinnedHttpsRequest, isAllowedHost = isAllowedBrowserSttHost }) {
   let currentUrl = initialUrl;
   for (let hop = 0; hop <= MAX_REDIRECTS; hop += 1) {
     if (signal?.aborted) {
@@ -219,7 +196,7 @@ async function openValidatedStream(initialUrl, {
       if (error instanceof BrowserSttError) {
         throw error;
       }
-      if (error?.status === 403) {
+      if (/** @type {any} */ (error)?.status === 403) {
         throw new BrowserSttError(403, 'STT_SSRF_BLOCKED', '目标域名解析到受限地址');
       }
       throw new BrowserSttError(502, 'STT_DNS_FAILED', `域名解析失败：${target.hostname}`);
@@ -259,14 +236,8 @@ async function openValidatedStream(initialUrl, {
   throw new BrowserSttError(502, 'STT_TOO_MANY_REDIRECTS', '重定向次数超过上限');
 }
 
-async function streamAndVerifyToFile({
-  responseStream,
-  targetPath,
-  expectedSize,
-  expectedSha256,
-  signal,
-  onChunkBytes,
-}) {
+/** @param {Record<string, any>} params */
+async function streamAndVerifyToFile({ responseStream, targetPath, expectedSize, expectedSha256, signal, onChunkBytes }) {
   const partPath = `${targetPath}.part.${randomBytes(6).toString('hex')}`;
   const hash = createHash('sha256');
   const writeStream = createWriteStream(partPath, { flags: 'wx', mode: 0o644 });
@@ -275,7 +246,7 @@ async function streamAndVerifyToFile({
   const cleanupPart = async () => {
     try {
       if (!writeStream.closed) {
-        const closed = new Promise(resolve => writeStream.once('close', resolve));
+        const closed = new Promise(resolve => writeStream.once('close', () => resolve(undefined)));
         writeStream.destroy();
         await closed;
       }
@@ -287,6 +258,7 @@ async function streamAndVerifyToFile({
     await new Promise((resolve, reject) => {
       let settled = false;
       let streamEnded = false;
+      /** @param {any} err */
       const fail = err => {
         if (settled) return;
         settled = true;
@@ -295,48 +267,23 @@ async function streamAndVerifyToFile({
         writeStream.destroy();
         reject(err);
       };
-      const onAbort = () => {
-        fail(new BrowserSttError(499, 'STT_DOWNLOAD_CANCELLED', '已取消下载'));
-      };
-      if (signal?.aborted) {
-        onAbort();
-        return;
-      }
+      const onAbort = () => fail(new BrowserSttError(499, 'STT_DOWNLOAD_CANCELLED', '已取消下载'));
+      if (signal?.aborted) { onAbort(); return; }
       signal?.addEventListener?.('abort', onAbort, { once: true });
-
-      responseStream.on('error', err => fail(err));
-      responseStream.on('close', () => {
-        if (!settled && !streamEnded) {
-          fail(new BrowserSttError(502, 'STT_STREAM_CLOSED', '下载连接意外中断'));
-        }
-      });
+      responseStream.on('error', /** @param {any} err */ err => fail(err));
+      responseStream.on('close', () => { if (!settled && !streamEnded) fail(new BrowserSttError(502, 'STT_STREAM_CLOSED', '下载连接意外中断')); });
       writeStream.on('error', err => fail(err));
-      responseStream.on('data', chunk => {
+      responseStream.on('data', /** @param {any} chunk */ chunk => {
         if (settled) return;
         const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
         bytesWritten += buf.length;
-        if (bytesWritten > expectedSize) {
-          fail(new BrowserSttError(502, 'STT_SIZE_EXCEEDED', '下载文件体积超出清单上限'));
-          return;
-        }
+        if (bytesWritten > expectedSize) { fail(new BrowserSttError(502, 'STT_SIZE_EXCEEDED', '下载文件体积超出清单上限')); return; }
         hash.update(buf);
         onChunkBytes?.(buf.length);
-        if (!writeStream.write(buf)) {
-          responseStream.pause?.();
-          writeStream.once('drain', () => responseStream.resume?.());
-        }
+        if (!writeStream.write(buf)) { responseStream.pause?.(); writeStream.once('drain', () => responseStream.resume?.()); }
       });
-      responseStream.on('end', () => {
-        streamEnded = true;
-        if (settled) return;
-        writeStream.end();
-      });
-      writeStream.on('finish', () => {
-        if (settled) return;
-        settled = true;
-        signal?.removeEventListener?.('abort', onAbort);
-        resolve();
-      });
+      responseStream.on('end', () => { streamEnded = true; if (!settled) writeStream.end(); });
+      writeStream.on('finish', () => { if (settled) return; settled = true; signal?.removeEventListener?.('abort', onAbort); resolve(undefined); });
     });
 
     if (bytesWritten !== expectedSize) {
@@ -357,6 +304,7 @@ async function streamAndVerifyToFile({
   }
 }
 
+/** @param {any} request @param {string} origin @param {{ verifyPageToken?: any, requirePageToken?: boolean, requireOrigin?: boolean }} opts */
 function assertInboundSecurity(request, origin, { verifyPageToken, requirePageToken, requireOrigin }) {
   const expectedHost = new URL(origin).host;
   if (request.headers.host !== expectedHost) {
@@ -390,6 +338,7 @@ function assertInboundSecurity(request, origin, { verifyPageToken, requirePageTo
   }
 }
 
+/** @param {Record<string, any>} [opts] */
 export function createBrowserSttManager({
   miyooHomeDir,
   manifest = BROWSER_STT_MANIFEST,
@@ -401,17 +350,19 @@ export function createBrowserSttManager({
   timeoutMs = REQUEST_TIMEOUT_MS,
   logger = console,
 } = {}) {
-  const manifestMap = new Map(manifest.map(item => [item.key, item]));
-  const totalBytes = manifest.reduce((sum, item) => sum + item.size, 0);
-
+  const manifestMap = new Map(manifest.map(/** @param {any} item */ item => [item.key, item]));
+  const totalBytes = manifest.reduce(/** @param {number} sum @param {any} item */ (sum, item) => sum + item.size, 0);
+  /** @type {Promise<any> | null} */
   let activePromise = null;
+  /** @type {AbortController | null} */
   let activeAbort = null;
+  /** @type {Promise<any> | null} */
   let clearPromise = null;
   let state = 'not_installed';
   let downloadedBytes = 0;
   let currentFile = '';
   let lastError = '';
-
+  /** @param {string} dir */
   function cleanupStalePartFiles(dir) {
     const stat = lstatSync(dir, { throwIfNoEntry: false });
     if (!stat || stat.isSymbolicLink() || !stat.isDirectory()) return;
@@ -426,7 +377,7 @@ export function createBrowserSttManager({
       }
     }
   }
-
+  /** @param {string} cacheRoot */
   function cleanupObsoleteVersionDirs(cacheRoot) {
     const rootStat = lstatSync(cacheRoot, { throwIfNoEntry: false });
     if (!rootStat || rootStat.isSymbolicLink() || !rootStat.isDirectory()) return;
@@ -434,20 +385,16 @@ export function createBrowserSttManager({
       if (entry.name === manifestVersion) continue;
       const full = path.join(cacheRoot, entry.name);
       const stat = lstatSync(full, { throwIfNoEntry: false });
-      // 拒绝符号链接，仅清理真实的历史版本目录
       if (!stat || stat.isSymbolicLink() || !stat.isDirectory()) continue;
       try {
         rmSync(full, { recursive: true, force: true });
       } catch (err) {
-        logger?.error?.(`[miyoo-browser-stt] 清理旧版本缓存失败: ${err?.message || '未知错误'}`);
+        logger?.error?.(`[miyoo-browser-stt] 清理旧版本缓存失败: ${/** @type {any} */ (err)?.message || '未知错误'}`);
       }
     }
   }
-
-  function versionDir() {
-    return path.join(resolveCacheRoot(miyooHomeDir), manifestVersion);
-  }
-
+  function versionDir() { return path.join(resolveCacheRoot(miyooHomeDir), manifestVersion); }
+  /** @param {any} entry */
   function entryFilePath(entry) {
     const root = resolveCacheRoot(miyooHomeDir);
     const segments = [manifestVersion, ...entry.key.split('/')];
@@ -590,7 +537,7 @@ export function createBrowserSttManager({
                 expectedSize: entry.size,
                 expectedSha256: entry.sha256,
                 signal: controller.signal,
-                onChunkBytes: delta => {
+                onChunkBytes: /** @param {number} delta */ delta => {
                   fileProgress += delta;
                   downloadedBytes = completedBytes + fileProgress;
                 },
@@ -599,7 +546,7 @@ export function createBrowserSttManager({
               break;
             } catch (err) {
               downloadedBytes = completedBytes;
-              if (controller.signal.aborted || err?.code === 'STT_DOWNLOAD_CANCELLED') {
+              if (controller.signal.aborted || /** @type {any} */ (err)?.code === 'STT_DOWNLOAD_CANCELLED') {
                 throw err;
               }
               lastAttemptError = err;
@@ -618,7 +565,7 @@ export function createBrowserSttManager({
         currentFile = '';
         lastError = '';
       } catch (error) {
-        if (controller.signal.aborted || error?.code === 'STT_DOWNLOAD_CANCELLED') {
+        if (controller.signal.aborted || /** @type {any} */ (error)?.code === 'STT_DOWNLOAD_CANCELLED') {
           const latest = inspectDiskState();
           state = latest.allReady ? 'ready' : 'not_installed';
           downloadedBytes = latest.presentBytes;
@@ -626,7 +573,7 @@ export function createBrowserSttManager({
           currentFile = '';
         } else {
           const msg = error instanceof BrowserSttError ? error.message : '离线模型下载失败，请检查网络后重试';
-          logger?.error?.(`[miyoo-browser-stt] 下载失败: ${error?.message || msg}`);
+          logger?.error?.(`[miyoo-browser-stt] 下载失败: ${/** @type {any} */ (error)?.message || msg}`);
           state = 'error';
           lastError = msg;
           currentFile = '';
@@ -648,9 +595,7 @@ export function createBrowserSttManager({
     if (activeAbort) {
       const pending = activePromise;
       activeAbort.abort();
-      if (pending) {
-        await pending.catch(() => {});
-      }
+      if (pending) await disposeQuietly(pending);
     }
     const disk = inspectDiskState();
     state = disk.allReady ? 'ready' : 'not_installed';
@@ -662,32 +607,27 @@ export function createBrowserSttManager({
 
   async function clearCache() {
     if (clearPromise) return await clearPromise;
-    const clearing = (async () => {
-      try {
-        await cancelDownload();
-        const root = resolveCacheRoot(miyooHomeDir);
-        const rootStat = lstatSync(root, { throwIfNoEntry: false });
-        if (rootStat) {
-          if (rootStat.isSymbolicLink() || !rootStat.isDirectory()) {
-            throw new BrowserSttError(500, 'STT_CACHE_UNSAFE_PATH', '缓存根目录路径不安全');
-          }
-          rmSync(root, { recursive: true, force: true });
+    const runClear = (async () => {
+      await cancelDownload();
+      const root = resolveCacheRoot(miyooHomeDir);
+      const rootStat = lstatSync(root, { throwIfNoEntry: false });
+      if (rootStat) {
+        if (rootStat.isSymbolicLink() || !rootStat.isDirectory()) {
+          throw new BrowserSttError(500, 'STT_CACHE_UNSAFE_PATH', '缓存根目录路径不安全');
         }
-        state = 'not_installed';
-        downloadedBytes = 0;
-        lastError = '';
-        currentFile = '';
-        return getStatus();
-      } finally {
-        if (clearPromise === clearing) {
-          clearPromise = null;
-        }
+        rmSync(root, { recursive: true, force: true });
       }
+      state = 'not_installed';
+      downloadedBytes = 0;
+      lastError = '';
+      currentFile = '';
+      return getStatus();
     })();
-    clearPromise = clearing;
-    return await clearing;
+    clearPromise = runClear;
+    try { return await runClear; } finally { if (clearPromise === runClear) clearPromise = null; }
   }
 
+  /** @param {string} manifestKey */
   function resolveAssetFile(manifestKey) {
     if (typeof manifestKey !== 'string' || !manifestMap.has(manifestKey)) {
       throw new BrowserSttError(404, 'STT_ASSET_NOT_FOUND', '离线模型资产不存在');
@@ -695,17 +635,14 @@ export function createBrowserSttManager({
     const entry = manifestMap.get(manifestKey);
     const filePath = entryFilePath(entry);
     const stat = lstatSync(filePath, { throwIfNoEntry: false });
-    if (!stat || stat.isSymbolicLink() || !stat.isFile() || stat.size !== entry.size) {
+    if (!entry || !stat || stat.isSymbolicLink() || !stat.isFile() || stat.size !== entry.size) {
       throw new BrowserSttError(404, 'STT_ASSET_NOT_READY', '离线模型资产尚未就绪');
     }
     return { entry, filePath, stat };
   }
-
-  async function handle(request, response, subpath, {
-    origin,
-    verifyPageToken,
-    isPublicReview = false,
-  }) {
+  /** @param {any} request @param {any} response @param {string} subpath @param {{ origin: string, verifyPageToken?: any, isPublicReview?: boolean }} opts */
+  async function handle(request, response, subpath, { origin, verifyPageToken, isPublicReview = false }) {
+    /** @param {number} status @param {any} body @param {Record<string, any>} [extraHeaders] */
     const sendJson = (status, body, extraHeaders = {}) => {
       if (response.writableEnded || response.destroyed) return;
       response.writeHead(status, {
@@ -766,8 +703,8 @@ export function createBrowserSttManager({
         await new Promise((resolve, reject) => {
           const readStream = createReadStream(filePath);
           readStream.on('error', reject);
-          response.on('close', () => { readStream.destroy(); resolve(); });
-          readStream.on('end', resolve);
+          response.on('close', () => { readStream.destroy(); resolve(undefined); });
+          readStream.on('end', () => resolve(undefined));
           readStream.pipe(response);
         });
         return;
@@ -779,7 +716,7 @@ export function createBrowserSttManager({
         sendJson(error.status, { code: error.code, message: error.message }, error.status === 405 ? { Allow: 'GET, POST, DELETE' } : {});
         return;
       }
-      logger?.error?.(`[miyoo-browser-stt] 请求处理失败: ${error?.message || '未知错误'}`);
+      logger?.error?.(`[miyoo-browser-stt] 请求处理失败: ${/** @type {any} */ (error)?.message || '未知错误'}`);
       sendJson(500, { code: 'STT_INTERNAL_ERROR', message: '离线语音模型服务异常' });
     }
   }
