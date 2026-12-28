@@ -1,12 +1,18 @@
 import React, { useId, useState } from 'react';
 import {
+  AnchoredPanel,
+  ChoiceCard,
   ListRow,
+  OverlayPortal,
   PanelBody,
   PanelClose,
   PanelHeader as MiyooPanelHeader,
   PanelShell,
   SectionHeader as MiyooSectionHeader,
   Segmented as MiyooSegmented,
+  SelectableRow,
+  SettingsGroup,
+  SettingsSheet,
   ToolCapsule,
 } from '@zhoujieh/miyoo-design';
 import { Glyph, MorphGlyph, PathGlyph } from './icons';
@@ -16,7 +22,19 @@ import './primitives.css';
 
 const classes = (base, extra) => extra ? `${base} ${extra}` : base;
 
-export { PanelShell, PanelBody, PanelClose, ListRow, ToolCapsule };
+export {
+  AnchoredPanel,
+  ChoiceCard,
+  ListRow,
+  OverlayPortal,
+  PanelBody,
+  PanelClose,
+  PanelShell,
+  SelectableRow,
+  SettingsGroup,
+  SettingsSheet,
+  ToolCapsule,
+};
 
 export function PanelHeader({ renderCloseButton, ...props }) {
   return <MiyooPanelHeader

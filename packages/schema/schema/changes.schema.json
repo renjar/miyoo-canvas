@@ -17,9 +17,12 @@
       "type": "string",
       "minLength": 2,
       "maxLength": 30,
-      "pattern": "^(?!xn-)[a-z0-9]+(?:-[a-z0-9]+)*$",
+      "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$",
       "not": {
-        "pattern": "^(?:canvas|www|api|miyoo)$"
+        "anyOf": [
+          { "pattern": "^xn-" },
+          { "pattern": "^(?:canvas|www|api|miyoo)$" }
+        ]
       }
     },
     "selectedItemId": {
@@ -55,7 +58,10 @@
             "type": "string",
             "minLength": 2,
             "maxLength": 30,
-            "pattern": "^(?!xn-)[a-z0-9]+(?:-[a-z0-9]+)*$"
+            "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$",
+            "not": {
+              "pattern": "^xn-"
+            }
           },
           "sceneId": {
             "type": "string",
@@ -69,7 +75,7 @@
           },
           "serviceId": {
             "anyOf": [
-              { "type": "string", "pattern": "^(?!xn-)[a-z0-9]+(?:-[a-z0-9]+)*$", "maxLength": 30 },
+              { "type": "string", "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$", "not": { "pattern": "^xn-" }, "maxLength": 30 },
               { "type": "null" }
             ]
           },
@@ -333,7 +339,10 @@
             "type": "string",
             "minLength": 2,
             "maxLength": 30,
-            "pattern": "^(?!xn-)[a-z0-9]+(?:-[a-z0-9]+)*$"
+            "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$",
+            "not": {
+              "pattern": "^xn-"
+            }
           },
           "agentId": {
             "anyOf": [{ "type": "string", "maxLength": 64 }, { "type": "null" }]

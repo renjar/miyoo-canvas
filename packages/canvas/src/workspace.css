@@ -748,7 +748,7 @@ html:not([data-input-modality="keyboard"]) .astryx-selector:focus-within { outli
 :is(.device-status-end, .device-duo-icons)[data-tone="light"] img { filter: brightness(0) invert(1); }
 .device-island {
   position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%);
-  width: min(120px, calc(var(--screen-width) * 0.305)); height: min(34px, calc(100% - 14px)); border-radius: var(--radius-full); background: var(--colors-device-cutout);
+  width: min(120px, calc(var(--screen-width) * 0.305)); height: min(34px, calc(100% - 14px)); border-radius: var(--rounded-full); background: var(--colors-device-cutout);
 }
 :root[data-hide-device-notch="true"] :is(.device-island, .device-duo-camera) {
   display: none;
@@ -760,7 +760,7 @@ html:not([data-input-modality="keyboard"]) .astryx-selector:focus-within { outli
 }
 .device-home::before {
   content: ""; width: min(134px, calc(var(--screen-width) * 0.34)); height: 5px;
-  border-radius: var(--radius-full); background: var(--colors-device-dark);
+  border-radius: var(--rounded-full); background: var(--colors-device-dark);
 }
 .device-home[data-tone="dark"]::before { background: var(--colors-device-dark); }
 .device-home[data-tone="light"]::before { background: var(--colors-device-light); }

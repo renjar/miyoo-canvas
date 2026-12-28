@@ -2,6 +2,7 @@ import React from 'react';
 import '@astryxdesign/core/reset.css';
 import '@astryxdesign/core/astryx.css';
 import '@zhoujieh/miyoo-design/themes/canvas.css';
+import '@zhoujieh/miyoo-design/workbench.css';
 import { Button as AstryxButton } from '@astryxdesign/core/Button';
 import { IconButton as AstryxIconButton } from '@astryxdesign/core/IconButton';
 import { TextInput as AstryxTextInput } from '@astryxdesign/core/TextInput';
@@ -53,7 +54,7 @@ export { Table } from '@astryxdesign/core/Table';
 export { Collapsible } from '@astryxdesign/core/Collapsible';
 export { MetadataList, MetadataListItem } from '@astryxdesign/core/MetadataList';
 export { CodeBlock } from '@astryxdesign/core/CodeBlock';
-export { MiYooProvider } from '@zhoujieh/miyoo-design';
+export { MiYooProvider, OverlayPortal, useMiYooTheme } from '@zhoujieh/miyoo-design';
 export { SizeProvider } from '@astryxdesign/core/SizeContext';
 export { canvasUiTheme as canvasTheme } from './icons';
 

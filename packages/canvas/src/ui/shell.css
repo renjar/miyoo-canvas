@@ -292,29 +292,8 @@ html:is([data-input-modality="keyboard"], [data-a11y="true"]) :is(button, a, sum
 .ui-list-icon svg { width: var(--spacing-lg); height: var(--spacing-lg); }
 
 :where(.workspace, dialog, [popover], .canvas-inline-stage) {
-  --color-background-surface: var(--colors-surface);
-  --color-background-card: var(--colors-surface);
-  --color-background-muted: var(--fill-control);
-  --color-accent: var(--colors-primary);
-  --color-on-accent: var(--colors-on-primary);
-  --color-neutral: var(--fill-control);
-  --color-error: var(--colors-danger);
-  --color-on-error: var(--colors-text);
-  --color-text-primary: var(--colors-text);
-  --color-text-secondary: var(--colors-text-secondary);
-  --color-text-info: var(--colors-text-secondary);
-  --color-text-disabled: var(--colors-text-tertiary);
-  --color-border: var(--colors-border);
-  --color-border-subtle: var(--colors-border);
-  --color-border-emphasized: var(--colors-border-strong);
-  --radius-element: var(--rounded-md);
-  --radius-full: var(--rounded-full);
-  --font-size-base: calc(13px * var(--ui-font-scale, 1));
   color: var(--colors-text);
   font: var(--typography-body);
-}
-:root[data-theme="dark"] :where(.workspace, dialog, [popover], .canvas-inline-stage) {
-  --color-on-error: var(--colors-on-primary);
 }
 :where(.workspace button, .workspace input, .workspace textarea, .workspace select, dialog button, dialog input, [popover] button) {
   color: inherit;
@@ -1101,14 +1080,6 @@ html[data-input-modality="keyboard"] .scene-icon-picker-item:focus-visible {
   color: var(--colors-text-secondary);
 }
 
-:is(.workspace, dialog[open], [popover]:popover-open, .canvas-inline-stage)
-  :is(.astryx-text-input, .astryx-number-input, .astryx-text-area, .astryx-selector, .astryx-slider, .astryx-code-block,
-    .astryx-segmented-control, .astryx-segmented-control-item) {
-  border: 0;
-}
-:is(.workspace, dialog[open], [popover]:popover-open) :is(.astryx-text-input, .astryx-number-input, .astryx-text-area, .astryx-selector) {
-  background-color: var(--fill-control);
-}
 .ui-board-properties .ui-board-select .astryx-selector { background-color: transparent; }
 .ui-panel-grid .canvas-inspector-color-field .astryx-text-input {
   background-color: transparent;
@@ -1883,9 +1854,6 @@ html[data-input-modality="keyboard"] .global-settings-panel .review-portrait-opt
   border-radius: var(--rounded-sm);
   transition: background-color var(--motion-fast) var(--ease-out), color var(--motion-fast) var(--ease-out);
 }
-.workspace-sim-error {
-  border-radius: var(--rounded-md);
-}
 html[data-input-modality="keyboard"] .workspace-status-sim:focus-visible,
 html[data-input-modality="keyboard"] .workspace-status-voice:focus-visible {
   outline: 2px solid var(--focus-ring);
@@ -1922,13 +1890,11 @@ html[data-input-modality="keyboard"] .workspace-status-voice:focus-visible {
   background-color: var(--glass-surface);
   -webkit-backdrop-filter: var(--glass-filter);
   backdrop-filter: var(--glass-filter);
-  border: 1px solid var(--edge-weak);
   box-shadow: var(--elevation-float);
 }
 .ui-icon-button.workspace-right-restore-btn.ui-glass[data-variant="ghost"]:not(:disabled, [aria-disabled="true"]):hover,
 .workspace-fullscreen-restore-btn.ui-glass:not(:disabled, [aria-disabled="true"]):hover {
   background-color: color-mix(in srgb, var(--glass-surface) 88%, var(--fill-hover));
-  box-shadow: var(--elevation-float);
 }
 .workspace-right-tab-close {
   border-radius: var(--rounded-sm);

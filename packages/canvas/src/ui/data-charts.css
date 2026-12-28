@@ -1,11 +1,10 @@
-/* 受控数据图表原语样式（亮暗双主题全走 CSS Token，无边框无线条、同色相融合） */
+/* 受控数据图表原语样式（亮暗双主题全走 miyoo-design 语义 Token，无边框无线条、同色相融合） */
 .ui-chart-card {
   display: flex;
   flex-direction: column;
   gap: var(--spacing-md);
   padding: var(--spacing-lg);
-  border-radius: var(--rounded-lg);
-  background: var(--fill-hover);
+  background: var(--surface-card-subtle);
   min-inline-size: 0;
 }
 
@@ -27,13 +26,13 @@
 .ui-chart-title {
   margin: 0;
   font: var(--typography-label-strong);
-  color: var(--colors-text);
+  color: var(--color-text-primary);
 }
 
 .ui-chart-subtitle {
   margin: 0;
   font: var(--typography-caption);
-  color: var(--colors-text-tertiary);
+  color: var(--color-text-tertiary);
 }
 
 .ui-chart-legend {
@@ -42,7 +41,7 @@
   align-items: center;
   gap: var(--spacing-md);
   font: var(--typography-caption);
-  color: var(--colors-text-secondary);
+  color: var(--chart-label);
 }
 
 .ui-chart-legend-item {
@@ -54,7 +53,6 @@
 .ui-chart-legend-swatch {
   inline-size: 8px;
   block-size: 8px;
-  border-radius: var(--rounded-full);
   flex: none;
 }
 
@@ -73,78 +71,68 @@
 }
 
 .ui-chart-grid-line {
-  stroke: color-mix(in srgb, var(--colors-text) 7%, transparent);
+  stroke: var(--chart-grid);
   stroke-width: 1;
 }
 
 .ui-chart-axis-line {
-  stroke: color-mix(in srgb, var(--colors-text) 12%, transparent);
+  stroke: var(--chart-axis);
   stroke-width: 1;
 }
 
 .ui-chart-axis-label {
-  fill: var(--colors-text-tertiary);
+  fill: var(--color-text-tertiary);
   font: var(--typography-caption);
   font-variant-numeric: tabular-nums;
 }
 
 .ui-chart-value-label {
-  fill: var(--colors-text-secondary);
+  fill: var(--chart-label);
   font: var(--typography-caption);
   font-variant-numeric: tabular-nums;
 }
 
 .ui-chart-category-label {
-  fill: var(--colors-text-secondary);
+  fill: var(--chart-label);
   font: var(--typography-caption);
 }
 
 .ui-chart-launch-line {
-  stroke: color-mix(in srgb, var(--colors-warning) 75%, transparent);
+  stroke: color-mix(in srgb, var(--chart-series-4) 75%, transparent);
   stroke-width: 1.25;
   stroke-dasharray: 4 3;
 }
 
 .ui-chart-launch-pill {
-  fill: color-mix(in srgb, var(--colors-warning) 14%, var(--colors-surface));
+  fill: var(--status-warning-bg);
 }
 
 .ui-chart-launch-label {
-  fill: color-mix(in srgb, var(--colors-warning) 88%, var(--colors-text) 12%);
+  fill: var(--status-warning-fg);
   font: var(--typography-caption);
   font-variant-numeric: tabular-nums;
 }
 
-:root[data-theme="dark"] .ui-chart-launch-pill {
-  fill: color-mix(in srgb, var(--colors-warning) 16%, var(--colors-surface));
-}
-
-:root[data-theme="dark"] .ui-chart-launch-label {
-  fill: color-mix(in srgb, var(--colors-warning) 86%, var(--colors-text) 14%);
-}
-
 .ui-chart-baseline-halo {
-  stroke: var(--colors-surface);
+  stroke: var(--chart-surface);
   stroke-width: 3.5;
   stroke-linecap: round;
   opacity: 0.8;
 }
 
 .ui-chart-baseline-tick {
-  stroke: var(--colors-warning);
+  stroke: var(--chart-series-4);
   stroke-width: 1.75;
   stroke-linecap: round;
 }
 
 .ui-chart-bar-track {
-  fill: color-mix(in srgb, var(--colors-text) 6%, transparent);
+  fill: var(--chart-grid);
 }
 
 .ui-chart-bar-mark,
 .ui-chart-funnel-stage {
   cursor: pointer;
-  transition: opacity var(--motion-fast-duration, 120ms) var(--ease-out, ease-out),
-    filter var(--motion-fast-duration, 120ms) var(--ease-out, ease-out);
 }
 
 .ui-chart-bar-mark:hover,
@@ -156,55 +144,36 @@
 }
 
 .ui-chart-tone-baseline {
-  fill: color-mix(in srgb, var(--colors-text-tertiary) 46%, var(--colors-surface));
-  stroke: color-mix(in srgb, var(--colors-text-tertiary) 64%, var(--colors-surface));
-  background: color-mix(in srgb, var(--colors-text-tertiary) 54%, var(--colors-surface));
-}
-
-:root[data-theme="dark"] .ui-chart-tone-baseline {
-  fill: color-mix(in srgb, var(--colors-text-secondary) 38%, var(--colors-surface));
-  stroke: color-mix(in srgb, var(--colors-text-secondary) 56%, var(--colors-surface));
-  background: color-mix(in srgb, var(--colors-text-secondary) 48%, var(--colors-surface));
+  fill: color-mix(in srgb, var(--color-text-tertiary) 46%, var(--chart-surface));
+  stroke: color-mix(in srgb, var(--color-text-tertiary) 64%, var(--chart-surface));
+  background: color-mix(in srgb, var(--color-text-tertiary) 54%, var(--chart-surface));
 }
 
 .ui-chart-tone-target {
-  fill: color-mix(in srgb, var(--colors-warning) 78%, var(--colors-surface));
-  stroke: color-mix(in srgb, var(--colors-warning) 86%, var(--colors-surface));
-  background: color-mix(in srgb, var(--colors-warning) 82%, var(--colors-surface));
-}
-
-:root[data-theme="dark"] .ui-chart-tone-target {
-  fill: color-mix(in srgb, var(--colors-warning) 76%, var(--colors-surface));
-  stroke: color-mix(in srgb, var(--colors-warning) 84%, var(--colors-surface));
-  background: color-mix(in srgb, var(--colors-warning) 80%, var(--colors-surface));
+  fill: color-mix(in srgb, var(--chart-series-4) 80%, var(--chart-surface));
+  stroke: color-mix(in srgb, var(--chart-series-4) 88%, var(--chart-surface));
+  background: color-mix(in srgb, var(--chart-series-4) 82%, var(--chart-surface));
 }
 
 .ui-chart-tone-current {
-  fill: var(--colors-review);
-  stroke: var(--colors-review);
-  background: var(--colors-review);
-}
-
-:root[data-theme="dark"] .ui-chart-tone-current {
-  fill: color-mix(in srgb, var(--colors-review) 88%, var(--colors-surface));
-  stroke: color-mix(in srgb, var(--colors-review) 92%, var(--colors-surface));
-  background: color-mix(in srgb, var(--colors-review) 90%, var(--colors-surface));
+  fill: var(--chart-series-3);
+  stroke: var(--chart-series-3);
+  background: var(--chart-series-3);
 }
 
 .ui-chart-tone-accent {
-  fill: var(--colors-inspect);
-  stroke: var(--colors-inspect);
-  background: var(--colors-inspect);
+  fill: var(--chart-series-5);
+  stroke: var(--chart-series-5);
+  background: var(--chart-series-5);
 }
 
 .ui-chart-tone-muted {
-  fill: color-mix(in srgb, var(--colors-text-disabled) 58%, var(--colors-surface));
-  stroke: color-mix(in srgb, var(--colors-text-disabled) 68%, var(--colors-surface));
-  background: color-mix(in srgb, var(--colors-text-disabled) 62%, var(--colors-surface));
+  fill: color-mix(in srgb, var(--color-text-disabled) 58%, var(--chart-surface));
+  stroke: color-mix(in srgb, var(--color-text-disabled) 68%, var(--chart-surface));
+  background: color-mix(in srgb, var(--color-text-disabled) 62%, var(--chart-surface));
 }
 
-.ui-chart-svg .ui-chart-line-path,
-:root[data-theme="dark"] .ui-chart-svg .ui-chart-line-path {
+.ui-chart-svg .ui-chart-line-path {
   fill: none;
   stroke-width: 2;
   stroke-linecap: round;
@@ -213,9 +182,8 @@
 
 .ui-chart-point {
   cursor: pointer;
-  stroke: var(--colors-surface);
+  stroke: var(--chart-surface);
   stroke-width: 1.5;
-  transition: r var(--motion-fast-duration, 120ms) var(--ease-out, ease-out);
 }
 
 .ui-chart-point:focus {
@@ -239,10 +207,8 @@
   inline-size: max-content;
   max-inline-size: 220px;
   padding: var(--spacing-sm) var(--spacing-md);
-  border-radius: var(--rounded-md);
-  background: var(--colors-surface);
-  box-shadow: var(--elevation-popup);
-  color: var(--colors-text);
+  background: var(--chart-tooltip-bg);
+  color: var(--color-text-primary);
   font: var(--typography-caption);
   font-variant-numeric: tabular-nums;
   pointer-events: none;
@@ -280,17 +246,17 @@
 }
 
 .ui-chart-tooltip-title {
-  color: var(--colors-text-secondary);
+  color: var(--color-text-secondary);
 }
 
 .ui-chart-tooltip-value {
-  color: var(--colors-text);
+  color: var(--color-text-primary);
   font: var(--typography-label-strong);
   font-variant-numeric: tabular-nums;
 }
 
 .ui-chart-tooltip-detail {
-  color: var(--colors-text-tertiary);
+  color: var(--color-text-tertiary);
 }
 
 .ui-chart-table-toggle {
@@ -298,20 +264,17 @@
   align-items: center;
   padding: var(--spacing-xxs) var(--spacing-sm);
   border: 0;
-  border-radius: var(--rounded-sm);
   background: transparent;
-  color: var(--colors-text-tertiary);
+  color: var(--color-text-tertiary);
   font: var(--typography-caption);
   cursor: pointer;
   white-space: nowrap;
   flex: none;
-  transition: background var(--motion-fast-duration, 120ms) var(--ease-out, ease-out),
-    color var(--motion-fast-duration, 120ms) var(--ease-out, ease-out);
 }
 
 .ui-chart-table-toggle:hover {
-  background: var(--fill-selected);
-  color: var(--colors-text);
+  background: var(--surface-selected-bg);
+  color: var(--color-text-primary);
 }
 
 .ui-chart-collapse {
@@ -320,8 +283,7 @@
 
 .ui-chart-table-wrap {
   overflow-x: auto;
-  border-radius: var(--rounded-md);
-  background: var(--colors-surface);
+  background: var(--chart-surface);
 }
 
 .ui-chart-table {
@@ -329,7 +291,7 @@
   border-collapse: collapse;
   font: var(--typography-caption);
   font-variant-numeric: tabular-nums;
-  color: var(--colors-text);
+  color: var(--color-text-primary);
 }
 
 .ui-chart-table th,
@@ -339,14 +301,14 @@
 }
 
 .ui-chart-table th {
-  color: var(--colors-text-tertiary);
-  font-weight: 500;
-  background: var(--fill-hover);
+  color: var(--color-text-tertiary);
+  font-weight: var(--text-label-weight);
+  background: var(--surface-card-hover);
 }
 
 .ui-chart-empty {
   padding: var(--spacing-lg);
   text-align: center;
   font: var(--typography-body-sm);
-  color: var(--colors-text-tertiary);
+  color: var(--color-text-tertiary);
 }

@@ -44,9 +44,12 @@
             "type": "string",
             "minLength": 2,
             "maxLength": 30,
-            "pattern": "^(?!xn-)[a-z0-9]+(?:-[a-z0-9]+)*$",
+            "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$",
             "not": {
-              "pattern": "^(?:canvas|www|api|miyoo)$"
+              "anyOf": [
+                { "pattern": "^xn-" },
+                { "pattern": "^(?:canvas|www|api|miyoo)$" }
+              ]
             }
           },
           "container": {
@@ -456,9 +459,12 @@
               "type": "string",
               "minLength": 2,
               "maxLength": 30,
-              "pattern": "^(?!xn-)[a-z0-9]+(?:-[a-z0-9]+)*$",
+              "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$",
               "not": {
-                "pattern": "^(?:canvas|www|api|miyoo)$"
+                "anyOf": [
+                  { "pattern": "^xn-" },
+                  { "pattern": "^(?:canvas|www|api|miyoo)$" }
+                ]
               }
             },
             "path": {
@@ -528,9 +534,12 @@
               "type": "string",
               "minLength": 2,
               "maxLength": 30,
-              "pattern": "^(?!xn-)[a-z0-9]+(?:-[a-z0-9]+)*$",
+              "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$",
               "not": {
-                "pattern": "^(?:canvas|www|api|miyoo)$"
+                "anyOf": [
+                  { "pattern": "^xn-" },
+                  { "pattern": "^(?:canvas|www|api|miyoo)$" }
+                ]
               }
             },
             "path": {
@@ -826,9 +835,12 @@
           "type": "string",
           "minLength": 2,
           "maxLength": 30,
-          "pattern": "^(?!xn-)[a-z0-9]+(?:-[a-z0-9]+)*$",
+          "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$",
           "not": {
-            "pattern": "^(?:canvas|www|api|miyoo)$"
+            "anyOf": [
+              { "pattern": "^xn-" },
+              { "pattern": "^(?:canvas|www|api|miyoo)$" }
+            ]
           }
         },
         "fps": {
@@ -846,7 +858,7 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 256,
-            "pattern": "^[^\\r\\n\\u0000]+$"
+            "pattern": "^[^\\r\\n\\x00]+$"
           }
         }
       }
