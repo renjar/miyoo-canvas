@@ -1,3 +1,4 @@
+// @ts-check
 import { BRIDGE_CHANNEL, BRIDGE_HOST_TYPES, BRIDGE_PAGE_TYPES } from '@miyoo/schema/bridge-messages';
 import { settleBrowserPromise } from './browser-errors.js';
 
@@ -5,6 +6,7 @@ const AUTH_STATE_URL = '/__miyoo/auth-state';
 const AUTH_CHECK_DEBOUNCE_MS = 220;
 const AUTH_401_COOLDOWN_MS = 5000;
 
+/** @param {unknown} rawUrl */
 function isSameOriginUrl(rawUrl) {
   if (typeof rawUrl !== 'string' || !rawUrl) return false;
   try {
@@ -20,10 +22,17 @@ function isSameOriginUrl(rawUrl) {
  * - 通过同源 GET /__miyoo/auth-state 探测布尔登录态（永不读取或回传 Cookie 值）；
  * - 在直属登录弹窗 iframe（unbound）内上报路由变化与登录态变化（供自动关窗判断）；
  * - 在画板 iframe（bound）内捕获同源 HTTP 401，上报 auth-required（供聚光灯引导触发）。
+ * @param {Pick<import('./bridge-env.d.ts').BridgeEnv, 'later' | 'unlater' | 'loadError'>} env
+ * @param {Pick<import('./bridge-env.d.ts').BridgeState, 'canvasOrigin' | 'binding'>} state
  */
 export function createLoginMonitor(env, state) {
   const { later, unlater, loadError } = env;
+  /** @param {Record<string, unknown>} message */
   const send = message => window.parent.postMessage({ channel: BRIDGE_CHANNEL, ...message }, state.canvasOrigin);
+  /**
+   * @param {string} type
+   * @param {Record<string, unknown>} [detail]
+   */
   const signal = (type, detail) => {
     if (state.binding) send({ type, ...state.binding, ...detail });
   };
@@ -32,12 +41,14 @@ export function createLoginMonitor(env, state) {
 
   let pending401 = false;
   let last401At = 0;
+  /** @type {any} */
   let checkTimer = null;
   let lastReportedRoute = '';
+  /** @type {Promise<boolean | null> | null} */
   let lastAuthCheckInFlight = null;
 
   const navEntry = (() => {
-    try { return performance?.getEntriesByType?.('navigation')?.[0] ?? null; } catch { return null; }
+    try { return /** @type {any} */ (performance?.getEntriesByType?.('navigation')?.[0] ?? null); } catch { return null; }
   })();
   if (loadError?.statusCode === 401 || navEntry?.responseStatus === 401) {
     pending401 = true;
@@ -151,9 +162,10 @@ export function createLoginMonitor(env, state) {
   if (typeof window.fetch === 'function') {
     const origFetch = window.fetch;
     window.fetch = function (...args) {
-      const reqUrl = typeof args[0] === 'string'
-        ? args[0]
-        : (args[0] && typeof args[0].url === 'string' ? args[0].url : '');
+      const first = /** @type {any} */ (args[0]);
+      const reqUrl = typeof first === 'string'
+        ? first
+        : (first && typeof first.url === 'string' ? first.url : '');
       const promise = Reflect.apply(origFetch, this, args);
       if (isSameOriginUrl(reqUrl)) {
         promise.then(res => {
@@ -170,12 +182,13 @@ export function createLoginMonitor(env, state) {
   if (typeof XMLHttpRequest === 'function' && XMLHttpRequest.prototype?.open && XMLHttpRequest.prototype?.send) {
     const origOpen = XMLHttpRequest.prototype.open;
     const origSend = XMLHttpRequest.prototype.send;
+    /** @type {WeakMap<XMLHttpRequest, string>} */
     const xhrUrls = new WeakMap();
-    XMLHttpRequest.prototype.open = function (method, url, ...rest) {
+    /** @type {any} */ (XMLHttpRequest.prototype).open = function (/** @type {string} */ method, /** @type {string | URL} */ url, /** @type {any[]} */ ...rest) {
       xhrUrls.set(this, typeof url === 'string' ? url : String(url ?? ''));
       return Reflect.apply(origOpen, this, [method, url, ...rest]);
     };
-    XMLHttpRequest.prototype.send = function (...args) {
+    XMLHttpRequest.prototype.send = function (/** @type {any[]} */ ...args) {
       const url = xhrUrls.get(this) ?? '';
       if (isSameOriginUrl(url)) {
         this.addEventListener?.('load', () => {

@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * 快照冻结阶段在业务页 iframe 内的资源直连补全（页面级缓存，全部不带 Cookie 跨域直连）。
  * 读不到的资源由调用方登记占位，交给画布宿主经受控端点补全。
@@ -31,12 +32,17 @@ export function currentPageOrigin() {
   }
 }
 
+/** @param {unknown} hostname */
 export function isLoopbackHostname(hostname) {
   if (typeof hostname !== 'string' || !hostname) return false;
   const host = hostname.toLowerCase().replace(/\.+$/, '');
   return LOCAL_HOSTNAMES.has(host) || host.endsWith('.localhost');
 }
 
+/**
+ * @param {string} host
+ * @param {string | null | undefined} canvasOrigin
+ */
 function isSameCustomBaseDomain(host, canvasOrigin) {
   if (!host || typeof canvasOrigin !== 'string' || !canvasOrigin) return false;
   let baseHost;
@@ -51,6 +57,11 @@ function isSameCustomBaseDomain(host, canvasOrigin) {
 
 /**
  * 判断一个 URL 是否为允许经画布服务端受控外链代理（/api/snapshot-image 或 /api/snapshot-asset）拉取的跨域资源。
+ * @param {unknown} raw
+ * @param {string} pageHref
+ * @param {string} pageOrigin
+ * @param {string | null} [canvasOrigin]
+ * @returns {string | null}
  */
 export function shouldProxyExternalUrl(raw, pageHref, pageOrigin, canvasOrigin = null) {
   if (typeof raw !== 'string' || !raw || raw.startsWith('data:') || raw.startsWith('blob:') || raw.startsWith('#')) {
@@ -78,6 +89,10 @@ export function shouldProxyExternalUrl(raw, pageHref, pageOrigin, canvasOrigin =
   return parsed.href;
 }
 
+/**
+ * @param {string} href
+ * @param {string} pageOrigin
+ */
 function resolveLoopbackSameOriginFallback(href, pageOrigin) {
   if (!pageOrigin || typeof pageOrigin !== 'string' || pageOrigin === 'null') return null;
   let parsed;
@@ -97,13 +112,23 @@ function resolveLoopbackSameOriginFallback(href, pageOrigin) {
   }
 }
 
-/** 元素矩形是否与视口相交（首屏判定）。 */
+/**
+ * 元素矩形是否与视口相交（首屏判定）。
+ * @param {{ width: number, height: number, top: number, right: number, bottom: number, left: number } | null | undefined} rect
+ * @param {number} width
+ * @param {number} height
+ */
 export function isRectInViewport(rect, width, height) {
   if (!rect) return false;
   return rect.width > 0 && rect.height > 0 && rect.bottom > 0 && rect.right > 0 && rect.top < height && rect.left < width;
 }
 
-/** 输出倍率：请求 1～2，最长边 ≤ 2400、总像素 ≤ 4M。 */
+/**
+ * 输出倍率：请求 1～2，最长边 ≤ 2400、总像素 ≤ 4M。
+ * @param {number} width
+ * @param {number} height
+ * @param {number} requested
+ */
 export function resolveSnapshotScale(width, height, requested) {
   const w = Math.max(1, width);
   const h = Math.max(1, height);
@@ -111,7 +136,13 @@ export function resolveSnapshotScale(width, height, requested) {
   return Math.min(wanted, MAX_SNAPSHOT_SIDE / Math.max(w, h), Math.sqrt(MAX_SNAPSHOT_PIXELS / (w * h)));
 }
 
-/** 图片按「显示尺寸 × 2」缩放（最长边上限 1200，不放大）。 */
+/**
+ * 图片按「显示尺寸 × 2」缩放（最长边上限 1200，不放大）。
+ * @param {number} naturalW
+ * @param {number} naturalH
+ * @param {number} displayW
+ * @param {number} displayH
+ */
 export function imageTargetSize(naturalW, naturalH, displayW, displayH) {
   if (!naturalW || !naturalH) return null;
   const displayLong = Math.max(displayW || 0, displayH || 0);
@@ -120,22 +151,44 @@ export function imageTargetSize(naturalW, naturalH, displayW, displayH) {
   return { width: Math.max(1, Math.round(naturalW * scale)), height: Math.max(1, Math.round(naturalH * scale)) };
 }
 
+/**
+ * @template T
+ * @param {Promise<T>} promise
+ * @param {number} ms
+ * @returns {Promise<T | null>}
+ */
 function withTimeout(promise, ms) {
+  /** @type {any} */
   let timer;
   return Promise.race([
     promise,
-    new Promise(resolve => { timer = setTimeout(() => resolve(null), Math.max(0, ms)); }),
+    new Promise(/** @param {(value: null) => void} resolve */ resolve => { timer = setTimeout(() => resolve(null), Math.max(0, ms)); }),
   ]).finally(() => clearTimeout(timer));
 }
 
+/**
+ * @template T
+ * @param {Map<string, Promise<T | null>>} cache
+ * @param {string} key
+ * @param {() => Promise<T | null>} factory
+ * @returns {Promise<T | null>}
+ */
 function remember(cache, key, factory) {
-  if (cache.has(key)) return cache.get(key);
+  const existing = cache.get(key);
+  if (existing) return existing;
   const promise = settleBrowserPromise(Promise.resolve().then(factory), null);
   cache.set(key, promise);
-  while (cache.size > MAX_CACHE_ENTRIES) cache.delete(cache.keys().next().value);
+  while (cache.size > MAX_CACHE_ENTRIES) {
+    const firstKey = cache.keys().next().value;
+    if (firstKey !== undefined) cache.delete(firstKey);
+  }
   return promise;
 }
 
+/**
+ * @param {Blob} blob
+ * @returns {Promise<string | null>}
+ */
 function blobToDataUrl(blob) {
   return new Promise(resolve => {
     try {
@@ -151,13 +204,19 @@ function blobToDataUrl(blob) {
 
 /**
  * 页面级资源直连器：同一 URL 只请求一次（Promise 缓存），每次冻结按预算超时，不中断底层请求。
+ * @param {{ fetchImpl?: (...args: any[]) => Promise<any> }} [options]
  */
-export function createSnapshotAssetFetcher({ fetchImpl = (...args) => fetch(...args) } = {}) {
+export function createSnapshotAssetFetcher({ fetchImpl = (/** @type {any[]} */ ...args) => /** @type {any} */ (fetch)(...args) } = {}) {
+  /** @type {Map<string, Promise<{ text: string, baseHref: string } | null>>} */
   const cssCache = new Map();
+  /** @type {Map<string, Promise<{ dataUrl?: string, tooBig?: boolean } | null>>} */
   const fontCache = new Map();
+  /** @type {Map<string, Promise<Blob | null>>} */
   const imageCache = new Map();
+  /** @type {RequestInit} */
   const corsInit = { mode: 'cors', credentials: 'omit' };
 
+  /** @param {string} href */
   function loadCssEntry(href) {
     return remember(cssCache, href, async () => {
       try {
@@ -191,15 +250,27 @@ export function createSnapshotAssetFetcher({ fetchImpl = (...args) => fetch(...a
     });
   }
 
+  /**
+   * @param {string} href
+   * @param {number} [budgetMs]
+   */
   function fetchCssEntry(href, budgetMs = DIRECT_FETCH_TIMEOUT_MS) {
     return withTimeout(loadCssEntry(href), Math.min(DIRECT_FETCH_TIMEOUT_MS, budgetMs));
   }
 
+  /**
+   * @param {string} href
+   * @param {number} [budgetMs]
+   */
   function fetchCss(href, budgetMs = DIRECT_FETCH_TIMEOUT_MS) {
     return fetchCssEntry(href, budgetMs).then(entry => (entry ? entry.text : null));
   }
 
-  /** 返回 { dataUrl } / { tooBig: true } / null。 */
+  /**
+   * 返回 { dataUrl } / { tooBig: true } / null。
+   * @param {string} url
+   * @param {{ sameOrigin?: boolean, budgetMs?: number }} [options]
+   */
   function fetchFont(url, { sameOrigin = false, budgetMs = DIRECT_FETCH_TIMEOUT_MS } = {}) {
     const pending = remember(fontCache, url, async () => {
       const response = await fetchImpl(url, sameOrigin ? { credentials: 'same-origin' } : corsInit);
@@ -217,7 +288,11 @@ export function createSnapshotAssetFetcher({ fetchImpl = (...args) => fetch(...a
     return withTimeout(pending, Math.min(DIRECT_FETCH_TIMEOUT_MS, budgetMs));
   }
 
-  /** 跨域图片 CORS 直连后按显示尺寸 × 2 缩放为 WebP data URL；失败返回 null。 */
+  /**
+   * 跨域图片 CORS 直连后按显示尺寸 × 2 缩放为 WebP data URL；失败返回 null。
+   * @param {string} url
+   * @param {{ displayW?: number, displayH?: number, budgetMs?: number }} [options]
+   */
   function fetchImage(url, { displayW = 0, displayH = 0, budgetMs = DIRECT_FETCH_TIMEOUT_MS } = {}) {
     const pendingBlob = remember(imageCache, url, async () => {
       const response = await fetchImpl(url, corsInit);
@@ -234,7 +309,7 @@ export function createSnapshotAssetFetcher({ fetchImpl = (...args) => fetch(...a
         const canvas = document.createElement('canvas');
         canvas.width = size.width;
         canvas.height = size.height;
-        canvas.getContext('2d').drawImage(bitmap, 0, 0, size.width, size.height);
+        canvas.getContext('2d')?.drawImage(bitmap, 0, 0, size.width, size.height);
         return canvas.toDataURL('image/webp', 0.85);
       } finally {
         bitmap.close?.();

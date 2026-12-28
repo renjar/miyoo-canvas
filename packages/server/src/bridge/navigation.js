@@ -1,5 +1,11 @@
+// @ts-check
 import { BRIDGE_PAGE_TYPES } from '@miyoo/schema/bridge-messages';
 
+/**
+ * @param {import('./bridge-env.d.ts').BridgeEnv} env
+ * @param {import('./bridge-env.d.ts').BridgeState} state
+ * @param {Record<string, any>} [deps]
+ */
 export function createNavigationModule(env, state, deps = {}) {
   const { script, miyooOverlaySelector, later, unlater } = env;
   const { signal, find, selectorOf, presentationOf, updatePage } = deps;
@@ -10,13 +16,20 @@ export function createNavigationModule(env, state, deps = {}) {
   };
 
   let inHistoryCall = 0;
+  /** @type {boolean | null} */
   let publishedCanGoBack = null;
   const layerSeqKey = '__miyooLayerSeq';
   const origHistoryBack = typeof history?.back === 'function' ? history.back : null;
   const origHistoryGo = typeof history?.go === 'function' ? history.go : null;
   const origReplaceState = typeof history?.replaceState === 'function' ? history.replaceState : null;
+  /** @param {any} historyState */
   const canStampState = historyState => historyState === null || historyState === undefined || (typeof historyState === 'object' && !Array.isArray(historyState));
+  /** @param {any} historyState */
   const readLayerSeq = historyState => (historyState && typeof historyState === 'object' && typeof historyState[layerSeqKey] === 'number' ? historyState[layerSeqKey] : null);
+  /**
+   * @param {any} historyState
+   * @param {number} seq
+   */
   const stampLayerSeq = (historyState, seq) => (canStampState(historyState) ? { ...(historyState && typeof historyState === 'object' ? historyState : {}), [layerSeqKey]: seq } : historyState);
   let layerBaseSeq = 0;
   let layerCurrentSeq = 0;
@@ -44,6 +57,10 @@ export function createNavigationModule(env, state, deps = {}) {
     'token', 'auth', 'authorization', 'session', 'sid', 'ticket',
     'password', 'passwd', 'secret', 'signature', 'sign', 'code', 'key', 'credential',
   ]);
+  /**
+   * @param {string} name
+   * @param {string} activeThemeParam
+   */
   function isPrivateParamName(name, activeThemeParam) {
     if (typeof name !== 'string' || !name) return false;
     if (/^__miyoo/i.test(name)) return true;
@@ -56,6 +73,11 @@ export function createNavigationModule(env, state, deps = {}) {
       .filter(Boolean);
     return tokenized.some(part => privateParamTokens.has(part));
   }
+  /**
+   * @param {unknown} rawHref
+   * @param {unknown} targetAttr
+   * @param {{ currentHref?: string, origin?: string, themeParam?: string, hasDownload?: boolean }} [options]
+   */
   function classifyStackNavigation(rawHref, targetAttr, options = {}) {
     const currentHref = options.currentHref ?? location.href;
     const activeOrigin = options.origin ?? window.origin;
@@ -91,6 +113,7 @@ export function createNavigationModule(env, state, deps = {}) {
   const EXPANDABLE_INPUT_TYPES = new Set(['button', 'submit', 'image']);
   const EXPANDABLE_ROLES = new Set(['button', 'link', 'menuitem', 'tab', 'option', 'treeitem']);
 
+  /** @param {unknown} rawHref */
   function hasUnsafeOrNonHttpScheme(rawHref) {
     if (typeof rawHref !== 'string') return true;
     if (/[\u0000-\u001F\u007F]/.test(rawHref)) return true;
@@ -102,6 +125,10 @@ export function createNavigationModule(env, state, deps = {}) {
     return scheme !== 'http' && scheme !== 'https';
   }
 
+  /**
+   * @param {any} element
+   * @param {CSSStyleDeclaration} [computed]
+   */
   function isExpandableElement(element, computed) {
     if (!element || element.nodeType !== 1 || !element.isConnected) return false;
     const tag = (element.localName || '').toLowerCase();
@@ -160,12 +187,17 @@ export function createNavigationModule(env, state, deps = {}) {
   const STOP_EXPANDABLE_ANCESTOR_TAGS = new Set(['html', 'body', 'main']);
   const NON_BUBBLING_EXPANDABLE_TAGS = new Set(['textarea', 'select', 'option', 'optgroup', 'iframe']);
 
+  /** @param {Element} node */
   function isOversizedExpandableContainer(node) {
     const rect = node.getBoundingClientRect?.();
     const viewportArea = Math.max(1, (window.innerWidth || 0) * (window.innerHeight || 0));
     return Boolean(rect && rect.width > 0 && rect.height > 0 && rect.width * rect.height >= viewportArea * 0.85);
   }
 
+  /**
+   * @param {any} rawTarget
+   * @param {{ selector?: string, computed?: CSSStyleDeclaration }} [options]
+   */
   function resolveExpandableTarget(rawTarget, { selector: initialSelector = '', computed: initialComputed } = {}) {
     if (!rawTarget || rawTarget.nodeType !== 1 || !rawTarget.isConnected) return null;
     if (rawTarget.closest?.(miyooOverlaySelector)) return null;
@@ -192,6 +224,11 @@ export function createNavigationModule(env, state, deps = {}) {
     return null;
   }
 
+  /**
+   * @param {any} node
+   * @param {string} selector
+   * @param {CSSStyleDeclaration} [computed]
+   */
   function buildExpandableElementInfo(node, selector, computed) {
     const rect = node.getBoundingClientRect?.();
     const style = computed ?? (typeof getComputedStyle === 'function' ? getComputedStyle(node) : null);
@@ -209,6 +246,10 @@ export function createNavigationModule(env, state, deps = {}) {
     };
   }
 
+  /**
+   * @param {URL} urlObj
+   * @param {string} activeThemeParam
+   */
   function stripInternalQueryParams(urlObj, activeThemeParam) {
     const clean = new URL(urlObj.href);
     const keys = [...clean.searchParams.keys()];
@@ -220,6 +261,10 @@ export function createNavigationModule(env, state, deps = {}) {
     return clean;
   }
 
+  /**
+   * @param {unknown} rawUrl
+   * @param {{ currentHref?: string, origin?: string, themeParam?: string, hasDownload?: boolean }} [options]
+   */
   function validateSafeSameOriginTarget(rawUrl, options = {}) {
     const currentHref = options.currentHref ?? location.href;
     const activeOrigin = options.origin ?? window.origin;
@@ -261,6 +306,7 @@ export function createNavigationModule(env, state, deps = {}) {
     return { ok: true, url: cleanParsed.origin + path, path };
   }
 
+  /** @param {{ selector?: string, timeoutMs?: number }} [payload] */
   function probeElementNavigation({ selector, timeoutMs } = {}) {
     if (state.navProbe) return Promise.resolve({ status: 'busy' });
     const element = find(selector);
@@ -287,12 +333,15 @@ export function createNavigationModule(env, state, deps = {}) {
 
     return new Promise(resolve => {
       let settled = false;
+      /** @type {any} */
       let settledResult = null;
       let dispatching = false;
       let teardownScheduled = false;
       let cleanedUp = false;
+      /** @type {any} */
       let timer = 0;
 
+      /** @param {any} event */
       const onDocClick = event => {
         if (!state.navProbe || event.defaultPrevented) return;
         const anchor = event.target?.closest?.('a[href], area[href]');
@@ -302,6 +351,7 @@ export function createNavigationModule(env, state, deps = {}) {
           hasDownload: anchor.hasAttribute('download'),
         });
       };
+      /** @param {Event} event */
       const onDocSubmit = event => {
         if (!state.navProbe) return;
         if (event.cancelable) event.preventDefault();
@@ -342,6 +392,10 @@ export function createNavigationModule(env, state, deps = {}) {
 
       // 区分「记录首个候选结果」与「撤除拦截」：同步点击与同一微任务波次结束前保持拦截守卫生效，
       // 防止二次跳转或原生 <a>/<form> 默认行为逃逸把原画板跳走。
+      /**
+       * @param {any} result
+       * @param {{ immediate?: boolean }} [options]
+       */
       function finish(result, { immediate = false } = {}) {
         if (!settled) {
           settled = true;
@@ -359,6 +413,11 @@ export function createNavigationModule(env, state, deps = {}) {
       const onPageHide = () => finish({ status: 'none' }, { immediate: true });
 
       state.navProbe = {
+        /**
+         * @param {string} rawUrl
+         * @param {string} source
+         * @param {Record<string, any>} [opts]
+         */
         capture(rawUrl, source, opts = {}) {
           if (settled) return;
           const checked = validateSafeSameOriginTarget(rawUrl, { ...opts, currentHref: initialHref });
@@ -401,6 +460,7 @@ export function createNavigationModule(env, state, deps = {}) {
   // 只在内存里记录本文档内的条目与游标，不改写 history.state；遍历（popstate / hashchange）时按相邻条目对齐游标。
   const layerHref = () => (typeof location !== 'undefined' && location?.href) || '';
   const shadowTrail = { items: [layerHref()], cursor: 0 };
+  /** @param {string} href */
   function shadowPush(href) {
     shadowTrail.items.length = shadowTrail.cursor + 1;
     shadowTrail.items.push(href);
@@ -433,6 +493,7 @@ export function createNavigationModule(env, state, deps = {}) {
     if (state.stackEnabled && state.hasStackParent) signal(BRIDGE_PAGE_TYPES.POP_PAGE);
     else signal(BRIDGE_PAGE_TYPES.BACK_BOUNDARY);
   }
+  /** @param {ArrayLike<any>} [args] */
   function performLayerBack(args = []) {
     if (canGoBackInLayer()) {
       return origHistoryBack ? Reflect.apply(origHistoryBack, history, args) : navigation.back();
@@ -477,10 +538,10 @@ export function createNavigationModule(env, state, deps = {}) {
       try { origReplaceState.call(history, stampLayerSeq(history.state, nextSeq), '', location.href); } catch { /* 忽略。 */ }
     }
   }, { capture: true, passive: true });
-  for (const name of ['pushState', 'replaceState']) {
+  for (const name of /** @type {const} */ (['pushState', 'replaceState'])) {
     const original = history[name];
     if (typeof original !== 'function') continue;
-    history[name] = function (historyState, unused, url) {
+    history[name] = function (/** @type {any} */ historyState, /** @type {any} */ unused, /** @type {any} */ url) {
       if (state.navProbe) {
         if (arguments.length > 2 && url !== undefined && url !== null) {
           state.navProbe.capture(String(url), `history.${name}`);
@@ -489,6 +550,7 @@ export function createNavigationModule(env, state, deps = {}) {
       }
       inHistoryCall += 1;
       try {
+        /** @type {ArrayLike<any>} */
         let nextArgs = arguments;
         if (layerTracking() && canStampState(historyState)) {
           if (name === 'pushState') {
@@ -514,14 +576,14 @@ export function createNavigationModule(env, state, deps = {}) {
     if (state.navProbe) return;
     if (!state.binding || !state.stackEnabled || (state.canvasTool !== 'preview' && !state.restoring) || event.defaultPrevented) return;
     if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-    const anchor = event.target?.closest?.('a[href]');
+    const anchor = /** @type {any} */ (event.target)?.closest?.('a[href]');
     if (!anchor) return;
     const classified = classifyStackNavigation(anchor.getAttribute('href'), anchor.getAttribute('target'), {
       hasDownload: anchor.hasAttribute('download'),
     });
     if (!classified.intercept) return;
     event.preventDefault();
-    if (state.restoring) state.lastRestoredStackPushUrl = classified.url;
+    if (state.restoring) state.lastRestoredStackPushUrl = classified.url ?? null;
     signal(BRIDGE_PAGE_TYPES.PUSH_PAGE, { url: classified.url, presentation: presentationOf(classified.url) });
   });
 
@@ -585,6 +647,7 @@ export function createNavigationModule(env, state, deps = {}) {
 
   window.navigation?.addEventListener?.('currententrychange', () => updatePage());
 
+  /** @param {any} data */
   const applyNavigationSafeAreaUpdate = data => {
     if (typeof data.stackEnabled === 'boolean') {
       state.stackEnabled = data.stackEnabled && !state.isPc;

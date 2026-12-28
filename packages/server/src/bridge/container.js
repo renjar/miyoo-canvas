@@ -1,3 +1,4 @@
+// @ts-check
 import { BRIDGE_PAGE_TYPES } from '@miyoo/schema/bridge-messages';
 import {
   MAX_NATIVE_PARAM_KEYS,
@@ -16,6 +17,11 @@ import { createVirtualScrollbarController } from './virtual-scrollbar.js';
 
 export { normalizeSafeArea };
 
+/**
+ * @param {import('./bridge-env.d.ts').BridgeEnv} env
+ * @param {import('./bridge-env.d.ts').BridgeState} state
+ * @param {Record<string, any>} [deps]
+ */
 export function createContainerModule(env, state, deps = {}) {
   const { script, boardId, appendRawParam, paramName, miyooOverlaySelector, rewriteEnabled, later, unlater } = env;
   const {
@@ -37,12 +43,14 @@ export function createContainerModule(env, state, deps = {}) {
   } = createSafeAreaCssController(env, state);
 
   // —— 容器适配器：把画板模拟成真实 App 容器（由服务配置 container 声明，核心代码不含任何业务写死） ——
+  /** @type {any} */
   let container = null;
   try {
     const raw = !state.isPc && script?.dataset.miyooContainer && JSON.parse(script.dataset.miyooContainer);
     if (raw && typeof raw === 'object' && !Array.isArray(raw)) container = raw;
   } catch { /* 忽略格式异常的容器配置。 */ }
   state.containerBound = Boolean(container);
+  /** @type {Record<string, any>} */
   let containerVars = { ...(container?.vars && typeof container.vars === 'object' ? container.vars : {}) };
   const fullscreenParam = typeof container?.fullscreen?.param === 'string' ? container.fullscreen.param : '';
   const fullscreenValue = container?.fullscreen?.value != null ? String(container.fullscreen.value) : '1';
@@ -57,6 +65,11 @@ export function createContainerModule(env, state, deps = {}) {
     if (state.safeAreaMode === 'inset') state.currentSafeArea = { top: 0, right: 0, bottom: 0, left: 0 };
   }
 
+  /**
+   * @param {any} area
+   * @param {boolean} [pc]
+   * @param {'inset' | 'cover' | undefined} [mode]
+   */
   function applySafeArea(area, pc = state.isPc, mode = state.safeAreaMode) {
     state.isPc = Boolean(pc);
     if (mode === 'inset' || mode === 'cover') state.safeAreaMode = mode;
@@ -69,7 +82,7 @@ export function createContainerModule(env, state, deps = {}) {
       return;
     }
     state.currentSafeArea = normalizeSafeArea(area);
-    for (const edge of ['top', 'right', 'bottom', 'left']) {
+    for (const edge of /** @type {const} */ (['top', 'right', 'bottom', 'left'])) {
       root.style?.setProperty?.('--miyoo-safe-' + edge, state.currentSafeArea[edge] + 'px');
     }
     const styleEl = document.getElementById?.('miyoo-safe-style');
@@ -101,27 +114,35 @@ export function createContainerModule(env, state, deps = {}) {
       const origGetItem = Storage.prototype.getItem;
       const origSetItem = Storage.prototype.setItem;
       const origRemoveItem = Storage.prototype.removeItem;
+      /**
+       * @param {Storage} target
+       * @param {string} key
+       */
       const scopeKey = (target, key) => {
         const name = String(key);
         return target === nativeLocal && isolatedStorageKeys.has(name) ? prefix + name : name;
       };
-      Storage.prototype.getItem = function getItem(key) {
+      Storage.prototype.getItem = function getItem(/** @type {string} */ key) {
         return origGetItem.call(this, scopeKey(this, key));
       };
-      Storage.prototype.setItem = function setItem(key, value) {
+      Storage.prototype.setItem = function setItem(/** @type {string} */ key, /** @type {string} */ value) {
         return origSetItem.call(this, scopeKey(this, key), value);
       };
-      Storage.prototype.removeItem = function removeItem(key) {
+      Storage.prototype.removeItem = function removeItem(/** @type {string} */ key) {
         return origRemoveItem.call(this, scopeKey(this, key));
       };
     } catch { /* 沙箱或禁用存储时跳过。 */ }
   }
 
+  /**
+   * @param {any} value
+   * @returns {any}
+   */
   function fillTemplate(value) {
     if (typeof value === 'string') {
       const whole = /^\$\{(\w+)\}$/.exec(value);
-      if (whole) return containerValues()[whole[1]] ?? '';
-      return value.replace(/\$\{(\w+)\}/g, (_, key) => String(containerValues()[key] ?? ''));
+      if (whole) return /** @type {Record<string, any>} */ (containerValues())[whole[1]] ?? '';
+      return value.replace(/\$\{(\w+)\}/g, (_, key) => String(/** @type {Record<string, any>} */ (containerValues())[key] ?? ''));
     }
     if (Array.isArray(value)) return value.map(fillTemplate);
     if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, fillTemplate(item)]));
@@ -143,6 +164,11 @@ export function createContainerModule(env, state, deps = {}) {
   function flushNativeCalls() {
     if (state.binding && nativeCalls.size) signal(BRIDGE_PAGE_TYPES.NATIVE_CALLS, { calls: [...nativeCalls.values()].slice(0, 24) });
   }
+  /**
+   * @param {string} channelName
+   * @param {string} name
+   * @param {boolean} handled
+   */
   function traceNative(channelName, name, handled) {
     const key = channelName + ':' + name;
     const prev = nativeCalls.get(key);
@@ -164,12 +190,18 @@ export function createContainerModule(env, state, deps = {}) {
     }
   }
 
+  /**
+   * @param {any} data
+   * @param {string | undefined} path
+   */
   const pickPath = (data, path) => String(path || 'id').split('.').reduce((node, key) => (node && typeof node === 'object' ? node[key] : undefined), data);
   const presentParam = typeof container?.presentation?.param === 'string' ? container.presentation.param : '';
+  /** @param {string} rawUrl */
   function presentationOf(rawUrl) {
     if (!presentParam) return 'push';
     try { return new URL(rawUrl, location.href).searchParams.get(presentParam) ? 'present' : 'push'; } catch { return 'push'; }
   }
+  /** @param {unknown} value */
   function isValidBridgeUrl(value) {
     if (typeof value !== 'string' || value.length === 0 || value.length > 2048 || /[\s\p{Cc}\\]/u.test(value)) {
       return false;
@@ -189,6 +221,10 @@ export function createContainerModule(env, state, deps = {}) {
     }
     return false;
   }
+  /**
+   * @param {any} data
+   * @param {unknown} path
+   */
   const pickSafePath = (data, path) => {
     if (typeof path !== 'string' || !path) return undefined;
     const segments = path.split('.');
@@ -200,6 +236,11 @@ export function createContainerModule(env, state, deps = {}) {
     }
     return node;
   };
+  /**
+   * @param {unknown} template
+   * @param {any} data
+   * @param {{ encodeValues?: boolean }} [options]
+   */
   const interpolateNativeTemplate = (template, data, { encodeValues = false } = {}) => {
     if (typeof template !== 'string') return '';
     return template.replace(/\$\{([A-Za-z0-9_.-]+)\}/g, (_, expr) => {
@@ -209,9 +250,18 @@ export function createContainerModule(env, state, deps = {}) {
       return encodeValues ? encodeURIComponent(str) : str;
     });
   };
+  /**
+   * @param {any} spec
+   * @param {any} data
+   */
   const extractOpenNativePayload = (spec, data) => {
+    /** @type {Record<string, string | number | boolean>} */
     const rawParams = {};
     let paramCount = 0;
+    /**
+     * @param {string} key
+     * @param {unknown} value
+     */
     const addParam = (key, value) => {
       if (paramCount >= MAX_NATIVE_PARAM_KEYS || !key || isForbiddenPrototypeKey(key)) return;
       if (typeof value === 'string') {
@@ -279,6 +329,10 @@ export function createContainerModule(env, state, deps = {}) {
       ...(label ? { label } : {}),
     };
   };
+  /**
+   * @param {any} spec
+   * @param {any} data
+   */
   function runNativeAction(spec, data) {
     const action = spec?.action;
     if (action === 'back') {
@@ -320,6 +374,10 @@ export function createContainerModule(env, state, deps = {}) {
   }
 
   const seededQueryValues = new Map();
+  /**
+   * @param {string} search
+   * @param {string} name
+   */
   function readRawParam(search, name) {
     const found = (search ? search.slice(1).split('&') : []).find(part => paramName(part) === name);
     if (!found) return null;
@@ -373,6 +431,11 @@ export function createContainerModule(env, state, deps = {}) {
     syncLegacyBridge();
     if (typeof config.global !== 'string' || !config.global || isForbiddenPrototypeKey(config.global) || window[config.global]) return;
     const stub = {
+      /**
+       * @param {string} name
+       * @param {any} data
+       * @param {((result: any) => void) | undefined} callback
+       */
       callHandler(name, data, callback) {
         const handler = config.handlers && Object.hasOwn(config.handlers, name) ? config.handlers[name] : null;
         const method = pickPath(data, handler?.methodPath);
@@ -395,7 +458,7 @@ export function createContainerModule(env, state, deps = {}) {
       send() {},
       disableJavascriptAlerts() {},
     };
-    try { window[config.global] = stub; } catch { return; }
+    try { /** @type {Record<string, any>} */ (window)[config.global] = stub; } catch { return; }
     const ready = typeof config.readyEvent === 'string' && config.readyEvent;
     const fire = () => { try { document.dispatchEvent(new Event(ready)); } catch { /* 忽略。 */ } };
     if (ready) {
@@ -413,7 +476,7 @@ export function createContainerModule(env, state, deps = {}) {
     get currentSafeArea() { return state.currentSafeArea; },
     get isPc() { return state.isPc; },
     miyooOverlaySelector,
-    signal: (type, detail) => signal(type, detail),
+    signal: (/** @type {string} */ type, /** @type {Record<string, unknown> | undefined} */ detail) => signal(type, detail),
   }, { scanQuoted, now });
   const safeAreaProbe = createSafeAreaProbe({
     get currentSafeArea() { return state.currentSafeArea; },
@@ -435,6 +498,7 @@ export function createContainerModule(env, state, deps = {}) {
   }, now);
 
   let lastSafeAreaSig = '';
+  /** @param {any} data */
   const applyContainerSafeAreaUpdate = data => {
     const nextIsPc = data.isPc ?? state.isPc;
     const nextMode = data.safeAreaMode === 'inset' || data.safeAreaMode === 'cover'

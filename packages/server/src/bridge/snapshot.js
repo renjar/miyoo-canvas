@@ -1,3 +1,4 @@
+// @ts-check
 import { BRIDGE_PAGE_TYPES } from '@miyoo/schema/bridge-messages';
 import { settleBrowserPromise } from './browser-errors.js';
 import {
@@ -43,6 +44,7 @@ function randomNonce() {
   return Math.random().toString(16).slice(2, 10) + Math.random().toString(16).slice(2, 10);
 }
 
+/** @param {any} node */
 function isMiyooNode(node) {
   if (!node || node.nodeType !== 1) return false;
   if (node.hasAttribute?.('data-miyoo-overlay') || node.hasAttribute?.('data-miyoo-vscroll')) return true;
@@ -53,6 +55,7 @@ function isMiyooNode(node) {
 
 /**
  * Returns true when a MutationRecord originates purely from Miyoo's own overlays/attributes.
+ * @param {any} mutation
  */
 export function isMiyooMutation(mutation) {
   if (!mutation) return true;
@@ -68,6 +71,7 @@ export function isMiyooMutation(mutation) {
     const added = Array.from(mutation.addedNodes ?? []);
     const removed = Array.from(mutation.removedNodes ?? []);
     if (!added.length && !removed.length) return true;
+    /** @param {any} node */
     const nonMiyoo = node => {
       if (!node) return false;
       if (node.nodeType === 1) return !isMiyooNode(node);
@@ -79,11 +83,17 @@ export function isMiyooMutation(mutation) {
   return false;
 }
 
+/**
+ * @param {Pick<import('./bridge-env.d.ts').BridgeEnv, 'sandboxed' | 'later' | 'miyooOverlaySelector'>} env
+ * @param {Pick<import('./bridge-env.d.ts').BridgeState, 'binding' | 'canvasOrigin' | 'boardTheme'>} state
+ * @param {{ signal?: (type: string, detail?: Record<string, unknown>) => void, waitForSafeArea?: () => Promise<void> }} [deps]
+ */
 export function createSnapshotModule(env, state, deps = {}) {
   const { sandboxed, later, miyooOverlaySelector } = env;
   const { signal, waitForSafeArea } = deps;
   const assets = createSnapshotAssetFetcher();
   let dirtyRevision = 0;
+  /** @type {any} */
   let dirtyTimer = 0;
   let pendingReason = 'dom';
   let observerStarted = false;
@@ -96,6 +106,7 @@ export function createSnapshotModule(env, state, deps = {}) {
     if (signal) signal(BRIDGE_PAGE_TYPES.SNAPSHOT_DIRTY, { revision: dirtyRevision, reason });
   }
 
+  /** @param {string} [reason] */
   function markSnapshotDirty(reason = 'dom') {
     if (!state.binding || sandboxed) return;
     const normalized = isSnapshotDirtyReason(reason) ? reason : 'dom';
@@ -108,6 +119,7 @@ export function createSnapshotModule(env, state, deps = {}) {
     }
   }
 
+  /** @param {MutationRecord[]} mutations */
   function notifySnapshotMutations(mutations) {
     if (!state.binding || sandboxed || !Array.isArray(mutations)) return;
     for (const m of mutations) {
@@ -121,6 +133,7 @@ export function createSnapshotModule(env, state, deps = {}) {
   function startSnapshotObserver() {
     if (observerStarted || sandboxed) return;
     observerStarted = true;
+    /** @param {any} event */
     const onResource = event => {
       if (event?.target?.tagName === 'IMG') markSnapshotDirty('image');
     };
@@ -139,20 +152,32 @@ export function createSnapshotModule(env, state, deps = {}) {
     } catch { /* 忽略字体监听异常。 */ }
   }
 
+  /**
+   * @param {HTMLImageElement} img
+   * @param {number} [displayW]
+   * @param {number} [displayH]
+   */
   function toCanvasDataUrl(img, displayW = 0, displayH = 0) {
     const size = imageTargetSize(img.naturalWidth || img.width, img.naturalHeight || img.height, displayW, displayH);
     if (!size) return null;
     const c = document.createElement('canvas');
     c.width = size.width;
     c.height = size.height;
-    c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+    c.getContext('2d')?.drawImage(img, 0, 0, c.width, c.height);
     return c.toDataURL('image/webp', 0.85);
   }
 
+  /**
+   * @param {string} absUrl
+   * @param {number} displayW
+   * @param {number} displayH
+   * @returns {Promise<string | null>}
+   */
   function loadSameOriginImage(absUrl, displayW, displayH) {
     return new Promise(resolve => {
       const img = new Image();
       let done = false;
+      /** @param {string | null} value */
       const finish = value => {
         if (done) return;
         done = true;
@@ -173,6 +198,7 @@ export function createSnapshotModule(env, state, deps = {}) {
   /**
    * 冻结：只克隆首屏，返回 SVG 克隆稿与待宿主补全的资源清单（不在业务页内光栅化）。
    * payload.scale（1～2）决定输出倍率；payload.fetchBudgetMs 收紧直连等待（离场冻结用）。
+   * @param {{ scale?: number, fetchBudgetMs?: number }} [payload]
    */
   async function captureSnapshot(payload = {}) {
     if (typeof waitForSafeArea === 'function') {
@@ -184,16 +210,21 @@ export function createSnapshotModule(env, state, deps = {}) {
     const scale = resolveSnapshotScale(width, height, Number(payload?.scale));
     const outW = Math.max(1, Math.round(width * scale));
     const outH = Math.max(1, Math.round(height * scale));
-    const budgetMs = Number.isFinite(payload?.fetchBudgetMs)
+    const budgetMs = typeof payload?.fetchBudgetMs === 'number' && Number.isFinite(payload.fetchBudgetMs)
       ? Math.max(100, Math.min(DIRECT_FETCH_TIMEOUT_MS, payload.fetchBudgetMs))
       : DIRECT_FETCH_TIMEOUT_MS;
     const origRoot = document.documentElement;
-    const root = origRoot.cloneNode(true);
+    const root = /** @type {HTMLElement} */ (origRoot.cloneNode(true));
     const pageHref = location.href;
     const pageOrigin = location.origin;
     const nonce = randomNonce();
+    /** @type {{ unresolvedStyles: number, unresolvedFonts: number, droppedImages: number, pendingImages?: number }} */
     const quality = { unresolvedStyles: 0, unresolvedFonts: 0, droppedImages: 0 };
 
+    /**
+     * @param {string} raw
+     * @param {string} baseHref
+     */
     const classifyUrl = (raw, baseHref) => {
       if (!raw || raw.startsWith('#')) return { kind: 'keep', value: raw };
       if (raw.startsWith('data:')) {
@@ -209,31 +240,47 @@ export function createSnapshotModule(env, state, deps = {}) {
     };
 
     // 可见图片：同源直接转码；跨域先 CORS 直连缩放，失败才登记占位交宿主（按发起顺序编号，保证指纹稳定）。
+    /** @type {Map<string, Promise<{ value: string | null, external: boolean }>>} */
     const imageJobs = new Map();
+    /**
+     * @param {{ kind: string, url?: string }} info
+     * @param {DOMRect | null} rect
+     */
     const requestImage = (info, rect) => {
-      if (imageJobs.has(info.url)) return;
+      if (!info.url || imageJobs.has(info.url)) return;
       const displayW = rect?.width || 0;
       const displayH = rect?.height || 0;
       imageJobs.set(info.url, info.kind === 'same-origin'
         ? loadSameOriginImage(info.url, displayW, displayH).then(value => ({ value, external: false }))
         : assets.fetchImage(info.url, { displayW, displayH, budgetMs }).then(value => ({ value, external: true })));
     };
+    /**
+     * @param {string} bg
+     * @param {DOMRect | null} rect
+     */
     const requestCssImages = (bg, rect) => {
       for (const raw of extractCssUrls(bg)) {
         const info = classifyUrl(raw, pageHref);
         if (info.kind === 'same-origin' || info.kind === 'external') requestImage(info, rect);
       }
     };
+    /** @param {Element} el */
     const rectOf = el => {
       try { return el.getBoundingClientRect(); } catch { return null; }
     };
 
     // 1. 在替换任何节点之前按 1:1 索引扫描计算背景图；视口外元素背景置空，可见元素连同伪元素背景一并登记。
+    /** @type {Array<{ clone: any, bg: string }>} */
     const bgTargets = [];
+    /** @type {Array<{ clone: any, pseudo: string, bg: string }>} */
     const pseudoTargets = [];
     const allOrig = origRoot.querySelectorAll('*');
     const allClone = root.querySelectorAll('*');
     const allCount = Math.min(allOrig.length, allClone.length);
+    /**
+     * @param {any} orig
+     * @param {any} clone
+     */
     const collectFor = (orig, clone) => {
       if (!orig || !clone || SKIP_BG_TAGS.has(orig.tagName) || isMiyooNode(orig)) return;
       let bg;
@@ -259,6 +306,10 @@ export function createSnapshotModule(env, state, deps = {}) {
     collectFor(origRoot, root);
     for (let i = 0; i < allCount; i++) collectFor(allOrig[i], allClone[i]);
 
+    /**
+     * @param {string} origSelector
+     * @param {(orig: any, clone: any) => void} apply
+     */
     const syncFields = (origSelector, apply) => {
       const origNodes = origRoot.querySelectorAll(origSelector);
       const cloneNodes = root.querySelectorAll(origSelector);
@@ -288,12 +339,13 @@ export function createSnapshotModule(env, state, deps = {}) {
     });
 
     // 2. 处理 <img>：视口外移除 src；可见的同源 / CORS 干净图直接按显示尺寸转码，被污染的跨域图走直连 / 占位。
+    /** @type {Array<{ clone: any, url: string }>} */
     const imgTargets = [];
     syncFields('img', (orig, clone) => {
       clone.removeAttribute('srcset');
       clone.removeAttribute('loading');
       const rect = rectOf(orig);
-      if (!isRectInViewport(rect, width, height)) {
+      if (!rect || !isRectInViewport(rect, width, height)) {
         clone.removeAttribute('src');
         return;
       }
@@ -350,7 +402,9 @@ export function createSnapshotModule(env, state, deps = {}) {
       inlineSnapshotStyles({ origRoot, root, assets, budgetMs, nonce, quality, canvasOrigin: state.canvasOrigin }),
       Promise.all(imageEntries.map(([, job]) => settleBrowserPromise(job, null))),
     ]);
+    /** @type {Array<{ token: string, url: string }>} */
     const externalImages = [];
+    /** @type {Map<string, string>} */
     const resolvedImages = new Map();
     imageEntries.forEach(([url], index) => {
       const result = imageResults[index];
@@ -364,11 +418,12 @@ export function createSnapshotModule(env, state, deps = {}) {
         quality.droppedImages += 1;
       }
     });
+    /** @param {string} raw */
     const resolveCssTarget = raw => {
       const info = classifyUrl(raw, pageHref);
       if (info.kind === 'keep') return undefined;
       if (info.kind === 'drop') return TRANSPARENT_PIXEL;
-      return resolvedImages.get(info.url) || TRANSPARENT_PIXEL;
+      return (info.url ? resolvedImages.get(info.url) : null) || TRANSPARENT_PIXEL;
     };
     for (const target of bgTargets) {
       target.clone.style.setProperty('background-image', replaceCssUrls(target.bg, resolveCssTarget), 'important');
@@ -446,6 +501,7 @@ export function createSnapshotModule(env, state, deps = {}) {
     const svgXml = new XMLSerializer().serializeToString(svg);
     const rootBg = getComputedStyle(origRoot).backgroundColor;
     const bodyBg = document.body ? getComputedStyle(document.body).backgroundColor : 'rgba(0, 0, 0, 0)';
+    /** @param {string} color */
     const transparent = color => !color || color === 'transparent' || color === 'rgba(0, 0, 0, 0)';
     const bgColor = transparent(rootBg) && transparent(bodyBg)
       ? (state.boardTheme === 'dark' ? '#111111' : '#ffffff')

@@ -1,3 +1,4 @@
+// @ts-check
 import {
   BRIDGE_CHANNEL,
   BRIDGE_COMMANDS,
@@ -6,6 +7,11 @@ import {
 } from '@miyoo/schema/bridge-messages';
 import { safeRandomUUID } from '@miyoo/schema/uuid';
 
+/**
+ * @param {Pick<import('./bridge-env.d.ts').BridgeEnv, 'bridgeURL' | 'sandboxed' | 'rewriteEnabled' | 'cleanURL'>} env
+ * @param {import('./bridge-env.d.ts').BridgeState} state
+ * @param {Record<string, any>} [deps]
+ */
 export function createNestedModule(env, state, deps = {}) {
   const { bridgeURL, sandboxed, rewriteEnabled, cleanURL } = env;
   const {
@@ -18,9 +24,12 @@ export function createNestedModule(env, state, deps = {}) {
     renderMeasurement,
     scheduleAnchors,
   } = deps;
+  /** @type {Map<Element, any>} */
   const nestedFrames = new Map();
+  /** @type {MutationObserver | undefined} */
   let nestedObserver;
 
+  /** @param {any} record */
   function nestedMetrics(record) {
     const rect = record.frame.getBoundingClientRect(), sx = rect.width / record.frame.offsetWidth, sy = rect.height / record.frame.offsetHeight;
     return {
@@ -33,6 +42,12 @@ export function createNestedModule(env, state, deps = {}) {
     };
   }
 
+  /**
+   * @param {any} record
+   * @param {string} cmd
+   * @param {Record<string, unknown>} [payload]
+   * @param {string} [id]
+   */
   function nestedPost(record, cmd, payload = {}, id = safeRandomUUID()) {
     if (!record.connected) return;
     try {
@@ -42,6 +57,12 @@ export function createNestedModule(env, state, deps = {}) {
     } catch { /* detached nested frame */ }
   }
 
+  /**
+   * @param {any} record
+   * @param {string} cmd
+   * @param {Record<string, unknown>} [payload]
+   * @returns {Promise<any>}
+   */
   function nestedRequest(record, cmd, payload) {
     if (!record.connected) throw new Error('组件页面尚未就绪');
     const id = safeRandomUUID();
@@ -55,6 +76,10 @@ export function createNestedModule(env, state, deps = {}) {
     });
   }
 
+  /**
+   * @param {any} record
+   * @param {{ x: number, y: number } | null | undefined} point
+   */
   function nestedPoint(record, point) {
     if (!point) return null;
     const rect = record.frame.getBoundingClientRect(), scaleX = rect.width / record.frame.offsetWidth, scaleY = rect.height / record.frame.offsetHeight;
@@ -66,12 +91,14 @@ export function createNestedModule(env, state, deps = {}) {
     };
   }
 
+  /** @param {boolean} active */
   function setCanvasZoomShortcuts(active) {
     if (state.canvasZoomShortcuts === active) return;
     state.canvasZoomShortcuts = active;
     for (const record of nestedFrames.values()) nestedPost(record, BRIDGE_COMMANDS.CANVAS_ZOOM_SHORTCUTS, { active });
   }
 
+  /** @param {any} record */
   function nestedNotes(record) {
     const css = selectorOf(record.frame);
     return state.notes.flatMap(note => {
@@ -103,6 +130,7 @@ export function createNestedModule(env, state, deps = {}) {
     });
   }
 
+  /** @param {any} record */
   function syncNested(record) {
     if (!record.connected) return;
     nestedPost(record, BRIDGE_COMMANDS.SET_CANVAS_TOOL, { tool: state.canvasTool });
@@ -113,6 +141,7 @@ export function createNestedModule(env, state, deps = {}) {
     nestedPost(record, BRIDGE_COMMANDS.SYNC_ANCHORS, { notes: nestedNotes(record) });
   }
 
+  /** @param {any} record */
   function disconnectNested(record) {
     if (state.pointerOwner === record) clearCommentPointer?.();
     record.connected = false;
@@ -127,6 +156,7 @@ export function createNestedModule(env, state, deps = {}) {
     scheduleAnchors?.();
   }
 
+  /** @param {any} frame */
   function sameOriginFrame(frame) {
     try {
       return !sandboxed && frame.contentDocument?.head && frame.contentWindow.origin === window.origin
@@ -134,6 +164,7 @@ export function createNestedModule(env, state, deps = {}) {
     } catch { return null; }
   }
 
+  /** @param {any} record */
   function nestedDocument(record) {
     const doc = sameOriginFrame(record.frame);
     if (doc !== record.document) {
@@ -151,6 +182,7 @@ export function createNestedModule(env, state, deps = {}) {
     }
     for (const frame of document.querySelectorAll('iframe')) {
       if (nestedFrames.has(frame)) continue;
+      /** @type {any} */
       const record = { frame, frameId: safeRandomUUID(), pending: new Map(), points: {} };
       const connect = () => {
         const doc = nestedDocument(record);
@@ -187,10 +219,19 @@ export function createNestedModule(env, state, deps = {}) {
     scanNested();
   }
 
+  /**
+   * @param {any} record
+   * @param {string} selector
+   */
   function nestedSelector(record, selector) {
     return 'miyoo-frame:' + JSON.stringify([selectorOf(record.frame), selector]);
   }
 
+  /**
+   * @param {string} cmd
+   * @param {any} payload
+   * @param {(payload: any) => any} local
+   */
   function viaNested(cmd, payload, local) {
     if (!payload.selector?.startsWith?.('miyoo-frame:')) return local(payload);
     const [frame, selector] = JSON.parse(payload.selector.slice('miyoo-frame:'.length));
@@ -226,6 +267,7 @@ export function createNestedModule(env, state, deps = {}) {
     }
   }
 
+  /** @param {any} record */
   function bindNested(record) {
     if (record.connected) return;
     record.token = safeRandomUUID();
@@ -239,6 +281,7 @@ export function createNestedModule(env, state, deps = {}) {
     }, window.origin);
   }
 
+  /** @param {MessageEvent} event */
   function receiveNested(event) {
     if (!state.binding || sandboxed || event.origin !== window.origin) return;
     const data = event.data;
@@ -321,12 +364,14 @@ export function createNestedModule(env, state, deps = {}) {
         if (state.pointerOwner === record) clearCommentPointer?.();
       } else if (Number.isFinite(point?.x) && Number.isFinite(point?.y) &&
           point.x >= 0 && point.x < record.frame.clientWidth && point.y >= 0 && point.y < record.frame.clientHeight) {
-        const mapped = nestedPoint(record, point);
+      const mapped = nestedPoint(record, point);
+      if (mapped) {
         if (data.released === true) {
           if (document.elementFromPoint(mapped.x, mapped.y) === record.frame) {
             signal(BRIDGE_PAGE_TYPES.COMMENT_POINTER, { point: { x: mapped.x, y: mapped.y }, released: true });
           }
         } else commentPointer?.(mapped.x, mapped.y, record);
+      }
       }
     } else if (data.type === BRIDGE_PAGE_TYPES.ANNOTATION_ADD && state.canvasTool === 'comment') {
       const { anchor, point } = data;

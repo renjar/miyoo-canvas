@@ -448,6 +448,7 @@
 - `packages/canvas/src/env.d.ts`
 - `packages/server/src/bridge/tsconfig.json`
 - `packages/server/src/bridge/anchor-fingerprint.js`
+- `packages/server/src/bridge/bridge-env.d.ts`
 - `packages/server/src/bridge/browser-errors.js`
 - `packages/server/src/bridge/link-anchors.js`
 - `packages/server/src/bridge/safe-area-css.js`

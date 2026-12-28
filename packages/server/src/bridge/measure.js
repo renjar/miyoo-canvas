@@ -1,15 +1,32 @@
+// @ts-check
 import { compareSpecificity, selectorSpecificity, splitSelectors } from './styles.js';
 
+/** @param {number} v */
 const pxRound = v => Math.round(v * 10) / 10;
 
+/**
+ * @param {DOMRect | { left: number, right: number, top: number, bottom: number, width: number, height: number } | null | undefined} a
+ * @param {DOMRect | { left: number, right: number, top: number, bottom: number, width: number, height: number } | null | undefined} b
+ */
 export function computeElementSpacing(a, b) {
+  /** @type {Array<{ axis: string, x1: number, y1: number, x2: number, y2: number, value: number }>} */
   const lines = [];
+  /** @type {Array<{ x1: number, y1: number, x2: number, y2: number }>} */
   const guides = [];
+  /** @type {Array<{ kind: string, x: number, y: number, text: string }>} */
   const labels = [];
   if (!a || !b || a.width <= 0 || a.height <= 0 || b.width <= 0 || b.height <= 0) {
     return { lines, guides, labels };
   }
   const eps = 0.5;
+  /**
+   * @param {string} axis
+   * @param {number} x1
+   * @param {number} y1
+   * @param {number} x2
+   * @param {number} y2
+   * @param {number} value
+   */
   const pushLine = (axis, x1, y1, x2, y2, value) => {
     const rounded = pxRound(value);
     if (!(rounded > 0)) return;
@@ -86,11 +103,22 @@ export function computeElementSpacing(a, b) {
   return { lines, guides, labels };
 }
 
+/**
+ * @param {Pick<import('./bridge-env.d.ts').BridgeEnv, 'accentBlue' | 'cleanURL'>} env
+ * @param {import('./bridge-env.d.ts').BridgeState} state
+ * @param {{ find: (selector: string) => Element | null, visible: (el: Element) => boolean }} deps
+ */
 export function createMeasureModule(env, state, deps) {
   const { accentBlue, cleanURL } = env;
   const { find, visible } = deps;
   let measureSignature = '';
 
+  /**
+   * @param {any} el
+   * @param {string} prop
+   * @param {number} [depth]
+   * @returns {string | null}
+   */
   function resolveAuthorLength(el, prop, depth = 0) {
     if (!el || el.nodeType !== 1 || depth > 16) return null;
     const inlineVal = el.style?.getPropertyValue(prop)?.trim().toLowerCase() ?? '';
@@ -102,16 +130,24 @@ export function createMeasureModule(env, state, deps) {
       return inlineVal;
     }
 
-    let bestImp = null, bestNorm = null, order = 0;
+    /** @type {{ imp: { value: string, specificity: [number, number, number], order: number } | null, norm: { value: string, specificity: [number, number, number], order: number } | null }} */
+    const best = { imp: null, norm: null };
+    let order = 0;
     const visited = new Set();
+    /**
+     * @param {string} value
+     * @param {string} priority
+     * @param {[number, number, number]} specificity
+     */
     function record(value, priority, specificity) {
       const candidate = { value, specificity, order };
       if (priority === 'important') {
-        if (!bestImp || compareSpecificity(specificity, bestImp.specificity) >= 0) bestImp = candidate;
-      } else if (!bestNorm || compareSpecificity(specificity, bestNorm.specificity) >= 0) {
-        bestNorm = candidate;
+        if (!best.imp || compareSpecificity(specificity, best.imp.specificity) >= 0) best.imp = candidate;
+      } else if (!best.norm || compareSpecificity(specificity, best.norm.specificity) >= 0) {
+        best.norm = candidate;
       }
     }
+    /** @param {any} rules @returns {boolean} */
     function scanRules(rules) {
       for (let i = 0; rules && i < rules.length; i += 1) {
         const rule = rules[i];
@@ -122,6 +158,7 @@ export function createMeasureModule(env, state, deps) {
             let matched = false;
             try { matched = el.matches(rule.selectorText); } catch { matched = false; }
             if (matched) {
+              /** @type {[number, number, number]} */
               let maxSpec = [0, 0, 0];
               for (const s of splitSelectors(rule.selectorText)) {
                 try {
@@ -146,6 +183,7 @@ export function createMeasureModule(env, state, deps) {
       }
       return true;
     }
+    /** @param {any} sheet @returns {boolean} */
     function scanSheet(sheet) {
       if (!sheet || sheet.disabled || visited.has(sheet)) return true;
       visited.add(sheet);
@@ -157,13 +195,18 @@ export function createMeasureModule(env, state, deps) {
       if (!scanSheet(sheet)) return null;
     }
 
-    const chosen = bestImp ? bestImp.value : inlineVal || bestNorm?.value || 'auto';
+    const chosen = best.imp ? best.imp.value : inlineVal || best.norm?.value || 'auto';
     if (chosen === 'initial' || chosen === 'unset') return 'auto';
     if (chosen === 'inherit') return resolveAuthorLength(el.parentElement, prop, depth + 1);
     if (/\bvar\s*\(|^revert/.test(chosen)) return null;
     return chosen;
   }
 
+  /**
+   * @param {Element | null} el
+   * @param {number} [depth]
+   * @returns {boolean}
+   */
   function hasDefiniteHeight(el, depth = 0) {
     if (!el || el.nodeType !== 1 || depth > 32) return false;
     if (el === document.documentElement) return true;
@@ -185,13 +228,18 @@ export function createMeasureModule(env, state, deps) {
     return true;
   }
 
+  /**
+   * @param {Element} el
+   * @param {CSSStyleDeclaration} s
+   * @returns {[string, string]}
+   */
   function layoutSizeMode(el, s) {
     const aw = resolveAuthorLength(el, 'width'), ah = resolveAuthorLength(el, 'height');
     const parent = el.parentElement, ps = parent ? getComputedStyle(parent) : null;
     const inFlow = !['absolute', 'fixed'].includes(s.position);
     const isFlexItem = Boolean(ps && /^(inline-)?flex$/.test(ps.display) && inFlow);
-    const isRowFlex = isFlexItem && ps.flexDirection.startsWith('row');
-    const isColFlex = isFlexItem && ps.flexDirection.startsWith('column');
+    const isRowFlex = Boolean(isFlexItem && ps && ps.flexDirection.startsWith('row'));
+    const isColFlex = Boolean(isFlexItem && ps && ps.flexDirection.startsWith('column'));
     const flexGrow = Number.parseFloat(s.flexGrow) || 0;
     const isReplaced = el.matches('img,svg,video,canvas,iframe,input,textarea,select');
 
@@ -205,7 +253,7 @@ export function createMeasureModule(env, state, deps) {
           wMode = 'Hug';
         } else if (isRowFlex) {
           wMode = 'Hug';
-        } else if (isColFlex) {
+        } else if (isColFlex && ps) {
           wMode = (s.alignSelf === 'stretch' || (s.alignSelf === 'auto' && /^(stretch|normal)$/.test(ps.alignItems))) ? 'Fill' : 'Hug';
         } else if (!isReplaced && /^(block|flex|grid|list-item|flow-root)$/.test(s.display)) {
           wMode = 'Fill';
@@ -257,7 +305,10 @@ export function createMeasureModule(env, state, deps) {
       measureSignature = '';
       return;
     }
-    const n = v => Number.parseFloat(v) || 0, px = v => Math.round(v * 10) / 10;
+    /** @param {string} v */
+    const n = v => Number.parseFloat(v) || 0;
+    /** @param {number} v */
+    const px = v => Math.round(v * 10) / 10;
     const p = { top: n(s.paddingTop), right: n(s.paddingRight), bottom: n(s.paddingBottom), left: n(s.paddingLeft) };
     const b = { top: n(s.borderTopWidth), right: n(s.borderRightWidth), bottom: n(s.borderBottomWidth), left: n(s.borderLeftWidth) };
     const width = s.width === 'auto' ? el.offsetWidth : n(s.width) + (s.boxSizing === 'border-box' ? 0 : p.left + p.right + b.left + b.right);
@@ -265,7 +316,18 @@ export function createMeasureModule(env, state, deps) {
     if (!(width > 0 && height > 0)) { state.measurement.replaceChildren(); measureSignature = ''; return; }
     const sx = r.width / width, sy = r.height / height;
     const inner = { left: r.left + b.left * sx, right: r.right - b.right * sx, top: r.top + b.top * sy, bottom: r.bottom - b.bottom * sy };
-    const areas = [], labels = [];
+    /** @type {Array<{ kind: string, x: number, y: number, w: number, h: number }>} */
+    const areas = [];
+    /** @type {Array<{ kind: string, x: number, y: number, text: string }>} */
+    const labels = [];
+    /**
+     * @param {string} kind
+     * @param {number} x
+     * @param {number} y
+     * @param {number} w
+     * @param {number} h
+     * @param {string} value
+     */
     function area(kind, x, y, w, h, value) {
       if (w <= 0 || h <= 0) return;
       areas.push({ kind, x, y, w, h });
@@ -311,6 +373,10 @@ export function createMeasureModule(env, state, deps) {
       }
     }
     const [wMode, hMode] = layoutSizeMode(el, s);
+    /**
+     * @param {number} v
+     * @param {string} mode
+     */
     const dimText = (v, mode) => mode ? px(v) + ' ' + mode : String(px(v));
     labels.unshift({ kind: 'size', x: r.left, y: r.top, text: dimText(width, wMode) + ' × ' + dimText(height, hMode) });
     const hoverEl = state.canvasTool === 'edit' && state.canvasHover && state.canvasHover !== el && state.canvasHover.isConnected && visible(state.canvasHover)
@@ -342,11 +408,11 @@ export function createMeasureModule(env, state, deps) {
       const pattern = document.createElementNS(ns, 'pattern');
       pattern.id = 'measure-' + kind;
       pattern.setAttribute('patternUnits', 'userSpaceOnUse');
-      pattern.setAttribute('width', 8 * dx);
-      pattern.setAttribute('height', 8 * dy);
+      pattern.setAttribute('width', String(8 * dx));
+      pattern.setAttribute('height', String(8 * dy));
       const background = document.createElementNS(ns, 'rect');
-      background.setAttribute('width', 8 * dx);
-      background.setAttribute('height', 8 * dy);
+      background.setAttribute('width', String(8 * dx));
+      background.setAttribute('height', String(8 * dy));
       background.setAttribute('fill', color);
       background.setAttribute('opacity', '.07');
       pattern.append(background);
@@ -360,25 +426,27 @@ export function createMeasureModule(env, state, deps) {
     svg.append(defs);
     for (const a of areas) {
       const rect = document.createElementNS(ns, 'rect');
-      for (const [k, v] of Object.entries({ x: a.x, y: a.y, width: a.w, height: a.h })) rect.setAttribute(k, v);
+      for (const [k, v] of Object.entries({ x: a.x, y: a.y, width: a.w, height: a.h })) rect.setAttribute(k, String(v));
       rect.setAttribute('fill', `url(#measure-${a.kind})`);
       svg.append(rect);
     }
+    /** @param {number} x */
     const snapX = x => (Math.round((metrics.x + x * metrics.sx) * metrics.dpr) / metrics.dpr - metrics.x) / metrics.sx;
+    /** @param {number} y */
     const snapY = y => (Math.round((metrics.y + y * metrics.sy) * metrics.dpr) / metrics.dpr - metrics.y) / metrics.sy;
     const left = snapX(r.left), right = snapX(r.right), top = snapY(r.top), bottom = snapY(r.bottom);
     for (const box of [{ x: left, y: top, width: right - left, height: dy }, { x: left, y: bottom - dy, width: right - left, height: dy }, { x: left, y: top, width: dx, height: bottom - top }, { x: right - dx, y: top, width: dx, height: bottom - top }]) {
       const rect = document.createElementNS(ns, 'rect');
-      for (const [k, v] of Object.entries(box)) rect.setAttribute(k, Math.max(k === 'width' || k === 'height' ? 0 : -Infinity, v));
+      for (const [k, v] of Object.entries(box)) rect.setAttribute(k, String(Math.max(k === 'width' || k === 'height' ? 0 : -Infinity, v)));
       rect.setAttribute('fill', '#9533ec');
       svg.append(rect);
     }
     for (const g of spacing.guides) {
       const guide = document.createElementNS(ns, 'line');
-      guide.setAttribute('x1', snapX(g.x1));
-      guide.setAttribute('y1', snapY(g.y1));
-      guide.setAttribute('x2', snapX(g.x2));
-      guide.setAttribute('y2', snapY(g.y2));
+      guide.setAttribute('x1', String(snapX(g.x1)));
+      guide.setAttribute('y1', String(snapY(g.y1)));
+      guide.setAttribute('x2', String(snapX(g.x2)));
+      guide.setAttribute('y2', String(snapY(g.y2)));
       guide.setAttribute('stroke', accentBlue);
       guide.setAttribute('stroke-width', String(Math.max(dx, dy)));
       guide.setAttribute('stroke-dasharray', `${3 * dx} ${3 * dx}`);
@@ -390,20 +458,20 @@ export function createMeasureModule(env, state, deps) {
     for (const l of spacing.lines) {
       const x1 = snapX(l.x1), y1 = snapY(l.y1), x2 = snapX(l.x2), y2 = snapY(l.y2);
       const line = document.createElementNS(ns, 'line');
-      line.setAttribute('x1', x1);
-      line.setAttribute('y1', y1);
-      line.setAttribute('x2', x2);
-      line.setAttribute('y2', y2);
+      line.setAttribute('x1', String(x1));
+      line.setAttribute('y1', String(y1));
+      line.setAttribute('x2', String(x2));
+      line.setAttribute('y2', String(y2));
       line.setAttribute('stroke', accentBlue);
       line.setAttribute('stroke-width', String(Math.max(dx, dy)));
       line.setAttribute('data-spacing-axis', l.axis);
       svg.append(line);
       for (const [cx, cy] of [[x1, y1], [x2, y2]]) {
         const cap = document.createElementNS(ns, 'line');
-        cap.setAttribute('x1', l.axis === 'x' ? cx : cx - capX);
-        cap.setAttribute('y1', l.axis === 'x' ? cy - capY : cy);
-        cap.setAttribute('x2', l.axis === 'x' ? cx : cx + capX);
-        cap.setAttribute('y2', l.axis === 'x' ? cy + capY : cy);
+        cap.setAttribute('x1', String(l.axis === 'x' ? cx : cx - capX));
+        cap.setAttribute('y1', String(l.axis === 'x' ? cy - capY : cy));
+        cap.setAttribute('x2', String(l.axis === 'x' ? cx : cx + capX));
+        cap.setAttribute('y2', String(l.axis === 'x' ? cy + capY : cy));
         cap.setAttribute('stroke', accentBlue);
         cap.setAttribute('stroke-width', String(Math.max(dx, dy)));
         svg.append(cap);
@@ -420,6 +488,7 @@ export function createMeasureModule(env, state, deps) {
       fragment.append(div);
     }
     state.measurement.replaceChildren(fragment);
+    /** @type {Array<{ left: number, right: number, top: number, bottom: number }>} */
     const occupied = [];
     for (const [index, node] of [...state.measurement.querySelectorAll('.measure-label')].entries()) {
       const anchor = labels[index], isSize = anchor.kind === 'size', isScaled = isSize || anchor.kind === 'spacing';
@@ -429,6 +498,7 @@ export function createMeasureModule(env, state, deps) {
       const nodeLeft = Math.max(0, Math.min(innerWidth - nodeW, isSize ? anchorX : anchorX - nodeW / 2));
       const base = Math.max(0, Math.min(innerHeight - nodeH, isSize ? anchorY : anchorY - nodeH / 2));
       let nodeTop = base;
+      /** @param {number} y */
       const overlaps = y => occupied.some(item => nodeLeft < item.right + 2 * scaleX && nodeLeft + nodeW > item.left - 2 * scaleX && y < item.bottom + 2 * scaleY && y + nodeH > item.top - 2 * scaleY);
       if (overlaps(nodeTop)) {
         for (let step = 1; step <= occupied.length + 1; step++) {
@@ -442,6 +512,7 @@ export function createMeasureModule(env, state, deps) {
     }
   }
 
+  /** @param {{ selector: string, route?: string }} payload */
   function measureElement({ selector, route }) {
     if (route !== undefined && cleanURL() !== route) return null;
     const element = typeof selector === 'string' && selector ? find(selector) : null;
@@ -458,7 +529,7 @@ export function createMeasureModule(env, state, deps) {
     const ch = bottom - top;
     if (!(cw > 0 && ch > 0)) return null;
     const computed = getComputedStyle(element);
-    const corners = ['borderTopLeftRadius', 'borderTopRightRadius', 'borderBottomRightRadius', 'borderBottomLeftRadius']
+    const corners = /** @type {const} */ (['borderTopLeftRadius', 'borderTopRightRadius', 'borderBottomRightRadius', 'borderBottomLeftRadius'])
       .map(key => parseFloat(computed[key]))
       .filter(Number.isFinite);
     const rawRadius = corners.length ? Math.max(...corners) : 0;

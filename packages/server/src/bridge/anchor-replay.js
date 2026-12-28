@@ -1,3 +1,4 @@
+// @ts-check
 import { BRIDGE_COMMANDS, BRIDGE_PAGE_TYPES } from '@miyoo/schema/bridge-messages';
 import {
   MAX_ANCHOR_TRAIL_STEPS,
@@ -25,6 +26,11 @@ export {
   scheduleAsyncCropCapture,
 };
 
+/**
+ * @param {import('./bridge-env.d.ts').BridgeEnv} env
+ * @param {import('./bridge-env.d.ts').BridgeState} state
+ * @param {Record<string, any>} [deps]
+ */
 export function createAnchorReplayModule(env, state, deps = {}) {
   const { wait, cleanURL, boardId } = env;
   const {
@@ -41,6 +47,7 @@ export function createAnchorReplayModule(env, state, deps = {}) {
     nestedRequest,
   } = deps;
 
+  /** @param {any} step */
   function pushTrailStep(step) {
     if (!Array.isArray(state.trail)) state.trail = [];
     const last = state.trail[state.trail.length - 1];
@@ -59,8 +66,14 @@ export function createAnchorReplayModule(env, state, deps = {}) {
   }
 
   const routeKey = normalizeAnchorRouteKey;
+  /** @param {Element | null | undefined} node */
   const isVisibleNode = node => Boolean(node && (!visible || visible(node)));
 
+  /**
+   * @param {string | undefined} prevRoute
+   * @param {string | undefined} nextRoute
+   * @param {any} [meta]
+   */
   function recordRouteTransition(prevRoute, nextRoute, meta = null) {
     const cleanNext = sanitizeAnchorRoute(nextRoute ?? cleanURL());
     if (prevRoute === cleanNext && !meta?.target && !meta?.overlay) return;
@@ -86,12 +99,19 @@ export function createAnchorReplayModule(env, state, deps = {}) {
 
   const GENERIC_PRIMITIVE_CLASS_RE = /^(?:icon|lucide(?:-|$)|astryx-(?:icon|button|text|input|field|heading|surface|dialog|popover))$/i;
 
+  /**
+   * @param {any} anchor
+   * @param {{ allowHidden?: boolean }} [options]
+   * @returns {Element | null}
+   */
   function resolveByFingerprint(anchor, { allowHidden = true } = {}) {
     const elem = anchor.element ?? {};
     const target = anchor.target ?? {};
     const expectedTag = elem.tag || target.tag ? String(elem.tag || target.tag).toUpperCase() : null;
     const labelText = (elem.ariaLabel || elem.text || target.text || '').trim().replace(/\s+/g, ' ');
+    /** @type {Element | null} */
     let hiddenFallback = null;
+    /** @param {Element[]} pool */
     const matchText = pool => {
       if (!labelText) return null;
       const exact = pool.filter(node => getNormalizedNodeText(node) === labelText);
@@ -102,6 +122,7 @@ export function createAnchorReplayModule(env, state, deps = {}) {
       });
       return includes.length === 1 ? includes[0] : null;
     };
+    /** @param {Element[]} pool */
     const pickFromPool = pool => {
       if (!pool.length) return null;
       if (pool.length === 1) return pool[0];
@@ -116,6 +137,7 @@ export function createAnchorReplayModule(env, state, deps = {}) {
       }
       return null;
     };
+    /** @param {Element[]} nodes */
     const pickBest = nodes => {
       if (!nodes.length) return null;
       const tagFiltered = expectedTag ? nodes.filter(node => !node?.tagName || node.tagName.toUpperCase() === expectedTag) : nodes;
@@ -151,9 +173,9 @@ export function createAnchorReplayModule(env, state, deps = {}) {
     if (Array.isArray(elem.semanticClasses) && elem.semanticClasses.length && expectedTag) {
       const usableClasses = labelText
         ? elem.semanticClasses
-        : elem.semanticClasses.filter(c => c && !GENERIC_PRIMITIVE_CLASS_RE.test(c));
+        : elem.semanticClasses.filter((/** @type {string} */ c) => c && !GENERIC_PRIMITIVE_CLASS_RE.test(c));
       if (usableClasses.length) {
-        const clsSel = `${expectedTag.toLowerCase()}${usableClasses.map(c => '.' + cssEscape(c)).join('')}`;
+        const clsSel = `${expectedTag.toLowerCase()}${usableClasses.map((/** @type {string} */ c) => '.' + cssEscape(c)).join('')}`;
         const matched = pickBest(safeQueryAll(clsSel));
         if (matched) return matched;
       }
@@ -168,23 +190,24 @@ export function createAnchorReplayModule(env, state, deps = {}) {
     return allowHidden ? hiddenFallback : null;
   }
 
+  /** @param {string} targetRoute */
   function resolveSafeNavigationUrl(targetRoute) {
     if (typeof targetRoute !== 'string' || !targetRoute.startsWith('/') || targetRoute.startsWith('//')) {
-      return { skip: true, href: null };
+      return { skip: true, href: null, relative: '', hashOnly: false, hash: '' };
     }
     const hasRedacted = targetRoute.includes('[REDACTED]') || /%5BREDACTED%5D/i.test(targetRoute);
     let url;
     try {
       url = new URL(targetRoute, location.href);
     } catch {
-      return { skip: true, href: null };
+      return { skip: true, href: null, relative: '', hashOnly: false, hash: '' };
     }
-    if (url.origin !== location.origin) return { skip: true, href: null };
+    if (url.origin !== location.origin) return { skip: true, href: null, relative: '', hashOnly: false, hash: '' };
 
     if (hasRedacted) {
       // 同路径保留当前会话参数，严禁跳往含 [REDACTED] 字面量的 URL
       if (url.pathname === location.pathname) {
-        return { skip: true, href: null };
+        return { skip: true, href: null, relative: '', hashOnly: false, hash: '' };
       }
       for (const [k, v] of [...url.searchParams.entries()]) {
         if (String(v).includes('[REDACTED]')) url.searchParams.delete(k);
@@ -202,13 +225,20 @@ export function createAnchorReplayModule(env, state, deps = {}) {
     return { skip: false, href: url.href, relative: url.pathname + url.search + url.hash, hashOnly, hash: url.hash };
   }
 
+  /**
+   * @param {any} anchor
+   * @param {string} currentRoute
+   */
   function resolveNextStepRoute(anchor, currentRoute) {
     const normalizedCurrent = routeKey(currentRoute);
     const targetRoute = anchor.topology?.route ? sanitizeAnchorRoute(anchor.topology.route) : '';
     const targetKey = routeKey(targetRoute);
     if (targetKey && normalizedCurrent === targetKey) return '';
+    /** @type {string[]} */
     const chain = [];
+    /** @type {string[]} */
     const keys = [];
+    /** @param {string | null | undefined} rawRoute */
     const appendUnique = rawRoute => {
       const route = rawRoute ? sanitizeAnchorRoute(rawRoute) : '';
       const key = routeKey(route);
@@ -225,6 +255,10 @@ export function createAnchorReplayModule(env, state, deps = {}) {
     return keys[0] === normalizedCurrent ? (chain[1] ?? '') : chain[0];
   }
 
+  /**
+   * @param {any} anchor
+   * @param {string} desiredRoute
+   */
   function findRouteNavigationOpener(anchor, desiredRoute) {
     const desiredKey = routeKey(desiredRoute);
     if (!desiredKey) return null;
@@ -237,13 +271,17 @@ export function createAnchorReplayModule(env, state, deps = {}) {
     for (const link of safeQueryAll('a[href]')) {
       if (!isVisibleNode(link) || isUnsafeReplayTarget?.(link)) continue;
       try {
-        const u = new URL(link.getAttribute('href'), location.href);
+        const u = new URL(link.getAttribute('href') || '', location.href);
         if (u.origin === location.origin && routeKey(u.pathname + u.search + u.hash) === desiredKey) return link;
       } catch { /* ignore invalid href */ }
     }
     return null;
   }
 
+  /**
+   * @param {Element} el
+   * @param {any} anchor
+   */
   function scrollElementIntoViewAndSync(el, anchor) {
     for (const s of [...(anchor.scroll?.containers ?? [])].reverse()) {
       const container = resolveByFingerprint({ target: s.target, element: { selector: s.target?.css, tag: s.target?.tag, text: s.target?.text } });
@@ -256,13 +294,17 @@ export function createAnchorReplayModule(env, state, deps = {}) {
     el.scrollIntoView?.({ block: alreadyInView ? 'nearest' : 'center', inline: 'nearest', behavior: 'instant' });
     scheduleAnchors?.(true);
     if (typeof setTimeout === 'function') {
-      setTimeout(() => scheduleAnchors?.(true), 120)?.unref?.();
-      setTimeout(() => scheduleAnchors?.(true), 340)?.unref?.();
+      /** @type {any} */ (setTimeout(() => scheduleAnchors?.(true), 120))?.unref?.();
+      /** @type {any} */ (setTimeout(() => scheduleAnchors?.(true), 340))?.unref?.();
     }
   }
 
   const readDomSignature = () => `${document?.title || ''}|${typeof document?.body?.innerHTML === 'string' ? document.body.innerHTML.length : -1}|${document?.body?.childElementCount ?? -1}`;
 
+  /**
+   * @param {{ anchor?: any, note?: any, request?: number, trustDomain?: string | null, stepMode?: string }} [payload]
+   * @returns {Promise<any>}
+   */
   async function restoreAnchorV2({ anchor: rawAnchor, note = null, request = Date.now(), trustDomain = null, stepMode = 'full' } = {}) {
     const raw = rawAnchor ?? note?.anchor ?? note?.['x-anchor'] ?? null;
     if (!raw || typeof raw !== 'object') throw new Error('缺少有效的元素锚点数据');
@@ -362,7 +404,7 @@ export function createAnchorReplayModule(env, state, deps = {}) {
             if (foundAfterNav) scrollElementIntoViewAndSync(foundAfterNav, anchor);
             else {
               scheduleAnchors?.(true);
-              if (typeof setTimeout === 'function') setTimeout(() => scheduleAnchors?.(true), 300)?.unref?.();
+              if (typeof setTimeout === 'function') /** @type {any} */ (setTimeout(() => scheduleAnchors?.(true), 300))?.unref?.();
             }
             return { located: Boolean(foundAfterNav), stepped: true, stepKind: 'navigate', targetRoute: desiredRoute, anchorId: anchor.anchorId, blockedWrites: guard.blockedCalls.length };
           }
@@ -373,7 +415,7 @@ export function createAnchorReplayModule(env, state, deps = {}) {
         const frameSpec = anchor.topology.frames[0];
         const frameEl = find?.(frameSpec.selector) ?? document.querySelector(frameSpec.selector);
         const record = getNestedFrames?.()?.get(frameEl);
-        if (!record || (visible && !visible(frameEl))) throw new Error('请先打开对应的组件页面');
+        if (!record || !frameEl || (visible && !visible(frameEl))) throw new Error('请先打开对应的组件页面');
         frameEl.scrollIntoView?.({ block: 'center', inline: 'nearest', behavior: 'instant' });
         const nextFrames = anchor.topology.frames.slice(1);
         const childAnchor = { ...anchor, route: frameSpec.route, topology: { ...anchor.topology, route: frameSpec.route, frames: nextFrames }, frames: nextFrames };
@@ -391,7 +433,7 @@ export function createAnchorReplayModule(env, state, deps = {}) {
 
       if (isSingleStep || isLocateOnly) {
         const alreadyPresent = resolveByFingerprint(anchor);
-        if (isVisibleNode(alreadyPresent)) {
+        if (isVisibleNode(alreadyPresent) && alreadyPresent) {
           scrollElementIntoViewAndSync(alreadyPresent, anchor);
           return { located: true, anchorId: anchor.anchorId, trustDomain: effectiveTrust, replayedSteps: 0, blockedWrites: guard.blockedCalls.length };
         }
@@ -405,7 +447,7 @@ export function createAnchorReplayModule(env, state, deps = {}) {
           if (isVisibleNode(locatedEl)) break;
           await wait(50);
         }
-        if (isVisibleNode(locatedEl)) scrollElementIntoViewAndSync(locatedEl, anchor);
+        if (isVisibleNode(locatedEl) && locatedEl) scrollElementIntoViewAndSync(locatedEl, anchor);
         else scheduleAnchors?.(true);
         return { located: isVisibleNode(locatedEl), stepped: true, anchorId: anchor.anchorId, trustDomain: effectiveTrust, replayedSteps: 0, blockedWrites: guard.blockedCalls.length };
       }
@@ -413,13 +455,15 @@ export function createAnchorReplayModule(env, state, deps = {}) {
       // 物理安全防线：public 信任域严禁自动 .click() 回放 trail
       let replayedSteps = 0;
       if (effectiveTrust !== 'public') {
-        const steps = anchor.trail.filter(step => step.replayable === true && step.target);
+        const steps = anchor.trail.filter((/** @type {any} */ step) => step.replayable === true && step.target);
         for (const step of steps) {
           if (state.restoring !== request) return { aborted: true };
           if (step.overlay && visible?.(resolveByFingerprint({ target: step.overlay, element: { selector: step.overlay.css, tag: step.overlay.tag, text: step.overlay.text } }))) continue;
           let opener = null;
+          const stepTarget = step.target;
+          if (!stepTarget) continue;
           for (let i = 0; i < 15; i += 1) {
-            opener = resolveByFingerprint({ target: step.target, element: { selector: step.target.css, tag: step.target.tag, text: step.target.text, testId: step.target.testId } });
+            opener = resolveByFingerprint({ target: stepTarget, element: { selector: stepTarget.css, tag: stepTarget.tag, text: stepTarget.text, testId: stepTarget.testId } });
             if (isVisibleNode(opener)) break;
             await wait(60);
           }
@@ -435,7 +479,7 @@ export function createAnchorReplayModule(env, state, deps = {}) {
           }
           if (isSingleStep) {
             const stepLocated = isVisibleNode(afterStepEl);
-            if (stepLocated) scrollElementIntoViewAndSync(afterStepEl, anchor);
+            if (stepLocated && afterStepEl) scrollElementIntoViewAndSync(afterStepEl, anchor);
             else scheduleAnchors?.(true);
             return { located: stepLocated, stepped: true, stepKind: 'overlay', anchorId: anchor.anchorId, trustDomain: effectiveTrust, replayedSteps, blockedWrites: guard.blockedCalls.length };
           }
@@ -449,7 +493,7 @@ export function createAnchorReplayModule(env, state, deps = {}) {
         if (isVisibleNode(el)) break;
         await wait(50);
       }
-      if (!isVisibleNode(el)) throw new Error('目标元素尚未加载或不可见');
+      if (!isVisibleNode(el) || !el) throw new Error('目标元素尚未加载或不可见');
 
       scrollElementIntoViewAndSync(el, anchor);
       return { located: true, anchorId: anchor.anchorId, trustDomain: effectiveTrust, replayedSteps, blockedWrites: guard.blockedCalls.length };

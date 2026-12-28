@@ -1,13 +1,23 @@
+// @ts-check
 // 虚拟滚动条：手机 / 平板设备隐藏桌面原生滚动条，滚动时在容器右缘展示细长叠加滚动条并渐隐。
 // PC 设备保留原生滚动条。
 const NATIVE_SCROLLBAR_CSS = '*{scrollbar-width:none!important}*::-webkit-scrollbar{display:none!important;width:0!important;height:0!important}';
 
+/**
+ * @param {Pick<import('./bridge-env.d.ts').BridgeEnv, 'script' | 'later' | 'unlater' | 'miyooOverlaySelector'>} env
+ * @param {Pick<import('./bridge-env.d.ts').BridgeState, 'isPc' | 'currentSafeArea' | 'boardTheme'>} state
+ */
 export function createVirtualScrollbarController(env, state) {
   const { script, later, unlater, miyooOverlaySelector } = env;
+  /** @type {CSSStyleSheet | undefined} */
   let scrollbarSheet;
+  /** @type {HTMLStyleElement | undefined} */
   let scrollbarStyleEl;
+  /** @type {HTMLElement | undefined} */
   let vscrollHost;
+  /** @type {HTMLDivElement | undefined} */
   let vscrollThumb;
+  /** @type {any} */
   let vscrollFadeTimer = 0;
   let vscrollListening = false;
 
@@ -25,12 +35,13 @@ export function createVirtualScrollbarController(env, state) {
     vscrollHost = vscrollThumb = undefined;
   }
 
+  /** @param {Event} event */
   function show(event) {
     if (state.isPc || !vscrollThumb) return;
-    const target = event.target;
+    const target = /** @type {any} */ (event.target);
     const isDoc = target === document || target === document.documentElement || target === document.body;
-    const el = isDoc ? (document.scrollingElement || document.documentElement) : target;
-    if (!isDoc && (!el || el.nodeType !== 1 || el.closest?.(miyooOverlaySelector))) return;
+    const el = /** @type {Element | null} */ (isDoc ? (document.scrollingElement || document.documentElement) : target);
+    if (!el || (!isDoc && (el.nodeType !== 1 || el.closest?.(miyooOverlaySelector)))) return;
     const client = isDoc ? window.innerHeight : el.clientHeight;
     const total = el.scrollHeight;
     const max = total - client;

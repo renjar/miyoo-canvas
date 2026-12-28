@@ -1,12 +1,17 @@
+// @ts-check
 import { BRIDGE_COMMANDS, BRIDGE_PAGE_TYPES } from '@miyoo/schema/bridge-messages';
 
 const EDITABLE_SELECTOR = 'input,textarea,select,[role="textbox"],[role="searchbox"],[role="combobox"],[role="spinbutton"]';
 const NON_TEXT_INPUT_TYPES = new Set(['button', 'checkbox', 'radio', 'file', 'range', 'submit', 'reset', 'image', 'color', 'hidden']);
 
+/** @param {any} event */
 export const hasPickModifier = event => Boolean((event.metaKey || event.ctrlKey) && !event.altKey);
+/** @param {any} event */
 export const isSpaceKey = event => event.code === 'Space' || event.key === ' ';
+/** @param {any} event */
 export const isZoomWheel = event => Boolean((event.metaKey || event.ctrlKey) && !event.altKey);
 
+/** @param {any} node */
 const isTextInputNode = node => {
   if (!node || typeof node !== 'object') return false;
   if (node.isContentEditable === true) return true;
@@ -19,9 +24,11 @@ const isTextInputNode = node => {
   return typeof node.isContentEditable !== 'boolean' && Boolean(node.matches?.('[contenteditable]:not([contenteditable="false"])'));
 };
 
+/** @param {any} node */
 const isEditableNode = node => Boolean(node && typeof node === 'object' && (node.isContentEditable === true ||
   node.matches?.(typeof node.isContentEditable === 'boolean' ? EDITABLE_SELECTOR : EDITABLE_SELECTOR + ',[contenteditable]:not([contenteditable="false"])')));
 
+/** @param {any} event */
 const isTextInputEvent = event => {
   const path = typeof event.composedPath === 'function' ? event.composedPath() : null;
   if (path?.length) return path.some(isTextInputNode);
@@ -30,20 +37,38 @@ const isTextInputEvent = event => {
   return false;
 };
 
+/** @param {any} event */
 export function isEditableEvent(event) {
   const path = typeof event.composedPath === 'function' ? event.composedPath() : null;
-  const primary = path?.find(n => n && (typeof n.matches === 'function' || typeof n.closest === 'function' || typeof n.isContentEditable === 'boolean'));
+  const primary = path?.find((/** @type {any} */ n) => n && (typeof n.matches === 'function' || typeof n.closest === 'function' || typeof n.isContentEditable === 'boolean'));
   if (primary) {
     if (primary.isContentEditable === true) return true;
     const sel = typeof primary.isContentEditable === 'boolean' ? EDITABLE_SELECTOR : EDITABLE_SELECTOR + ',[contenteditable]:not([contenteditable="false"])';
-    return path.some(n => n && (typeof primary.isContentEditable === 'boolean' ? Boolean(n.matches?.(EDITABLE_SELECTOR)) : isEditableNode(n))) || Boolean(primary.closest?.(sel));
+    return path.some((/** @type {any} */ n) => n && (typeof primary.isContentEditable === 'boolean' ? Boolean(n.matches?.(EDITABLE_SELECTOR)) : isEditableNode(n))) || Boolean(primary.closest?.(sel));
   }
   const target = event.target === window || event.target === document ? document.activeElement : event.target;
   return isEditableNode(target) || Boolean(target?.closest?.(EDITABLE_SELECTOR + ',[contenteditable]:not([contenteditable="false"])'));
 }
 
+/**
+ * @param {Pick<import('./bridge-env.d.ts').BridgeEnv, 'channel'>} env
+ * @param {import('./bridge-env.d.ts').BridgeState} state
+ * @param {{
+ *   block: (event: Event) => void,
+ *   signal: (type: string, detail?: Record<string, unknown>) => void,
+ *   getNestedFrames: () => Map<Element, any>,
+ *   nestedPost: (record: any, cmd: string, payload?: Record<string, unknown>) => void,
+ *   setCanvasHover: (el: Element | null) => void,
+ *   setCanvasPick: (active: boolean) => void,
+ *   setHoveredLinkAnchor: (edgeId: string | null) => void,
+ * }} deps
+ */
 export function installGesturesAndKeys(env, state, { block, signal, getNestedFrames, nestedPost, setCanvasHover, setCanvasPick, setHoveredLinkAnchor }) {
   const { channel } = env;
+  /**
+   * @param {number} clientX
+   * @param {number} clientY
+   */
   function canvasPointToScreen(clientX, clientY) {
     if (!Number.isFinite(clientX) || !Number.isFinite(clientY) || clientX < 0 || clientY < 0 || clientX >= innerWidth || clientY >= innerHeight) return null;
     const x = state.canvasMetrics.x + clientX * state.canvasMetrics.sx;
@@ -54,13 +79,14 @@ export function installGesturesAndKeys(env, state, { block, signal, getNestedFra
   }
 
   let multiTouch = false;
+  /** @type {any} */
   let touchReset;
   window.addEventListener('touchstart', event => {
     clearTimeout(touchReset);
     if (event.touches.length === 1 && !multiTouch) state.suppressTouchClick = false;
     if (event.touches.length >= 2) multiTouch = true;
   }, true);
-  for (const type of ['touchend', 'touchcancel']) {
+  for (const type of /** @type {const} */ (['touchend', 'touchcancel'])) {
     window.addEventListener(type, event => {
       if (!event.touches.length) touchReset = setTimeout(() => { multiTouch = false; }, 0);
     }, true);
@@ -82,16 +108,23 @@ export function installGesturesAndKeys(env, state, { block, signal, getNestedFra
     state.suppressTouchClick = false;
   }, true);
 
+  /** @type {{ x: number, y: number, distance: number } | null} */
   let pinch = null;
+  /** @type {number | undefined} */
   let gestureScale;
   let lastZoomWheel = -Infinity;
 
+  /**
+   * @param {number} clientX
+   * @param {number} clientY
+   */
   function zoomScreenPoint(clientX, clientY) {
     if (state.canvasMetrics.clip) return canvasPointToScreen(clientX, clientY);
     if (!Number.isFinite(clientX) || !Number.isFinite(clientY)) return null;
     return { x: state.canvasMetrics.x + clientX * state.canvasMetrics.sx, y: state.canvasMetrics.y + clientY * state.canvasMetrics.sy };
   }
 
+  /** @param {TouchEvent} event */
   function pinchSample(event) {
     if (event.touches?.length !== 2) return null;
     const [a, b] = event.touches;
@@ -126,7 +159,7 @@ export function installGesturesAndKeys(env, state, { block, signal, getNestedFra
       if (state.canvasTool !== 'preview') block(event);
     }, { capture: true, passive: false });
 
-    for (const type of ['touchstart', 'touchmove', 'touchend', 'touchcancel']) {
+    for (const type of /** @type {const} */ (['touchstart', 'touchmove', 'touchend', 'touchcancel'])) {
       window.addEventListener(type, event => {
         if (!state.canvas) return;
         if (state.space || state.hostSpace) {
@@ -173,7 +206,7 @@ export function installGesturesAndKeys(env, state, { block, signal, getNestedFra
       }, { capture: true, passive: false });
     }
 
-    window.addEventListener('gesturestart', event => {
+    window.addEventListener('gesturestart', (/** @type {any} */ event) => {
       if (!state.canvas || !state.canvasInteractive) return;
       if (!zoomScreenPoint(event.clientX, event.clientY)) return;
       setCanvasHover(null);
@@ -181,7 +214,7 @@ export function installGesturesAndKeys(env, state, { block, signal, getNestedFra
       if (!pinch) gestureScale = 1;
     }, { capture: true, passive: false });
 
-    window.addEventListener('gesturechange', event => {
+    window.addEventListener('gesturechange', (/** @type {any} */ event) => {
       if (!state.canvas || !state.canvasInteractive) return;
       if (pinch) { block(event); return; }
       if (!gestureScale) return;
@@ -192,7 +225,7 @@ export function installGesturesAndKeys(env, state, { block, signal, getNestedFra
       gestureScale = event.scale;
     }, { capture: true, passive: false });
 
-    window.addEventListener('gestureend', event => {
+    window.addEventListener('gestureend', (/** @type {any} */ event) => {
       if (!state.canvas || !state.canvasInteractive) return;
       if (pinch || gestureScale) block(event);
       gestureScale = undefined;
@@ -228,6 +261,10 @@ export function installGesturesAndKeys(env, state, { block, signal, getNestedFra
     }, true);
   }
 
+  /**
+   * @param {KeyboardEvent} event
+   * @param {(type: string, detail?: Record<string, unknown>) => void} sendSignal
+   */
   function forwardCanvasKey(event, sendSignal) {
     if (!state.canvas || !channel || event.isComposing || event.defaultPrevented) return;
     if (event.isTrusted && !event.repeat && event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey &&

@@ -1,8 +1,14 @@
+// @ts-check
 import { BRIDGE_COMMANDS, BRIDGE_PAGE_TYPES } from '@miyoo/schema/bridge-messages';
-import { buildSafeSelector } from './anchor-replay.js';
+import { buildSafeSelector } from './anchor-fingerprint.js';
 import { hasPickModifier, installGesturesAndKeys, isEditableEvent, isSpaceKey } from './gestures-zoom.js';
 import { STYLE_PROPERTIES, TOKEN_NAME_RE } from './styles.js';
 
+/**
+ * @param {import('./bridge-env.d.ts').BridgeEnv} env
+ * @param {import('./bridge-env.d.ts').BridgeState} state
+ * @param {Record<string, any>} [deps]
+ */
 export function createSelectionModule(env, state, deps = {}) {
   const { miyooOverlaySelector, accentBlue, block } = env;
   const {
@@ -21,6 +27,7 @@ export function createSelectionModule(env, state, deps = {}) {
   const properties = STYLE_PROPERTIES;
   const tokenName = TOKEN_NAME_RE;
 
+  /** @param {string} selector */
   function find(selector) {
     if (typeof selector !== 'string') return null;
     try {
@@ -31,16 +38,22 @@ export function createSelectionModule(env, state, deps = {}) {
     }
   }
 
+  /** @param {Element} element */
   function selectorOf(element) {
-    return buildSafeSelector(element, find, { preserveShortFull: true });
+    return buildSafeSelector(element, find, { preserveShortFull: true }) || '';
   }
 
+  /**
+   * @param {any} element
+   * @param {CSSStyleDeclaration} computed
+   */
   function collectTokens(element, computed) {
     const tokens = new Map();
     const names = new Set();
     const visited = new Set();
     let budget = 8192;
     const canScan = () => tokens.size < 256 && budget > 0;
+    /** @param {CSSStyleDeclaration | undefined} style */
     function scanStyle(style) {
       for (let i = 0; style && i < style.length && canScan(); i += 1) {
         budget -= 1;
@@ -51,6 +64,7 @@ export function createSelectionModule(env, state, deps = {}) {
         if (value && !/\bvar\s*\(/i.test(value)) tokens.set(name, value);
       }
     }
+    /** @param {any} rules */
     function scanRules(rules) {
       for (let i = 0; rules && i < rules.length && canScan(); i += 1) {
         budget -= 1;
@@ -60,6 +74,7 @@ export function createSelectionModule(env, state, deps = {}) {
         if (rule.styleSheet) scanSheet(rule.styleSheet);
       }
     }
+    /** @param {any} sheet */
     function scanSheet(sheet) {
       if (visited.has(sheet)) return;
       visited.add(sheet);
@@ -75,6 +90,11 @@ export function createSelectionModule(env, state, deps = {}) {
     return [...tokens].map(([name, value]) => ({ name, value }));
   }
 
+  /**
+   * @param {any} element
+   * @param {string} [selector]
+   * @param {boolean} [includeTokens]
+   */
   function describe(element, selector = selectorOf(element), includeTokens = true) {
     if (!selector || !element.isConnected) return null;
     const { x, y, width: w, height: h } = element.getBoundingClientRect();
@@ -149,6 +169,7 @@ export function createSelectionModule(env, state, deps = {}) {
     scheduleAnchors();
   }
 
+  /** @param {any} event */
   function canvasHit(event) {
     if (state.canvasTool === 'preview' || state.space || state.restoring) return true;
     if (!state.canvasInteractive || !state.canvasMetrics.clip) return false;
@@ -160,14 +181,15 @@ export function createSelectionModule(env, state, deps = {}) {
       const screenX = state.canvasMetrics.x + x * state.canvasMetrics.sx;
       const screenY = state.canvasMetrics.y + y * state.canvasMetrics.sy;
       const c = state.canvasMetrics.clip;
-      if (screenX < c.left || screenX >= c.right || screenY < c.top || screenY >= c.bottom) return false;
+      if (!c || screenX < c.left || screenX >= c.right || screenY < c.top || screenY >= c.bottom) return false;
       const hit = document.elementFromPoint(x, y);
       const target = event.target;
       if (target instanceof Element && hit && target !== hit && !target.contains(hit) && !hit.contains(target)) return false;
+      /** @type {Window} */
       let child = window;
       try {
         while (child !== child.parent) {
-          const element = child.frameElement;
+          const element = /** @type {HTMLElement | null} */ (child.frameElement);
           if (!element) break;
           const rect = element.getBoundingClientRect();
           const sx = rect.width / element.offsetWidth;
@@ -189,18 +211,20 @@ export function createSelectionModule(env, state, deps = {}) {
     }, { capture: true, passive: false });
   }
 
+  /** @param {any} event */
   function contextMenuTarget(event) {
     const pointHit = Number.isFinite(event?.clientX) && Number.isFinite(event?.clientY)
       ? document.elementFromPoint?.(event.clientX, event.clientY)
       : null;
     const rawTarget = (pointHit?.nodeType === 1 ? pointHit : pointHit?.parentElement)
-      ?? event?.composedPath?.().find(node => node?.nodeType === 1)
+      ?? event?.composedPath?.().find((/** @type {any} */ node) => node?.nodeType === 1)
       ?? (event?.target?.nodeType === 1 ? event.target : event?.target?.parentElement)
       ?? null;
     const hit = resolveExpandableTarget?.(rawTarget);
     return hit ? buildExpandableElementInfo?.(hit.node, hit.selector) ?? null : null;
   }
 
+  /** @param {MouseEvent} event */
   function reportContextMenu(event) {
     if (!state.binding || event.defaultPrevented) return;
     event.preventDefault();
@@ -219,6 +243,7 @@ export function createSelectionModule(env, state, deps = {}) {
     if (state.canvasTool === 'preview') reportContextMenu(event);
   });
 
+  /** @param {Element | null} element */
   function setCanvasHover(element) {
     if (state.canvasHover === element) return;
     state.canvasHover?.removeAttribute('data-miyoo-canvas-hover');
@@ -227,7 +252,9 @@ export function createSelectionModule(env, state, deps = {}) {
     if (state.canvasTool === 'edit' && state.editTarget) renderMeasurement();
   }
 
+  /** @type {string | null} */
   let hoveredLinkAnchorId = null;
+  /** @param {string | null} edgeId */
   function setHoveredLinkAnchor(edgeId) {
     const next = typeof edgeId === 'string' && edgeId ? edgeId : null;
     if (hoveredLinkAnchorId === next) return;
@@ -235,6 +262,7 @@ export function createSelectionModule(env, state, deps = {}) {
     signal(BRIDGE_PAGE_TYPES.LINK_ANCHOR_HOVER, { edgeId: next });
   }
 
+  /** @param {boolean} active */
   function setSpaceOverlay(active) {
     state.hostSpace = Boolean(active);
     if (state.hostSpace) {
@@ -247,6 +275,7 @@ export function createSelectionModule(env, state, deps = {}) {
     for (const record of getNestedFrames().values()) nestedPost(record, BRIDGE_COMMANDS.CANVAS_SPACE, { active: state.hostSpace });
   }
 
+  /** @param {boolean} active */
   function setCanvasPick(active) {
     const next = Boolean(active && state.canvas && state.binding && state.canvasInteractive && state.canvasTool === 'preview' && !state.space && !state.hostSpace && !state.restoring);
     if (state.modifierPick !== next) {
@@ -269,7 +298,8 @@ export function createSelectionModule(env, state, deps = {}) {
   }
 
   let pointerFrame = 0;
-  let pointerPoint;
+  /** @type {{ x: number, y: number } | null} */
+  let pointerPoint = null;
   function clearCommentPointer() {
     if (!pointerPoint) return;
     cancelAnimationFrame(pointerFrame);
@@ -293,7 +323,7 @@ export function createSelectionModule(env, state, deps = {}) {
   }
   window.addEventListener('pointerdown', event => {
     cancelRelease();
-    localPress = pointerEnabled() && event.isTrusted && event.pointerType === 'mouse';
+    localPress = Boolean(pointerEnabled()) && event.isTrusted && event.pointerType === 'mouse';
   }, true);
   window.addEventListener('pointerup', event => {
     const local = localPress;
@@ -309,6 +339,11 @@ export function createSelectionModule(env, state, deps = {}) {
   for (const type of ['click', 'pointercancel', 'keydown']) window.addEventListener(type, cancelRelease, true);
   for (const type of ['blur', 'pagehide']) window.addEventListener(type, cancelRelease);
 
+  /**
+   * @param {number} x
+   * @param {number} y
+   * @param {any} [owner]
+   */
   function commentPointer(x, y, owner = null) {
     if (!pointerEnabled() || !Number.isFinite(x) || !Number.isFinite(y) ||
         x < 0 || x >= innerWidth || y < 0 || y >= innerHeight) return clearCommentPointer();
@@ -317,7 +352,7 @@ export function createSelectionModule(env, state, deps = {}) {
     if (pointerFrame) return;
     pointerFrame = requestAnimationFrame(() => {
       pointerFrame = 0;
-      if (!pointerEnabled() || (state.pointerOwner && document.elementFromPoint(pointerPoint.x, pointerPoint.y) !== state.pointerOwner.frame)) return clearCommentPointer();
+      if (!pointerPoint || !pointerEnabled() || (state.pointerOwner && document.elementFromPoint(pointerPoint.x, pointerPoint.y) !== state.pointerOwner.frame)) return clearCommentPointer();
       if (!state.pointerOwner) document.documentElement.toggleAttribute('data-miyoo-comment-pointer', true);
       signal(BRIDGE_PAGE_TYPES.COMMENT_POINTER, { point: pointerPoint });
     });
@@ -335,6 +370,7 @@ export function createSelectionModule(env, state, deps = {}) {
   for (const type of ['pointercancel', 'blur', 'pagehide']) window.addEventListener(type, clearCommentPointer);
   document.addEventListener('visibilitychange', clearCommentPointer);
 
+  /** @param {'preview' | 'edit' | 'comment'} tool */
   function setCanvasTool(tool) {
     if (state.canvasTool === tool) {
       if (document.documentElement) document.documentElement.dataset.miyooCanvasTool = tool;
@@ -374,6 +410,10 @@ export function createSelectionModule(env, state, deps = {}) {
     }
   }
 
+  /**
+   * @param {'preview' | 'edit' | 'comment'} tool
+   * @param {{ preserveSelection?: boolean }} [options]
+   */
   function changeCanvasTool(tool, options) {
     if (state.canvasTool === tool) {
       if (document.documentElement) document.documentElement.dataset.miyooCanvasTool = tool;
@@ -390,17 +430,25 @@ export function createSelectionModule(env, state, deps = {}) {
     renderOverlay();
   }
 
+  /** @param {any} element */
   function pickedElementFromNode(element) {
     if (!(element instanceof Element) || element.closest?.(miyooOverlaySelector)) return null;
     return element.closest?.('button,a,input,textarea,select,[role="button"]')
       || element.closest?.('svg') || element;
   }
 
+  /** @param {Event} event */
   function pickedElement(event) {
     const element = event.composedPath().find(node => node instanceof Element);
     return pickedElementFromNode(element);
   }
 
+  /**
+   * @param {any} el
+   * @param {string} [selector]
+   * @param {boolean} [locating]
+   * @param {{ enterEdit?: boolean } | null} [options]
+   */
   function selectForEdit(el, selector, locating = false, options = null) {
     if (!el?.style) return null;
     clearSharedOutlines();
@@ -419,6 +467,7 @@ export function createSelectionModule(env, state, deps = {}) {
     return element;
   }
 
+  /** @param {any} el */
   function selectForHit(el) {
     if (!el?.style) return;
     if (state.editHit === el && state.editTarget?.isConnected && (state.editTarget === el || state.editTarget.contains(el))) {
@@ -449,6 +498,11 @@ export function createSelectionModule(env, state, deps = {}) {
     setHoveredLinkAnchor,
   });
 
+  /**
+   * @param {Element} el
+   * @param {number} x
+   * @param {number} y
+   */
   function edit(el, x, y) {
     clearCommentPointer();
     signal(BRIDGE_PAGE_TYPES.ANNOTATION_ADD, { anchor: context(el, x, y), point: { x, y, width: innerWidth, height: innerHeight } });
@@ -461,10 +515,11 @@ export function createSelectionModule(env, state, deps = {}) {
     signal(BRIDGE_PAGE_TYPES.INSPECT_HOVER, { element: el ? describe(el, undefined, false) : null });
   }, true);
 
+  /** @type {{ x: number, y: number } | null} */
   let previewDownClient = null;
   for (const type of ['pointerdown', 'pointerup', 'mousedown', 'mouseup',
     'pointermove', 'click', 'dblclick', 'auxclick', 'contextmenu', 'dragstart']) {
-    window.addEventListener(type, event => {
+    window.addEventListener(type, (/** @type {any} */ event) => {
       if (!state.canvas || state.restoring || state.probingNavigation || event.composedPath().includes(state.host)) return;
       if (state.space || state.hostSpace) {
         setCanvasHover(null);
@@ -480,13 +535,13 @@ export function createSelectionModule(env, state, deps = {}) {
           if (state.canvasInteractive && hasPickModifier(event) && (!state.canvasMetrics.clip || gestures.canvasPointToScreen(event.clientX, event.clientY))) {
             setHoveredLinkAnchor(null);
             setCanvasPick(true);
-            const hit = event.composedPath().find(node => node instanceof Element);
+            const hit = event.composedPath().find((/** @type {any} */ node) => node instanceof Element);
             const el = hit && !getNestedFrames().has(hit) ? pickedElementFromNode(hit) : null;
             setCanvasHover(el);
           } else {
             setCanvasPick(false);
             const hit = state.canvasInteractive && (!state.canvasMetrics.clip || gestures.canvasPointToScreen(event.clientX, event.clientY))
-              ? event.composedPath().find(node => node instanceof Element) : null;
+              ? event.composedPath().find((/** @type {any} */ node) => node instanceof Element) : null;
             const match = hit && !hit.closest?.(miyooOverlaySelector) ? findMatchingLinkAnchor(hit) : null;
             setHoveredLinkAnchor(match?.id ?? null);
           }
@@ -532,7 +587,7 @@ export function createSelectionModule(env, state, deps = {}) {
           }
         }
         if (type === 'click' && event.button === 0 && !event.altKey && !event.shiftKey && !event.defaultPrevented && state.canvasInteractive) {
-          const target = event.composedPath().find(node => node instanceof Element);
+          const target = event.composedPath().find((/** @type {any} */ node) => node instanceof Element);
           const match = target && !target.closest?.(miyooOverlaySelector) ? findMatchingLinkAnchor(target) : null;
           if (match) {
             setHoveredLinkAnchor(null);
@@ -549,7 +604,7 @@ export function createSelectionModule(env, state, deps = {}) {
         state.suppressTouchClick = true;
         setTimeout(() => { state.suppressTouchClick = false; }, 700);
       }
-      const el = state.canvasTool === 'comment' ? pickedElement(event) : event.composedPath().find(node => node instanceof Element);
+      const el = state.canvasTool === 'comment' ? pickedElement(event) : event.composedPath().find((/** @type {any} */ node) => node instanceof Element);
       block(event);
       if (type === 'pointermove') {
         setCanvasHover(el);
@@ -562,6 +617,10 @@ export function createSelectionModule(env, state, deps = {}) {
 
   gestures.registerZoomAndKeyListeners();
 
+  /**
+   * @param {number} x
+   * @param {number} y
+   */
   function targetAt(x, y) {
     if (!Number.isFinite(x) || !Number.isFinite(y)) throw new Error('点选坐标无效');
     return document.elementsFromPoint(x, y).find(element => !element.closest(miyooOverlaySelector));

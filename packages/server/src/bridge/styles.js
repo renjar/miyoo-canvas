@@ -1,5 +1,7 @@
+// @ts-check
 import { BRIDGE_COMMANDS } from '@miyoo/schema/bridge-messages';
 
+/** @type {Record<string, string>} */
 export const STYLE_PROPERTIES = Object.fromEntries([
   'left', 'top', 'width', 'height', 'margin', 'gap', 'padding', 'opacity', 'borderRadius',
   'fontWeight', 'fontSize', 'lineHeight', 'letterSpacing', 'textAlign',
@@ -10,6 +12,7 @@ export const TOKEN_NAME_RE = /^--[a-z\d_-]+$/i;
 const tokenReference = /^var\((--[a-z\d_-]+)\)$/i;
 const unsafeValue = /[;\\\x00-\x1f\x7f]|\/\*|(?:url|attr|image|expression)\s*\(|javascript\s*:/i;
 
+/** @param {string} text */
 export function splitSelectors(text) {
   const out = [];
   let start = 0, paren = 0, bracket = 0, quote = '';
@@ -32,6 +35,10 @@ export function splitSelectors(text) {
   return out;
 }
 
+/**
+ * @param {string} sel
+ * @returns {[number, number, number]}
+ */
 export function selectorSpecificity(sel) {
   const cleaned = sel
     .replace(/(["'])(?:\\.|(?!\1).)*\1/g, '')
@@ -42,10 +49,18 @@ export function selectorSpecificity(sel) {
   return [ids, classes, types];
 }
 
+/**
+ * @param {[number, number, number]} a
+ * @param {[number, number, number]} b
+ */
 export function compareSpecificity(a, b) {
   return (a[0] - b[0]) || (a[1] - b[1]) || (a[2] - b[2]);
 }
 
+/**
+ * @param {Pick<import('./bridge-env.d.ts').BridgeEnv, 'cleanURL'>} env
+ * @param {Record<string, any>} deps
+ */
 export function createStylesModule(env, deps) {
   const { cleanURL } = env;
   const { find, describe, renderOverlay, getNestedFrames, nestedPost } = deps;
@@ -58,6 +73,7 @@ export function createStylesModule(env, deps) {
   const SEMANTIC_COMPONENT_RE = /(?:^|[-_])(?:card|btn|button|title|header|footer|panel|modal|dialog|item|nav|menu|tab|badge|tag|chip|alert|toast|input|field|list|table|row|cell|avatar|icon|logo|hero|section|container|wrapper|box|layout)(?:$|[-_])/i;
   const UTILITY_CLASS_RE = /^\.(?:p|px|py|pt|pb|pl|pr|m|mx|my|mt|mb|ml|mr|w|h|min-w|max-w|min-h|max-h|text|bg|border|rounded|flex|grid|gap|items|justify|font|leading|tracking|opacity|shadow|z|top|right|bottom|left|inset|overflow|block|inline|hidden|relative|absolute|fixed|sticky|cursor|select|pointer-events|transition|duration|ease|truncate|size|space-x|space-y)(?:-|$)/i;
 
+  /** @param {Element | null | undefined} el */
   function computeFallbackSignature(el) {
     if (!el || el.nodeType !== 1) return null;
     const classes = [...el.classList].sort();
@@ -71,6 +87,7 @@ export function createStylesModule(env, deps) {
     });
   }
 
+  /** @param {any} rawSig */
   function matchFallbackSignature(rawSig) {
     let sig = rawSig;
     if (typeof rawSig === 'string') {
@@ -92,6 +109,10 @@ export function createStylesModule(env, deps) {
     return out;
   }
 
+  /**
+   * @param {string} selector
+   * @param {any} rule
+   */
   function isGuardedSelector(selector, rule) {
     const trimmed = (selector || '').trim();
     if (!trimmed || trimmed === '*' || /(?:^|[\s>+~])\*$/.test(trimmed)) return 'wildcard';
@@ -107,10 +128,16 @@ export function createStylesModule(env, deps) {
     return null;
   }
 
+  /**
+   * @param {any} el
+   * @param {string} prop
+   * @param {string} cssProp
+   */
   function readOriginalInline(el, prop, cssProp) {
     const orig = originals.get(el);
     const family = styleFamily(prop);
     if (orig && (orig.tracked.has(prop) || orig.inline.has(family))) {
+      /** @type {Array<[string, string, string]>} */
       const decls = orig.inline.get(family)?.declarations ?? [];
       const direct = decls.find(([name]) => name === cssProp);
       if (direct) return { value: direct[1]?.trim() ?? '', important: direct[2] === 'important' };
@@ -127,22 +154,36 @@ export function createStylesModule(env, deps) {
     };
   }
 
+  /**
+   * @param {Element | null | undefined} el
+   * @param {string} prop
+   */
   function resolveEffectiveRule(el, prop) {
     if (!el || el.nodeType !== 1) return { mode: 'single', reason: 'no-element', count: 1 };
     const cssProp = properties[prop] || prop;
     const { value: inlineVal, important: inlineImportant } = readOriginalInline(el, prop, cssProp);
     if (inlineVal && inlineImportant) return { mode: 'single', reason: 'inline', count: 1 };
 
-    let bestImp = null, bestNorm = null, order = 0, hasUnreadableSheet = false;
+    const targetEl = el;
+    /** @type {{ imp: { selector: string, specificity: [number, number, number], order: number, rule: any } | null, norm: { selector: string, specificity: [number, number, number], order: number, rule: any } | null }} */
+    const best = { imp: null, norm: null };
+    let order = 0, hasUnreadableSheet = false;
     const visited = new Set();
+    /**
+     * @param {string} selector
+     * @param {string} priority
+     * @param {[number, number, number]} specificity
+     * @param {any} rule
+     */
     function record(selector, priority, specificity, rule) {
       const candidate = { selector, specificity, order, rule };
       if (priority === 'important') {
-        if (!bestImp || compareSpecificity(specificity, bestImp.specificity) >= 0) bestImp = candidate;
-      } else if (!bestNorm || compareSpecificity(specificity, bestNorm.specificity) >= 0) {
-        bestNorm = candidate;
+        if (!best.imp || compareSpecificity(specificity, best.imp.specificity) >= 0) best.imp = candidate;
+      } else if (!best.norm || compareSpecificity(specificity, best.norm.specificity) >= 0) {
+        best.norm = candidate;
       }
     }
+    /** @param {any} rules */
     function scanRules(rules) {
       for (let i = 0; rules && i < rules.length; i += 1) {
         const rule = rules[i];
@@ -153,7 +194,7 @@ export function createStylesModule(env, deps) {
             for (const s of splitSelectors(rule.selectorText)) {
               if (DYNAMIC_PSEUDO_RE.test(s)) continue;
               let matched = false;
-              try { matched = el.matches(s); } catch { matched = false; }
+              try { matched = targetEl.matches(s); } catch { matched = false; }
               if (matched) {
                 record(s.trim(), rule.style.getPropertyPriority(cssProp), selectorSpecificity(s), rule);
               }
@@ -171,6 +212,7 @@ export function createStylesModule(env, deps) {
         }
       }
     }
+    /** @param {any} sheet */
     function scanSheet(sheet) {
       if (!sheet || sheet.disabled || visited.has(sheet)) return;
       visited.add(sheet);
@@ -181,8 +223,8 @@ export function createStylesModule(env, deps) {
     for (const sheet of document.styleSheets) {
       scanSheet(sheet);
     }
-    if (inlineVal && !bestImp) return { mode: 'single', reason: 'inline', count: 1 };
-    const winner = bestImp || bestNorm;
+    if (inlineVal && !best.imp) return { mode: 'single', reason: 'inline', count: 1 };
+    const winner = best.imp || best.norm;
     if (!winner) {
       if (hasUnreadableSheet) {
         const sig = computeFallbackSignature(el);
@@ -198,14 +240,21 @@ export function createStylesModule(env, deps) {
     return { mode: 'rule', ruleSelector: winner.selector, count };
   }
 
+  /** @type {HTMLDivElement | null} */
   let sharedOutlineLayer = null;
+  /** @type {Element[] | null} */
   let sharedOutlineTargets = null;
+  /** @type {Element | null} */
   let sharedOutlinePrimary = null;
   function clearSharedOutlines() {
     sharedOutlineTargets = null;
     sharedOutlinePrimary = null;
     if (sharedOutlineLayer) { sharedOutlineLayer.remove(); sharedOutlineLayer = null; }
   }
+  /**
+   * @param {Element[]} targets
+   * @param {Element | null} primaryEl
+   */
   function renderSharedOutlines(targets, primaryEl) {
     clearSharedOutlines();
     const connected = (targets || []).filter(el => el?.isConnected);
@@ -241,7 +290,7 @@ export function createStylesModule(env, deps) {
     if (!shadow) return;
     const connected = sharedOutlineTargets.filter(el => el?.isConnected);
     if (connected.length <= 1) { clearSharedOutlines(); return; }
-    const boxes = [...shadow.querySelectorAll('.shared-outline')];
+    const boxes = /** @type {HTMLElement[]} */ ([...shadow.querySelectorAll('.shared-outline')]);
     let idx = 0;
     for (const el of connected) {
       if (el === sharedOutlinePrimary) continue;
@@ -260,6 +309,7 @@ export function createStylesModule(env, deps) {
     while (idx < boxes.length) boxes[idx++].remove();
   }
 
+  /** @param {{ selector?: string, ruleSelector?: string, fallbackSignature?: string }} opts */
   function findSharedTargets({ selector, ruleSelector, fallbackSignature }) {
     if (ruleSelector) {
       try {
@@ -272,6 +322,7 @@ export function createStylesModule(env, deps) {
   }
 
   // 展开简写属性，保留混用长写与 !important 的内联声明。
+  /** @type {Record<string, string[]>} */
   const shorthandParts = {
     padding: ['top', 'right', 'bottom', 'left'].map(side => 'padding-' + side),
     margin: ['top', 'right', 'bottom', 'left'].map(side => 'margin-' + side),
@@ -284,20 +335,30 @@ export function createStylesModule(env, deps) {
     gap: ['row-gap', 'column-gap'],
   };
 
+  /** @param {string} prop */
   const styleFamily = prop => ['border', 'borderWidth', 'borderColor'].includes(prop) ? 'border' : prop;
+  /** @type {Record<string, string[]>} */
   const relatedShorthands = {
     border: ['border-color', 'border-width', 'border-style', 'border-top', 'border-right',
       'border-bottom', 'border-left', 'border-image'],
   };
 
+  /**
+   * @param {string | null} source
+   * @param {string[]} names
+   * @returns {Array<[string, string, string]>}
+   */
   function variableShorthands(source, names) {
     if (!source || !/\bvar\s*\(/i.test(source)) return [];
+    /** @type {Array<[string, string, string]>} */
     const declarations = [];
     let start = 0;
     let depth = 0;
     // 只按顶层分号切分，跳过字符串、注释、转义及函数参数。
     const boundaries = source.matchAll(/\/\*[\s\S]*?\*\/|"(?:\\[\s\S]|[^"\\])*"|'(?:\\[\s\S]|[^'\\])*'|\\[\s\S]|[()[\]{};]/g);
+    /** @param {number} end */
     function collect(end) {
+      if (!source) return;
       const declaration = source.slice(start, end).replace(/^(?:\s|\/\*[\s\S]*?\*\/)+/, '');
       const colon = declaration.indexOf(':');
       if (colon < 0) return;
@@ -320,12 +381,21 @@ export function createStylesModule(env, deps) {
     return declarations.sort((a, b) => a[2].length - b[2].length);
   }
 
+  /**
+   * @param {CSSStyleDeclaration} style
+   * @param {string} family
+   * @param {string | null} source
+   */
   function snapshotInline(style, family, source) {
     const css = properties[family];
     const shorthands = [css, ...(relatedShorthands[family] ?? [])];
     const parts = shorthandParts[family];
     const names = parts ? [...shorthands, ...parts] : [css];
     // 含变量的简写会将长写留在 CSSOM 的待替换状态，需要保留原始简写。
+    /**
+     * @param {string} name
+     * @returns {[string, string, string]}
+     */
     const read = name => [name, style.getPropertyValue(name), style.getPropertyPriority(name)];
     const longhands = (parts ?? names).map(read);
     const variables = parts ? shorthands.map(read).filter(([, value]) => /\bvar\s*\(/i.test(value)) : [];
@@ -336,6 +406,10 @@ export function createStylesModule(env, deps) {
     return { names, declarations: [...(raw.length ? raw : variables), ...longhands.filter(([, value]) => value)] };
   }
 
+  /**
+   * @param {CSSStyleDeclaration} style
+   * @param {{ names: string[], declarations: Array<[string, string, string]> }} saved
+   */
   function restore(style, { names, declarations }) {
     for (const name of names) style.removeProperty(name);
     for (const [name, value, priority] of declarations) style.setProperty(name, value, priority);
@@ -343,12 +417,22 @@ export function createStylesModule(env, deps) {
 
   const styleEntries = new Map();
 
+  /**
+   * @param {{ selector: string, patch?: Record<string, any>, reset?: boolean }} payload
+   * @param {any} [element]
+   * @param {boolean} [replay]
+   * @param {string[]} [overwritten]
+   */
   function applyStyles({ selector, patch = {}, reset = false }, element = find(selector), replay = false, overwritten = []) {
     if (!element?.style) return null;
     if (!patch || typeof patch !== 'object' || Array.isArray(patch)) throw new Error('样式草稿格式无效');
     const entries = Object.entries(patch);
     const style = element.style;
     const computed = getComputedStyle(element);
+    /**
+     * @param {string} css
+     * @param {unknown} value
+     */
     function validValue(css, value) {
       if (typeof value !== 'string' || unsafeValue.test(value) || !CSS.supports(css, value)) return false;
       if (!/\bvar\s*\(/i.test(value)) return true;
@@ -365,9 +449,9 @@ export function createStylesModule(env, deps) {
       { tracked: new Map(), inline: new Map(), source: element.getAttribute('style') };
     for (const family of overwritten) {
       const baseline = inline.get(family);
-      const prior = new Map(baseline.declarations.map(([name, value, priority]) => [name, [value, priority]]));
-      const expected = new Map(originals.get(element).expected.get(family).map(([name, value, priority]) => [name, [value, priority]]));
-      const declarations = baseline.names.flatMap(name => {
+      const prior = new Map(baseline.declarations.map((/** @type {[string, string, string]} */ [name, value, priority]) => [name, [value, priority]]));
+      const expected = new Map(originals.get(element).expected.get(family).map((/** @type {[string, string, string]} */ [name, value, priority]) => [name, [value, priority]]));
+      const declarations = baseline.names.flatMap((/** @type {string} */ name) => {
         const value = [style.getPropertyValue(name), style.getPropertyPriority(name)];
         const previous = expected.get(name);
         const effective = value[0] === previous[0] && value[1] === previous[1] ? prior.get(name) : value;
@@ -408,7 +492,7 @@ export function createStylesModule(env, deps) {
     }
     if (tracked.size) {
       const expected = new Map([...inline].map(([family, { names }]) =>
-        [family, names.map(name => [name, style.getPropertyValue(name), style.getPropertyPriority(name)])]));
+        [family, names.map((/** @type {string} */ name) => [name, style.getPropertyValue(name), style.getPropertyPriority(name)])]));
       originals.set(element, { tracked, inline, source, expected });
       if (!replay) styleEntries.set(selector, { element, route: cleanURL(),
         properties: Object.fromEntries([...tracked].map(([prop, info]) => [prop, info.value])) });
@@ -460,7 +544,7 @@ export function createStylesModule(env, deps) {
       if (!el?.style || el.closest('script,style,link')) continue;
       const current = originals.get(el);
       const overwritten = [...current?.expected ?? []].filter(([, declarations]) => declarations.some(
-        ([name, value, priority]) => el.style.getPropertyValue(name) !== value || el.style.getPropertyPriority(name) !== priority));
+        (/** @type {[string, string, string]} */ [name, value, priority]) => el.style.getPropertyValue(name) !== value || el.style.getPropertyPriority(name) !== priority));
       if (current && !overwritten.length) continue;
       try {
         applyStyles({ selector, patch: entry.properties }, el, true, overwritten.map(([family]) => family));

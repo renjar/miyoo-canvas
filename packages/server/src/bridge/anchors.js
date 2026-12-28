@@ -1,3 +1,4 @@
+// @ts-check
 import { BRIDGE_COMMANDS, BRIDGE_PAGE_TYPES } from '@miyoo/schema/bridge-messages';
 import { normalizeAnchorRouteKey, normalizeElementAnchor, sanitizeAnchorRoute } from '@miyoo/schema/element-anchor';
 import {
@@ -7,6 +8,11 @@ import {
 } from './anchor-fingerprint.js';
 import { createLinkAnchorsController } from './link-anchors.js';
 
+/**
+ * @param {import('./bridge-env.d.ts').BridgeEnv} env
+ * @param {import('./bridge-env.d.ts').BridgeState} state
+ * @param {Record<string, any>} [deps]
+ */
 export function createAnchorsModule(env, state, deps = {}) {
   const { miyooOverlaySelector, sandboxed, cleanURL, boardId, serviceId, entryRoute, stackDepth, identityId, mockId } = env;
   const {
@@ -24,16 +30,23 @@ export function createAnchorsModule(env, state, deps = {}) {
     scheduleAsyncCropCapture,
   } = deps;
   let anchorFrame = 0, anchorSignature = '';
+  /** @type {ResizeObserver | null} */
   let anchorResizeObserver = null;
+  /** @type {MutationObserver | null} */
   let anchorMutationObserver = null;
+  /** @type {any} */
   let anchorMutationTimer = 0;
+  /** @type {any} */
   let anchorSettleTimer = 0;
   let anchorEventsAttached = false;
 
+  /** @param {Element} el */
   function selector(el) {
     return buildSafeSelector(el, find) || 'body';
   }
+  /** @param {Element | null | undefined} el */
   const textOf = el => (el?.getAttribute?.('aria-label') || el?.textContent || '').trim().replace(/\s+/g, ' ').slice(0, 160);
+  /** @param {string | null | undefined} rawTestId */
   function isUniqueTestId(rawTestId) {
     if (!rawTestId || typeof document?.querySelectorAll !== 'function') return false;
     try {
@@ -46,6 +59,7 @@ export function createAnchorsModule(env, state, deps = {}) {
     }
   }
 
+  /** @param {Element} el */
   function locator(el) {
     const rawTestId = el?.getAttribute?.('data-testid')?.trim() || null;
     const testId = rawTestId && isUniqueTestId(rawTestId) ? rawTestId : null;
@@ -58,8 +72,10 @@ export function createAnchorsModule(env, state, deps = {}) {
       ...(role ? { role } : {}),
     };
   }
+  /** @param {any} l */
   function resolve(l) {
     if (!l) return null;
+    /** @type {Element[]} */
     let cssHits = [];
     if (l.css && typeof document?.querySelectorAll === 'function') {
       try { cssHits = [...document.querySelectorAll(l.css)]; } catch { cssHits = []; }
@@ -80,11 +96,13 @@ export function createAnchorsModule(env, state, deps = {}) {
     }
     return visCss.length === 1 ? visCss[0] : null;
   }
+  /** @param {Element | null | undefined} el */
   function visible(el) {
     if (!el?.isConnected || el.closest('[hidden],[inert],[aria-hidden="true"]')) return false;
     const r = el.getBoundingClientRect(), s = getComputedStyle(el);
     return r.width > 0 && r.height > 0 && s.visibility !== 'hidden' && s.display !== 'none';
   }
+  /** @param {CSSStyleDeclaration | null | undefined} style */
   function establishesFixedContainingBlock(style) {
     if (!style) return false;
     if (style.transform && style.transform !== 'none') return true;
@@ -98,6 +116,10 @@ export function createAnchorsModule(env, state, deps = {}) {
     if (style.willChange && /\b(transform|perspective|filter|backdrop-filter)\b/.test(style.willChange)) return true;
     return false;
   }
+  /**
+   * @param {Element | null} el
+   * @param {(p: Element, overflowX: boolean, overflowY: boolean) => boolean | void} visitor
+   */
   function forEachClippingAncestor(el, visitor) {
     if (!el) return true;
     let waitingForFixedContainer = getComputedStyle(el)?.position === 'fixed';
@@ -116,10 +138,14 @@ export function createAnchorsModule(env, state, deps = {}) {
         if (visitor(p, overflowX, overflowY) === false) return false;
       }
       // Top-layer <dialog open> 不受外层 DOM 祖先裁剪
-      if (p.tagName === 'DIALOG' && p.open) break;
+      if (p.tagName === 'DIALOG' && /** @type {HTMLDialogElement} */ (p).open) break;
     }
     return true;
   }
+  /**
+   * @param {Element} el
+   * @param {any} anchor
+   */
   function point(el, anchor) {
     if (!visible(el)) return null;
     const r = el.getBoundingClientRect();
@@ -136,7 +162,7 @@ export function createAnchorsModule(env, state, deps = {}) {
     if (!inside) return null;
     if (typeof document?.querySelectorAll === 'function') {
       const modals = [...document.querySelectorAll('dialog[open],[aria-modal="true"]')].filter(m => (
-        visible(m) && (m.tagName === 'DIALOG' ? Boolean(m.open) : m.getAttribute?.('aria-modal') === 'true')
+        visible(m) && (m.tagName === 'DIALOG' ? Boolean(/** @type {HTMLDialogElement} */ (m).open) : m.getAttribute?.('aria-modal') === 'true')
       ));
       if (modals.length) {
         const topModal = modals[modals.length - 1];
@@ -159,6 +185,7 @@ export function createAnchorsModule(env, state, deps = {}) {
     }
     return { x, y, r };
   }
+  /** @param {Element} el */
   function scrollState(el) {
     const out = [];
     for (let p = el?.parentElement; p; p = p.parentElement) {
@@ -175,6 +202,7 @@ export function createAnchorsModule(env, state, deps = {}) {
   const overlays = () => [...document.querySelectorAll(overlaySelector)].filter(visible);
   state.trail = [];
   state.lastRoute = cleanURL();
+  /** @param {any} el */
   const unsafe = el => Boolean(
     el?.closest?.('form')
     || el?.hasAttribute?.('form')
@@ -183,8 +211,9 @@ export function createAnchorsModule(env, state, deps = {}) {
   );
   document.addEventListener('click', e => {
     if (state.mode || state.restoring || state.probingNavigation || e.composedPath().includes(state.host) || !e.isTrusted) return;
-    const el = e.target.closest?.('button,a,summary,[role="button"],[role="tab"],[aria-controls],[aria-expanded],[aria-haspopup],[tabindex]') || e.target;
-    if (unsafe(el)) return;
+    const rawTarget = /** @type {Element | null} */ (e.target);
+    const el = rawTarget?.closest?.('button,a,summary,[role="button"],[role="tab"],[aria-controls],[aria-expanded],[aria-haspopup],[tabindex]') || rawTarget;
+    if (!el || unsafe(el)) return;
     const before = new Set(overlays()), route = cleanURL(), target = locator(el);
     state.pendingClick = { target, route: sanitizeAnchorRoute(route), ts: Date.now() };
     const wasExpanded = el.getAttribute?.('aria-expanded');
@@ -244,6 +273,12 @@ export function createAnchorsModule(env, state, deps = {}) {
     }, 180);
   }, true);
 
+  /**
+   * @param {Element} el
+   * @param {number} x
+   * @param {number} y
+   * @param {{ includeSourceHint?: boolean, captureCrop?: boolean }} [options]
+   */
   function context(el, x, y, { includeSourceHint = true, captureCrop = true } = {}) {
     const r = el.getBoundingClientRect();
     const open = overlays();
@@ -296,13 +331,17 @@ export function createAnchorsModule(env, state, deps = {}) {
       y: relY,
     });
     if (captureCrop && state.binding && typeof scheduleAsyncCropCapture === 'function') {
-      scheduleAsyncCropCapture(el, crop => {
+      scheduleAsyncCropCapture(el, (/** @type {any} */ crop) => {
         signal?.(BRIDGE_PAGE_TYPES.ANCHOR_CROP, { anchorId: anchor.anchorId, crop });
       });
     }
     return anchor;
   }
 
+  /**
+   * @param {() => void} callback
+   * @param {number} delay
+   */
   function scheduleDisclosure(callback, delay) {
     const action = ++state.disclosureAction;
     setTimeout(() => {
@@ -310,6 +349,10 @@ export function createAnchorsModule(env, state, deps = {}) {
     }, delay);
   }
 
+  /**
+   * @param {any} note
+   * @param {number} [request]
+   */
   async function focus(note, request) {
     const rawAnchor = note?.anchor ?? note?.['x-anchor'] ?? null;
     const isPublic = note?.['x-trust-domain'] === 'public' || rawAnchor?.['x-trust-domain'] === 'public';
@@ -357,7 +400,7 @@ export function createAnchorsModule(env, state, deps = {}) {
           }, 120);
         }
         const hasOverlayToggle = Array.isArray(mutations) && mutations.some(m => (
-          m.attributeName === 'open' || m.target?.tagName === 'DIALOG'
+          m.attributeName === 'open' || /** @type {any} */ (m.target)?.tagName === 'DIALOG'
         ));
         if (hasOverlayToggle) {
           if (anchorSettleTimer) clearTimeout(anchorSettleTimer);
@@ -378,6 +421,7 @@ export function createAnchorsModule(env, state, deps = {}) {
     }
   }
 
+  /** @param {{ notes?: unknown[] }} payload */
   function syncAnchors({ notes: entries }) {
     state.notes = Array.isArray(entries) ? entries : [];
     for (const record of getNestedFrames().values()) nestedPost(record, BRIDGE_COMMANDS.SYNC_ANCHORS, { notes: nestedNotes(record) });
@@ -393,6 +437,7 @@ export function createAnchorsModule(env, state, deps = {}) {
       if (!state.binding) return;
       const rawRoute = cleanURL();
       const route = normalizeAnchorRouteKey(rawRoute);
+      /** @type {Record<string, unknown>} */
       const points = Object.create(null);
       for (const { id, anchor } of state.notes) {
         const anchorRoute = normalizeAnchorRouteKey(anchor?.topology?.route ?? anchor?.route ?? '');
@@ -404,7 +449,7 @@ export function createAnchorsModule(env, state, deps = {}) {
           if (local === null || (record && !visible(record.frame))) points[id] = null;
           else if (local) {
             const screen = nestedPoint(record, local);
-            const hit = document.elementFromPoint(screen.x, screen.y);
+            const hit = screen ? document.elementFromPoint(screen.x, screen.y) : null;
             points[id] = hit === record.frame ? screen : null;
           }
           continue;
@@ -413,7 +458,7 @@ export function createAnchorsModule(env, state, deps = {}) {
         const el = resolve(legacyTarget) ?? resolveByFingerprint?.(anchor, { allowHidden: false }) ?? null;
         if (!el) {
           // 仅明确属于未打开弹窗/深层步骤的元素上报 null（聚合到左上角待下钻）；普通当前页元素未命中时保留静态回退落点，避免抢占跨页下钻入口
-          const hasDeepDisclosure = Boolean(anchor?.overlay || anchor?.trail?.some(step => step?.replayable === true));
+          const hasDeepDisclosure = Boolean(anchor?.overlay || anchor?.trail?.some((/** @type {any} */ step) => step?.replayable === true));
           if (hasDeepDisclosure) points[id] = null;
           continue;
         }
