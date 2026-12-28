@@ -4,7 +4,7 @@
 
 ## 1. 右侧纯 Agent 工具栏与统一选型浮窗（#133）
 
-- **纯单图标 Agent 入口**：右侧竖向 Dock 工具栏（`packages/canvas/src/canvas/canvas-toolbar.jsx`、`packages/canvas/src/agents/agent-toolbar-entry.jsx`）重构为纯单图标 Agent 入口，不堆叠长文本标签。
+- **纯单图标 Agent 入口**：右侧竖向 Dock 工具栏（`packages/canvas/src/canvas/canvas-toolbar.jsx`）保留 `agentTrigger` 单图标槽位，不堆叠长文本标签。
 - **统一轻量二级浮窗**：点击 Agent 入口展开统一轻量二级浮窗（`packages/canvas/src/agents/agent-picker-popover.jsx`），支持：
   - 关联已有会话（按场景去重单选，自动过滤不可用 Agent）；
   - 选择品牌、模型与弹性推理等级滑杆（`packages/canvas/src/agents/effort-elastic-slider.jsx`）一键新建会话并绑定当前场景。
