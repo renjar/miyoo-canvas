@@ -1,3 +1,4 @@
+// @ts-check
 import { sanitizeDisplayName } from './presence.mjs';
 import { isPlainObject as isObject } from './runtime-utils.mjs';
 
@@ -20,20 +21,20 @@ const FORBIDDEN_BINDING_KEYS = new Set([
   'endpoint', 'origin', 'token', 'secret', 'password', 'credentials',
 ]);
 
-export const sanitizeSessionTitle = (value, maxLen = 60) => sanitizeDisplayName(value, maxLen);
+export const sanitizeSessionTitle = (/** @type {unknown} */ value, maxLen = 60) => sanitizeDisplayName(value, maxLen);
 
 /**
  * 从 `orca agent show --json` 载荷中提取受信任会话标题。
  */
-export function extractOrcaSessionTitle(payload, sessionId = null) {
+export function extractOrcaSessionTitle(/** @type {any} */ payload, /** @type {string | null} */ sessionId = null) {
   if (!isObject(payload)) return null;
   const root = isObject(payload.result) ? payload.result : payload;
   const places = Array.isArray(root.places) ? root.places : (Array.isArray(root.panes) ? root.panes : []);
   const bareId = typeof sessionId === 'string' && sessionId.startsWith('orca_session_id:')
     ? sessionId.slice('orca_session_id:'.length)
     : sessionId;
-  const hit = bareId ? places.find(p => isObject(p) && (p.orcaSessionId === sessionId || p.orcaSessionId === bareId)) : null;
-  const candidates = [root.title, root.agent?.title, root.session?.title, hit?.title, ...places.map(p => (isObject(p) ? p.title : null))];
+  const hit = bareId ? places.find((/** @type {any} */ p) => isObject(p) && (p.orcaSessionId === sessionId || p.orcaSessionId === bareId)) : null;
+  const candidates = [root.title, root.agent?.title, root.session?.title, hit?.title, ...places.map((/** @type {any} */ p) => (isObject(p) ? p.title : null))];
   for (const raw of candidates) {
     const cleaned = sanitizeSessionTitle(raw, 60);
     if (cleaned) return cleaned;
@@ -41,6 +42,7 @@ export function extractOrcaSessionTitle(payload, sessionId = null) {
   return null;
 }
 
+/** @param {any} value @returns {string | null} */
 function findForbiddenBindingKey(value) {
   if (Array.isArray(value)) {
     for (const item of value) {
@@ -58,7 +60,8 @@ function findForbiddenBindingKey(value) {
   return null;
 }
 
-function getRawBindings(profile) {
+/** @returns {{ ok: true, bindings: any } | { ok: false, reason: string, message: string }} */
+function getRawBindings(/** @type {any} */ profile) {
   if (!isObject(profile)) return { ok: false, reason: 'unbound', message: '当前项目未配置本机 profile.json，无法解析 Agent 绑定' };
   const hasBindings = Object.hasOwn(profile, 'agentBindings');
   const hasXBindings = Object.hasOwn(profile, 'x-agent-bindings');
@@ -84,7 +87,8 @@ function getRawBindings(profile) {
   return { ok: true, bindings };
 }
 
-function validateBindingCandidate(candidate, fallbackAgentId = null) {
+/** @returns {{ ok: true, agentId: string, agentLabel: string, host: string, sessionId: string | null, environment: 'local' | null, now: boolean } | { ok: false, agentId?: string, reason: string, message: string }} */
+function validateBindingCandidate(/** @type {any} */ candidate, /** @type {string | null} */ fallbackAgentId = null) {
   if (Array.isArray(candidate)) {
     return { ok: false, reason: 'ambiguous', message: '同一逻辑目标配置了多个候选 Agent，已拒绝自动猜测' };
   }
@@ -165,6 +169,7 @@ function validateBindingCandidate(candidate, fallbackAgentId = null) {
 /**
  * 从可信本机 profile.json 中按逻辑目标（sceneId > serviceId > defaultAgent）解析唯一权威 Agent 绑定。
  */
+/** @param {{ profile?: any, projectId?: string, serviceId?: string | null, sceneId?: string | null, includeDefault?: boolean }} [opts] @returns {{ ok: true, agentId: string, agentLabel: string, host: string, sessionId: string | null, environment: 'local' | null, now: boolean } | { ok: false, agentId?: string, reason: string, message: string }} */
 export function resolveAuthoritativeBinding({ profile, projectId, serviceId = null, sceneId = null, includeDefault = true } = {}) {
   const raw = getRawBindings(profile);
   if (!raw.ok) return raw;
@@ -195,6 +200,7 @@ export function resolveAuthoritativeBinding({ profile, projectId, serviceId = nu
 /**
  * 解析多个条目对应的唯一共同绑定目标；若同一批待通知条目跨越多个不同 Agent 或含冲突绑定，拒绝自动猜测。
  */
+/** @param {{ profile?: any, projectId?: string, items?: any[], serviceId?: string | null, includeDefault?: boolean }} [opts] @returns {{ ok: true, agentId: string, agentLabel: string, host: string, sessionId: string | null, environment: 'local' | null, now: boolean } | { ok: false, agentId?: string, reason: string, message: string }} */
 export function resolveBatchBinding({ profile, projectId, items = [], serviceId = null, includeDefault = true } = {}) {
   if (!items.length) {
     return { ok: false, reason: 'empty', message: '当前没有可通知的待修改或返修条目' };
@@ -227,6 +233,7 @@ export function resolveBatchBinding({ profile, projectId, items = [], serviceId 
 /**
  * 收集本机 profile.json 中允许代表当前项目调用 MCP 工具的已绑定聊天 Agent 集合。
  */
+/** @param {{ profile?: any, projectId?: string }} [opts] @returns {{ ok: true, agents: Map<string, any> } | { ok: false, reason: string, message: string, agents: Map<string, any> }} */
 export function collectBoundAgents({ profile, projectId } = {}) {
   const raw = getRawBindings(profile);
   if (!raw.ok) return { ok: false, reason: raw.reason, message: raw.message, agents: new Map() };
@@ -238,6 +245,7 @@ export function collectBoundAgents({ profile, projectId } = {}) {
     return { ok: false, reason: 'project_mismatch', message: 'Agent 绑定所属项目与当前项目不一致', agents: new Map() };
   }
 
+  /** @type {any[]} */
   const candidates = [];
   if (bindings.defaultAgent) candidates.push(bindings.defaultAgent);
   for (const mapName of ['services', 'scenes']) {
@@ -286,7 +294,7 @@ export function collectBoundAgents({ profile, projectId } = {}) {
   return { ok: true, agents };
 }
 
-export function resolveOrcaConnectedTarget(agent) {
+export function resolveOrcaConnectedTarget(/** @type {any} */ agent) {
   if (!agent) return null;
   if (!agent.sessionId) {
     return {
@@ -307,6 +315,7 @@ export function resolveOrcaConnectedTarget(agent) {
   };
 }
 
+/** @param {{ profile?: any, projectId?: string, agentId?: any, trustedCaller?: any, dynamicMatch?: any }} [opts] */
 export function authorizeOrcaBoundCaller({ profile, projectId, agentId, trustedCaller, dynamicMatch = null } = {}) {
   const trustedAgentId = typeof trustedCaller?.agentId === 'string' && trustedCaller.agentId.trim()
     ? trustedCaller.agentId.trim()
@@ -372,6 +381,7 @@ export function authorizeOrcaBoundCaller({ profile, projectId, agentId, trustedC
     return { ok: true, agent: bound };
   }
 
+  /** @type {any[]} */
   const sessionMatches = [];
   for (const candidate of collected.agents.values()) {
     if (candidate.ok && candidate.sessionId === trustedSessionId) {

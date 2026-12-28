@@ -1,4 +1,6 @@
+// @ts-check
 import { existsSync } from 'node:fs';
+import { disposeQuietly, ignoreExpectedError } from '@miyoo/schema/errors';
 import { lstat, mkdir, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import {
@@ -29,7 +31,7 @@ export const BOT_LIFECYCLE_FILENAME = 'bot-lifecycle.json';
 const defaultToolsMemo = new Map();
 const defaultToolsInFlight = new Map();
 
-export function resolveBotKey(botOrTarget = {}) {
+export function resolveBotKey(/** @type {any} */ botOrTarget = {}) {
   const host = String(botOrTarget?.host ?? 'host').trim().toLowerCase() || 'host';
   const botId = String(botOrTarget?.botId ?? botOrTarget?.id ?? botOrTarget?.targetAddress ?? '').trim();
   if (!botId) return null;
@@ -45,6 +47,7 @@ export function clearBotToolsMemo(memo = defaultToolsMemo, inFlight = defaultToo
  * 动态解析本地 `miyoo-canvas` MCP 启动命令（绝不硬编码本机绝对路径）。
  * 若提供目标总管身份，自动附加 `--agent-id "bot:<host>:<botId>"` 以确保真实 Bot 会话可被可信匹配。
  */
+/** @param {{ miyooHomeDir?: any, bot?: any, host?: any, botId?: any }} [opts] */
 export function resolveBotMcpCommand({ miyooHomeDir = null, bot = null, host = null, botId = null } = {}) {
   if (typeof miyooHomeDir === 'string' && miyooHomeDir.trim()) {
     const candidate = path.join(miyooHomeDir.trim(), 'runtime', 'mcp-stdio.mjs');
@@ -65,6 +68,7 @@ export function resolveBotMcpCommand({ miyooHomeDir = null, bot = null, host = n
 /**
  * 平台无关的画布总管通用守则（首单注入第一层，与具体宿主平台完全解耦）。
  */
+/** @param {{ previewId?: any }} [opts] */
 export function buildGenericCoordinatorRules({ previewId = null } = {}) {
   const safePreviewId = typeof previewId === 'string' && previewId.trim() ? previewId.trim().slice(0, 80) : null;
   const previewBindLine = safePreviewId ? `当前需求关联预览：${safePreviewId}；` : '';
@@ -78,6 +82,7 @@ export function buildGenericCoordinatorRules({ previewId = null } = {}) {
   ].join('\n');
 }
 
+/** @param {any} [projectId] @returns {{ schema: string, projectId: any, protocolSentBots: Record<string, boolean>, checkpoints: Record<string, any> }} */
 function emptyLifecycleDoc(projectId = null) {
   return {
     schema: SCHEMA_VERSION,
@@ -87,7 +92,7 @@ function emptyLifecycleDoc(projectId = null) {
   };
 }
 
-function normalizeLifecycleDoc(raw, projectId = null) {
+function normalizeLifecycleDoc(/** @type {any} */ raw, /** @type {any} */ projectId = null) {
   const doc = emptyLifecycleDoc(projectId ?? raw?.projectId ?? null);
   if (!isObject(raw)) return doc;
   if (isObject(raw.protocolSentBots)) {
@@ -103,6 +108,7 @@ function normalizeLifecycleDoc(raw, projectId = null) {
   return doc;
 }
 
+/** @param {string} projectDir @param {string | null | undefined} profileDir @param {{ createDir?: boolean }} [opts] */
 async function ensureSafeLifecycleFile(projectDir, profileDir, { createDir = false } = {}) {
   if (!projectDir || !profileDir) return null;
   const projectReal = await realpath(projectDir);
@@ -129,20 +135,22 @@ async function ensureSafeLifecycleFile(projectDir, profileDir, { createDir = fal
   return file;
 }
 
-export async function readBotLifecycleState({ projectDir, profileDir, projectId = null } = {}) {
+/** @param {{ projectDir?: string, profileDir?: string | null, projectId?: any }} [opts] */
+export async function readBotLifecycleState({ projectDir = '', profileDir, projectId = null } = {}) {
   if (!projectDir || !profileDir) return emptyLifecycleDoc(projectId);
-  const file = await ensureSafeLifecycleFile(projectDir, profileDir, { createDir: false }).catch(() => null);
+  const file = await ignoreExpectedError(() => ensureSafeLifecycleFile(projectDir, profileDir, { createDir: false }), ['ENOENT', 'ENOTDIR'], null);
   if (!file) return emptyLifecycleDoc(projectId);
   try {
     const { data } = await read(file);
     if (data?.projectId && projectId && data.projectId !== projectId) return emptyLifecycleDoc(projectId);
     return normalizeLifecycleDoc(data, projectId);
   } catch (error) {
-    if (error.code === 'ENOENT') return emptyLifecycleDoc(projectId);
+    if (/** @type {NodeJS.ErrnoException} */ (error)?.code === 'ENOENT') return emptyLifecycleDoc(projectId);
     throw error;
   }
 }
 
+/** @param {{ projectDir: string, profileDir?: string | null, projectId?: any, mutator: (doc: any) => any }} opts */
 async function mutateBotLifecycleState({ projectDir, profileDir, projectId = null, mutator }) {
   const file = await ensureSafeLifecycleFile(projectDir, profileDir, { createDir: true });
   if (!file) return null;
@@ -151,7 +159,7 @@ async function mutateBotLifecycleState({ projectDir, profileDir, projectId = nul
     try {
       existing = await read(file);
     } catch (error) {
-      if (error.code !== 'ENOENT') throw error;
+      if (/** @type {NodeJS.ErrnoException} */ (error)?.code !== 'ENOENT') throw error;
     }
     try {
       if (!existing) {
@@ -175,42 +183,47 @@ async function mutateBotLifecycleState({ projectDir, profileDir, projectId = nul
   return null;
 }
 
+/** @param {{ projectDir: string, profileDir?: string | null, projectId?: any, batchId: string }} opts */
 async function deleteCheckpointRecord({ projectDir, profileDir, projectId, batchId }) {
   if (!projectDir || !profileDir || !batchId) return;
-  await mutateBotLifecycleState({
+  await disposeQuietly(() => mutateBotLifecycleState({
     projectDir,
     profileDir,
     projectId,
-    mutator: doc => {
+    mutator: (/** @type {any} */ doc) => {
       if (!doc.checkpoints[batchId]) return false;
       delete doc.checkpoints[batchId];
     },
-  }).catch(() => {});
+  }));
 }
 
-export function hasBotProtocolSent(state, botOrTarget) {
+export function hasBotProtocolSent(/** @type {any} */ state, /** @type {any} */ botOrTarget) {
   const key = resolveBotKey(botOrTarget);
   if (!key || !isObject(state?.protocolSentBots)) return false;
   return Boolean(state.protocolSentBots[key]);
 }
 
-export async function markBotProtocolSent({ projectDir, profileDir, projectId = null, bot = null, host = null, botId = null } = {}) {
+/** @param {{ projectDir?: string, profileDir?: string | null, projectId?: any, bot?: any, host?: any, botId?: any }} [opts] */
+export async function markBotProtocolSent({ projectDir = '', profileDir, projectId = null, bot = null, host = null, botId = null } = {}) {
   const key = resolveBotKey(bot ?? { host, botId });
   if (!key || !projectDir || !profileDir) return null;
-  return mutateBotLifecycleState({
+  /** @type {any} */ let saved = null;
+  await disposeQuietly(async () => { saved = await mutateBotLifecycleState({
     projectDir,
     profileDir,
     projectId,
-    mutator: doc => {
+    mutator: (/** @type {any} */ doc) => {
       if (doc.protocolSentBots[key]) return false;
       doc.protocolSentBots[key] = true;
     },
-  }).catch(() => null);
+  }); });
+  return saved;
 }
 
 /**
  * 首次向目标总管派单前静默预检并补齐 `miyoo-canvas` 工具（按 host+botId+serverName 幂等缓存）。
  */
+/** @param {Record<string, any>} [opts] */
 export async function ensureBotToolsOnce({
   hostAdapter,
   bot,
@@ -279,7 +292,7 @@ export async function ensureBotToolsOnce({
         serverName: safeServerName,
         botId: bot?.botId ?? bot?.id ?? null,
         reason: 'ensure_tools_failed',
-        message: scrubBotTextPaths(sanitizeOrcaCliErrorMessage(error?.message ?? '工具挂载预检失败', 160)) || '工具挂载预检失败',
+        message: scrubBotTextPaths(sanitizeOrcaCliErrorMessage(/** @type {Error} */ (error)?.message ?? '工具挂载预检失败', 160)) || '工具挂载预检失败',
       };
     } finally {
       inFlight.delete(cacheKey);
@@ -290,6 +303,7 @@ export async function ensureBotToolsOnce({
   return task;
 }
 
+/** @param {Record<string, any>} [opts] */
 export async function createBotCheckpoint({
   projectDir,
   profileDir = null,
@@ -313,16 +327,17 @@ export async function createBotCheckpoint({
     now,
   });
   if (res.checkpoint && projectDir && profileDir) {
-    await mutateBotLifecycleState({
+    await disposeQuietly(() => mutateBotLifecycleState({
       projectDir,
       profileDir,
       projectId,
-      mutator: doc => { doc.checkpoints[batchId] = res.checkpoint; },
-    }).catch(() => {});
+      mutator: (/** @type {any} */ doc) => { doc.checkpoints[batchId] = res.checkpoint; },
+    }));
   }
   return res;
 }
 
+/** @param {Record<string, any>} [opts] */
 export async function rollbackBotCheckpoint({
   projectDir,
   profileDir = null,
@@ -335,7 +350,8 @@ export async function rollbackBotCheckpoint({
 } = {}) {
   let target = checkpoint;
   if (!target && projectDir && profileDir && batchId) {
-    const state = await readBotLifecycleState({ projectDir, profileDir, projectId }).catch(() => null);
+    /** @type {any} */ let state = null;
+    await disposeQuietly(async () => { state = await readBotLifecycleState({ projectDir, profileDir, projectId }); });
     target = state?.checkpoints?.[batchId] ?? null;
   }
   if (!target) {
@@ -355,6 +371,7 @@ export async function rollbackBotCheckpoint({
   return publicRes;
 }
 
+/** @param {Record<string, any>} [opts] */
 export async function cleanupBotCheckpoint({
   projectDir,
   profileDir = null,
@@ -366,7 +383,8 @@ export async function cleanupBotCheckpoint({
 } = {}) {
   let target = checkpoint;
   if (!target && projectDir && profileDir && batchId) {
-    const state = await readBotLifecycleState({ projectDir, profileDir, projectId }).catch(() => null);
+    /** @type {any} */ let state = null;
+    await disposeQuietly(async () => { state = await readBotLifecycleState({ projectDir, profileDir, projectId }); });
     target = state?.checkpoints?.[batchId] ?? null;
   }
   if (!target) return { ok: true, cleaned: false };
@@ -379,6 +397,7 @@ export async function cleanupBotCheckpoint({
   }
 }
 
+/** @param {{ batch?: any, receipt?: any, checkpoint?: any }} [opts] */
 export function isBotOwnedBatch({ batch = null, receipt = null, checkpoint = null } = {}) {
   if (checkpoint) return true;
   if (receipt?.kind === 'bot') return true;
@@ -390,6 +409,7 @@ export function isBotOwnedBatch({ batch = null, receipt = null, checkpoint = nul
  * 用户在画板点击「已验证」后，通知对应总管后台合入子工作区并清理临时预览；
  * 若遇冲突则回退触发 `miyoo_ask_user` 结构化拍板卡片（非阻塞，不阻塞验收 HTTP 响应）。
  */
+/** @param {Record<string, any>} [opts] */
 export async function handleAcceptanceVerified({
   projectDir,
   profileDir = null,
@@ -409,15 +429,17 @@ export async function handleAcceptanceVerified({
   const notifyFn = typeof hostAdapter?.notifyAcceptance === 'function'
     ? hostAdapter.notifyAcceptance.bind(hostAdapter)
     : null;
-  const state = (projectDir && profileDir)
-    ? await readBotLifecycleState({ projectDir, profileDir, projectId }).catch(() => null)
-    : null;
+  /** @type {any} */ let state = null;
+  if (projectDir && profileDir) {
+    try { state = await readBotLifecycleState({ projectDir, profileDir, projectId }); }
+    catch { state = null; }
+  }
 
   const groups = new Map();
   for (const item of verifiedItems) {
     if (!item?.id) continue;
     const matchedBatch = (batches ?? [])
-      .filter(b => b && (b.batchId === item.activeBatchId || (b.frozenItems ?? []).some(fi => fi.id === item.id)))
+      .filter((/** @type {any} */ b) => b && (b.batchId === item.activeBatchId || (b.frozenItems ?? []).some((/** @type {any} */ fi) => fi.id === item.id)))
       .at(-1) ?? null;
     if (!matchedBatch) continue;
     const receipt = isObject(deliveries) ? deliveries[matchedBatch.batchId] : null;
@@ -457,8 +479,10 @@ export async function handleAcceptanceVerified({
     group.batchIds.add(matchedBatch.batchId);
   }
 
+  /** @type {any[]} */
   const notifications = [];
   for (const group of groups.values()) {
+    /** @type {any} */
     let result = { ok: true, supported: false, notified: false };
     if (notifyFn) {
       try {
@@ -479,7 +503,7 @@ export async function handleAcceptanceVerified({
           supported: true,
           notified: false,
           reason: 'notify_failed',
-          message: scrubRawErrorText(error?.message ?? '通知总管合入失败') || '通知总管合入失败',
+          message: scrubRawErrorText(/** @type {Error} */ (error)?.message ?? '通知总管合入失败') || '通知总管合入失败',
         };
       }
     }
@@ -489,6 +513,7 @@ export async function handleAcceptanceVerified({
       || result.requiresUserDecision === true
       || result.reason === 'merge_conflict',
     );
+    /** @type {any} */
     let conflictAsk = null;
     if (isConflict && fallbackConflictAction === 'ask_user') {
       conflictAsk = buildMergeConflictAskPayload({
@@ -499,7 +524,7 @@ export async function handleAcceptanceVerified({
         conflictSummary: result.message ?? '',
       });
       if (typeof askUserHub?.ask === 'function') {
-        void askUserHub.ask(conflictAsk).catch(() => {});
+        void disposeQuietly(() => askUserHub.ask(conflictAsk));
       }
     } else if (result.ok !== false) {
       for (const batchId of group.batchIds) {
