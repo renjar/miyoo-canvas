@@ -18,6 +18,7 @@
     "./layout/spatial-index": "./src/layout/spatial-index.mjs",
     "./live-budget": "./src/live-budget.mjs",
     "./redaction": "./src/redaction.mjs",
+    "./requirement-board": "./src/requirement-board.mjs",
     "./security-constants": "./src/security-constants.mjs",
     "./service-login": "./src/service-login.mjs",
     "./snapshot-css": "./src/snapshot-css.mjs",

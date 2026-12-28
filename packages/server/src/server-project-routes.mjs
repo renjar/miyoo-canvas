@@ -20,6 +20,7 @@ import { buildAuthStateConnectSrc } from './proxy-auth-state.mjs';
 import { enforcePublicProjectAccess } from './public-auth.mjs';
 import { buildCanvasApiResponse, sanitizePublicEditResponseBody } from './public-review-guard.mjs';
 import { handlePublicSyncAnnotations } from './public-sync.mjs';
+import { handleRequirementBoardRoute, matchRequirementBoardRoute } from './requirement-board-api.mjs';
 import { handleScenariosRequest, matchScenariosRoute } from './scenarios-api.mjs';
 import { redactOutboundPayload, verifySameOriginAndPageToken } from './security-gateway.mjs';
 import { handleSurfaceProjectRoutes } from './server-surfaces-routes.mjs';
@@ -352,6 +353,20 @@ export function createProjectRequestHandler({
         miyooHomeDir: capturedMiyooHome,
       });
       return json(response, status, body, headers);
+    }
+    if (matchRequirementBoardRoute(subpath)) {
+      const result = await handleRequirementBoardRoute(request, {
+        subpath,
+        origin,
+        descDir: rt.descDir,
+        isPublicReview: network.isPublicReview,
+        verifyPageToken: rt.verifyPageToken,
+        verifyControlToken: token => validControlToken(token, controlToken),
+        readJson: readJsonBody,
+        knownDirs: [meta.projectDir, resolveEffectiveProfileDir(meta)].filter(Boolean),
+        onUpdated: payload => rt.events.emitRequirementBoard?.(payload),
+      });
+      if (result) return json(response, result.status, result.body, result.headers);
     }
     if (matchConnectProxyRoute(subpath)) {
       const result = await handleConnectProxyRequest(request, {

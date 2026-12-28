@@ -69,25 +69,31 @@ MiYoo Canvas 是嵌入式实时界面画布。画布中的层级结构为：**�
 - 字符串上限（Unicode 码点）
   - `color` ≤ 7。
   - `method` ≤ 16。
-  - `slug` ≤ 24。
+  - `slug`、`snapshot.kpis[].unit` ≤ 24。
   - `services[].id`、`serviceId`、`preview`、`service`、`previewId`、`projectId` ≤ 30。
   - `device`、`theme`、`agentName`、`boards[].device`、`boards[].theme`、`name` ≤ 40。
-  - `options[].id` ≤ 48。
-  - `canvasDir`、`diffHash`、`identityId`、`name`、`mockId`、`boardIds[]`、`boardId`、`ruleId`、`sceneId`、`parent`、`after`、`identity`、`mock`、`agentId`、`boards[].boardId`、`boards[].after`、`boards[].branchOf`、`sectionId`、`sectionIds[]`、`linkId`、`from`、`to`、`planHash`、`id`、`targets[].boardId`、`removeBoardIds[]` ≤ 64。
-  - `services[].label`、`label`、`name`、`targets[].label` ≤ 80。
-  - `title`、`parentTitle`、`boards[].title`、`options[].label` ≤ 120。
-  - `deviceId`、`appId`、`bundleId`、`sceneId`、`targets[].sceneId`、`batchId`、`payloadHash`、`anchorId`、`turnId` ≤ 128。
+  - `options[].id`、`snapshot.kpis[].deltaLabel` ≤ 48。
+  - `canvasDir`、`diffHash`、`identityId`、`name`、`mockId`、`boardIds[]`、`boardId`、`ruleId`、`sceneId`、`parent`、`after`、`identity`、`mock`、`agentId`、`boards[].boardId`、`boards[].after`、`boards[].branchOf`、`sectionId`、`sectionIds[]`、`linkId`、`from`、`to`、`planHash`、`id`、`targets[].boardId`、`removeBoardIds[]`、`iteration`、`snapshot.capturedAt`、`snapshot.kpis[].baselineValue`、`snapshot.kpis[].targetValue`、`snapshot.kpis[].currentValue`、`snapshot.charts[].launchMarker`、`snapshot.charts[].categories[]`、`snapshot.charts[].series[].name` ≤ 64。
+  - `services[].label`、`label`、`name`、`targets[].label`、`snapshotId`、`overview.scopeItems[].id`、`tracking[].id`、`references[].id`、`snapshot.id`、`snapshot.kpis[].id`、`snapshot.charts[].id`、`snapshot.charts[].items[].label` ≤ 80。
+  - `title`、`parentTitle`、`boards[].title`、`options[].label`、`snapshot.label`、`snapshot.windowLabel`、`snapshot.kpis[].label`、`snapshot.charts[].title` ≤ 120。
+  - `deviceId`、`appId`、`bundleId`、`sceneId`、`targets[].sceneId`、`batchId`、`payloadHash`、`anchorId`、`turnId`、`overview.scopeItems[].linkedSceneId`、`overview.scopeItems[].linkedBoardId` ≤ 128。
+  - `overview.scopeItems[].title`、`tracking[].event`、`references[].title` ≤ 160。
   - `description`、`note`、`anchor.text` ≤ 200。
-  - `options[].description` ≤ 240。
+  - `options[].description`、`snapshot.sourceSummary`、`snapshot.charts[].subtitle` ≤ 240。
   - `launchArgs[]`、`targets[].targetKey`、`targets[].route`、`removeTargetKeys[]`、`itemId` ≤ 256。
   - `project`、`miniappDir` ≤ 260。
-  - `description` ≤ 300。
-  - `note`、`question` ≤ 500。
+  - `description`、`overview.goals[]` ≤ 300。
+  - `overview.scopeItems[].summary`、`snapshot.charts[].items[].detail` ≤ 400。
+  - `note`、`question`、`overview.summary`、`tracking[].description` ≤ 500。
   - `services[].origin`、`services[].command`、`serviceOrigin`、`serviceUrl`、`origin`、`aliases[]`、`path`、`anchor.selector`、`anchor.route`、`route`、`scheme`、`entryPath`、`url`、`snapshotSrc`、`targets[].selector`、`results[].id` ≤ 512。
   - `results[].summary`、`expected`、`actual` ≤ 1000。
   - `project` ≤ 1024。
-  - `steps`、`notes` ≤ 2000。
-  - `targets[].itemId` ≤ 2048。
+  - `snapshot.summaryNote` ≤ 1500。
+  - `steps`、`notes`、`snapshot.kpis[].detail` ≤ 2000。
+  - `targets[].itemId`、`references[].url` ≤ 2048。
+  - `tracking[].detail` ≤ 3000。
+  - `overview.background`、`overview.scopeItems[].detail` ≤ 4000。
+  - `overview.notes` ≤ 6000。
   - `cookies` ≤ 16384。
   - `uiTree` ≤ 65536。
 - 容器上限
@@ -120,6 +126,7 @@ MiYoo Canvas 是嵌入式实时界面画布。画布中的层级结构为：**�
   - `targets[]` 深度 ≤ 4、属性数 ≤ 16、字符串长度 ≤ 2048、字节数 ≤ 8192。
   - `results` 深度 ≤ 4、项数 ≤ 64、字节数 ≤ 32768。
   - `options` 深度 ≤ 4、项数 ≤ 8、字节数 ≤ 16384。
+  - `snapshot.charts[].detailRows` 深度 ≤ 3、属性数 ≤ 20、项数 ≤ 120、字符串长度 ≤ 240、字节数 ≤ 65536。
 - stdio 单行 JSON-RPC 请求 ≤ 1048576 字节。超限丢弃该行并返回错误，不影响后续请求。
 <!-- /limits -->
 
@@ -230,3 +237,12 @@ iPhone Air 安全区为推测。iPhone Duo 内外屏沿用旧原型画布取值�
 3. **空白新项目（未指定组件库）**：当用户从零搭建页面且未指定技术栈/组件库时，默认引导按需安装**固定精确版本**的 Astryx 底座（`0.7.28`）与开源 `@zhoujieh/miyoo-design`（通过公开 GitHub Release `.tgz` 分发，可选用内置 `miyoo` / `canvas` 主题或基于 `defineTheme()` 新建项目主题包）：
    - 锁版安装依赖：`@astryxdesign/core@0.7.28`、`@astryxdesign/theme-neutral@0.7.28`、`https://github.com/zhoujieh/miyoo-design/releases/download/miyoo-design-v0.2.0/zhoujieh-miyoo-design-0.2.0.tgz` 及开发依赖 `@astryxdesign/cli@0.7.28`（不留 `^`/`~` 浮动前缀，并在 `astryx.config.mjs` 注册 `integrations: ['@zhoujieh/miyoo-design']`）；
    - 同时为项目生成一份轻量 `DESIGN.md` 红线页（记录所选主题/主色、字阶与圆角规则、组件边界），后续页面开发与修改单均以该 `DESIGN.md` 与 CLI 检索结果为准。
+
+## 12. 需求看板与多期指标快照
+
+项目支持通用需求看板文档（`canvas/requirement-board.json`）与多期指标快照（`canvas/metrics-snapshots.json`）分离存储，互不覆盖：
+
+1. **读取现状**：调用 `miyoo_get_requirement_board` 查看当前看板内容与各期快照摘要；传入 `snapshotId` 可获取单期完整 KPI 与图表数据。
+2. **写入或局部更新需求概览**：调用 `miyoo_upsert_requirement_board`（默认 `merge: true` 局部合并更新，避免误清空未传入的 `overview`、`tracking` 或 `references`；外部链接仅允许 `http:` / `https:`）。
+3. **新增或更新单期数据快照**：调用 `miyoo_upsert_metrics_snapshot({ snapshot })`，按 `snapshot.id` 幂等更新一期快照（保留历史期次，支持 `comparison-bar` / `trend-line` / `distribution-bar` / `funnel` 四类通用图表）。
+4. **刷新机制**：当画布服务在线时，工具优先走本地 HTTP API 写入并通过 SSE 实时刷新所有打开该项目的客户端；服务离线时自动回退原子落盘 `canvas/`。

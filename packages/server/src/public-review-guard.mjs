@@ -98,6 +98,14 @@ export function checkPublicProjectRoute(method, subpath) {
       ? { allowed: true, auth: 'view' }
       : { allowed: false, status: 403 };
   }
+  if (subpath === '/api/requirement-board') {
+    return method === 'GET'
+      ? { allowed: true, auth: 'view' }
+      : { allowed: false, status: 403 };
+  }
+  if (subpath === '/api/requirement-board/metrics') {
+    return { allowed: false, status: 403 };
+  }
   if (subpath === '/api/events') {
     return method === 'GET'
       ? { allowed: true, auth: 'view', rateKey: 'sse' }
