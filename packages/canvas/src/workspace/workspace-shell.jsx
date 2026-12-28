@@ -153,6 +153,7 @@ export function WorkspaceShell({
             id="workspace-panel-canvas"
             aria-label="画布"
             data-hidden-by-right-fullscreen={!drawerLayout && layout.rightOpen && layout.rightPane.fullscreen ? 'true' : undefined}
+            inert={(!drawerLayout && layout.rightOpen && layout.rightPane.fullscreen) || undefined}
           >
             {children}
           </section>
@@ -165,7 +166,7 @@ export function WorkspaceShell({
                   className="workspace-right-restore-btn ui-glass"
                   data-testid="workspace-right-restore-btn"
                   label="展开分屏"
-                  icon={<Glyph name="ChevronsLeft" size={15} />}
+                  icon={<Glyph name="ChevronsLeft" />}
                   onClick={() => layout.setRightCollapsed?.(false)}
                 />
               </Tooltip>

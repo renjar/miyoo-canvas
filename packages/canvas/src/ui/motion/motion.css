@@ -704,8 +704,7 @@ dialog:is(.ui-dialog, .ui-drawer):not([open])::backdrop {
     border-inline-start-width var(--motion-base) var(--ease-out),
     border-inline-start-color var(--motion-base) var(--ease-out);
 }
-.workspace-right-pane[data-resizing="true"],
-.workspace-right-pane[data-fullscreen="true"] {
+.workspace-right-pane[data-resizing="true"] {
   transition: none;
 }
 .workspace-right-restore {

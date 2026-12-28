@@ -429,7 +429,7 @@ test('全局设置头像入口位于左栏底部第一位（展开态与 48px �
   }, React.createElement('div', null, '场景')));
   const [expandedHeader, expandedFooter] = expandedMarkup.split('data-testid="left-nav-footer-icons"');
   assert.doesNotMatch(expandedHeader, /global-settings-trigger/, '顶部 header 不应包含头像入口');
-  assert.match(expandedFooter, /data-testid="comment-author-chip"[\s\S]*global-settings-trigger[\s\S]*workspace-theme-toggle/);
+  assert.match(expandedFooter, /workspace-left-footer-collapse[\s\S]*workspace-theme-toggle[\s\S]*workspace-left-footer-avatar[\s\S]*data-testid="comment-author-chip"[\s\S]*global-settings-trigger/);
 
   const railMarkup = renderToStaticMarkup(React.createElement(WorkspaceLeftNav, {
     title: '测试场景',
@@ -438,7 +438,7 @@ test('全局设置头像入口位于左栏底部第一位（展开态与 48px �
   }, React.createElement('div', null, '场景')));
   const [railHeader, railFooter] = railMarkup.split('data-testid="left-nav-footer-icons"');
   assert.doesNotMatch(railHeader, /global-settings-trigger/, '窄条态顶部 header 不应包含头像入口');
-  assert.match(railFooter, /data-testid="comment-author-chip"[\s\S]*global-settings-trigger[\s\S]*workspace-theme-toggle/);
+  assert.match(railFooter, /workspace-left-footer-collapse[\s\S]*workspace-theme-toggle[\s\S]*workspace-left-footer-avatar[\s\S]*data-testid="comment-author-chip"[\s\S]*global-settings-trigger/);
 
   const shellCss = readFileSync(path.join(canvasRoot, 'src/ui/shell.css'), 'utf8');
   const avatar = blockFor(shellCss, '.review-avatar');

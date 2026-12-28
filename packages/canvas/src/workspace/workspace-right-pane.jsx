@@ -89,7 +89,7 @@ export function WorkspaceRightPane({
       data-testid="workspace-right-pane"
       aria-hidden={collapsed || undefined}
       inert={collapsed || undefined}
-      style={fullscreen ? undefined : { '--workspace-right-width': `${stableWidth}px` }}
+      style={{ '--workspace-right-width': `${stableWidth}px` }}
     >
       {!fullscreen && (
         <div
@@ -161,12 +161,12 @@ export function WorkspaceRightPane({
               renderTrigger={props => (
                 <IconButton
                   {...props}
-                  size="xs"
+                  size="sm"
                   variant="ghost"
                   className="workspace-right-add-btn"
                   data-testid="right-pane-add-btn"
                   label="新建右侧标签"
-                  icon={<Glyph name="Plus" size={14} />}
+                  icon={<Glyph name="Plus" />}
                 />
               )}
             />
@@ -176,25 +176,25 @@ export function WorkspaceRightPane({
           {onToggleCollapsed && (
             <Tooltip content="收起分屏" placement="below" alignment="end" hasHoverIndication={false}>
               <IconButton
-                size="xs"
+                size="sm"
                 variant="ghost"
                 className="workspace-right-collapse-btn"
                 data-testid="right-pane-collapse-btn"
                 label="收起分屏"
-                icon={<Glyph name="ChevronsRight" size={14} />}
+                icon={<Glyph name="ChevronsRight" />}
                 onClick={() => onToggleCollapsed?.()}
               />
             </Tooltip>
           )}
           <Tooltip content={fullscreen ? '恢复分屏' : '铺满中右区'} placement="below" alignment="end" hasHoverIndication={false}>
             <IconButton
-              size="xs"
+              size="sm"
               variant="ghost"
               className="workspace-right-fullscreen-btn"
               data-testid="right-pane-fullscreen-btn"
               label={fullscreen ? '恢复分屏' : '铺满中右区'}
               aria-pressed={fullscreen}
-              icon={<Glyph name={fullscreen ? 'PanelRight' : 'Maximize2'} size={14} />}
+              icon={<Glyph name={fullscreen ? 'Minimize2' : 'Maximize2'} />}
               onClick={() => onToggleFullscreen?.()}
             />
           </Tooltip>
