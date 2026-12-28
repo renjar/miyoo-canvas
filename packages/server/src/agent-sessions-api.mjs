@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
-import { createOrcaTitleResolvers, readAgentSessionsEtag } from './agent-sessions-view.mjs';
-export { createOrcaTitleResolvers, readAgentSessionsEtag };
+import { createOrcaTitleResolvers } from './agent-sessions-view.mjs';
+export { createOrcaTitleResolvers };
 import {
   AGENT_SESSIONS_FILENAME,
   bindGroupSession,

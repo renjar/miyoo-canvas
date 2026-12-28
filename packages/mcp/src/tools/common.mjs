@@ -8,10 +8,8 @@ import { ignoreExpectedError, isExpectedErrorCode } from '@miyoo/schema/errors';
 import { CORE_CREDENTIAL_KEY_TOKENS } from '@miyoo/schema/redaction';
 import { localRequest, readRecentProjects, samePath } from '@miyoo/server/control';
 import { deriveBaseSlug, isValidSlug, profileDirFor, projectIdFor, resolveProjectLocation, resolveSafeLocalProfileDir, within } from '@miyoo/server/project-location';
-import { createSerialQueue, expectedOrcaAgentId, isPlainObject } from '@miyoo/server/runtime-utils';
+import { expectedOrcaAgentId, isPlainObject } from '@miyoo/server/runtime-utils';
 import { logMcpStderr } from '../stderr-log.mjs';
-
-export { createSerialQueue };
 
 export const MAX_STDIN_LINE_BYTES = 1024 * 1024;
 const DEFAULT_CONTAINER_LIMITS = {

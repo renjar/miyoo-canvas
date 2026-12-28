@@ -35,10 +35,6 @@ export function normalizeMediaMime(raw) {
   return raw.split(';', 1)[0].trim().toLowerCase();
 }
 
-export function mediaExtForMime(rawMime) {
-  return MEDIA_MIME_SPECS[normalizeMediaMime(rawMime)]?.ext ?? null;
-}
-
 const mediaPath = (id, ext = 'mp4') => id.toLowerCase() + '.' + ext;
 
 export class MediaError extends Error {

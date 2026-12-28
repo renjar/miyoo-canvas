@@ -477,51 +477,6 @@ test('[持久化] #71 useChangeSheet 支持连发排队（isDirect 不被 waitin
   assert.equal(recallCalls[1].headers['If-Match'], '"e3"');
 });
 
-test('#71 S6 UnifiedStateBadge 使用 role="img" 与 aria-label（无可见文字），内部 SVG 保持 aria-hidden', async () => {
-  const { UnifiedStateBadge } = await loadBundledModule('src/inspector/change-state-badge.jsx');
-  const batchesById = new Map([
-    ['b-q', { batchId: 'b-q', status: 'notified', agentId: 'codex-1', agentLabel: 'Codex' }],
-    ['b-p', { batchId: 'b-p', status: 'acked', agentId: 'claude-1', agentLabel: 'Claude' }],
-    ['b-d', { batchId: 'b-d', status: 'done', agentId: 'claude-1', agentLabel: 'Claude' }],
-  ]);
-  const agentsById = new Map([
-    ['claude-1', { agentId: 'claude-1', label: 'Claude', brand: 'claude', color: '#D97706' }],
-  ]);
-
-  const cases = [
-    {
-      expectedLabel: '排队中',
-      item: resolveUnifiedChangeItemState(
-        { id: 'comment:q', kind: 'comment', sceneId: 'cart', status: 'notified', activeBatchId: 'b-q' },
-        { batchesById, agentsById },
-      ),
-    },
-    {
-      expectedLabel: '处理中',
-      item: resolveUnifiedChangeItemState(
-        { id: 'comment:p', kind: 'comment', sceneId: 'cart', status: 'acked', activeBatchId: 'b-p' },
-        { batchesById, agentsById },
-      ),
-    },
-    {
-      expectedLabel: '待验证',
-      item: resolveUnifiedChangeItemState(
-        { id: 'comment:d', kind: 'comment', sceneId: 'cart', status: 'done', revision: 1, deliveredRevision: 1, activeBatchId: 'b-d' },
-        { batchesById, agentsById },
-      ),
-    },
-  ];
-
-  for (const { item, expectedLabel } of cases) {
-    const html = renderToStaticMarkup(React.createElement(UnifiedStateBadge, { item }));
-    assert.match(html, new RegExp(`^<span[^>]*role="img"[^>]*aria-label="${expectedLabel}"`));
-    assert.doesNotMatch(html, /^<span[^>]*aria-hidden="true"/);
-    assert.match(html, /<svg[^>]*aria-hidden="true"/);
-    const textOnly = html.replace(/<[^>]+>/g, '').trim();
-    assert.equal(textOnly, '', '徽章不应渲染任何可见文字');
-  }
-});
-
 test('#71 S7 前后端 resolveUnifiedChangeItemState 四态与 recallable 输出逐项一致', () => {
   const batchesById = new Map([
     ['b-notified', { batchId: 'b-notified', status: 'notified', agentId: 'codex-1', agentLabel: 'Codex', frozenAt: '2026-12-14T10:00:00.000Z' }],

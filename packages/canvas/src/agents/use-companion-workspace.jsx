@@ -27,6 +27,7 @@ import {
   observeWorkspaceChrome, projectWorldPointToScreen, resolveActiveTargetPinSuppression, shouldSyncCompanionAnchor,
 } from './companion-anchor-dom.mjs';
 
+/** @public */
 export { buildFreeCanvasPromptPayload, ensureAnchorCropAttached, resolveChangeItemLocateAction, resolveRestoreTrustDomain, undoPendingStyleItems };
 
 export function restoreAnchorWithCrossRouteReplay(options = {}) {

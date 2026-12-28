@@ -3,7 +3,6 @@ import {
   BOARD_HEADING_HEIGHT,
   computeAutoPosition as sharedComputeAutoPosition,
   computeLayoutAvoidance,
-  DEFAULT_MAX_BOARDS_PER_ROW,
   devicePresets,
   mergeSectionAutoExpand,
   resolveBoardSize,
@@ -14,7 +13,6 @@ import {
 export const COL_GAP = STANDARD_COL_GAP;
 export const ROW_GAP = STANDARD_ROW_GAP;
 export const HEADING_HEIGHT = BOARD_HEADING_HEIGHT;
-export const MAX_BOARDS_PER_ROW = DEFAULT_MAX_BOARDS_PER_ROW;
 export const DEVICE_PRESETS = devicePresets;
 
 export { computeLayoutAvoidance, mergeSectionAutoExpand, resolveBoardSize };

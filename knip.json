@@ -1,0 +1,86 @@
+{
+  "$schema": "https://unpkg.com/knip@6/schema.json",
+  "exclude": [
+    "duplicates"
+  ],
+  "ignore": [
+    "dist/**",
+    "packages/*/dist/**",
+    ".artifacts/**",
+    "apps/site/**",
+    "probes/**",
+    "examples/**",
+    "assets/**"
+  ],
+  "ignoreExportsUsedInFile": true,
+  "workspaces": {
+    ".": {
+      "entry": [
+        "scripts/*.mjs",
+        "scripts/*.test.mjs",
+        "astryx.config.mjs"
+      ],
+      "ignoreDependencies": [
+        "@astryxdesign/cli",
+        "@astryxdesign/theme-stone",
+        "esbuild",
+        "oxlint"
+      ],
+      "ignoreBinaries": [
+        "say",
+        "afconvert"
+      ]
+    },
+    "packages/schema": {
+      "entry": [
+        "test/**/*.test.mjs"
+      ]
+    },
+    "packages/canvas": {
+      "entry": [
+        "src/workspace.jsx",
+        "src/review/voice-browser-stt-worker.mjs",
+        "check-verbatim.mjs",
+        "audit/*.mjs",
+        "audit/*.jsx",
+        "test/**/*.test.mjs"
+      ],
+      "ignoreDependencies": [
+        "linkedom"
+      ]
+    },
+    "packages/server": {
+      "entry": [
+        "src/bridge/index.js",
+        "test/**/*.test.mjs"
+      ],
+      "ignoreDependencies": [
+        "esbuild"
+      ]
+    },
+    "packages/mcp": {
+      "entry": [
+        "test/**/*.test.mjs",
+        "test/helpers/*.mjs"
+      ],
+      "ignoreDependencies": [
+        "esbuild"
+      ],
+      "ignoreUnresolved": [
+        "./server.mjs"
+      ]
+    },
+    "packages/plugin": {
+      "entry": [
+        "src/update-runner.mjs",
+        "panels/panel.tsx",
+        "panels/panel.check.ts",
+        "test/**/*.test.mjs"
+      ],
+      "ignoreDependencies": [
+        "esbuild",
+        "orca"
+      ]
+    }
+  }
+}

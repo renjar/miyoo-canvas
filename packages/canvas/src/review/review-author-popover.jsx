@@ -1,6 +1,6 @@
 import React, { useEffect, useId, useRef, useState } from 'react';
 import { Glyph } from '../ui/icons';
-import { Button, FormField, FormLayout, HStack, IconButton, Popover, Text, TextInput, VStack } from '../ui/controls';
+import { Button, FormField, FormLayout, HStack, IconButton, Text, TextInput, VStack } from '../ui/controls';
 import { PRESET_PORTRAITS } from './review-portraits.mjs';
 import { AVATAR_ACCEPT, avatarSourceOf, normalizeAuthorName } from './review-author.mjs';
 import { agentDisplayColor } from '../agents/agent-palette.mjs';
@@ -142,40 +142,4 @@ export function ReviewAuthorEditor({
         onClick={() => { setError(''); onResetAvatar(); }} />
     </HStack>}
   </VStack>;
-}
-
-export function ReviewAuthorPopover({
-  profile,
-  onChangeName,
-  onSelectPreset,
-  onUploadFile,
-  onResetAvatar,
-  triggerLabel = '设置评论作者与头像',
-  placement = 'below',
-  alignment = 'end',
-  showNameInTrigger = false,
-  disabled = false,
-  defaultName = '我',
-}) {
-  const [open, setOpen] = useState(false);
-  const [error, setError] = useState('');
-  const name = normalizeAuthorName(profile?.name, defaultName);
-  const avatar = profile?.avatar;
-
-  return <Popover label={triggerLabel} placement={placement} alignment={alignment} width={276}
-    isOpen={open} onOpenChange={next => { setOpen(next); if (!next) setError(''); }}
-    content={open && <ReviewAuthorEditor profile={profile} onChangeName={onChangeName}
-      onSelectPreset={onSelectPreset} onUploadFile={onUploadFile} onResetAvatar={onResetAvatar}
-      disabled={disabled} error={error} onErrorChange={setError} defaultName={defaultName} />}>
-    {showNameInTrigger ? <Button size="sm" variant="ghost" className="review-author-trigger"
-      aria-label={triggerLabel} title={triggerLabel}>
-      <HStack gap={0.5} align="center">
-        <ReviewAvatar name={name} avatar={avatar} size={20} />
-        <Text size="sm">{name}</Text>
-        <Glyph name="Pencil" size={16} />
-      </HStack>
-    </Button> : <IconButton size="sm" variant="ghost" className="review-author-trigger"
-      label={triggerLabel} tooltip={triggerLabel}
-      icon={<ReviewAvatar name={name} avatar={avatar} size={16} />} />}
-  </Popover>;
 }

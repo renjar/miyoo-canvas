@@ -243,7 +243,5 @@ const defaultDriverRegistry = createLiveAttachDriverRegistry();
 export const registerLiveAttachDriver = defaultDriverRegistry.registerLiveAttachDriver;
 export const getLiveAttachDriver = defaultDriverRegistry.getLiveAttachDriver;
 export const unregisterLiveAttachDriver = defaultDriverRegistry.unregisterLiveAttachDriver;
+/** @public */
 export const listLiveAttachDrivers = defaultDriverRegistry.listLiveAttachDrivers;
-export const attachNativeSurface = defaultDriverRegistry.attachBoard;
-export const detachNativeSurface = defaultDriverRegistry.detachBoard;
-export const getActiveNativeSession = defaultDriverRegistry.getActiveSession;

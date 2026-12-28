@@ -27,10 +27,29 @@ const SOURCE_EXT_RE = /\.(?:mjs|js|jsx|ts|tsx)$/;
 const HARDCODED_SCHEMA_VERSION_RE = /['"]?schemaVersion['"]?\s*:\s*['"]0\.\d+(?:\.\d+)?['"]/g;
 const READ_SRC_CALL_RE = /\breadFile(?:Sync)?\s*\([^;\n)]*(?:src\/|\.\.\/(?:packages\/)?(?:canvas|server|mcp|plugin|schema)\/src\/|\.(?:css|jsx|tsx)\b)/;
 const REGEX_ASSERT_RE = /assert\.(?:match|doesNotMatch)\s*\(|\.match\s*\(|\.test\s*\(/;
+const OUTPUT_FILES_TEXT_RE = /\boutputFiles\s*\[\s*0\s*\]\s*\.\s*text\b/;
+const OUTPUT_FILES_VAR_RE = /\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*[^;\n]*\boutputFiles\s*\[\s*0\s*\]\s*\.\s*text\b/g;
 const SKIP_ONLY_RE = /\b(?:test|it|describe)\s*\.\s*(?:skip|only)\s*\(/;
 const EXEMPT_SOURCE_READ_BASENAMES = new Set(['design-tokens.test.mjs']);
 const BARE_TAG_SELECTOR_RE = /^(?:button|a|input|span|div)$/i;
 const QUERY_FOCUS_CALL_RE = /\bquerySelector(?:All)?(?:\?\.)?\s*\(\s*(['"`])([^'"`]+)\1\s*\)[^;\n]{0,40}\.focus(?:\?\.)?\s*\(/g;
+
+function findEsbuildOutputTextMatchViolations(code, rel) {
+  if (!OUTPUT_FILES_TEXT_RE.test(code)) return [];
+  const clean = code.replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, ' ');
+  const targets = ['(?:[A-Za-z_$][\\w$]*\\.)?outputFiles\\s*\\[\\s*0\\s*\\]\\s*\\.\\s*text'];
+  for (const m of clean.matchAll(OUTPUT_FILES_VAR_RE)) {
+    targets.push(m[1].replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+  }
+  const targetGroup = `(?:${targets.join('|')})`;
+  const directAssertRe = new RegExp(`assert\\.(?:match|doesNotMatch)\\s*\\(\\s*${targetGroup}\\b`);
+  const methodMatchRe = new RegExp(`\\b${targetGroup}\\s*\\.\\s*(?:includes|match)\\s*\\(`);
+  const regexTestVarRe = new RegExp(`\\.test\\s*\\(\\s*${targetGroup}\\s*\\)`);
+  if (directAssertRe.test(clean) || methodMatchRe.test(clean) || regexTestVarRe.test(clean)) {
+    return [`[行为测试] 禁止借 esbuild outputFiles[0].text 做正则或 includes 匹配绕过源码断言（仅允许 base64 动态执行/渲染）：${rel}`];
+  }
+  return [];
+}
 
 export function findBareQueryFocusViolations(code, rel) {
   const clean = code.replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, ' ');
@@ -549,6 +568,11 @@ export function checkCodeRules(
       && text.split(/\r?\n/).some(line => READ_SRC_CALL_RE.test(line))
     ) {
       foundSourceReadTests.add(rel);
+    }
+
+    // 2e) Ban esbuild outputFiles[0].text regex/includes bypasses (hard block)
+    if (!rel.startsWith('scripts/')) {
+      errors.push(...findEsbuildOutputTextMatchViolations(text, rel));
     }
   }
 

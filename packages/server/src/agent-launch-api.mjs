@@ -109,10 +109,6 @@ export function buildBudgetedLaunchChangePrompt({
   return { prompt, includedItems, omittedItems };
 }
 
-export function buildLaunchChangePrompt({ projectName = null, items = [], maxChars = MAX_LAUNCH_PROMPT_CHARS } = {}) {
-  return buildBudgetedLaunchChangePrompt({ projectName, items, maxChars }).prompt;
-}
-
 /**
  * 构建画布反向新建 Agent 会话与动态目录查询 HTTP 路由处理器。
  */

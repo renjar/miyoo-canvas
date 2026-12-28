@@ -6,6 +6,7 @@ import {
   resolveEffectiveSafeAreaMode,
 } from '@miyoo/schema/container';
 
+/** @public */
 export {
   SAFE_AREA_MODES,
   isAppFullscreenActive,

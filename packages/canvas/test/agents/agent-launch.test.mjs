@@ -105,8 +105,6 @@ test('[持久化] #101 agent-launch-model 偏好持久化、动态选中解析�
 
 test('#133 统一轻量悬浮面板 AgentPickerPanel、Adapter 抽象、视口定位与右侧工具栏纯 Agent 入口验证', async () => {
   const pickerMod = await loadBundledModule('src/agents/agent-picker-popover.jsx', { shimReactDom: true });
-  const toolbarEntryMod = await loadBundledModule('src/agents/agent-toolbar-entry.jsx', { shimReactDom: true });
-  const sendPickerMod = await loadBundledModule('src/agents/agent-send-picker.jsx', { shimReactDom: true });
   const adapterMod = await loadBundledModule('src/agents/agent-catalog-adapter.mjs');
   const mgrMod = await loadBundledModule('src/agents/agent-session-manager.jsx', { shimReactDom: true });
   const launchModelMod = await loadBundledModule('src/agents/agent-launch-model.mjs');
@@ -311,33 +309,7 @@ test('#133 统一轻量悬浮面板 AgentPickerPanel、Adapter 抽象、视口�
   assert.match(linkViewHtml, /未关联会话/);
   assert.match(linkViewHtml, /关联到「支付流程」/);
 
-  // 2. 右侧工具栏纯 Agent 连接入口：无数字角标、无多头像堆叠、单图标 + 工作态复用 AgentAuroraGlow
-  const idleEntryHtml = renderToStaticMarkup(React.createElement(toolbarEntryMod.AgentToolbarEntry, {
-    connected: true,
-    agents: [],
-    launchState: baseLaunchState,
-  }));
-  assert.match(idleEntryHtml, /data-testid="agent-toolbar-trigger"/);
-  assert.match(idleEntryHtml, /agent-placeholder-circle/);
-  assert.match(idleEntryHtml, /data-miyoo-avatar=""/);
-  assert.doesNotMatch(idleEntryHtml, /astryx-button/);
-  assert.doesNotMatch(idleEntryHtml, /change-sheet-trigger-count|data-agent-toolbar-aurora/);
-
-  const workingEntryHtml = renderToStaticMarkup(React.createElement(toolbarEntryMod.AgentToolbarEntry, {
-    connected: true,
-    agents: [
-      { agentId: 'a1', agentType: 'claude', name: 'Claude', working: false, lastActiveAt: '2026-12-17T06:00:00Z' },
-      { agentId: 'a2', agentType: 'codex', name: 'Codex', working: true, lastActiveAt: '2026-12-17T07:00:00Z' },
-    ],
-    launchState: baseLaunchState,
-  }));
-  const avatars = [...workingEntryHtml.matchAll(/data-agent-avatar="([^"]+)"/g)].map(m => m[1]);
-  assert.deepEqual(avatars, ['a2'], '工具栏 Agent 入口仅展示单个最近/工作中的 Agent 图标');
-  assert.match(workingEntryHtml, /data-agent-toolbar-aurora="true"/, '工作态复用 AgentAuroraGlow 光效');
-  assert.match(workingEntryHtml, /data-aurora-variant="toolbar"/);
-  assert.doesNotMatch(workingEntryHtml, /change-sheet-trigger-count/, '工具栏 Agent 入口不展示修改单数字角标');
-
-  // 3. 确认已彻底移除居中模态弹窗 Dialog、悬浮面板跟随主题无硬编码暗色、单行无双层叠色
+  // 2. 确认已彻底移除居中模态弹窗 Dialog、悬浮面板跟随主题无硬编码暗色、单行无双层叠色
   const fs = await import('node:fs/promises');
   const presenceCss = await fs.readFile(new URL('../../src/ui/agent-presence.css', import.meta.url), 'utf8');
   const pickerCssSlice = presenceCss.slice(
@@ -358,7 +330,6 @@ test('#133 统一轻量悬浮面板 AgentPickerPanel、Adapter 抽象、视口�
   assert.match(pickerCssSlice, /\.effort-elastic-track-hit\s*\{[\s\S]*padding-inline:\s*10px;/, '滑块容器左右应留足内边距避免贴边');
   assert.match(pickerCssSlice, /\.agent-picker-session-row-wrap\[data-target-selected="true"\]\s*\{[\s\S]*background:\s*var\(--fill-selected\)/);
   assert.match(pickerCssSlice, /\.agent-picker-session-row-wrap\s+\.agent-picker-session-row:is\(:hover,\s*:focus-visible,\s*\[data-highlighted\],\s*\[data-target-selected="true"\]\)\s*\{[\s\S]*background:\s*transparent/);
-  assert.equal(typeof sendPickerMod.AgentSendPicker, 'function');
 
   // 4. 已连接会话列表不渲染场景标签、无勾选图标、且 Tooltip 过滤已包含的场景名
   const dedupSessionsHtml = renderToStaticMarkup(React.createElement(pickerMod.AgentPickerPanel, {

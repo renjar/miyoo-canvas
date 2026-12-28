@@ -139,6 +139,7 @@ export function computeAvatarLookOffset({
   };
 }
 
+/** @public */
 export const computeMiyooLookOffset = computeAvatarLookOffset;
 
 /**

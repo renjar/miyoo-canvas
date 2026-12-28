@@ -89,7 +89,7 @@
 | `src/opaque-frame-link.mjs` | 964f9a0667d26dc0faa5e57725490cc2442b874a61016e209684b9e2671d4ceb | 未拷 | — | 原登录、宿主或嵌入页相关逻辑 | 2026-12-09 |
 | `src/opaque-frame-link.test.mjs` | 4a7b04556e0f0a02754c22447f137ebb4496a6d3827978f3a3d2f4e575ba44df | 未拷 | — | 旧运行时测试或数据约定 | 2026-12-09 |
 | `src/opening-page.test.cjs` | de7ed8305558c1b365794e0962f4e7ba6e6caa68b77a39ab79bc11167923f105 | 未拷 | — | 旧运行时测试或数据约定 | 2026-12-09 |
-| `src/preview-dialog.jsx` | af26d9a32b19ba1aa25f53d62cee03a68ed0ab8700655e668ac67032452148bd | 改造 | `packages/canvas/src/workspace/preview-dialog.jsx` | 沿用对话框布局与底部操作区，用于自定义画板尺寸 | 2026-12-09 |
+| `src/preview-dialog.jsx` | af26d9a32b19ba1aa25f53d62cee03a68ed0ab8700655e668ac67032452148bd | 已移除 | — | 无生产引用死代码，已于 Wave 1C 清理 | 2026-12-28 |
 | `src/preview-recording-local.js` | ec426cd8e9e862a887df97458d9d7a0131166fc49c9402b8bcb6c383cdee750a | 未拷 | — | 评审、标注编辑、录制或回放相关 | 2026-12-09 |
 | `src/profile-obstruction.mjs` | b47d3eac8cc8826e790d4ac52fc0b3808fa4ffeb619423965beaba6d4a5edcae | 未拷 | — | 原登录、宿主或嵌入页相关逻辑 | 2026-12-09 |
 | `src/profile-obstruction.test.mjs` | 103e8f4530b26e865ef7bef0cc947d6cbc5d2f04a407bac68d3da07740705300 | 未拷 | — | 旧运行时测试或数据约定 | 2026-12-09 |
@@ -152,7 +152,6 @@
 - `packages/canvas/src/inspector/change-sheet-row.jsx`
 - `packages/canvas/src/inspector/change-sheet-trigger.jsx`
 - `packages/canvas/src/inspector/change-sheet-visibility.mjs`
-- `packages/canvas/src/inspector/change-state-badge.jsx`
 - `packages/canvas/src/inspector/draft-playback.mjs`
 - `packages/canvas/src/inspector/style-drafts.jsx`
 - `packages/canvas/src/inspector/unified-change-sheet.css`
@@ -231,7 +230,6 @@
 - `packages/canvas/src/flow/edge-geometry.mjs`
 - `packages/canvas/src/flow/edge-routing.mjs`
 - `packages/canvas/src/flow/expand-board-model.mjs`
-- `packages/canvas/src/flow/flow-layout.mjs`
 - `packages/canvas/src/flow/flow-links-model.mjs`
 - `packages/canvas/src/flow/use-expand-board.jsx`
 - `packages/canvas/src/flow/use-flow-links.jsx`
@@ -261,8 +259,6 @@
 - `packages/canvas/src/agents/agent-launch-model.mjs`
 - `packages/canvas/src/agents/agent-picker-popover.jsx`
 - `packages/canvas/src/agents/agent-picker-views.jsx`
-- `packages/canvas/src/agents/agent-send-picker.jsx`
-- `packages/canvas/src/agents/agent-toolbar-entry.jsx`
 - `packages/canvas/src/agents/effort-elastic-slider.jsx`
 - `packages/canvas/src/agents/use-agent-launch.jsx`
 - `packages/canvas/src/agents/agent-palette.mjs`

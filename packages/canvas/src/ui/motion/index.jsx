@@ -4,10 +4,12 @@ import { animate as animateMotionValue, AnimatePresence, LayoutGroup, motion, us
 import { BOARD_SWAP_SPRING, createWorldSpringController } from './spring-world.mjs';
 import './motion.css';
 
+/** @public */
 export {
   SETTINGS_MOTION_SPEC,
   SettingsCategoryStage,
 } from './settings-stack.jsx';
+/** @public */
 export { animateMotionValue, AnimatePresence, BOARD_SWAP_SPRING, createWorldSpringController, LayoutGroup, motion, useMotionValue, useReducedMotion, useSpring, useTransform };
 
 export const SHARED_LAYOUT_SPRING = {
@@ -20,6 +22,7 @@ export const SHARED_LAYOUT_SPRING = {
 /**
  * Motion 官方共享布局表面原语（统一在 ui/motion 内管理内联 borderRadius 以支持 FLIP 反缩放校正）。
  */
+/** @public */
 export function SharedLayoutSurface({
   as = 'div',
   layoutId,
@@ -50,6 +53,7 @@ export function SharedLayoutSurface({
 /**
  * 统一 fixed 浮层共享布局根（LayoutGroup + layoutRoot），供单 Portal 内跨态一对一 layoutId 交棒。
  */
+/** @public */
 export function SharedLayoutOverlayRoot({ id, className, children }) {
   return (
     <LayoutGroup id={id}>
@@ -396,6 +400,7 @@ export function Collapse({ open, children, ...props }) {
   </div>;
 }
 
+/** @public */
 export function Crossfade({ as: Element = 'div', children, ...props }) {
   return <Element data-motion-crossfade="" {...props}>{children}</Element>;
 }
@@ -505,11 +510,13 @@ export function animateCamera(adapter, target, frame, surface, done = () => {}, 
   frame.current = requestAnimationFrame(paint);
 }
 
+/** @public */
 export const sortablePosition = (offset, transition) => ({
   transform: offset ? `translate3d(0, ${offset.y}px, 0)` : undefined,
   transition: transition && !reducedMotion() ? 'transform var(--motion-base) var(--ease-in-out)' : undefined,
 });
 
+/** @public */
 export function useSelectionMarker(region, selected) {
   const previous = useRef(null);
   useLayoutEffect(() => {

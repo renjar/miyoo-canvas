@@ -217,6 +217,7 @@ export function insertMarkdownAtCaret(editor, text, source, doc = typeof documen
   return true;
 }
 
+/** @public */
 export function measureEditorNaturalWidth(node) {
   if (!node) return 0;
   const prevWidth = node.style.width;

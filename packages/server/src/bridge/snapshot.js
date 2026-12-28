@@ -4,7 +4,6 @@ import {
   isSafeImageDataUrl,
   isSnapshotDirtyReason,
   replaceCssUrls,
-  SNAPSHOT_DIRTY_REASONS,
   snapshotToken,
   TRANSPARENT_PIXEL,
 } from '@miyoo/schema/snapshot-css';
@@ -23,7 +22,6 @@ export {
   isSafeImageDataUrl,
   replaceCssUrls,
   shouldProxyExternalUrl,
-  SNAPSHOT_DIRTY_REASONS,
   TRANSPARENT_PIXEL,
 };
 

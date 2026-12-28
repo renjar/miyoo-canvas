@@ -39,6 +39,7 @@ const NOOP_SUBSCRIBE = () => () => {};
 const MORPH_SPRING = { type: 'spring', stiffness: 420, damping: 34, mass: 0.75 };
 const ICON_MORPH_SPRING = { type: 'spring', stiffness: 460, damping: 28, mass: 0.65 };
 
+/** @public */
 export { COMPANION_CHROME_SELECTORS, readCompanionChromeRects, resolveCompanionPillAvatarStatus, resolveCompanionRingStatus };
 
 /**

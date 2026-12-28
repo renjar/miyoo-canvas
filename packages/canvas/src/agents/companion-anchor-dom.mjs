@@ -2,6 +2,7 @@ import { deriveBoardPointFromAnchor } from '@miyoo/schema/element-anchor';
 import { PIN_DROP_CENTER_OFFSET, canvasAnchorStore, projectBoardRectToScreen } from '../canvas/canvas-anchor-store.mjs';
 import { canvasCameraStore, worldRectToScreen, worldToScreen } from '../canvas/canvas-camera-store.mjs';
 import { COMPANION_ANCHOR_KINDS, isSceneLevelAvatarPin, resolveActiveTargetPinSuppression } from './companion-entry-model.mjs';
+/** @public */
 export { isSceneLevelAvatarPin, resolveActiveTargetPinSuppression };
 
 function escapeAttr(value) {

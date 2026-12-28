@@ -545,13 +545,15 @@ test('全局设置头像入口位于左栏底部第一位（展开态与 48px �
   assert.equal(avatar.get('flex'), 'none');
 });
 
-test('右侧工具栏首分组包含顶部纯 Agent 入口与正下方按需独立修改单入口', async () => {
+test('右侧工具栏首分组包含顶部 Agent 槽位与正下方按需独立修改单入口', async () => {
   const { CanvasToolbar } = await loadComponent('src/canvas/canvas-toolbar.jsx');
-  const { AgentToolbarEntry } = await loadComponent('src/agents/agent-toolbar-entry.jsx');
   const { ChangeSheetToolbarButton, ChangeSheetTriggerPill } = await loadComponent('src/inspector/unified-change-sheet.jsx');
-  const agentEntry = React.createElement(AgentToolbarEntry, {
-    connected: true,
-    agents: [{ agentId: 'claude-1', name: 'Claude Code', brand: 'claude', working: false }],
+  const agentEntry = React.createElement('button', {
+    type: 'button',
+    className: 'ui-tool-button agent-toolbar-trigger',
+    'data-testid': 'agent-toolbar-trigger',
+    'data-layout': 'toolbar',
+    'data-connected': 'true',
   });
   const sheetBtn = React.createElement(ChangeSheetToolbarButton, {
     count: 3,
@@ -577,12 +579,6 @@ test('右侧工具栏首分组包含顶部纯 Agent 入口与正下方按需独�
   assert.match(sheetButtonMarkup, /data-glyph="ListTodo"[^>]*data-glyph-size="20"/, '右侧工具栏修改单图标应为 ListTodo 且统一为 20×20');
   assert.doesNotMatch(sheetButtonMarkup, /change-sheet-trigger-count/, '右侧工具栏修改单入口不应渲染数字角标');
   assert.equal(renderToStaticMarkup(React.createElement(ChangeSheetToolbarButton, { count: 0 })), '', '无待发/回退条目时独立修改单入口完全隐藏');
-  const disconnectedToolbar = renderToStaticMarkup(React.createElement(AgentToolbarEntry, {
-    connected: false,
-    agents: [],
-  }));
-  assert.match(disconnectedToolbar, /data-connected="false"/);
-  assert.doesNotMatch(disconnectedToolbar, /workspace-connection-label/);
   const sheetCss = readFileSync(path.join(canvasRoot, 'src/inspector/unified-change-sheet.css'), 'utf8');
   const popoverLayer = blockFor(sheetCss, '.change-sheet-popover-layer');
   assert.match(popoverLayer.get('right') ?? '', /--workspace-toolbar-width/);

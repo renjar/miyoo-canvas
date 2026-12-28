@@ -7,6 +7,7 @@ import {
 } from '@miyoo/schema/layout';
 import { boardAlignment, boardDragPosition, constrainDragDelta, snapBoardDrag } from './canvas-guides.mjs';
 
+/** @public */
 export {
   boardsCapturedBySectionRect,
   classifySectionDrawCapture,
@@ -42,15 +43,21 @@ export {
   SECTION_DRAW_MIN_HEIGHT,
   SECTION_DRAW_MIN_WIDTH,
   SECTION_GAP,
+/** @public */
   SECTION_MAX_RADIUS,
+/** @public */
   SECTION_MIN_HEIGHT,
+/** @public */
   SECTION_MIN_RADIUS,
+/** @public */
   SECTION_MIN_WIDTH,
   SECTION_PADDING,
   SECTION_TOP_INSET,
   sectionContentBounds,
   sectionParentOrigin,
+/** @public */
   UNGROUPED_ID,
+/** @public */
   unionRects,
 } from '@miyoo/schema/layout';
 

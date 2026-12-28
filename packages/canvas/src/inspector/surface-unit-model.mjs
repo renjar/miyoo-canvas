@@ -13,16 +13,6 @@ import {
 } from '@miyoo/schema/surface-model';
 
 export const LENGTH_UNITS = Object.freeze([...SURFACE_UNITS, '%']);
-export const NATIVE_SURFACE_UNITS = Object.freeze(['rpx', 'pt', 'dp', 'vp']);
-
-export const UNIT_LABELS = Object.freeze({
-  px: 'px',
-  rpx: 'rpx',
-  pt: 'pt',
-  dp: 'dp',
-  vp: 'vp',
-  '%': '%',
-});
 
 export const UNIT_STEPS = Object.freeze({
   px: Object.freeze({ step: 1, shift: 10 }),

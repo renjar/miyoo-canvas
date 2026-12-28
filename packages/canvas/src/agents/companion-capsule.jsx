@@ -27,9 +27,11 @@ import { SlashCommandMenu, useSlashCommandTrigger } from './slash-command-menu';
 
 const EMPTY = Object.freeze([]);
 export const CAPSULE_EXPANDED_WIDTH = 368;
+/** @public */
 export const CAPSULE_SINGLE_ROW_HEIGHT = 44;
 export const SLASH_MENU_TOP_FLIP_THRESHOLD = 240;
 
+/** @public */
 export {
   CAPSULE_COLLAPSE_HYSTERESIS_PX,
   CAPSULE_COLLAPSE_HYSTERESIS_RATIO,
@@ -48,6 +50,7 @@ const HEIGHT_EASE_TRANSITION = { duration: 0.18, ease: MOTION_EASE.out };
 /**
  * 决定 `/` 斜杠命令菜单的弹出方向：胶囊靠近视口顶部（top < 240px）时自动翻转向下展开，避免被顶边裁切。
  */
+/** @public */
 export function resolveSlashMenuPlacement(rect, threshold = SLASH_MENU_TOP_FLIP_THRESHOLD) {
   if (rect && Number.isFinite(rect.top) && rect.top < threshold) {
     return 'bottom';

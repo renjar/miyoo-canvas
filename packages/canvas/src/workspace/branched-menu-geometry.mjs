@@ -1,11 +1,8 @@
 export const BM_PAD = 0;
-export const BM_MARK = 16;
 export const BM_DEFAULT_ROW_HEIGHT = 36;
 export const BM_DEFAULT_INDENT = 28;
 export const BM_DEFAULT_TRUNK = 12;
 export const BM_DEFAULT_RADIUS = 8;
-export const BM_DEFAULT_LINE_WIDTH = 1.5;
-export const BM_DEFAULT_FONT_SIZE = 14;
 
 /**
  * 计算 BranchedMenu 风格的 SVG 圆角分支树几何参数与各子项描线路径。

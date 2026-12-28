@@ -62,35 +62,6 @@ export function useOutsidePointerDown({
 }
 
 /**
- * 组合浮层外部点击与 Escape 关闭监听。
- */
-export function useOverlayDismiss({
-  active = true,
-  escapeTarget,
-  pointerTarget,
-  capture = true,
-  shouldIgnore = null,
-  isInside = null,
-  onEscape,
-  onOutside,
-} = {}) {
-  useEscapeDismiss({
-    active: active && typeof onEscape === 'function',
-    target: escapeTarget,
-    capture,
-    shouldIgnore,
-    onEscape,
-  });
-  useOutsidePointerDown({
-    active: active && typeof onOutside === 'function',
-    target: pointerTarget,
-    capture,
-    isInside,
-    onOutside,
-  });
-}
-
-/**
  * 悬停离开延时意图 Hook；返回 { scheduleLeave, cancelLeave }。
  */
 export function useHoverIntent({ delay = 150, onLeave } = {}) {

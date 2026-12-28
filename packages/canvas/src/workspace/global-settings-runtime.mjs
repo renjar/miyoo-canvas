@@ -48,6 +48,7 @@ function writeRuntimeCache(scopeKey, patch) {
   }
 }
 
+/** @public */
 export function resetGlobalSettingsRuntimeCache() {
   runtimeCache.clear();
   voiceInFlightByScope.clear();

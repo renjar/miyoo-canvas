@@ -25,7 +25,6 @@ export const SENSEVOICE_LANG_IDS = Object.freeze({
 });
 
 export const SENSEVOICE_TEXT_NORM_WITH_ITN = 14;
-export const SENSEVOICE_TEXT_NORM_WITHOUT_ITN = 15;
 
 const PREEMPH_COEFF = 0.97;
 const LOW_FREQ_HZ = 20;

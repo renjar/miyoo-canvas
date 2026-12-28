@@ -430,10 +430,6 @@ export function buildUpdatedPageReplayList(updatedPages, bridges, appliedRef, ow
   return targets;
 }
 
-export function hasAppliedPage(appliedRef, page) {
-  return Boolean(page && appliedRef.current.get(stylePageKey(page)));
-}
-
 export async function runReplayOnFrame({
   sceneId,
   targetFrame,

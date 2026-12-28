@@ -1,6 +1,5 @@
 import { isLiveWebLikeSource } from '@miyoo/schema/surface-model';
 import { projectUrl, readPageToken } from '../canvas/project-path.mjs';
-export { readPageToken as readPageTokenFromDocument } from '../canvas/project-path.mjs';
 
 const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '[::1]']);
 const UNSAFE_URL_CHARS = /[\s\p{Cc}\\]/u;

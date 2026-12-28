@@ -40,11 +40,6 @@ export function getLatestLiveUiTree(boardId) {
   return boardId ? (liveUiTreeCache.get(boardId) ?? null) : null;
 }
 
-export function clearLatestLiveUiTree(boardId) {
-  if (boardId) liveUiTreeCache.delete(boardId);
-  else liveUiTreeCache.clear();
-}
-
 /**
  * 筛选当前场景首个需要后台静默预热的原生画板（公网评审模式或禁止交互时跳过）。
  */

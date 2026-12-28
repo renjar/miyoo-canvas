@@ -2,7 +2,7 @@
   "version": 1,
   "description": "Oxlint AST 与静默吞错单向棘轮基线：只降不增，新文件上限为 0",
   "totals": {
-    "silent-promise-catch": 395,
+    "silent-promise-catch": 394,
     "no-unused-vars": 62,
     "react/exhaustive-deps": 45,
     "no-empty": 27
@@ -291,7 +291,7 @@
       "silent-promise-catch": 5
     },
     "packages/server/src/bot-lifecycle.mjs": {
-      "silent-promise-catch": 9
+      "silent-promise-catch": 8
     },
     "packages/server/src/bridge/anchors.js": {
       "no-empty": 3,
