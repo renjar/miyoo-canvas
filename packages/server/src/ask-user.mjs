@@ -1,3 +1,4 @@
+// @ts-check
 import { randomUUID } from 'node:crypto';
 import { assertBrowserWriteAuthorized } from './changes.mjs';
 
@@ -8,12 +9,12 @@ const MAX_PENDING_ASKS = 32;
 const MAX_OPTIONS = 8;
 const SAFE_ASK_ID_RE = /^[a-zA-Z0-9_-]{4,64}$/;
 
-function cleanText(raw, maxLen) {
+function cleanText(/** @type {unknown} */ raw, /** @type {number} */ maxLen) {
   if (typeof raw !== 'string') return '';
   return raw.replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]+/g, ' ').trim().slice(0, maxLen);
 }
 
-function normalizeOptions(rawOptions) {
+function normalizeOptions(/** @type {unknown} */ rawOptions) {
   if (!Array.isArray(rawOptions) || rawOptions.length === 0 || rawOptions.length > MAX_OPTIONS) {
     return null;
   }
@@ -44,13 +45,15 @@ function normalizeOptions(rawOptions) {
 /**
  * 画布内拍板选项卡片协调器（供 `miyoo_ask_user` MCP 工具与前端 SSE 双向联动）。
  */
+/** @param {{ broadcast?: (event: any) => void, defaultTimeoutMs?: number }} [options] */
 export function createAskUserHub({
   broadcast = () => {},
   defaultTimeoutMs = DEFAULT_ASK_USER_TIMEOUT_MS,
 } = {}) {
+  /** @type {Map<string, any>} */
   const pending = new Map();
 
-  function publicView(record) {
+  function publicView(/** @type {any} */ record) {
     return {
       askId: record.askId,
       question: record.question,
@@ -72,6 +75,7 @@ export function createAskUserHub({
     return [...pending.values()].map(publicView);
   }
 
+  /** @param {Record<string, any>} [input] */
   function ask(input = {}) {
     if (pending.size >= MAX_PENDING_ASKS) {
       return Promise.resolve({ ok: false, status: 'overloaded', message: '待拍板问题已达上限' });
@@ -90,6 +94,7 @@ export function createAskUserHub({
     );
     const askId = `ask_${randomUUID().slice(0, 12)}`;
     const nowMs = Date.now();
+    /** @type {any} */
     const record = {
       askId,
       question,
@@ -124,6 +129,7 @@ export function createAskUserHub({
     return promise;
   }
 
+  /** @param {string} askId @param {Record<string, any>} [payload] */
   function answer(askId, payload = {}) {
     if (typeof askId !== 'string' || !SAFE_ASK_ID_RE.test(askId)) {
       return { ok: false, statusCode: 422, code: 'INVALID_ASK_ID', message: 'askId 格式无效' };
@@ -133,7 +139,7 @@ export function createAskUserHub({
       return { ok: false, statusCode: 404, code: 'ASK_NOT_FOUND', message: '该拍板问题已结束或不存在' };
     }
     const cancelled = payload?.cancelled === true;
-    const validIds = new Set(record.options.map(o => o.id));
+    const validIds = new Set(record.options.map((/** @type {any} */ o) => o.id));
     const rawSelected = Array.isArray(payload?.selectedIds)
       ? payload.selectedIds
       : (typeof payload?.selectedId === 'string' ? [payload.selectedId] : []);
@@ -151,13 +157,13 @@ export function createAskUserHub({
 
     pending.delete(askId);
     clearTimeout(record.timer);
-    const selectedOptions = record.options.filter(o => selectedIds.includes(o.id));
+    const selectedOptions = record.options.filter((/** @type {any} */ o) => selectedIds.includes(o.id));
     const result = {
       ok: true,
       status: cancelled ? 'cancelled' : 'answered',
       askId,
       selectedIds,
-      selectedLabels: selectedOptions.map(o => o.label),
+      selectedLabels: selectedOptions.map((/** @type {any} */ o) => o.label),
       customText: customText || null,
       answeredAt: new Date().toISOString(),
     };
@@ -174,6 +180,7 @@ export function createAskUserHub({
     pending.clear();
   }
 
+  /** @param {any} request @param {string} subpath @param {string} origin @param {{ isPublicReview?: boolean, verifyPageToken?: any, verifyAgentToken?: any, verifyControlToken?: any, readJsonBody?: any }} [options] */
   async function handleRoute(request, subpath, origin, {
     isPublicReview = false,
     verifyPageToken = null,
@@ -227,13 +234,14 @@ export function createAskUserHub({
         return { status: 405, headers: { Allow: 'POST' }, body: { message: '请求方法不受支持' } };
       }
       try {
-        assertBrowserWriteAuthorized(request, origin, {
+        assertBrowserWriteAuthorized(request, origin, /** @type {any} */ ({
           forbidAgentHeader: true,
           verifyPageToken,
           requirePageToken: true,
-        });
+        }));
       } catch (error) {
-        return { status: error.status ?? 403, body: { code: error.code ?? 'FORBIDDEN', message: error.message } };
+        const err = /** @type {{ status?: number, code?: string, message?: string }} */ (error);
+        return { status: err.status ?? 403, body: { code: err.code ?? 'FORBIDDEN', message: err.message } };
       }
       const body = await readJsonBody(request, 16 * 1024);
       const res = answer(answerMatch[1], body ?? {});

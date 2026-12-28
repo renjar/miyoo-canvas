@@ -1,4 +1,6 @@
+// @ts-check
 import { lstat, readFile, realpath } from 'node:fs/promises';
+import { ignoreExpectedError } from '@miyoo/schema/errors';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { isDeepStrictEqual } from 'node:util';
@@ -25,19 +27,19 @@ const MAX_BATCH_OPS = 64;
 const MAX_CONFLICT_RETRIES = 8;
 const VALID_SCOPES = new Set(['summary', 'scene', 'full']);
 const LINK_KINDS = new Set(['navigate', 'state', 'data', 'event']);
-const REMOVE_TARGET_MAP = Object.freeze({ board: 'scenes', link: 'links', group: 'groups', page: 'pages' });
+const REMOVE_TARGET_MAP = /** @type {Readonly<Record<string, string>>} */ (Object.freeze({ board: 'scenes', link: 'links', group: 'groups', page: 'pages' }));
 
-const emptySurfaceCounts = () => Object.fromEntries(SURFACE_KINDS.map(k => [k, 0]));
-const isLoopback = req => !req?.socket?.remoteAddress || LOOPBACK_ADDRS.has(req.socket.remoteAddress);
+const emptySurfaceCounts = () => /** @type {Record<string, number>} */ (Object.fromEntries(SURFACE_KINDS.map(k => [k, 0])));
+const isLoopback = (/** @type {any} */ req) => !req?.socket?.remoteAddress || LOOPBACK_ADDRS.has(req.socket.remoteAddress);
 
-function assertNoErrors(issues) {
-  const errors = (issues ?? []).filter(item => item.level === 'error');
+function assertNoErrors(/** @type {any[]} */ issues) {
+  const errors = (issues ?? []).filter((/** @type {any} */ item) => item.level === 'error');
   if (errors.length) {
-    throw Object.assign(new Error(errors.map(i => `${i.path} ${i.message}`).join('\n')), { status: 400, code: 'VALIDATION_ERROR' });
+    throw Object.assign(new Error(errors.map((/** @type {any} */ i) => `${i.path} ${i.message}`).join('\n')), { status: 400, code: 'VALIDATION_ERROR' });
   }
 }
 
-function validateUiTree(source, id) {
+function validateUiTree(/** @type {any} */ source, /** @type {string} */ id) {
   if (!isPlainObject(source) || source.uiTree === undefined || source.uiTree === null) return;
   const surfaceKind = source.kind === 'miniapp' ? 'miniapp' : (source.kind === 'native-app' ? 'native-app' : 'web');
   const check = validateUiNodeTree(source.uiTree, { surfaceKind });
@@ -47,16 +49,16 @@ function validateUiTree(source, id) {
   }
 }
 
-function workflowHintFor(emptySceneIds) {
+function workflowHintFor(/** @type {string[]} */ emptySceneIds) {
   const autoSurfaceNote = '（小程序与 iOS/Android/Harmony 原生页写完/跑起后自动调 miyoo_capture_surface 点亮或刷新，无需用户提醒上墙）';
   return emptySceneIds.length
     ? `新增或重做页面前，先调 miyoo_plan_boards 向空场景（${emptySceneIds.join('、')}）一次摆好 building 空画板，每写完 1 页立刻调 miyoo_upsert_board 传入真实 url 与 x-agent-status="ready" 点亮 1 页${autoSurfaceNote}。`
     : `新增或重做页面前，先调 miyoo_plan_boards 一次摆好 building 空画板，每写完 1 页立刻调 miyoo_upsert_board 传入真实 url 与 x-agent-status="ready" 点亮 1 页${autoSurfaceNote}。`;
 }
 
-function summarizeServices(profileServices, routingServices) {
+function summarizeServices(/** @type {any} */ profileServices, /** @type {any} */ routingServices) {
   const list = Array.isArray(routingServices) && routingServices.length ? routingServices : (Array.isArray(profileServices) ? profileServices : []);
-  return list.filter(s => s && typeof s.id === 'string').map(s => ({
+  return list.filter((/** @type {any} */ s) => s && typeof s.id === 'string').map((/** @type {any} */ s) => ({
     id: s.id,
     ...(s.label ? { label: s.label } : {}),
     proxy: s.proxy !== false,
@@ -64,17 +66,18 @@ function summarizeServices(profileServices, routingServices) {
 }
 
 /** 依据 `scope: 'summary' | 'scene' | 'full'` 生成渐进式画布状态响应。 */
+/** @param {{ canvas?: any, layout?: any, profile?: any, routingServices?: any, mockSummaries?: any[], scope?: string, sceneId?: string, boardId?: string, etags?: any, rev?: any, fastpath?: boolean }} params */
 export function buildScopedCanvasState({
   canvas = {}, layout = null, profile = null, routingServices = null, mockSummaries = [],
   scope, sceneId, boardId, etags = null, rev = null, fastpath = true,
 }) {
   const nodes = isPlainObject(layout?.nodes) ? layout.nodes : {};
   const { groups = [], pages = [], scenes = [], links = [], identities = [] } = canvas;
-  const posOf = ({ id, parent, title }) => ({ id, parent, title, position: Object.hasOwn(nodes, id) ? nodes[id] : null });
+  const posOf = (/** @type {any} */ { id, parent, title }) => ({ id, parent, title, position: Object.hasOwn(nodes, id) ? nodes[id] : null });
   const surfaceCounts = emptySurfaceCounts();
-  const boardCountByGroup = new Map();
-  const groupById = new Map(groups.map(g => [g.id, g]));
-  const sectionCountByScene = new Map();
+  /** @type {Map<string, number>} */ const boardCountByGroup = new Map();
+  /** @type {Map<string, any>} */ const groupById = new Map(groups.map((/** @type {any} */ g) => [g.id, g]));
+  /** @type {Map<string, number>} */ const sectionCountByScene = new Map();
 
   for (const g of groups) {
     if ((g.kind === 'section' || Boolean(g.parent)) && g.parent && groupById.has(g.parent)) {
@@ -88,26 +91,26 @@ export function buildScopedCanvasState({
     if (gid) boardCountByGroup.set(gid, (boardCountByGroup.get(gid) ?? 0) + 1);
   }
 
-  const groupEntries = groups.map(g => {
+  const groupEntries = groups.map((/** @type {any} */ g) => {
     const isSection = g.kind === 'section' || Boolean(g.parent);
     const isNavScene = !isSection && g.nav !== false;
     const boardCount = boardCountByGroup.get(g.id) ?? 0;
     return { ...posOf(g), kind: g.kind, nav: g.nav ?? !isSection, role: isNavScene ? 'scene' : 'section', ...(isNavScene ? { boardCount, empty: boardCount === 0 } : {}) };
   });
-  const sceneEntries = groupEntries.filter(g => g.role === 'scene');
-  const emptySceneIds = sceneEntries.filter(g => g.empty).map(g => g.id);
+  const sceneEntries = groupEntries.filter((/** @type {any} */ g) => g.role === 'scene');
+  const emptySceneIds = sceneEntries.filter((/** @type {any} */ g) => g.empty).map((/** @type {any} */ g) => g.id);
   const workflowHint = workflowHintFor(emptySceneIds);
   const meta = { ...(etags ? { etags } : {}), ...(rev !== null && rev !== undefined ? { rev } : {}), fastpath, workflowHint };
 
   if (scope === 'summary') {
     const mockIds = (Array.isArray(mockSummaries) ? mockSummaries : []).map(m => m?.id ?? m).filter(Boolean);
-    const identityIds = identities.map(i => i?.id).filter(Boolean);
+    const identityIds = identities.map((/** @type {any} */ i) => i?.id).filter(Boolean);
     return {
       scope: 'summary', title: canvas.title ?? '',
       sceneCount: sceneEntries.length, sectionCount: groupEntries.length - sceneEntries.length,
       pageCount: pages.length, boardCount: scenes.length, linkCount: links.length,
       surfaceCounts,
-      scenes: sceneEntries.map(s => ({
+      scenes: sceneEntries.map((/** @type {any} */ s) => ({
         id: s.id, title: s.title, kind: s.kind, boardCount: s.boardCount, empty: s.empty,
         ...(sectionCountByScene.get(s.id) ? { sectionCount: sectionCountByScene.get(s.id) } : {}),
       })),
@@ -119,7 +122,7 @@ export function buildScopedCanvasState({
     };
   }
 
-  const formatBoard = (b, includeSurfaceKind = false) => ({
+  const formatBoard = (/** @type {any} */ b, includeSurfaceKind = false) => ({
     ...posOf(b), source: b.source,
     ...(includeSurfaceKind && { surfaceKind: normalizeBoardSurface(b).kind }),
     device: b.device,
@@ -131,7 +134,7 @@ export function buildScopedCanvasState({
     ...(b['x-preview'] !== undefined && { 'x-preview': b['x-preview'] }),
     ...(b.status !== undefined && { status: b.status }),
   });
-  const formatLink = l => ({
+  const formatLink = (/** @type {any} */ l) => ({
     id: l.id, from: l.from, to: l.to, kind: l.kind ?? 'navigate',
     ...(l.label !== undefined && { label: l.label }),
     ...(l.anchor !== undefined && { anchor: l.anchor }),
@@ -144,33 +147,33 @@ export function buildScopedCanvasState({
     }
     const groupIds = new Set(resolvedSceneId ? [resolvedSceneId] : []);
     for (const g of groups) if (g.parent && groupIds.has(g.parent)) groupIds.add(g.id);
-    const matchedGroups = resolvedSceneId ? groupEntries.filter(g => groupIds.has(g.id)) : [];
-    const matchedPages = pages.filter(p => p.parent && groupIds.has(p.parent));
-    const pageIds = new Set(matchedPages.map(p => p.id));
-    const matchedBoards = scenes.filter(b => (boardId && b.id === boardId)
+    const matchedGroups = resolvedSceneId ? groupEntries.filter((/** @type {any} */ g) => groupIds.has(g.id)) : [];
+    const matchedPages = pages.filter((/** @type {any} */ p) => p.parent && groupIds.has(p.parent));
+    const pageIds = new Set(matchedPages.map((/** @type {any} */ p) => p.id));
+    const matchedBoards = scenes.filter((/** @type {any} */ b) => (boardId && b.id === boardId)
       || (resolvedSceneId && ((b.parent && (groupIds.has(b.parent) || pageIds.has(b.parent))) || resolveBoardGroupId(canvas, b.id) === resolvedSceneId)));
-    const idSet = new Set(matchedBoards.map(b => b.id));
+    const idSet = new Set(matchedBoards.map((/** @type {any} */ b) => b.id));
     const scopedCounts = emptySurfaceCounts();
     for (const b of matchedBoards) { const k = normalizeBoardSurface(b).kind; scopedCounts[k] = (scopedCounts[k] ?? 0) + 1; }
     return {
       scope: 'scene', sceneId: resolvedSceneId ?? null, ...(boardId ? { boardId } : {}),
       groups: matchedGroups, pages: matchedPages.map(posOf),
-      boards: matchedBoards.map(b => formatBoard(b, true)),
-      links: links.filter(l => idSet.has(l.from) || idSet.has(l.to)).map(formatLink),
+      boards: matchedBoards.map((/** @type {any} */ b) => formatBoard(b, true)),
+      links: links.filter((/** @type {any} */ l) => idSet.has(l.from) || idSet.has(l.to)).map(formatLink),
       surfaceCounts: scopedCounts, ...meta,
     };
   }
 
   const identitySummaries = summarizeIdentities(identities, profile?.identities ?? {});
   const filteredBoards = boardId
-    ? scenes.filter(b => b.id === boardId)
-    : (sceneId ? scenes.filter(b => resolveBoardGroupId(canvas, b.id) === sceneId || b.parent === sceneId) : scenes);
-  const filterSet = (boardId || sceneId) ? new Set(filteredBoards.map(b => b.id)) : null;
-  const filteredLinks = filterSet ? links.filter(l => filterSet.has(l.from) || filterSet.has(l.to)) : links;
+    ? scenes.filter((/** @type {any} */ b) => b.id === boardId)
+    : (sceneId ? scenes.filter((/** @type {any} */ b) => resolveBoardGroupId(canvas, b.id) === sceneId || b.parent === sceneId) : scenes);
+  const filterSet = (boardId || sceneId) ? new Set(filteredBoards.map((/** @type {any} */ b) => b.id)) : null;
+  const filteredLinks = filterSet ? links.filter((/** @type {any} */ l) => filterSet.has(l.from) || filterSet.has(l.to)) : links;
 
   return {
     groups: groupEntries, pages: pages.map(posOf),
-    boards: filteredBoards.map(b => formatBoard(b, false)), links: filteredLinks.map(formatLink),
+    boards: filteredBoards.map((/** @type {any} */ b) => formatBoard(b, false)), links: filteredLinks.map(formatLink),
     surfaceCounts,
     summary: { sceneCount: sceneEntries.length, boardCount: scenes.length, linkCount: links.length, surfaceCounts },
     ...(identitySummaries.length ? { identities: identitySummaries } : {}),
@@ -179,7 +182,7 @@ export function buildScopedCanvasState({
   };
 }
 
-function genLinkId(canvas, from, to) {
+function genLinkId(/** @type {any} */ canvas, /** @type {string} */ from, /** @type {string} */ to) {
   const used = new Set([...(canvas.groups ?? []), ...(canvas.pages ?? []), ...(canvas.scenes ?? []), ...(canvas.links ?? [])].map(x => x.id));
   const base = (`link-${from}-${to}`).toLowerCase().replace(/[^a-z0-9_-]+/g, '-').slice(0, 56).replace(/-+$/, '');
   if (!used.has(base)) return base;
@@ -187,7 +190,7 @@ function genLinkId(canvas, from, to) {
   throw Object.assign(new Error('无法生成唯一连线 ID'), { status: 400 });
 }
 
-function setNode(layoutData, id, patchPos) {
+function setNode(/** @type {any} */ layoutData, /** @type {string} */ id, /** @type {any} */ patchPos) {
   layoutData.nodes ??= {};
   const prev = Object.hasOwn(layoutData.nodes, id) && isPlainObject(layoutData.nodes[id]) ? layoutData.nodes[id] : { x: 0, y: 0 };
   const next = { ...prev };
@@ -195,14 +198,14 @@ function setNode(layoutData, id, patchPos) {
   layoutData.nodes[id] = next;
 }
 
-function expandSections(draftLayout, beforeSnapshot, draftCanvas, afterNodes, devices) {
+function expandSections(/** @type {any} */ draftLayout, /** @type {any} */ beforeSnapshot, /** @type {any} */ draftCanvas, /** @type {any} */ afterNodes, /** @type {any} */ devices) {
   const expanded = mergeSectionAutoExpand({ beforeLayout: beforeSnapshot, afterCanvas: draftCanvas, afterNodes, beforeNodes: {}, devices });
   for (const [nid, nval] of Object.entries(expanded.after)) if (nval) setNode(draftLayout, nid, nval);
 }
 
-function pinUnplacedInDraft(canvas, layoutData, devices = {}) {
+function pinUnplacedInDraft(/** @type {any} */ canvas, /** @type {any} */ layoutData, /** @type {Record<string, any>} */ devices = {}) {
   const nodes = layoutData?.nodes ?? {};
-  const unplaced = (canvas?.scenes ?? []).filter(s => s?.id && (!Object.hasOwn(nodes, s.id) || !Number.isFinite(nodes[s.id]?.x) || !Number.isFinite(nodes[s.id]?.y)));
+  const unplaced = (canvas?.scenes ?? []).filter((/** @type {any} */ s) => s?.id && (!Object.hasOwn(nodes, s.id) || !Number.isFinite(nodes[s.id]?.x) || !Number.isFinite(nodes[s.id]?.y)));
   if (!unplaced.length) return false;
   const model = createSceneModel(canvas, layoutData, devices);
   let changed = false;
@@ -219,7 +222,8 @@ function pinUnplacedInDraft(canvas, layoutData, devices = {}) {
   return changed;
 }
 
-function collectOps(body) {
+function collectOps(/** @type {any} */ body) {
+  /** @type {Array<{ tool: string, args: any }>} */
   const ops = [];
   for (const [key, tool] of [['sections', 'miyoo_upsert_section'], ['boards', 'miyoo_upsert_board'], ['links', 'miyoo_upsert_link']]) {
     if (Array.isArray(body[key])) for (const args of body[key]) ops.push({ tool, args });
@@ -237,7 +241,7 @@ function collectOps(body) {
   return ops;
 }
 
-async function readProfileSafe(profileDir) {
+async function readProfileSafe(/** @type {string | null | undefined} */ profileDir) {
   if (!profileDir) return undefined;
   const file = path.join(profileDir, 'profile.json');
   try {
@@ -246,29 +250,29 @@ async function readProfileSafe(profileDir) {
   } catch { return undefined; }
 }
 
-async function readLayoutSafe(layoutFile) {
+async function readLayoutSafe(/** @type {string} */ layoutFile) {
   try { return await read(layoutFile); }
-  catch (err) { if (err.code === 'ENOENT') return { data: { schema: SCHEMA_VERSION, nodes: {} }, etag: null }; throw err; }
+  catch (err) { if (/** @type {NodeJS.ErrnoException} */ (err)?.code === 'ENOENT') return { data: { schema: SCHEMA_VERSION, nodes: {} }, etag: null }; throw err; }
 }
 
-function applyCascadeRemove(draftCanvas, draftLayout, args) {
+function applyCascadeRemove(/** @type {any} */ draftCanvas, /** @type {any} */ draftLayout, /** @type {any} */ args) {
   const { id, targetType, cascade = false } = args;
   if (typeof id !== 'string' || !id) throw Object.assign(new Error('remove 缺少 id'), { status: 400 });
   if (targetType !== undefined && !Object.hasOwn(REMOVE_TARGET_MAP, targetType)) {
     throw Object.assign(new Error(`不支持的删除目标类型：${String(targetType)}`), { status: 400 });
   }
   const collections = targetType ? [REMOVE_TARGET_MAP[targetType]] : ['scenes', 'links', 'pages', 'groups'];
-  const removedKind = collections.find(col => draftCanvas[col].some(item => item.id === id));
+  const removedKind = collections.find(col => draftCanvas[col].some((/** @type {any} */ item) => item.id === id));
   if (!removedKind) throw Object.assign(new Error(`找不到要删除的目标：${id}`), { status: 404 });
   if (removedKind === 'groups' && cascade !== true) {
     throw Object.assign(new Error('删除分组需显式传入 cascade: true'), { status: 400 });
   }
   if (removedKind === 'links') {
-    draftCanvas.links = draftCanvas.links.filter(l => l.id !== id);
+    draftCanvas.links = draftCanvas.links.filter((/** @type {any} */ l) => l.id !== id);
     return { removedNodeIds: new Set(), removedBoardIds: [], removedSectionIds: [], removedLinkIds: [id], layoutMutated: false };
   }
   if (removedKind === 'pages') {
-    const hasChildren = [...draftCanvas.groups, ...draftCanvas.pages, ...draftCanvas.scenes].some(item => item?.parent === id);
+    const hasChildren = [...draftCanvas.groups, ...draftCanvas.pages, ...draftCanvas.scenes].some((/** @type {any} */ item) => item?.parent === id);
     if (hasChildren && cascade !== true) {
       throw Object.assign(new Error('该页面下存在子节点，删除需显式传入 cascade: true 确认'), { status: 400 });
     }
@@ -286,13 +290,13 @@ function applyCascadeRemove(draftCanvas, draftLayout, args) {
       }
     }
   }
-  const removedSectionIds = draftCanvas.groups.filter(g => removedNodeIds.has(g.id)).map(g => g.id);
-  const removedBoardIds = draftCanvas.scenes.filter(s => removedNodeIds.has(s.id)).map(s => s.id);
-  const removedLinkIds = draftCanvas.links.filter(l => removedNodeIds.has(l.from) || removedNodeIds.has(l.to)).map(l => l.id);
-  draftCanvas.groups = draftCanvas.groups.filter(g => !removedNodeIds.has(g.id));
-  draftCanvas.pages = draftCanvas.pages.filter(p => !removedNodeIds.has(p.id));
-  draftCanvas.scenes = draftCanvas.scenes.filter(s => !removedNodeIds.has(s.id));
-  draftCanvas.links = draftCanvas.links.filter(l => !removedNodeIds.has(l.from) && !removedNodeIds.has(l.to));
+  const removedSectionIds = draftCanvas.groups.filter((/** @type {any} */ g) => removedNodeIds.has(g.id)).map((/** @type {any} */ g) => g.id);
+  const removedBoardIds = draftCanvas.scenes.filter((/** @type {any} */ s) => removedNodeIds.has(s.id)).map((/** @type {any} */ s) => s.id);
+  const removedLinkIds = draftCanvas.links.filter((/** @type {any} */ l) => removedNodeIds.has(l.from) || removedNodeIds.has(l.to)).map((/** @type {any} */ l) => l.id);
+  draftCanvas.groups = draftCanvas.groups.filter((/** @type {any} */ g) => !removedNodeIds.has(g.id));
+  draftCanvas.pages = draftCanvas.pages.filter((/** @type {any} */ p) => !removedNodeIds.has(p.id));
+  draftCanvas.scenes = draftCanvas.scenes.filter((/** @type {any} */ s) => !removedNodeIds.has(s.id));
+  draftCanvas.links = draftCanvas.links.filter((/** @type {any} */ l) => !removedNodeIds.has(l.from) && !removedNodeIds.has(l.to));
   let layoutMutated = false;
   for (const rid of removedNodeIds) {
     if (Object.hasOwn(draftLayout.nodes, rid)) {
@@ -307,6 +311,7 @@ function applyCascadeRemove(draftCanvas, draftLayout, args) {
   return { removedNodeIds, removedBoardIds, removedSectionIds, removedLinkIds, layoutMutated };
 }
 
+/** @param {{ priorCanvas: any, priorLayout: any, ops: Array<{ tool: string, args: any }>, profile: any, devices: any }} params */
 function buildBatchDraft({ priorCanvas, priorLayout, ops, profile, devices }) {
   const draftCanvas = structuredClone(priorCanvas);
   const draftLayout = structuredClone(priorLayout);
@@ -314,7 +319,8 @@ function buildBatchDraft({ priorCanvas, priorLayout, ops, profile, devices }) {
   draftCanvas.groups ??= []; draftCanvas.pages ??= []; draftCanvas.scenes ??= []; draftCanvas.links ??= []; draftLayout.nodes ??= {};
 
   let layoutChanged = pinUnplacedInDraft(priorCanvas, draftLayout, devices);
-  const results = [], warnings = [], rawBoardIds = [], rawLinkIds = [], rawSectionIds = [];
+  /** @type {any[]} */ const results = [], /** @type {any[]} */ warnings = [];
+  /** @type {string[]} */ const rawBoardIds = [], /** @type {string[]} */ rawLinkIds = [], /** @type {string[]} */ rawSectionIds = [];
   const applied = { sections: 0, boards: 0, links: 0, removed: 0 };
 
   for (const op of ops) {
@@ -323,7 +329,7 @@ function buildBatchDraft({ priorCanvas, priorLayout, ops, profile, devices }) {
     if (toolName === 'miyoo_upsert_section') {
       const id = args.sectionId ?? args.id;
       if (typeof id !== 'string' || !id.trim()) throw Object.assign(new Error('section 缺少 sectionId/id'), { status: 400 });
-      const idx = draftCanvas.groups.findIndex(g => g.id === id);
+      const idx = draftCanvas.groups.findIndex((/** @type {any} */ g) => g.id === id);
       const prev = idx >= 0 ? draftCanvas.groups[idx] : { id, kind: args.kind ?? 'section' };
       const next = {
         ...prev,
@@ -347,14 +353,14 @@ function buildBatchDraft({ priorCanvas, priorLayout, ops, profile, devices }) {
       if (after !== undefined && (x !== undefined || y !== undefined)) throw Object.assign(new Error('after 与 x/y 不能同时传入'), { status: 400 });
       if (fields.source !== undefined) validateUiTree(fields.source, id);
 
-      const idx = draftCanvas.scenes.findIndex(b => b.id === id);
+      const idx = draftCanvas.scenes.findIndex((/** @type {any} */ b) => b.id === id);
       const existing = idx >= 0 ? draftCanvas.scenes[idx] : null;
-      const afterBoard = after ? draftCanvas.scenes.find(b => b.id === after) : null;
+      const afterBoard = after ? draftCanvas.scenes.find((/** @type {any} */ b) => b.id === after) : null;
       if (after && !afterBoard) throw Object.assign(new Error(`after 指定的参考画板不存在：${after}`), { status: 400 });
       const eff = { ...fields };
       if (after && !existing && eff.parent === undefined && afterBoard?.parent !== undefined) eff.parent = afterBoard.parent;
       if (eff.parent && (parentTitle !== undefined || parentKind !== undefined)) {
-        const exists = draftCanvas.groups.some(g => g.id === eff.parent) || draftCanvas.pages.some(p => p.id === eff.parent);
+        const exists = draftCanvas.groups.some((/** @type {any} */ g) => g.id === eff.parent) || draftCanvas.pages.some((/** @type {any} */ p) => p.id === eff.parent);
         if (!exists) {
           const kind = parentKind ?? 'free';
           draftCanvas.groups.push({ id: eff.parent, title: parentTitle ?? eff.parent, kind, ...(kind !== 'section' ? { nav: true } : {}) });
@@ -403,8 +409,8 @@ function buildBatchDraft({ priorCanvas, priorLayout, ops, profile, devices }) {
       const { linkId, from, to, kind, label: linkLabel, anchor } = args;
       if (typeof from !== 'string' || typeof to !== 'string' || !from || !to) throw Object.assign(new Error('link 缺少必填字段 from / to'), { status: 400 });
       if (kind !== undefined && !LINK_KINDS.has(kind)) throw Object.assign(new Error(`不支持的连线类型：${kind}`), { status: 400 });
-      let idx = linkId ? draftCanvas.links.findIndex(item => item.id === linkId) : -1;
-      if (idx < 0 && !linkId) idx = draftCanvas.links.findIndex(item => item.from === from && item.to === to && (item.kind ?? 'navigate') === (kind ?? 'navigate'));
+      let idx = linkId ? draftCanvas.links.findIndex((/** @type {any} */ item) => item.id === linkId) : -1;
+      if (idx < 0 && !linkId) idx = draftCanvas.links.findIndex((/** @type {any} */ item) => item.from === from && item.to === to && (item.kind ?? 'navigate') === (kind ?? 'navigate'));
       const targetId = linkId ?? (idx >= 0 ? draftCanvas.links[idx].id : genLinkId(draftCanvas, from, to));
       const prior = idx >= 0 ? draftCanvas.links[idx] : { id: targetId, kind: 'navigate' };
       const next = { ...prior, from, to, ...(kind !== undefined && { kind }), ...(linkLabel !== undefined && { label: linkLabel }) };
@@ -447,6 +453,7 @@ function buildBatchDraft({ priorCanvas, priorLayout, ops, profile, devices }) {
   };
 }
 
+/** @param {{ draftCanvas: any, draftLayout: any, profile: any, profileDir: any, descDir: string }} params */
 async function validateBatchDocs({ draftCanvas, draftLayout, profile, profileDir, descDir }) {
   const diagnostics = await validate(
     { canvas: draftCanvas, layout: draftLayout, ...(profile !== undefined && { profile }) },
@@ -455,6 +462,7 @@ async function validateBatchDocs({ draftCanvas, draftLayout, profile, profileDir
   assertNoErrors(diagnostics.filter(item => !item.path.startsWith('/profile.json')));
 }
 
+/** @param {{ projectDir: string, descDir: string, profileDir: any, rt: any, body: any, actorId: string }} params */
 async function executeBatchMutate({ projectDir, descDir, profileDir, rt, body, actorId }) {
   const ops = collectOps(body);
   const canvasFile = path.join(descDir, 'canvas.json');
@@ -465,7 +473,7 @@ async function executeBatchMutate({ projectDir, descDir, profileDir, rt, body, a
 
   stateEngine?.beginInternalWrite?.(['canvas', 'layout']);
   try {
-    let priorCanvas, canvasEtag, priorLayout, layoutEtag, draft, writtenCanvas, canvasStat;
+    /** @type {any} */ let priorCanvas, /** @type {any} */ canvasEtag, /** @type {any} */ priorLayout, /** @type {any} */ layoutEtag, /** @type {any} */ draft, /** @type {any} */ writtenCanvas, /** @type {any} */ canvasStat;
     for (let attempt = 0; ; attempt += 1) {
       ({ data: priorCanvas, etag: canvasEtag } = await read(canvasFile));
       ({ data: priorLayout, etag: layoutEtag } = await readLayoutSafe(layoutFile));
@@ -475,10 +483,10 @@ async function executeBatchMutate({ projectDir, descDir, profileDir, rt, body, a
       await validateBatchDocs({ draftCanvas: draft.draftCanvas, draftLayout: draft.draftLayout, profile, profileDir, descDir });
       try {
         writtenCanvas = await write(canvasFile, draft.draftCanvas, { expectedEtag: canvasEtag });
-        canvasStat = await lstat(canvasFile).catch(() => null);
+        canvasStat = await ignoreExpectedError(() => lstat(canvasFile), ['ENOENT', 'ENOTDIR'], null);
         break;
       } catch (err) {
-        if (err?.code === 'ETAG_CONFLICT' && attempt < MAX_CONFLICT_RETRIES) {
+        if (/** @type {NodeJS.ErrnoException} */ (err)?.code === 'ETAG_CONFLICT' && attempt < MAX_CONFLICT_RETRIES) {
           await delay(5 + Math.floor(Math.random() * 12));
           continue;
         }
@@ -486,8 +494,8 @@ async function executeBatchMutate({ projectDir, descDir, profileDir, rt, body, a
       }
     }
 
-    let writtenLayout = null;
-    let layoutStat = null;
+    /** @type {any} */ let writtenLayout = null;
+    /** @type {any} */ let layoutStat = null;
     let finalLayoutEtag = layoutEtag;
     if (draft.layoutChanged) {
       try {
@@ -497,12 +505,12 @@ async function executeBatchMutate({ projectDir, descDir, profileDir, rt, body, a
           try {
             if (targetLayout) {
               writtenLayout = await write(layoutFile, targetLayout, { expectedEtag: expectedLayoutEtag });
-              layoutStat = await lstat(layoutFile).catch(() => null);
+              layoutStat = await ignoreExpectedError(() => lstat(layoutFile), ['ENOENT', 'ENOTDIR'], null);
               finalLayoutEtag = writtenLayout.etag;
             }
             break;
           } catch (err) {
-            if (err?.code !== 'ETAG_CONFLICT' || attempt >= MAX_CONFLICT_RETRIES) throw err;
+            if (/** @type {NodeJS.ErrnoException} */ (err)?.code !== 'ETAG_CONFLICT' || attempt >= MAX_CONFLICT_RETRIES) throw err;
             await delay(5 + Math.floor(Math.random() * 12));
             const latest = await readLayoutSafe(layoutFile);
             assertNoErrors(validateDocument('layout', latest.data));
@@ -530,7 +538,7 @@ async function executeBatchMutate({ projectDir, descDir, profileDir, rt, body, a
         // layout.json 落盘失败：按 expectedEtag 原子回滚已写入的 canvas.json，消除半写失步
         try {
           const restored = await write(canvasFile, priorCanvas, { expectedEtag: writtenCanvas.etag });
-          const restoredStat = await lstat(canvasFile).catch(() => null);
+          const restoredStat = await ignoreExpectedError(() => lstat(canvasFile), ['ENOENT', 'ENOTDIR'], null);
           rt.events.layoutGuard.recordKnownCanvas(restored.data, restored.etag);
           const engineCanvasEtag = stateEngine?.getEtags?.()?.canvas ?? null;
           if (engineCanvasEtag && restored.etag !== engineCanvasEtag) {
@@ -540,7 +548,7 @@ async function executeBatchMutate({ projectDir, descDir, profileDir, rt, body, a
           }
         } catch {
           // 期间已有其他写者更新 canvas.json，不覆盖较新版本并确保状态机同步已发生的写入
-          const latestCanvas = await read(canvasFile).catch(() => null);
+          const latestCanvas = await ignoreExpectedError(() => read(canvasFile), ['ENOENT'], null);
           if (latestCanvas?.etag === writtenCanvas.etag) {
             rt.events.layoutGuard.recordKnownCanvas(writtenCanvas.data, writtenCanvas.etag);
             rt.events.notifyMutation({
@@ -579,13 +587,13 @@ async function executeBatchMutate({ projectDir, descDir, profileDir, rt, body, a
     const rev = layoutMut?.rev ?? canvasMut?.rev ?? rt.events.getRev?.() ?? null;
     if (profileDir) {
       try {
-        appendOpLog({
+        appendOpLog(/** @type {any} */ ({
           projectDir, profileDir, actorKind: 'agent', actorId: actorId ?? 'mcp-agent', rev,
           doc: 'canvas', opType: 'batch_mutate',
           sceneId: boardIds[0] ? resolveBoardGroupId(writtenCanvas.data, boardIds[0]) : (sectionIds[0] ?? null),
           footprint: { boardIds, linkIds, sectionIds },
           command: { action: 'batch_mutate', applied, canvasEtag: writtenCanvas.etag, ...(writtenLayout && { layoutEtag: writtenLayout.etag }) },
-        });
+        }));
       } catch { /* op_log 异常不阻断主写路径 */ }
     }
     return {
@@ -603,6 +611,7 @@ async function executeBatchMutate({ projectDir, descDir, profileDir, rt, body, a
 }
 
 /** 在线 MCP 内存直通路由：`POST /<slug>/api/mcp-fastpath`。 */
+/** @param {any} request @param {{ origin?: string, meta?: any, rt?: any, profileDir?: string | null, isPublicReview?: boolean, readJsonBody?: any, verifyControlToken?: any, verifyAgentToken?: any, maxBytes?: number }} [opts] */
 export async function handleMcpFastpath(request, {
   origin, meta, rt, profileDir, isPublicReview = false, readJsonBody,
   verifyControlToken = null, verifyAgentToken = null, maxBytes = 512 * 1024,
@@ -638,7 +647,7 @@ export async function handleMcpFastpath(request, {
 
   let body;
   try { body = await readJsonBody(request, maxBytes); }
-  catch (err) { return { status: err?.status === 413 ? 413 : 400, body: { code: 'INVALID_BODY', message: err?.message || '请求体解析失败' } }; }
+  catch (err) { const e = /** @type {{ status?: number, message?: string }} */ (err); return { status: e?.status === 413 ? 413 : 400, body: { code: 'INVALID_BODY', message: e?.message || '请求体解析失败' } }; }
   if (!isPlainObject(body) || typeof body.action !== 'string') {
     return { status: 400, body: { code: 'INVALID_ACTION', message: '缺少必填字段 action' } };
   }
@@ -649,12 +658,12 @@ export async function handleMcpFastpath(request, {
       let canvasData = loaded?.canvas ?? null;
       let layoutData = loaded?.layout ?? null;
       if (!canvasData) {
-        const errors = (loaded?.diagnostics ?? []).filter(item => item.level === 'error');
-        const onlyProfileErrors = errors.length > 0 && errors.every(item => String(item.path ?? '').startsWith('/profile.json'));
+        const errors = (loaded?.diagnostics ?? []).filter((/** @type {any} */ item) => item.level === 'error');
+        const onlyProfileErrors = errors.length > 0 && errors.every((/** @type {any} */ item) => String(item.path ?? '').startsWith('/profile.json'));
         if (!onlyProfileErrors) {
           return {
             status: 422,
-            body: { code: 'PROJECT_LOAD_ERROR', message: errors.map(i => `${i.path} ${i.message}`).join('\n') || '画布描述文件加载失败' },
+            body: { code: 'PROJECT_LOAD_ERROR', message: errors.map((/** @type {any} */ i) => `${i.path} ${i.message}`).join('\n') || '画布描述文件加载失败' },
           };
         }
         canvasData = (await read(path.join(rt.descDir, 'canvas.json'))).data;
@@ -681,7 +690,8 @@ export async function handleMcpFastpath(request, {
     }
     return { status: 400, body: { code: 'UNKNOWN_ACTION', message: `不支持的直通操作：${body.action}` } };
   } catch (err) {
-    if (err?.code === 'ETAG_CONFLICT') return { status: 409, body: { code: 'ETAG_CONFLICT', message: '文件在写入期间发生变化，请重试' } };
-    return { status: Number.isInteger(err?.status) ? err.status : 500, body: { code: err?.code ?? 'FASTPATH_ERROR', message: err?.message || 'MCP 直通执行失败' } };
+    const e = /** @type {{ code?: string, status?: number, message?: string }} */ (err);
+    if (e?.code === 'ETAG_CONFLICT') return { status: 409, body: { code: 'ETAG_CONFLICT', message: '文件在写入期间发生变化，请重试' } };
+    return { status: typeof e?.status === 'number' && Number.isInteger(e.status) ? e.status : 500, body: { code: e?.code ?? 'FASTPATH_ERROR', message: e?.message || 'MCP 直通执行失败' } };
   }
 }
