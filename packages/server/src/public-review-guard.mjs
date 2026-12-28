@@ -259,6 +259,7 @@ export function buildCanvasApiResponse({
       ...(typeof service.loginPath === 'string' ? { loginPath: service.loginPath, hasLoggedInCookieCheck: Boolean(service.hasLoggedInCookieCheck) } : {}),
       originAgentCluster: service.originAgentCluster !== false,
       safeAreaRewrite: service.safeAreaRewrite !== false,
+      ...(service.safeAreaMode ? { safeAreaMode: service.safeAreaMode } : {}),
       shareCookies: false,
       container: service.container ?? null,
       themeVia: service.themeVia ?? null,

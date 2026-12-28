@@ -145,6 +145,7 @@ export async function validate(project, {
         warning(at + '/proxy', 'DIRECT_LOSES_LAX_COOKIES', '跨站直连可能无法携带 SameSite=Lax Cookie');
       }
       enumValue('themeVia', service.themeVia, at + '/themeVia');
+      enumValue('service.safeAreaMode', service.safeAreaMode, at + '/safeAreaMode');
       enumValue('writes.mode', service.writes?.mode, at + '/writes/mode');
       (service.writes?.allow ?? []).forEach((rule, number) => enumValue('writes.match', rule.match, at + '/writes/allow/' + number + '/match'));
     }
@@ -176,6 +177,7 @@ export async function validate(project, {
     if (!context || typeof context !== 'object') return;
     enumValue('context.orientation', context.orientation, at + '/orientation');
     enumValue('context.navigation', context.navigation, at + '/navigation');
+    enumValue('context.safeAreaMode', context.safeAreaMode, at + '/safeAreaMode');
     const tabBar = context.tabBar;
     if (!tabBar || typeof tabBar !== 'object' || !Array.isArray(tabBar.items)) return;
     const seenIds = new Set();
@@ -354,11 +356,18 @@ export async function validate(project, {
 
   if (canvas) {
     checkRepoCredentials(canvas, '/canvas.json', error);
+    const seenCanvasServices = new Set();
     for (const [index, service] of (canvas.services ?? []).entries()) {
       const at = '/canvas.json/services/' + index;
-      if (canvasServiceContainers.has(service.id)) error(at + '/id', 'ID_DUPLICATE', '项目服务容器声明的 ID 重复');
-      else canvasServiceContainers.set(service.id, service.container);
-      for (const hit of findContainerPrototypePollution(service.container, at + '/container')) error(hit.path, hit.code, hit.message);
+      if (seenCanvasServices.has(service.id)) error(at + '/id', 'ID_DUPLICATE', '项目服务容器声明的 ID 重复');
+      else {
+        seenCanvasServices.add(service.id);
+        if (service.container) canvasServiceContainers.set(service.id, service.container);
+      }
+      if (service.container) {
+        for (const hit of findContainerPrototypePollution(service.container, at + '/container')) error(hit.path, hit.code, hit.message);
+      }
+      enumValue('service.safeAreaMode', service.safeAreaMode, at + '/safeAreaMode');
     }
     devicePreset(canvas.defaults?.device, '/canvas.json/defaults/device');
     enumValue('context.orientation', canvas.defaults?.orientation, '/canvas.json/defaults/orientation');

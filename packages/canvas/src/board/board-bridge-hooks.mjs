@@ -224,6 +224,10 @@ export function useBridgeShell(bridges, id) {
   return useExternal(bridges.subscribe, () => bridges.get(id)?.shellState ?? defaultShellSnapshot);
 }
 
+export function useBridgeViewportFit(bridges, id) {
+  return useExternal(bridges?.subscribe ?? noopSubscribe, () => bridges?.get?.(id)?.viewportFit ?? null);
+}
+
 /**
  * Subscribe an inspection callback across all currently mounted ready frames
  * and automatically attach/detach as frames mount or unmount.

@@ -527,8 +527,7 @@ test('[业务] context 字段支持部分合并、null 删除及横竖屏与状�
     scene,
     changes: {
       context: {
-        host: 'app-ios',
-        navigation: 'stack',
+        host: 'app-ios', navigation: 'stack', safeAreaMode: 'inset',
         tabBar: {
           active: 'home',
           items: [
@@ -543,17 +542,18 @@ test('[业务] context 字段支持部分合并、null 删除及横竖屏与状�
   const s3 = tabPatch.body.data.scenes.find(item => item.id === scene);
   assert.equal(s3.context.host, 'app-ios');
   assert.equal(s3.context.navigation, 'stack');
-  assert.equal(s3.context.safeAreaMode, undefined);
+  assert.equal(s3.context.safeAreaMode, 'inset');
   assert.equal(s3.context.tabBar.items.length, 2);
 
   const clearTabPatch = await send('canvas', tabPatch.body.etag, {
     scene,
-    changes: { context: { tabBar: null, navigation: null } },
+    changes: { context: { tabBar: null, navigation: null, safeAreaMode: null } },
   });
   assert.equal(clearTabPatch.status, 200);
   const s4 = clearTabPatch.body.data.scenes.find(item => item.id === scene);
   assert.equal(s4.context.tabBar, undefined);
   assert.equal(s4.context.navigation, undefined);
+  assert.equal(s4.context.safeAreaMode, undefined);
 });
 
 test('[业务] canvas.defaults 支持设置全局默认设备与方向，并可与单板跟随恢复原子提交', async t => {

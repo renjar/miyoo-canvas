@@ -113,6 +113,9 @@
           "safeAreaRewrite": {
             "type": "boolean"
           },
+          "safeAreaMode": {
+            "type": "string"
+          },
           "shareCookies": {
             "type": "boolean"
           },

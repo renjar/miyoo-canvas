@@ -98,7 +98,9 @@ export function connect(iframe, source, boardId, changed, onStatus, onLinkAnchor
   let shellSnapshot = defaultShellSnapshot;
   let nativeList = [];
   let desiredSafeArea = null;
+  let desiredDeclaredMode = null;
   let appliedSafeAreaSig = '';
+  let detectedViewportFit = null;
   const plane = iframe.closest('.canvas-plane');
   function setSpace(active) {
     if (active || space) plane?.toggleAttribute('data-space-pan', active);
@@ -126,6 +128,7 @@ export function connect(iframe, source, boardId, changed, onStatus, onLinkAnchor
     canGoBack = false;
     appliedTheme = undefined;
     appliedSafeAreaSig = '';
+    detectedViewportFit = null;
     anchorCtrl.reset();
     linkAnchors = {};
     updateShell(null);
@@ -156,7 +159,7 @@ export function connect(iframe, source, boardId, changed, onStatus, onLinkAnchor
     });
   }
 
-  function acceptHello({ origin, sandboxed, containerBound }) {
+  function acceptHello({ origin, sandboxed, containerBound, viewportFit }) {
     if (binding && binding !== probingBinding) return;
     const verdict = handshakeGuard.onHello(containerBound, { sandboxed });
     if (verdict.ignored) return;
@@ -165,10 +168,29 @@ export function connect(iframe, source, boardId, changed, onStatus, onLinkAnchor
       if (verdict.shouldRetry) { handshakeGuard.scheduleRetry(() => api.reload()); changed(); return; }
     } else delete iframe.dataset.miyooContainerDegraded;
     if (binding && binding === probingBinding) { probingBinding = undefined; invalidate(false); }
+    const normalizedFit = viewportFit === 'cover' || viewportFit === 'contain' || viewportFit === 'auto' ? viewportFit : null;
+    const fitChanged = normalizedFit !== null && normalizedFit !== detectedViewportFit;
+    if (normalizedFit !== null) detectedViewportFit = normalizedFit;
     binding = { token: safeRandomUUID(), origin, target: sandboxed ? '*' : source.bridgeOrigin };
     // 首帧握手直接随 INIT 携带目标安全区，确保子页在重写 CSS 并等待两帧落稳后再上报 STATE 揭开快照，杜绝 0px->真实高度跳变。
-    if (desiredSafeArea) appliedSafeAreaSig = JSON.stringify(desiredSafeArea);
-    send({ type: BRIDGE_HOST_TYPES.INIT, ...(desiredSafeArea ? { initialSafeArea: desiredSafeArea } : {}) });
+    let initSafeArea = desiredSafeArea;
+    if (
+      normalizedFit === 'cover'
+      && desiredDeclaredMode === 'auto'
+      && desiredSafeArea
+      && !desiredSafeArea.isPc
+      && desiredSafeArea.safeAreaMode === 'inset'
+      && desiredSafeArea.deviceSafeArea
+    ) {
+      initSafeArea = {
+        ...desiredSafeArea,
+        safeAreaMode: 'cover',
+        safeArea: { ...desiredSafeArea.deviceSafeArea },
+      };
+    }
+    if (initSafeArea) appliedSafeAreaSig = JSON.stringify(initSafeArea);
+    send({ type: BRIDGE_HOST_TYPES.INIT, ...(initSafeArea ? { initialSafeArea: initSafeArea } : {}) });
+    if (fitChanged) changed();
   }
 
   function onLoad() {
@@ -231,7 +253,15 @@ export function connect(iframe, source, boardId, changed, onStatus, onLinkAnchor
     if (data.type === BRIDGE_PAGE_TYPES.HELLO) {
       const sandboxed = event.origin === 'null' && data.sandboxed === true;
       if (!sandboxed && (event.origin !== source.bridgeOrigin || data.sandboxed !== false)) return;
-      const helloInfo = { origin: event.origin, sandboxed, containerBound: typeof data.containerBound === 'boolean' ? data.containerBound : null };
+      const viewportFit = data.viewportFit === 'cover' || data.viewportFit === 'contain' || data.viewportFit === 'auto'
+        ? data.viewportFit
+        : null;
+      const helloInfo = {
+        origin: event.origin,
+        sandboxed,
+        containerBound: typeof data.containerBound === 'boolean' ? data.containerBound : null,
+        viewportFit,
+      };
       if (!loaded) { if (!reloader.reloadingBlank) pendingHello = helloInfo; return; }
       acceptHello(helloInfo);
       return;
@@ -268,6 +298,9 @@ export function connect(iframe, source, boardId, changed, onStatus, onLinkAnchor
       const prevRoute = state?.route;
       failed = false;
       state = data.state;
+      if (state.viewportFit === 'cover' || state.viewportFit === 'contain' || state.viewportFit === 'auto') {
+        detectedViewportFit = state.viewportFit;
+      }
       if (prevRoute && prevRoute !== state.route) anchorCtrl.onRouteChange(state.route);
       onStatus('ready');
       iframe.dataset.miyooBridge = state.sandboxed ? 'sandboxed' : 'ready';
@@ -367,6 +400,7 @@ export function connect(iframe, source, boardId, changed, onStatus, onLinkAnchor
     get canGoBack() { return canGoBack; },
     get documentKey() { return state ? binding.token : undefined; },
     get shellState() { return shellSnapshot; },
+    get viewportFit() { return state?.viewportFit ?? detectedViewportFit; },
     supportsInspection: Boolean(source.bridgeOrigin),
     get contentRevision() { return contentRevision; },
     subscribeContentChange(listener) {
@@ -402,8 +436,10 @@ export function connect(iframe, source, boardId, changed, onStatus, onLinkAnchor
         ...(next?.deviceSafeArea && { deviceSafeArea: next.deviceSafeArea }),
         ...(typeof next?.clientType === 'string' && next.clientType && { clientType: next.clientType }),
         ...(typeof next?.version === 'string' && next.version && { version: next.version }),
+        ...(next?.safeAreaMode === 'inset' || next?.safeAreaMode === 'cover' ? { safeAreaMode: next.safeAreaMode } : {}),
       };
       desiredSafeArea = normalized;
+      desiredDeclaredMode = next?.declaredSafeAreaMode ?? desiredDeclaredMode;
       if (!binding) return;
       const sig = JSON.stringify(normalized);
       if (sig === appliedSafeAreaSig) return;

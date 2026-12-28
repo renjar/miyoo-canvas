@@ -29,6 +29,7 @@ function LiveLayer({
   board, source, layer, index, isTop, isParked, exiting, stackActive, showTab, tabBar,
   activeTabId, display, interactive, mode, bridges, isPublicReview, snapshot, snapshotStatus, poster,
   fallback, onRetrySnapshot, onPosterError, onSelectTab, onClearExit,
+  effectiveSafeAreaMode = 'cover', declaredSafeAreaMode = 'auto',
 }) {
   const [liveAttempt, setLiveAttempt] = useState(0);
   const handleLayerDeadline = useCallback(() => {
@@ -90,6 +91,8 @@ function LiveLayer({
           stackEnabled={stackActive && Boolean(source.bridgeOrigin)}
           hasStackParent={index > 0}
           deviceSafeArea={deviceSafeArea}
+          effectiveSafeAreaMode={effectiveSafeAreaMode}
+          declaredSafeAreaMode={declaredSafeAreaMode}
           interactive={interactive}
           mode={mode}
           bridges={bridges}
@@ -123,7 +126,7 @@ function LiveLayer({
           interactive={interactive && isTop}
           mode={mode}
           theme={board.theme}
-          bottomInset={deviceBottom}
+          bottomInset={effectiveSafeAreaMode === 'inset' ? 0 : deviceBottom}
           onSelectTab={onSelectTab}
         />
       )}
@@ -134,6 +137,7 @@ function LiveLayer({
 export function LiveContent({
   board, source, display, interactive, mode, bridges, isPublicReview, tabBar, stackActive,
   selected = false, visible = undefined, curtainRetryNonce = 0, suppressFailureOverlay = false, onFrameStatus = null,
+  effectiveSafeAreaMode = 'cover', declaredSafeAreaMode = 'auto',
 }) {
   const [attempt, setAttempt] = useState(0);
   const [liveAttempt, setLiveAttempt] = useState(0);
@@ -520,6 +524,8 @@ export function LiveContent({
               onPosterError={() => setPosterBroken(true)}
               onSelectTab={item => bridges.selectTab(board.id, item, source)}
               onClearExit={() => bridges.clearExit(board.id)}
+              effectiveSafeAreaMode={effectiveSafeAreaMode}
+              declaredSafeAreaMode={declaredSafeAreaMode}
             />
           );
         })}
@@ -533,7 +539,8 @@ export function LiveContent({
   const retry = () => { if (live) setLiveAttempt(value => value + 1); else retrySnapshot(); };
   return <>
     {effectiveLive && <LiveFrame key={`${liveAttempt}:${curtainRetryNonce}`} board={board} source={source} interactive={interactive && !flushing} mode={mode} bridges={bridges}
-      hidden={!ready} onStatus={liveStatus} deviceSafeArea={deviceSafeArea} />}
+      hidden={!ready} onStatus={liveStatus} deviceSafeArea={deviceSafeArea}
+      effectiveSafeAreaMode={effectiveSafeAreaMode} declaredSafeAreaMode={declaredSafeAreaMode} />}
     <LayerCover
       ready={ready}
       snapshot={snapshot}
