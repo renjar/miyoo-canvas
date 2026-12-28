@@ -13,6 +13,7 @@ import {
   DEFAULT_MAX_ANNOTATION_ITEMS,
 } from './edits-annotations.mjs';
 import { sanitizePublicEditResponseBody } from './public-review-guard.mjs';
+import { readJsonBody } from './runtime-utils.mjs';
 
 export const writable = ['canvas', 'layout', 'annotations'];
 const MiB = 1024 ** 2;
@@ -596,23 +597,14 @@ async function safeTarget(descDir, name) {
   return file;
 }
 
-async function readBody(request, size) {
-  const limit = size * MiB;
-  const tooLarge = () => reject(413, 'BODY_TOO_LARGE', '', '请求体超过 ' + size + ' MiB');
-  if (Number(request.headers['content-length']) > limit) tooLarge();
-  const chunks = [];
-  let length = 0;
-  for await (const chunk of request.iterator({ destroyOnReturn: false })) {
-    length += chunk.length;
-    if (length > limit) tooLarge();
-    chunks.push(chunk);
-  }
-  try {
-    const raw = new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks));
-    return JSON.parse(raw);
-  } catch {
-    reject(422, 'PATCH_INVALID', '', '请求体不是有效的 UTF-8 JSON');
-  }
+function readBody(request, size) {
+  return readJsonBody(request, {
+    maxBytes: size * MiB,
+    tooLargeMessage: '请求体超过 ' + size + ' MiB',
+    onError: (status, message, kind) => {
+      reject(status, kind === 'too_large' ? 'BODY_TOO_LARGE' : 'PATCH_INVALID', '', message);
+    },
+  });
 }
 
 async function latest(file) {

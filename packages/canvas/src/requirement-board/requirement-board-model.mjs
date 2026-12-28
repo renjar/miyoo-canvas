@@ -39,6 +39,16 @@ export const REFERENCE_KIND_LABELS = Object.freeze({
   other: '参考资料',
 });
 
+/**
+ * 将语义 tone 映射为 StatusDot 的 variant。
+ */
+export function toDotVariant(tone) {
+  if (tone === 'info') return 'accent';
+  if (tone === 'danger') return 'error';
+  if (tone === 'success' || tone === 'warning') return tone;
+  return 'neutral';
+}
+
 export const REQUIREMENT_BOARD_PROMPTS = Object.freeze({
   syncDoc: '请读取当前项目相关的需求文档与代码上下文，通过 miyoo_upsert_requirement_board 工具整理并同步需求看板的标题、核心摘要、背景、目标、范围项（可关联画布 sceneId/boardId）以及埋点与资料链接。',
   syncMetrics: '请根据当前项目可用数据源或已有分析结果，通过 miyoo_upsert_metrics_snapshot 工具写入或更新最新一期指标快照（含核心 KPI 的基线/目标/实测对比与适用图表），不要覆盖需求文档内容。',

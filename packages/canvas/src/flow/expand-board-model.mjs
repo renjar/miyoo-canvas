@@ -1,3 +1,4 @@
+import { clamp01 as sharedClamp01 } from '../canvas/shared-utils.mjs';
 import {
   attachContextMenuExpandableElement,
   consumeContextMenuExpandableElement,
@@ -28,10 +29,7 @@ const DEFAULT_ROW_GAP = 120;
 const DEFAULT_HEADING_HEIGHT = 44;
 const PLACEHOLDER_ORIGIN = 'http://miyoo.local';
 
-function clamp01(value) {
-  if (!Number.isFinite(value)) return 0.5;
-  return Math.max(0, Math.min(1, Math.round(value * 10000) / 10000));
-}
+const clamp01 = value => sharedClamp01(value, 0.5, { precision: 4 });
 
 function isExpandableUrlSource(source) {
   if (!source || typeof source !== 'object') return false;

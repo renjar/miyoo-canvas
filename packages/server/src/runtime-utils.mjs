@@ -144,3 +144,39 @@ export function createSerialQueue() {
     return next;
   };
 }
+
+const JSON_CONTENT_TYPE_RE = /^application\/json(?:\s*;\s*charset\s*=\s*(?:utf-8|"utf-8"))?$/i;
+
+/**
+ * 读取并严格解析 UTF-8 JSON 请求体；支持 Content-Type 校验、字节上限与自定义错误构造回调。
+ */
+export async function readJsonBody(
+  request,
+  {
+    maxBytes,
+    requireJsonContentType = false,
+    onError = (status, message) => Object.assign(new Error(message), { status }),
+    contentTypeMessage = '请求体必须是 application/json',
+    tooLargeMessage = '请求体过大',
+    invalidJsonStatus = 422,
+    invalidJsonMessage = '请求体不是有效的 UTF-8 JSON',
+  } = {},
+) {
+  if (requireJsonContentType && !JSON_CONTENT_TYPE_RE.test(request.headers['content-type'] ?? '')) {
+    throw onError(415, contentTypeMessage, 'content_type');
+  }
+  const tooLarge = () => onError(413, tooLargeMessage, 'too_large');
+  if (Number(request.headers['content-length']) > maxBytes) throw tooLarge();
+  const chunks = [];
+  let length = 0;
+  for await (const chunk of request.iterator({ destroyOnReturn: false })) {
+    length += chunk.length;
+    if (length > maxBytes) throw tooLarge();
+    chunks.push(chunk);
+  }
+  try {
+    return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks)));
+  } catch {
+    throw onError(invalidJsonStatus, invalidJsonMessage, 'invalid_json');
+  }
+}

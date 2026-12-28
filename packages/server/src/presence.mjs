@@ -21,6 +21,7 @@ import {
   validAgentId,
   validatePresenceInput,
 } from './presence-targets.mjs';
+import { readJsonBody } from './runtime-utils.mjs';
 
 export {
   ANNOUNCE_WRITE_TTL_MS,
@@ -287,24 +288,13 @@ export function createPresenceHub(broadcast = () => {}) {
   };
 }
 
-async function readBody(request) {
-  if (!/^application\/json(?:\s*;\s*charset\s*=\s*(?:utf-8|"utf-8"))?$/i.test(request.headers['content-type'] ?? '')) {
-    throw new PresenceError(415, '请求体必须是 application/json');
-  }
-  const tooLarge = () => new PresenceError(413, '光标请求体超过 64 KiB');
-  if (Number(request.headers['content-length']) > maxBytes) throw tooLarge();
-  const chunks = [];
-  let length = 0;
-  for await (const chunk of request.iterator({ destroyOnReturn: false })) {
-    length += chunk.length;
-    if (length > maxBytes) throw tooLarge();
-    chunks.push(chunk);
-  }
-  try {
-    return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks)));
-  } catch {
-    throw new PresenceError(422, '请求体不是有效的 UTF-8 JSON');
-  }
+function readBody(request) {
+  return readJsonBody(request, {
+    maxBytes,
+    requireJsonContentType: true,
+    tooLargeMessage: '光标请求体超过 64 KiB',
+    onError: (status, message) => new PresenceError(status, message),
+  });
 }
 
 export async function handlePresence(hub, request, pathname, origin, {

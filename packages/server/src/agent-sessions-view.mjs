@@ -1,9 +1,9 @@
 import { createHash } from 'node:crypto';
 import { lstat, readFile } from 'node:fs/promises';
 import path from 'node:path';
-import { expectedOrcaAgentId, extractOrcaSessionTitle } from './host-wakeup.mjs';
+import { extractOrcaSessionTitle } from './host-wakeup-bindings.mjs';
 import { normalizeOrcaSessionId } from './orca-workspace.mjs';
-import { isPlainObject as isObject } from './runtime-utils.mjs';
+import { expectedOrcaAgentId, isPlainObject as isObject } from './runtime-utils.mjs';
 
 export function createOrcaTitleResolvers(hostAdapter) {
   const resolveSessionTitle = async ({ sessionId }) => {

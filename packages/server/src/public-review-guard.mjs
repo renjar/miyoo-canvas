@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { stripPublicAnchorFields } from '@miyoo/schema/element-anchor';
 import { summarizeIdentities } from './identities.mjs';
 import { isValidSlug } from './project-location.mjs';
-import { redactHeadersAndSecrets } from './public-proxy-policy.mjs';
+import { redactHeadersAndSecrets } from './public-redaction.mjs';
 
 export const LOCAL_CAPABILITIES = Object.freeze([
   'canvas:view',
