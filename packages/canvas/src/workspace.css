@@ -615,27 +615,31 @@ html:not([data-input-modality="keyboard"]) .astryx-selector:focus-within { outli
 .device-status {
   position: absolute; top: 0; left: 0; right: 0; z-index: 2;
   display: flex; align-items: center; justify-content: space-between;
-  gap: 6px; padding-inline: min(20px, calc(var(--screen-width) / 20));
+  gap: 6px; padding-inline: min(28px, calc(var(--screen-width) * 0.072));
   background: transparent; color: var(--colors-device-dark);
-  font: 600 12px system-ui, sans-serif; white-space: nowrap; pointer-events: none;
+  font: 600 clamp(13px, calc(var(--screen-width) * 0.0385), 15px)/1 -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap; pointer-events: none;
 }
 .device-status-slot { display: inline-flex; align-items: center; }
 .device-status-end { display: flex; align-items: center; gap: 6px; }
-.device-status-end img { height: 12px; width: auto; }
+.device-status-end img { height: 12.5px; width: auto; }
 .device-duo-status {
   position: absolute; top: 0; bottom: 0; right: 0; z-index: 2; width: 84px;
-  display: flex; flex-direction: column; align-items: center; gap: 16px; padding-top: 16px;
+  display: flex; flex-direction: column; align-items: center; gap: 16px; padding-top: 20px;
   background: transparent; color: var(--colors-device-dark);
-  font: 600 12px system-ui, sans-serif; white-space: nowrap; pointer-events: none;
+  font: 600 15px/1 -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap; pointer-events: none;
 }
 .device-duo-camera {
-  width: 20px; height: 20px; border-radius: 50%; flex: none;
+  width: 22px; height: 22px; border-radius: 50%; flex: none;
   background: var(--colors-device-cutout);
 }
 .device-duo-icons {
   display: flex; flex-direction: column; align-items: center; gap: 6px;
 }
-.device-duo-icons img { width: 16px; height: auto; }
+.device-duo-icons img { width: 18px; height: auto; }
 .device-screen[data-board-theme="dark"], .device-screen[data-board-theme="dark"] .device-content,
 .device-screen[data-board-theme="dark"] .device-stack-layer, .device-screen[data-board-theme="dark"] .device-tabbar { background: var(--colors-device-dark); }
 .board-surface:has(> .device-screen[data-board-theme="dark"]) { background: var(--colors-device-dark); }
@@ -655,8 +659,8 @@ html:not([data-input-modality="keyboard"]) .astryx-selector:focus-within { outli
 :is(.device-status-end, .device-duo-icons)[data-tone="dark"] img { filter: none; }
 :is(.device-status-end, .device-duo-icons)[data-tone="light"] img { filter: brightness(0) invert(1); }
 .device-island {
-  position: absolute; top: 6px; left: 50%; transform: translateX(-50%);
-  width: min(94px, calc(var(--screen-width) / 4)); height: 24px; border-radius: 16px; background: var(--colors-device-cutout);
+  position: absolute; top: 11px; left: 50%; transform: translateX(-50%);
+  width: min(120px, calc(var(--screen-width) * 0.305)); height: 34px; border-radius: var(--radius-full); background: var(--colors-device-cutout);
 }
 :root[data-hide-device-notch="true"] :is(.device-island, .device-duo-camera) {
   display: none;
@@ -667,8 +671,8 @@ html:not([data-input-modality="keyboard"]) .astryx-selector:focus-within { outli
   background: transparent; pointer-events: none;
 }
 .device-home::before {
-  content: ""; width: min(120px, calc(var(--screen-width) / 3)); height: 4px;
-  border-radius: 2px; background: var(--colors-device-dark);
+  content: ""; width: min(134px, calc(var(--screen-width) * 0.34)); height: 5px;
+  border-radius: var(--radius-full); background: var(--colors-device-dark);
 }
 .device-home[data-tone="dark"]::before { background: var(--colors-device-dark); }
 .device-home[data-tone="light"]::before { background: var(--colors-device-light); }
