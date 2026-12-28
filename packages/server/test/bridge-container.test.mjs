@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { installContainerModule } from '../src/bridge/container.js';
-import { installNestedModule } from '../src/bridge/nested.js';
+import { createContainerModule } from '../src/bridge/container.js';
+import { createNestedModule } from '../src/bridge/nested.js';
 import { createSafeAreaProbe, detectTopBarCollision } from '../src/bridge/safe-area-probe.js';
 import { createStatusSampler } from '../src/bridge/status-sampler.js';
 
@@ -61,11 +61,11 @@ test('[业务] bridge/container：安全区更新时同步刷新桥注入的 que
       later: () => 0,
       unlater: () => {},
     };
-    installContainerModule(ctx);
+    const containerMod = createContainerModule(ctx, ctx);
     assert.equal(location.search, '?client_type=android&status_bar_height=0&app_ver=1.0&navigatorType=1');
     assert.equal(storage.get('safeCache'), '{"top":0,"bottom":0}');
 
-    ctx.applyContainerSafeAreaUpdate({
+    containerMod.applyContainerSafeAreaUpdate({
       isPc: false,
       safeArea: { top: 59, right: 0, bottom: 34, left: 0 },
       deviceSafeArea: { top: 59, right: 0, bottom: 34, left: 0 },
@@ -112,18 +112,18 @@ test('[业务] bridge/nested：注入同源子 iframe 桥脚本时显式传递�
   try {
     const frameMobile = makeFrame();
     globalThis.document = { querySelectorAll: () => [frameMobile] };
-    const ctxMobile = { bridgeURL: 'http://proxy.local/__miyoo/bridge.js', sandboxed: false, isPc: false, rewriteEnabled: true, scheduleAnchors: () => {} };
-    installNestedModule(ctxMobile);
-    ctxMobile.scanNested();
+    const ctxMobile = { bridgeURL: 'http://proxy.local/__miyoo/bridge.js', sandboxed: false, isPc: false, rewriteEnabled: true };
+    const nestedMobile = createNestedModule(ctxMobile, ctxMobile, { scheduleAnchors: () => {} });
+    nestedMobile.scanNested();
     assert.equal(createdScripts[0].dataset.miyooSafeArea, '{"top":0,"right":0,"bottom":0,"left":0}');
     assert.equal(createdScripts[0].dataset.miyooPc, undefined);
     assert.equal(createdScripts[0].dataset.miyooSafeAreaRewrite, undefined);
 
     const framePc = makeFrame();
     globalThis.document = { querySelectorAll: () => [framePc] };
-    const ctxPc = { bridgeURL: 'http://proxy.local/__miyoo/bridge.js', sandboxed: false, isPc: true, rewriteEnabled: false, scheduleAnchors: () => {} };
-    installNestedModule(ctxPc);
-    ctxPc.scanNested();
+    const ctxPc = { bridgeURL: 'http://proxy.local/__miyoo/bridge.js', sandboxed: false, isPc: true, rewriteEnabled: false };
+    const nestedPc = createNestedModule(ctxPc, ctxPc, { scheduleAnchors: () => {} });
+    nestedPc.scanNested();
     assert.equal(createdScripts[1].dataset.miyooPc, 'true');
     assert.equal(createdScripts[1].dataset.miyooSafeArea, undefined);
     assert.equal(createdScripts[1].dataset.miyooSafeAreaRewrite, 'false');
@@ -199,7 +199,7 @@ test('[业务] bridge/container：运行态切机型同步切换 URL 参数与 i
       later: () => 0,
       unlater: () => {},
     };
-    installContainerModule(ctx);
+    const containerMod = createContainerModule(ctx, ctx);
 
     // 首帧 iOS：query 为 client_type=ios，挂载 webkitHandler，不挂载 Android nativeObject
     assert.equal(location.search, '?client_type=ios');
@@ -208,7 +208,7 @@ test('[业务] bridge/container：运行态切机型同步切换 URL 参数与 i
     assert.equal(win.AndroidBridge, undefined);
 
     // 运行态切到 Pixel/Android：query 同步改为 android，卸载 webkitHandler 并挂载 Android nativeObject
-    ctx.applyContainerSafeAreaUpdate({
+    containerMod.applyContainerSafeAreaUpdate({
       isPc: false,
       safeArea: { top: 24, right: 0, bottom: 24, left: 0 },
       deviceSafeArea: { top: 24, right: 0, bottom: 24, left: 0 },
@@ -220,7 +220,7 @@ test('[业务] bridge/container：运行态切机型同步切换 URL 参数与 i
     assert.equal(typeof win.AndroidBridge?.postMessage, 'function');
 
     // 运行态切回 iPhone/iOS：卸载 Android nativeObject 并重新挂载 webkitHandler
-    ctx.applyContainerSafeAreaUpdate({
+    containerMod.applyContainerSafeAreaUpdate({
       isPc: false,
       safeArea: { top: 62, right: 0, bottom: 34, left: 0 },
       deviceSafeArea: { top: 62, right: 0, bottom: 34, left: 0 },
@@ -305,19 +305,22 @@ test('[业务] bridge/container：运行期动态切换 inset 与 cover 实时�
       later: () => 0,
       unlater: () => {},
     };
-    installContainerModule(ctx);
-    installNestedModule(ctx);
-    ctx.scanNested();
+    let nestedMod = null;
+    const containerMod = createContainerModule(ctx, ctx, {
+      syncNestedSafeArea: () => nestedMod?.syncNestedSafeArea(),
+    });
+    nestedMod = createNestedModule(ctx, ctx, { scheduleAnchors: () => {} });
+    nestedMod.scanNested();
 
     // 初始 inset：安全区全 0，不向 meta 强塞 viewport-fit=cover
     assert.equal(props.get('--miyoo-safe-top'), '0px');
     assert.equal(metaContent, 'width=device-width, initial-scale=1');
-    assert.equal(ctx.detectViewportFit(), 'auto');
+    assert.equal(containerMod.detectViewportFit(), 'auto');
     assert.deepEqual(nestedPosted[0].msg.initialSafeArea.safeArea, { top: 0, right: 0, bottom: 0, left: 0 });
     assert.equal(nestedPosted[0].msg.initialSafeArea.safeAreaMode, 'inset');
 
     // 动态切换至 cover：实时下发 62/34px，更新 #miyoo-safe-style，同步转发给同源子 iframe，且原始 detectViewportFit 仍保持 auto
-    ctx.applyContainerSafeAreaUpdate({
+    containerMod.applyContainerSafeAreaUpdate({
       isPc: false,
       safeAreaMode: 'cover',
       safeArea: { top: 62, right: 0, bottom: 34, left: 0 },
@@ -328,14 +331,14 @@ test('[业务] bridge/container：运行期动态切换 inset 与 cover 实时�
     assert.match(safeStyleEl.textContent, /--miyoo-safe-top:62px;--miyoo-safe-right:0px;--miyoo-safe-bottom:34px;--miyoo-safe-left:0px;/);
     assert.equal(globalThis.window.__MIYOO_SAFE_AREA__.top, 62);
     assert.match(metaContent, /viewport-fit=cover/);
-    assert.equal(ctx.detectViewportFit(), 'auto', '运行期注入 viewport-fit=cover 不得污染页面原始 viewportFit');
+    assert.equal(containerMod.detectViewportFit(), 'auto', '运行期注入 viewport-fit=cover 不得污染页面原始 viewportFit');
     const coverNestedMsg = nestedPosted.at(-1).msg;
     assert.equal(coverNestedMsg.type, 'safeAreaUpdate');
     assert.equal(coverNestedMsg.safeAreaMode, 'cover');
     assert.deepEqual(coverNestedMsg.safeArea, { top: 62, right: 0, bottom: 34, left: 0 });
 
     // 切回 inset：安全区立即归 0，meta 还原原始值，同源子 iframe 同步归 0
-    ctx.applyContainerSafeAreaUpdate({
+    containerMod.applyContainerSafeAreaUpdate({
       isPc: false,
       safeAreaMode: 'inset',
       safeArea: { top: 0, right: 0, bottom: 0, left: 0 },

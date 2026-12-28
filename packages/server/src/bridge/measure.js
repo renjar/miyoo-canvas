@@ -86,7 +86,9 @@ export function computeElementSpacing(a, b) {
   return { lines, guides, labels };
 }
 
-export function installMeasureModule(ctx) {
+export function createMeasureModule(env, state, deps) {
+  const { accentBlue, cleanURL } = env;
+  const { find, visible } = deps;
   let measureSignature = '';
 
   function resolveAuthorLength(el, prop, depth = 0) {
@@ -226,9 +228,9 @@ export function installMeasureModule(ctx) {
   }
 
   function renderMeasurement() {
-    const el = (ctx.canvasTool === 'edit' || ctx.locatingElement) && ctx.editTarget;
-    if (!el || !ctx.visible(el)) {
-      if (measureSignature) { ctx.measurement.replaceChildren(); measureSignature = ''; }
+    const el = (state.canvasTool === 'edit' || state.locatingElement) && state.editTarget;
+    if (!el || !visible(el)) {
+      if (measureSignature) { state.measurement.replaceChildren(); measureSignature = ''; }
       return;
     }
     // Axis-aligned boxes only: a rotated or skewed ancestor cannot be represented by rectangular bands.
@@ -238,12 +240,12 @@ export function installMeasureModule(ctx) {
         try {
           const m = new DOMMatrixReadOnly(transform);
           if (Math.abs(m.b) > 0.001 || Math.abs(m.c) > 0.001 || m.a <= 0 || m.d <= 0) {
-            ctx.measurement.replaceChildren();
+            state.measurement.replaceChildren();
             measureSignature = '';
             return;
           }
         } catch {
-          ctx.measurement.replaceChildren();
+          state.measurement.replaceChildren();
           measureSignature = '';
           return;
         }
@@ -251,7 +253,7 @@ export function installMeasureModule(ctx) {
     }
     const s = getComputedStyle(el), r = el.getBoundingClientRect();
     if (r.right <= 0 || r.bottom <= 0 || r.left >= innerWidth || r.top >= innerHeight) {
-      ctx.measurement.replaceChildren();
+      state.measurement.replaceChildren();
       measureSignature = '';
       return;
     }
@@ -260,7 +262,7 @@ export function installMeasureModule(ctx) {
     const b = { top: n(s.borderTopWidth), right: n(s.borderRightWidth), bottom: n(s.borderBottomWidth), left: n(s.borderLeftWidth) };
     const width = s.width === 'auto' ? el.offsetWidth : n(s.width) + (s.boxSizing === 'border-box' ? 0 : p.left + p.right + b.left + b.right);
     const height = s.height === 'auto' ? el.offsetHeight : n(s.height) + (s.boxSizing === 'border-box' ? 0 : p.top + p.bottom + b.top + b.bottom);
-    if (!(width > 0 && height > 0)) { ctx.measurement.replaceChildren(); measureSignature = ''; return; }
+    if (!(width > 0 && height > 0)) { state.measurement.replaceChildren(); measureSignature = ''; return; }
     const sx = r.width / width, sy = r.height / height;
     const inner = { left: r.left + b.left * sx, right: r.right - b.right * sx, top: r.top + b.top * sy, bottom: r.bottom - b.bottom * sy };
     const areas = [], labels = [];
@@ -277,7 +279,7 @@ export function installMeasureModule(ctx) {
     if (isFlex || isGrid) {
       const children = [...el.children].filter(child => {
         const cs = getComputedStyle(child);
-        return ctx.visible(child) && cs.display !== 'contents' && !['absolute', 'fixed'].includes(cs.position);
+        return visible(child) && cs.display !== 'contents' && !['absolute', 'fixed'].includes(cs.position);
       }).slice(0, 100)
         .map(child => ({ rect: child.getBoundingClientRect(), style: getComputedStyle(child) }));
       for (const axis of ['x', 'y']) {
@@ -311,13 +313,13 @@ export function installMeasureModule(ctx) {
     const [wMode, hMode] = layoutSizeMode(el, s);
     const dimText = (v, mode) => mode ? px(v) + ' ' + mode : String(px(v));
     labels.unshift({ kind: 'size', x: r.left, y: r.top, text: dimText(width, wMode) + ' × ' + dimText(height, hMode) });
-    const hoverEl = ctx.canvasTool === 'edit' && ctx.canvasHover && ctx.canvasHover !== el && ctx.canvasHover.isConnected && ctx.visible(ctx.canvasHover)
-      ? ctx.canvasHover
+    const hoverEl = state.canvasTool === 'edit' && state.canvasHover && state.canvasHover !== el && state.canvasHover.isConnected && visible(state.canvasHover)
+      ? state.canvasHover
       : null;
     const hr = hoverEl ? hoverEl.getBoundingClientRect() : null;
     const spacing = hr && hr.width > 0 && hr.height > 0 ? computeElementSpacing(r, hr) : { lines: [], guides: [], labels: [] };
     for (const label of spacing.labels) labels.push(label);
-    const metrics = ctx.canvasMetrics;
+    const metrics = state.canvasMetrics;
     const signature = JSON.stringify({
       areas,
       labels,
@@ -336,7 +338,7 @@ export function installMeasureModule(ctx) {
     svg.setAttribute('height', '100%');
     svg.style.cssText = 'position:fixed;inset:0;overflow:hidden;pointer-events:none';
     const defs = document.createElementNS(ns, 'defs'), dx = 1 / (metrics.sx * metrics.dpr), dy = 1 / (metrics.sy * metrics.dpr);
-    for (const [kind, color] of [['padding', ctx.accentBlue], ['gap', '#d932b9']]) {
+    for (const [kind, color] of [['padding', accentBlue], ['gap', '#d932b9']]) {
       const pattern = document.createElementNS(ns, 'pattern');
       pattern.id = 'measure-' + kind;
       pattern.setAttribute('patternUnits', 'userSpaceOnUse');
@@ -377,7 +379,7 @@ export function installMeasureModule(ctx) {
       guide.setAttribute('y1', snapY(g.y1));
       guide.setAttribute('x2', snapX(g.x2));
       guide.setAttribute('y2', snapY(g.y2));
-      guide.setAttribute('stroke', ctx.accentBlue);
+      guide.setAttribute('stroke', accentBlue);
       guide.setAttribute('stroke-width', String(Math.max(dx, dy)));
       guide.setAttribute('stroke-dasharray', `${3 * dx} ${3 * dx}`);
       guide.setAttribute('opacity', '0.75');
@@ -392,7 +394,7 @@ export function installMeasureModule(ctx) {
       line.setAttribute('y1', y1);
       line.setAttribute('x2', x2);
       line.setAttribute('y2', y2);
-      line.setAttribute('stroke', ctx.accentBlue);
+      line.setAttribute('stroke', accentBlue);
       line.setAttribute('stroke-width', String(Math.max(dx, dy)));
       line.setAttribute('data-spacing-axis', l.axis);
       svg.append(line);
@@ -402,7 +404,7 @@ export function installMeasureModule(ctx) {
         cap.setAttribute('y1', l.axis === 'x' ? cy - capY : cy);
         cap.setAttribute('x2', l.axis === 'x' ? cx : cx + capX);
         cap.setAttribute('y2', l.axis === 'x' ? cy + capY : cy);
-        cap.setAttribute('stroke', ctx.accentBlue);
+        cap.setAttribute('stroke', accentBlue);
         cap.setAttribute('stroke-width', String(Math.max(dx, dy)));
         svg.append(cap);
       }
@@ -417,9 +419,9 @@ export function installMeasureModule(ctx) {
       if (label.kind === 'size' || label.kind === 'spacing') div.style.transform = `scale(${invX},${invY})`;
       fragment.append(div);
     }
-    ctx.measurement.replaceChildren(fragment);
+    state.measurement.replaceChildren(fragment);
     const occupied = [];
-    for (const [index, node] of [...ctx.measurement.querySelectorAll('.measure-label')].entries()) {
+    for (const [index, node] of [...state.measurement.querySelectorAll('.measure-label')].entries()) {
       const anchor = labels[index], isSize = anchor.kind === 'size', isScaled = isSize || anchor.kind === 'spacing';
       const scaleX = isScaled ? invX : 1, scaleY = isScaled ? invY : 1;
       const nodeW = node.offsetWidth * scaleX, nodeH = node.offsetHeight * scaleY;
@@ -441,8 +443,8 @@ export function installMeasureModule(ctx) {
   }
 
   function measureElement({ selector, route }) {
-    if (route !== undefined && ctx.cleanURL() !== route) return null;
-    const element = typeof selector === 'string' && selector ? ctx.find(selector) : null;
+    if (route !== undefined && cleanURL() !== route) return null;
+    const element = typeof selector === 'string' && selector ? find(selector) : null;
     if (!element || !element.isConnected) return null;
     const { x, y, width: w, height: h } = element.getBoundingClientRect();
     if (!(w > 0 && h > 0)) return null;
@@ -463,13 +465,12 @@ export function installMeasureModule(ctx) {
     const borderRadius = Math.max(0, Math.min(32, Math.min(cw, ch) / 2, rawRadius));
     return {
       selector,
-      route: ctx.cleanURL(),
+      route: cleanURL(),
       rect: { x: left, y: top, w: cw, h: ch },
       viewport: { w: vw, h: vh },
       borderRadius,
     };
   }
 
-  ctx.renderMeasurement = renderMeasurement;
-  ctx.measureElement = measureElement;
+  return { renderMeasurement, measureElement };
 }

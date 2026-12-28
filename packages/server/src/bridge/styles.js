@@ -46,7 +46,9 @@ export function compareSpecificity(a, b) {
   return (a[0] - b[0]) || (a[1] - b[1]) || (a[2] - b[2]);
 }
 
-export function installStylesModule(ctx) {
+export function createStylesModule(env, deps) {
+  const { cleanURL } = env;
+  const { find, describe, renderOverlay, getNestedFrames, nestedPost } = deps;
   const properties = STYLE_PROPERTIES;
   const originals = new WeakMap();
   const modified = new Set();
@@ -265,7 +267,7 @@ export function installStylesModule(ctx) {
       } catch { return []; }
     }
     if (fallbackSignature) return matchFallbackSignature(fallbackSignature);
-    const single = ctx.find(selector);
+    const single = find(selector);
     return single ? [single] : [];
   }
 
@@ -341,7 +343,7 @@ export function installStylesModule(ctx) {
 
   const styleEntries = new Map();
 
-  function applyStyles({ selector, patch = {}, reset = false }, element = ctx.find(selector), replay = false, overwritten = []) {
+  function applyStyles({ selector, patch = {}, reset = false }, element = find(selector), replay = false, overwritten = []) {
     if (!element?.style) return null;
     if (!patch || typeof patch !== 'object' || Array.isArray(patch)) throw new Error('样式草稿格式无效');
     const entries = Object.entries(patch);
@@ -408,7 +410,7 @@ export function installStylesModule(ctx) {
       const expected = new Map([...inline].map(([family, { names }]) =>
         [family, names.map(name => [name, style.getPropertyValue(name), style.getPropertyPriority(name)])]));
       originals.set(element, { tracked, inline, source, expected });
-      if (!replay) styleEntries.set(selector, { element, route: ctx.cleanURL(),
+      if (!replay) styleEntries.set(selector, { element, route: cleanURL(),
         properties: Object.fromEntries([...tracked].map(([prop, info]) => [prop, info.value])) });
       modified.add(element);
     } else {
@@ -416,9 +418,9 @@ export function installStylesModule(ctx) {
       originals.delete(element);
       if (!replay || styleEntries.get(selector)?.element === element) styleEntries.delete(selector);
     }
-    ctx.renderOverlay();
+    renderOverlay();
     if (replay) return;
-    const snapshot = ctx.describe(element, selector);
+    const snapshot = describe(element, selector);
     return { element: snapshot, changes: [...tracked].map(([prop, { before, value }]) => {
       const token = tokenReference.exec(value.trim());
       return {
@@ -436,14 +438,14 @@ export function installStylesModule(ctx) {
     modified.clear();
     styleEntries.clear();
     clearSharedOutlines();
-    for (const record of ctx.nestedFrames.values()) ctx.nestedPost(record, BRIDGE_COMMANDS.RESET_ALL_STYLES);
-    ctx.renderOverlay();
+    for (const record of getNestedFrames().values()) nestedPost(record, BRIDGE_COMMANDS.RESET_ALL_STYLES);
+    renderOverlay();
   }
 
   function reconcileStyles() {
-    const route = ctx.cleanURL();
+    const route = cleanURL();
     for (const [selector, entry] of styleEntries) {
-      const el = entry.route === route ? ctx.find(selector) : null;
+      const el = entry.route === route ? find(selector) : null;
       const previous = originals.get(entry.element);
       if (entry.element !== el && previous) {
         for (const original of previous.inline.values()) restore(entry.element.style, original);
@@ -472,14 +474,16 @@ export function installStylesModule(ctx) {
     pendingStyleUpdate = requestAnimationFrame(() => { pendingStyleUpdate = 0; reconcileStyles(); });
   }
 
-  ctx.applyStyles = applyStyles;
-  ctx.resetAllStyles = resetAllStyles;
-  ctx.reconcileStyles = reconcileStyles;
-  ctx.scheduleStyles = scheduleStyles;
-  ctx.hasStyleEntries = () => styleEntries.size > 0;
-  ctx.resolveEffectiveRule = resolveEffectiveRule;
-  ctx.findSharedTargets = findSharedTargets;
-  ctx.clearSharedOutlines = clearSharedOutlines;
-  ctx.renderSharedOutlines = renderSharedOutlines;
-  ctx.repositionSharedOutlines = repositionSharedOutlines;
+  return {
+    applyStyles,
+    resetAllStyles,
+    reconcileStyles,
+    scheduleStyles,
+    hasStyleEntries: () => styleEntries.size > 0,
+    resolveEffectiveRule,
+    findSharedTargets,
+    clearSharedOutlines,
+    renderSharedOutlines,
+    repositionSharedOutlines,
+  };
 }

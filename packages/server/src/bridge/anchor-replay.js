@@ -351,12 +351,25 @@ export function scheduleAsyncCropCapture(el, onReady) {
   }
 }
 
-export function installAnchorReplayModule(ctx) {
-  const { wait, cleanURL } = ctx;
+export function createAnchorReplayModule(env, state, deps = {}) {
+  const { wait, cleanURL, boardId } = env;
+  const {
+    signal,
+    find,
+    visible,
+    point,
+    isUnsafeReplayTarget,
+    scheduleAnchors,
+    presentationOf,
+    classifyStackNavigation,
+    updatePage,
+    getNestedFrames,
+    nestedRequest,
+  } = deps;
 
   function pushTrailStep(step) {
-    if (!Array.isArray(ctx.trail)) ctx.trail = [];
-    const last = ctx.trail[ctx.trail.length - 1];
+    if (!Array.isArray(state.trail)) state.trail = [];
+    const last = state.trail[state.trail.length - 1];
     if (
       last
       && last.kind === step.kind
@@ -365,22 +378,22 @@ export function installAnchorReplayModule(ctx) {
     ) {
       return;
     }
-    ctx.trail.push(step);
-    if (ctx.trail.length > MAX_ANCHOR_TRAIL_STEPS) {
-      ctx.trail = ctx.trail.slice(-MAX_ANCHOR_TRAIL_STEPS);
+    state.trail.push(step);
+    if (state.trail.length > MAX_ANCHOR_TRAIL_STEPS) {
+      state.trail = state.trail.slice(-MAX_ANCHOR_TRAIL_STEPS);
     }
   }
 
   const routeKey = normalizeAnchorRouteKey;
-  const isVisibleNode = node => Boolean(node && (!ctx.visible || ctx.visible(node)));
+  const isVisibleNode = node => Boolean(node && (!visible || visible(node)));
 
   function recordRouteTransition(prevRoute, nextRoute, meta = null) {
     const cleanNext = sanitizeAnchorRoute(nextRoute ?? cleanURL());
     if (prevRoute === cleanNext && !meta?.target && !meta?.overlay) return;
-    const pending = ctx.pendingClick && (Date.now() - ctx.pendingClick.ts < 500) ? ctx.pendingClick : null;
+    const pending = state.pendingClick && (Date.now() - state.pendingClick.ts < 500) ? state.pendingClick : null;
     const target = meta?.target ?? pending?.target ?? null;
     const overlay = meta?.overlay ?? null;
-    const last = Array.isArray(ctx.trail) ? ctx.trail[ctx.trail.length - 1] : null;
+    const last = Array.isArray(state.trail) ? state.trail[state.trail.length - 1] : null;
     if (last && last.kind === 'navigate' && routeKey(last.route) === routeKey(cleanNext)) {
       if (target && !last.target) { last.target = target; last.replayable = true; }
       if (overlay && !last.overlay) last.overlay = overlay;
@@ -544,11 +557,11 @@ export function installAnchorReplayModule(ctx) {
     for (const step of anchor.trail ?? []) {
       if (step?.kind === 'navigate' && step.target && routeKey(step.route) === desiredKey) {
         const el = resolveByFingerprint({ target: step.target, element: { selector: step.target.css, tag: step.target.tag, text: step.target.text, testId: step.target.testId } });
-        if (isVisibleNode(el) && !ctx.isUnsafeReplayTarget?.(el)) return el;
+        if (isVisibleNode(el) && !isUnsafeReplayTarget?.(el)) return el;
       }
     }
     for (const link of safeQueryAll('a[href]')) {
-      if (!isVisibleNode(link) || ctx.isUnsafeReplayTarget?.(link)) continue;
+      if (!isVisibleNode(link) || isUnsafeReplayTarget?.(link)) continue;
       try {
         const u = new URL(link.getAttribute('href'), location.href);
         if (u.origin === location.origin && routeKey(u.pathname + u.search + u.hash) === desiredKey) return link;
@@ -565,12 +578,12 @@ export function installAnchorReplayModule(ctx) {
     if (typeof window.scrollTo === 'function' && anchor.scroll?.window) {
       window.scrollTo({ top: anchor.scroll.window.y || 0, left: anchor.scroll.window.x || 0, behavior: 'instant' });
     }
-    const alreadyInView = Boolean(ctx.point ? ctx.point(el, anchor?.element?.point ?? anchor) : false);
+    const alreadyInView = Boolean(point ? point(el, anchor?.element?.point ?? anchor) : false);
     el.scrollIntoView?.({ block: alreadyInView ? 'nearest' : 'center', inline: 'nearest', behavior: 'instant' });
-    ctx.scheduleAnchors?.(true);
+    scheduleAnchors?.(true);
     if (typeof setTimeout === 'function') {
-      setTimeout(() => ctx.scheduleAnchors?.(true), 120)?.unref?.();
-      setTimeout(() => ctx.scheduleAnchors?.(true), 340)?.unref?.();
+      setTimeout(() => scheduleAnchors?.(true), 120)?.unref?.();
+      setTimeout(() => scheduleAnchors?.(true), 340)?.unref?.();
     }
   }
 
@@ -580,12 +593,12 @@ export function installAnchorReplayModule(ctx) {
     const raw = rawAnchor ?? note?.anchor ?? note?.['x-anchor'] ?? null;
     if (!raw || typeof raw !== 'object') throw new Error('缺少有效的元素锚点数据');
     const effectiveTrust = (trustDomain === 'public' || raw['x-trust-domain'] === 'public' || note?.['x-trust-domain'] === 'public') ? 'public' : 'local';
-    const anchor = normalizeElementAnchor(raw, { trustDomain: effectiveTrust, boardId: ctx.boardId || null });
+    const anchor = normalizeElementAnchor(raw, { trustDomain: effectiveTrust, boardId: boardId || null });
     const isSingleStep = stepMode === 'single';
     const isLocateOnly = stepMode === 'locate';
     const targetRoute = anchor.topology?.route ? sanitizeAnchorRoute(anchor.topology.route) : '';
 
-    ctx.restoring = request;
+    state.restoring = request;
     const guard = installReplayWriteGuard(window);
     try {
       const currentRoute = sanitizeAnchorRoute(cleanURL());
@@ -600,32 +613,32 @@ export function installAnchorReplayModule(ctx) {
           if (effectiveTrust !== 'public') {
             const routeOpener = findRouteNavigationOpener(anchor, desiredRoute);
             if (routeOpener) {
-              ctx.lastRestoredStackPushUrl = null;
+              state.lastRestoredStackPushUrl = null;
               dispatchSyntheticClick(routeOpener);
               for (let i = 0; i < 3; i += 1) {
-                if (ctx.lastRestoredStackPushUrl) {
-                  ctx.lastRestoredStackPushUrl = null;
+                if (state.lastRestoredStackPushUrl) {
+                  state.lastRestoredStackPushUrl = null;
                   return { navigating: true, stepped: isSingleStep, stepKind: 'navigate', targetRoute: desiredRoute, anchorId: anchor.anchorId, blockedWrites: guard.blockedCalls.length };
                 }
                 if (routeKey(cleanURL()) === desiredKey) { softNavigated = true; break; }
                 await wait(50);
-                if (ctx.restoring !== request) return { aborted: true };
+                if (state.restoring !== request) return { aborted: true };
               }
               if (softNavigated) {
-                ctx.updatePage?.();
+                updatePage?.();
                 for (let i = 0; i < 20; i += 1) {
                   const candidate = reachedTargetRoute ? resolveByFingerprint(anchor) : null;
                   if (isVisibleNode(candidate)) { foundAfterNav = candidate; break; }
                   await wait(80);
-                  if (ctx.restoring !== request) return { aborted: true };
+                  if (state.restoring !== request) return { aborted: true };
                 }
               }
             }
           }
-          if (!softNavigated && ctx.stackEnabled && !nav.hashOnly) {
-            const classified = ctx.classifyStackNavigation?.(nav.href, '');
+          if (!softNavigated && state.stackEnabled && !nav.hashOnly) {
+            const classified = classifyStackNavigation?.(nav.href, '');
             if (classified?.intercept) {
-              ctx.signal?.(BRIDGE_PAGE_TYPES.PUSH_PAGE, { url: classified.url, presentation: ctx.presentationOf?.(classified.url) ?? 'push' });
+              signal?.(BRIDGE_PAGE_TYPES.PUSH_PAGE, { url: classified.url, presentation: presentationOf?.(classified.url) ?? 'push' });
               return { navigating: true, stepped: isSingleStep, stepKind: 'navigate', targetRoute: desiredRoute, anchorId: anchor.anchorId, blockedWrites: guard.blockedCalls.length };
             }
           }
@@ -639,12 +652,12 @@ export function installAnchorReplayModule(ctx) {
                 window.dispatchEvent?.(typeof HashChangeEvent === 'function' ? new HashChangeEvent('hashchange') : new Event('hashchange'));
                 window.dispatchEvent?.(typeof PopStateEvent === 'function' ? new PopStateEvent('popstate') : new Event('popstate'));
               }
-              ctx.updatePage?.();
+              updatePage?.();
             } catch { /* ignore */ }
             softNavigated = true;
             for (let i = 0; i < 20; i += 1) {
               await wait(80);
-              if (ctx.restoring !== request) return { aborted: true };
+              if (state.restoring !== request) return { aborted: true };
               const candidate = reachedTargetRoute ? resolveByFingerprint(anchor) : null;
               if (isVisibleNode(candidate)) { foundAfterNav = candidate; break; }
             }
@@ -657,7 +670,7 @@ export function installAnchorReplayModule(ctx) {
               if (nav.relative.includes('#')) window.dispatchEvent(typeof HashChangeEvent === 'function' ? new HashChangeEvent('hashchange') : new Event('hashchange'));
               for (let i = 0; i < 10; i += 1) {
                 await wait(60);
-                if (ctx.restoring !== request) return { aborted: true };
+                if (state.restoring !== request) return { aborted: true };
                 const candidate = reachedTargetRoute ? resolveByFingerprint(anchor) : null;
                 if (isVisibleNode(candidate)) { foundAfterNav = candidate; softNavigated = true; break; }
                 if (readDomSignature() !== domBefore) { softNavigated = true; break; }
@@ -674,8 +687,8 @@ export function installAnchorReplayModule(ctx) {
           if (isSingleStep) {
             if (foundAfterNav) scrollElementIntoViewAndSync(foundAfterNav, anchor);
             else {
-              ctx.scheduleAnchors?.(true);
-              if (typeof setTimeout === 'function') setTimeout(() => ctx.scheduleAnchors?.(true), 300)?.unref?.();
+              scheduleAnchors?.(true);
+              if (typeof setTimeout === 'function') setTimeout(() => scheduleAnchors?.(true), 300)?.unref?.();
             }
             return { located: Boolean(foundAfterNav), stepped: true, stepKind: 'navigate', targetRoute: desiredRoute, anchorId: anchor.anchorId, blockedWrites: guard.blockedCalls.length };
           }
@@ -684,19 +697,19 @@ export function installAnchorReplayModule(ctx) {
 
       if (anchor.topology.frames.length > 0) {
         const frameSpec = anchor.topology.frames[0];
-        const frameEl = ctx.find?.(frameSpec.selector) ?? document.querySelector(frameSpec.selector);
-        const record = ctx.nestedFrames?.get(frameEl);
-        if (!record || (ctx.visible && !ctx.visible(frameEl))) throw new Error('请先打开对应的组件页面');
+        const frameEl = find?.(frameSpec.selector) ?? document.querySelector(frameSpec.selector);
+        const record = getNestedFrames?.()?.get(frameEl);
+        if (!record || (visible && !visible(frameEl))) throw new Error('请先打开对应的组件页面');
         frameEl.scrollIntoView?.({ block: 'center', inline: 'nearest', behavior: 'instant' });
         const nextFrames = anchor.topology.frames.slice(1);
         const childAnchor = { ...anchor, route: frameSpec.route, topology: { ...anchor.topology, route: frameSpec.route, frames: nextFrames }, frames: nextFrames };
-        const nestedRes = await ctx.nestedRequest(record, BRIDGE_COMMANDS.RESTORE_ANCHOR_V2, { anchor: childAnchor, request, trustDomain: effectiveTrust });
+        const nestedRes = await nestedRequest(record, BRIDGE_COMMANDS.RESTORE_ANCHOR_V2, { anchor: childAnchor, request, trustDomain: effectiveTrust });
         if (!nestedRes?.navigating) return nestedRes;
         for (let i = 0; i < 20; i += 1) {
           await wait(100);
-          if (ctx.restoring !== request) return { aborted: true };
-          if (record.synced && routeKey((await ctx.nestedRequest(record, BRIDGE_COMMANDS.GET_STATE)).route) === routeKey(childAnchor.topology.route)) {
-            return await ctx.nestedRequest(record, BRIDGE_COMMANDS.RESTORE_ANCHOR_V2, { anchor: childAnchor, request, trustDomain: effectiveTrust });
+          if (state.restoring !== request) return { aborted: true };
+          if (record.synced && routeKey((await nestedRequest(record, BRIDGE_COMMANDS.GET_STATE)).route) === routeKey(childAnchor.topology.route)) {
+            return await nestedRequest(record, BRIDGE_COMMANDS.RESTORE_ANCHOR_V2, { anchor: childAnchor, request, trustDomain: effectiveTrust });
           }
         }
         throw new Error('请先打开对应的组件页面');
@@ -713,13 +726,13 @@ export function installAnchorReplayModule(ctx) {
       if (isLocateOnly) {
         let locatedEl = null;
         for (let i = 0; i < 16; i += 1) {
-          if (ctx.restoring !== request) return { aborted: true };
+          if (state.restoring !== request) return { aborted: true };
           locatedEl = resolveByFingerprint(anchor);
           if (isVisibleNode(locatedEl)) break;
           await wait(50);
         }
         if (isVisibleNode(locatedEl)) scrollElementIntoViewAndSync(locatedEl, anchor);
-        else ctx.scheduleAnchors?.(true);
+        else scheduleAnchors?.(true);
         return { located: isVisibleNode(locatedEl), stepped: true, anchorId: anchor.anchorId, trustDomain: effectiveTrust, replayedSteps: 0, blockedWrites: guard.blockedCalls.length };
       }
 
@@ -728,28 +741,28 @@ export function installAnchorReplayModule(ctx) {
       if (effectiveTrust !== 'public') {
         const steps = anchor.trail.filter(step => step.replayable === true && step.target);
         for (const step of steps) {
-          if (ctx.restoring !== request) return { aborted: true };
-          if (step.overlay && ctx.visible?.(resolveByFingerprint({ target: step.overlay, element: { selector: step.overlay.css, tag: step.overlay.tag, text: step.overlay.text } }))) continue;
+          if (state.restoring !== request) return { aborted: true };
+          if (step.overlay && visible?.(resolveByFingerprint({ target: step.overlay, element: { selector: step.overlay.css, tag: step.overlay.tag, text: step.overlay.text } }))) continue;
           let opener = null;
           for (let i = 0; i < 15; i += 1) {
             opener = resolveByFingerprint({ target: step.target, element: { selector: step.target.css, tag: step.target.tag, text: step.target.text, testId: step.target.testId } });
             if (isVisibleNode(opener)) break;
             await wait(60);
           }
-          if (!isVisibleNode(opener) || ctx.isUnsafeReplayTarget?.(opener)) continue;
+          if (!isVisibleNode(opener) || isUnsafeReplayTarget?.(opener)) continue;
           dispatchSyntheticClick(opener);
           replayedSteps += 1;
           let afterStepEl = null;
           for (let i = 0; i < 10; i += 1) {
             await wait(50);
-            if (ctx.restoring !== request) return { aborted: true };
+            if (state.restoring !== request) return { aborted: true };
             afterStepEl = resolveByFingerprint(anchor);
             if (isVisibleNode(afterStepEl)) break;
           }
           if (isSingleStep) {
             const stepLocated = isVisibleNode(afterStepEl);
             if (stepLocated) scrollElementIntoViewAndSync(afterStepEl, anchor);
-            else ctx.scheduleAnchors?.(true);
+            else scheduleAnchors?.(true);
             return { located: stepLocated, stepped: true, stepKind: 'overlay', anchorId: anchor.anchorId, trustDomain: effectiveTrust, replayedSteps, blockedWrites: guard.blockedCalls.length };
           }
         }
@@ -757,7 +770,7 @@ export function installAnchorReplayModule(ctx) {
 
       let el = null;
       for (let i = 0; i < 20; i += 1) {
-        if (ctx.restoring !== request) return { aborted: true };
+        if (state.restoring !== request) return { aborted: true };
         el = resolveByFingerprint(anchor);
         if (isVisibleNode(el)) break;
         await wait(50);
@@ -768,16 +781,18 @@ export function installAnchorReplayModule(ctx) {
       return { located: true, anchorId: anchor.anchorId, trustDomain: effectiveTrust, replayedSteps, blockedWrites: guard.blockedCalls.length };
     } finally {
       guard.release();
-      if (ctx.restoring === request) ctx.restoring = 0;
+      if (state.restoring === request) state.restoring = 0;
     }
   }
 
-  ctx.buildSafeSelector = buildSafeSelector;
-  ctx.compactSemanticClasses = compactSemanticClasses;
-  ctx.extractFrameworkSourceHint = extractFrameworkSourceHint;
-  ctx.pushTrailStep = pushTrailStep;
-  ctx.recordRouteTransition = recordRouteTransition;
-  ctx.resolveByFingerprint = resolveByFingerprint;
-  ctx.restoreAnchorV2 = restoreAnchorV2;
-  ctx.scheduleAsyncCropCapture = scheduleAsyncCropCapture;
+  return {
+    buildSafeSelector,
+    compactSemanticClasses,
+    extractFrameworkSourceHint,
+    pushTrailStep,
+    recordRouteTransition,
+    resolveByFingerprint,
+    restoreAnchorV2,
+    scheduleAsyncCropCapture,
+  };
 }

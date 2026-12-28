@@ -78,7 +78,9 @@ export function isMiyooMutation(mutation) {
   return false;
 }
 
-export function installSnapshotModule(ctx) {
+export function createSnapshotModule(env, state, deps = {}) {
+  const { sandboxed, later, miyooOverlaySelector } = env;
+  const { signal, waitForSafeArea } = deps;
   const assets = createSnapshotAssetFetcher();
   let dirtyRevision = 0;
   let dirtyTimer = 0;
@@ -87,26 +89,26 @@ export function installSnapshotModule(ctx) {
 
   function flushDirty() {
     dirtyTimer = 0;
-    if (!ctx.binding || ctx.sandboxed) return;
+    if (!state.binding || sandboxed) return;
     const reason = pendingReason;
     pendingReason = 'dom';
-    if (ctx.signal) ctx.signal(BRIDGE_PAGE_TYPES.SNAPSHOT_DIRTY, { revision: dirtyRevision, reason });
+    if (signal) signal(BRIDGE_PAGE_TYPES.SNAPSHOT_DIRTY, { revision: dirtyRevision, reason });
   }
 
   function markSnapshotDirty(reason = 'dom') {
-    if (!ctx.binding || ctx.sandboxed) return;
+    if (!state.binding || sandboxed) return;
     const normalized = isSnapshotDirtyReason(reason) ? reason : 'dom';
     dirtyRevision += 1;
     if (HIGH_PRIORITY_REASONS.has(normalized) || !HIGH_PRIORITY_REASONS.has(pendingReason)) {
       pendingReason = normalized;
     }
     if (!dirtyTimer) {
-      dirtyTimer = ctx.later(flushDirty, DIRTY_THROTTLE_MS);
+      dirtyTimer = later(flushDirty, DIRTY_THROTTLE_MS);
     }
   }
 
   function notifySnapshotMutations(mutations) {
-    if (!ctx.binding || ctx.sandboxed || !Array.isArray(mutations)) return;
+    if (!state.binding || sandboxed || !Array.isArray(mutations)) return;
     for (const m of mutations) {
       if (!isMiyooMutation(m)) {
         markSnapshotDirty('dom');
@@ -116,7 +118,7 @@ export function installSnapshotModule(ctx) {
   }
 
   function startSnapshotObserver() {
-    if (observerStarted || ctx.sandboxed) return;
+    if (observerStarted || sandboxed) return;
     observerStarted = true;
     const onResource = event => {
       if (event?.target?.tagName === 'IMG') markSnapshotDirty('image');
@@ -172,8 +174,8 @@ export function installSnapshotModule(ctx) {
    * payload.scale（1～2）决定输出倍率；payload.fetchBudgetMs 收紧直连等待（离场冻结用）。
    */
   async function captureSnapshot(payload = {}) {
-    if (typeof ctx.waitForSafeArea === 'function') {
-      await ctx.waitForSafeArea().catch(() => {});
+    if (typeof waitForSafeArea === 'function') {
+      await waitForSafeArea().catch(() => {});
     }
     await Promise.race([document.fonts?.ready, new Promise(resolve => setTimeout(resolve, 100))]).catch(() => {});
     const width = Math.max(1, Math.round(window.innerWidth || document.documentElement.clientWidth || 390));
@@ -201,7 +203,7 @@ export function installSnapshotModule(ctx) {
       try { parsed = new URL(raw, baseHref); } catch { return { kind: 'drop' }; }
       if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return { kind: 'drop' };
       if (parsed.origin === pageOrigin) return { kind: 'same-origin', url: parsed.href };
-      const external = shouldProxyExternalUrl(parsed.href, pageHref, pageOrigin, ctx.canvasOrigin);
+      const external = shouldProxyExternalUrl(parsed.href, pageHref, pageOrigin, state.canvasOrigin);
       return external ? { kind: 'external', url: external } : { kind: 'drop' };
     };
 
@@ -316,7 +318,7 @@ export function installSnapshotModule(ctx) {
         if (dataUrl) clone.setAttribute('src', dataUrl);
         else clone.removeAttribute('src');
       } catch {
-        const external = shouldProxyExternalUrl(src, pageHref, pageOrigin, ctx.canvasOrigin);
+        const external = shouldProxyExternalUrl(src, pageHref, pageOrigin, state.canvasOrigin);
         if (external) {
           const info = { kind: 'external', url: external };
           imgTargets.push({ clone, url: external });
@@ -344,7 +346,7 @@ export function installSnapshotModule(ctx) {
     // 3. 样式表与图标字体（与图片直连并行）。
     const imageEntries = [...imageJobs.entries()];
     const [styleResult, imageResults] = await Promise.all([
-      inlineSnapshotStyles({ origRoot, root, assets, budgetMs, nonce, quality, canvasOrigin: ctx.canvasOrigin }),
+      inlineSnapshotStyles({ origRoot, root, assets, budgetMs, nonce, quality, canvasOrigin: state.canvasOrigin }),
       Promise.all(imageEntries.map(([, job]) => job.catch(() => null))),
     ]);
     const externalImages = [];
@@ -390,7 +392,7 @@ export function installSnapshotModule(ctx) {
     }
 
     // 4. 清理脚本、嵌入节点、覆盖层与内联事件处理器。
-    for (const node of root.querySelectorAll('script,noscript,iframe,object,embed,video,audio,picture > source,' + ctx.miyooOverlaySelector)) {
+    for (const node of root.querySelectorAll('script,noscript,iframe,object,embed,video,audio,picture > source,' + miyooOverlaySelector)) {
       node.remove();
     }
     root.removeAttribute('data-miyoo-comment-pointer');
@@ -445,7 +447,7 @@ export function installSnapshotModule(ctx) {
     const bodyBg = document.body ? getComputedStyle(document.body).backgroundColor : 'rgba(0, 0, 0, 0)';
     const transparent = color => !color || color === 'transparent' || color === 'rgba(0, 0, 0, 0)';
     const bgColor = transparent(rootBg) && transparent(bodyBg)
-      ? (ctx.boardTheme === 'dark' ? '#111111' : '#ffffff')
+      ? (state.boardTheme === 'dark' ? '#111111' : '#ffffff')
       : null;
     return {
       svgXml,
@@ -461,8 +463,10 @@ export function installSnapshotModule(ctx) {
     };
   }
 
-  ctx.markSnapshotDirty = markSnapshotDirty;
-  ctx.notifySnapshotMutations = notifySnapshotMutations;
-  ctx.startSnapshotObserver = startSnapshotObserver;
-  ctx.captureSnapshot = captureSnapshot;
+  return {
+    markSnapshotDirty,
+    notifySnapshotMutations,
+    startSnapshotObserver,
+    captureSnapshot,
+  };
 }

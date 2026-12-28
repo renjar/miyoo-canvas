@@ -2,8 +2,8 @@
 // PC 设备保留原生滚动条。
 const NATIVE_SCROLLBAR_CSS = '*{scrollbar-width:none!important}*::-webkit-scrollbar{display:none!important;width:0!important;height:0!important}';
 
-export function createVirtualScrollbarController(ctx) {
-  const { script, later, unlater, miyooOverlaySelector } = ctx;
+export function createVirtualScrollbarController(env, state) {
+  const { script, later, unlater, miyooOverlaySelector } = env;
   let scrollbarSheet;
   let scrollbarStyleEl;
   let vscrollHost;
@@ -26,7 +26,7 @@ export function createVirtualScrollbarController(ctx) {
   }
 
   function show(event) {
-    if (ctx.isPc || !vscrollThumb) return;
+    if (state.isPc || !vscrollThumb) return;
     const target = event.target;
     const isDoc = target === document || target === document.documentElement || target === document.body;
     const el = isDoc ? (document.scrollingElement || document.documentElement) : target;
@@ -42,8 +42,8 @@ export function createVirtualScrollbarController(ctx) {
     let bottom;
     let right;
     if (isDoc) {
-      top = ctx.currentSafeArea.top;
-      bottom = window.innerHeight - ctx.currentSafeArea.bottom;
+      top = state.currentSafeArea.top;
+      bottom = window.innerHeight - state.currentSafeArea.bottom;
       right = window.innerWidth;
     } else {
       const rect = el.getBoundingClientRect();
@@ -62,7 +62,7 @@ export function createVirtualScrollbarController(ctx) {
     const style = vscrollThumb.style;
     style.height = length + 'px';
     style.transform = `translate(${Math.round(right - 5)}px,${(trackTop + (track - length) * position).toFixed(1)}px)`;
-    style.background = ctx.boardTheme === 'dark' ? 'rgba(255,255,255,.5)' : 'rgba(0,0,0,.4)';
+    style.background = state.boardTheme === 'dark' ? 'rgba(255,255,255,.5)' : 'rgba(0,0,0,.4)';
     style.transition = 'none';
     style.opacity = '1';
     unlater(vscrollFadeTimer);
@@ -114,7 +114,7 @@ export function createVirtualScrollbarController(ctx) {
 
   function sync() {
     try {
-      if (ctx.isPc) remove();
+      if (state.isPc) remove();
       else mount();
     } catch { /* 运行环境不支持时保持原生滚动条。 */ }
   }

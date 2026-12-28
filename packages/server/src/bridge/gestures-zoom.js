@@ -42,12 +42,13 @@ export function isEditableEvent(event) {
   return isEditableNode(target) || Boolean(target?.closest?.(EDITABLE_SELECTOR + ',[contenteditable]:not([contenteditable="false"])'));
 }
 
-export function installGesturesAndKeys(ctx, { block, setCanvasHover, setCanvasPick, setHoveredLinkAnchor }) {
+export function installGesturesAndKeys(env, state, { block, signal, getNestedFrames, nestedPost, setCanvasHover, setCanvasPick, setHoveredLinkAnchor }) {
+  const { channel } = env;
   function canvasPointToScreen(clientX, clientY) {
     if (!Number.isFinite(clientX) || !Number.isFinite(clientY) || clientX < 0 || clientY < 0 || clientX >= innerWidth || clientY >= innerHeight) return null;
-    const x = ctx.canvasMetrics.x + clientX * ctx.canvasMetrics.sx;
-    const y = ctx.canvasMetrics.y + clientY * ctx.canvasMetrics.sy;
-    const clip = ctx.canvasMetrics.clip;
+    const x = state.canvasMetrics.x + clientX * state.canvasMetrics.sx;
+    const y = state.canvasMetrics.y + clientY * state.canvasMetrics.sy;
+    const clip = state.canvasMetrics.clip;
     if (clip && (x < clip.left || x >= clip.right || y < clip.top || y >= clip.bottom)) return null;
     return { x, y };
   }
@@ -56,7 +57,7 @@ export function installGesturesAndKeys(ctx, { block, setCanvasHover, setCanvasPi
   let touchReset;
   window.addEventListener('touchstart', event => {
     clearTimeout(touchReset);
-    if (event.touches.length === 1 && !multiTouch) ctx.suppressTouchClick = false;
+    if (event.touches.length === 1 && !multiTouch) state.suppressTouchClick = false;
     if (event.touches.length >= 2) multiTouch = true;
   }, true);
   for (const type of ['touchend', 'touchcancel']) {
@@ -65,20 +66,20 @@ export function installGesturesAndKeys(ctx, { block, setCanvasHover, setCanvasPi
     }, true);
   }
   window.addEventListener('pointerup', event => {
-    if (ctx.canvas && ctx.canvasTool !== 'preview' && multiTouch && event.pointerType === 'touch') {
-      ctx.suppressTouchClick = true;
+    if (state.canvas && state.canvasTool !== 'preview' && multiTouch && event.pointerType === 'touch') {
+      state.suppressTouchClick = true;
       block(event);
     }
   }, true);
   window.addEventListener('click', event => {
-    if (ctx.canvas && !ctx.probingNavigation && ctx.suppressTouchClick) {
-      ctx.suppressTouchClick = false;
+    if (state.canvas && !state.probingNavigation && state.suppressTouchClick) {
+      state.suppressTouchClick = false;
       block(event);
     }
   }, true);
   window.addEventListener('pointerdown', event => {
     if (event.pointerType === 'touch') return;
-    ctx.suppressTouchClick = false;
+    state.suppressTouchClick = false;
   }, true);
 
   let pinch = null;
@@ -86,9 +87,9 @@ export function installGesturesAndKeys(ctx, { block, setCanvasHover, setCanvasPi
   let lastZoomWheel = -Infinity;
 
   function zoomScreenPoint(clientX, clientY) {
-    if (ctx.canvasMetrics.clip) return canvasPointToScreen(clientX, clientY);
+    if (state.canvasMetrics.clip) return canvasPointToScreen(clientX, clientY);
     if (!Number.isFinite(clientX) || !Number.isFinite(clientY)) return null;
-    return { x: ctx.canvasMetrics.x + clientX * ctx.canvasMetrics.sx, y: ctx.canvasMetrics.y + clientY * ctx.canvasMetrics.sy };
+    return { x: state.canvasMetrics.x + clientX * state.canvasMetrics.sx, y: state.canvasMetrics.y + clientY * state.canvasMetrics.sy };
   }
 
   function pinchSample(event) {
@@ -102,44 +103,44 @@ export function installGesturesAndKeys(ctx, { block, setCanvasHover, setCanvasPi
 
   function registerZoomAndKeyListeners() {
     window.addEventListener('wheel', event => {
-      if (!ctx.canvas) return;
-      if (ctx.space || ctx.hostSpace) {
+      if (!state.canvas) return;
+      if (state.space || state.hostSpace) {
         setCanvasHover(null);
         block(event);
         return;
       }
-      if (ctx.canvasInteractive && isZoomWheel(event)) {
+      if (state.canvasInteractive && isZoomWheel(event)) {
         const pt = zoomScreenPoint(event.clientX, event.clientY);
         const now = performance.now();
         if (pt && !event.defaultPrevented && (event.cancelable || now - lastZoomWheel <= 160)) {
           lastZoomWheel = now;
           setCanvasHover(null);
-          for (const record of ctx.nestedFrames.values()) ctx.nestedPost(record, BRIDGE_COMMANDS.CLEAR_HOVER);
+          for (const record of getNestedFrames().values()) nestedPost(record, BRIDGE_COMMANDS.CLEAR_HOVER);
           block(event);
-          ctx.signal(BRIDGE_PAGE_TYPES.CANVAS_ZOOM, { x: pt.x, y: pt.y, deltaY: event.deltaY, deltaMode: event.deltaMode, pageHeight: innerHeight });
+          signal(BRIDGE_PAGE_TYPES.CANVAS_ZOOM, { x: pt.x, y: pt.y, deltaY: event.deltaY, deltaMode: event.deltaMode, pageHeight: innerHeight });
           return;
         }
       } else {
         lastZoomWheel = -Infinity;
       }
-      if (ctx.canvasTool !== 'preview') block(event);
+      if (state.canvasTool !== 'preview') block(event);
     }, { capture: true, passive: false });
 
     for (const type of ['touchstart', 'touchmove', 'touchend', 'touchcancel']) {
       window.addEventListener(type, event => {
-        if (!ctx.canvas) return;
-        if (ctx.space || ctx.hostSpace) {
+        if (!state.canvas) return;
+        if (state.space || state.hostSpace) {
           setCanvasHover(null);
           block(event);
           return;
         }
-        if (ctx.canvasInteractive) {
+        if (state.canvasInteractive) {
           if (type === 'touchstart') {
             if (event.touches.length > 2) {
               if (pinch) {
                 block(event);
-                ctx.suppressTouchClick = true;
-                setTimeout(() => { ctx.suppressTouchClick = false; }, 700);
+                state.suppressTouchClick = true;
+                setTimeout(() => { state.suppressTouchClick = false; }, 700);
                 pinch = null;
               }
               return;
@@ -156,24 +157,24 @@ export function installGesturesAndKeys(ctx, { block, setCanvasHover, setCanvasPi
             block(event);
             const next = pinchSample(event);
             if (next) {
-              ctx.signal(BRIDGE_PAGE_TYPES.CANVAS_ZOOM, { x: pinch.x, y: pinch.y, factor: next.distance / pinch.distance, dx: next.x - pinch.x, dy: next.y - pinch.y });
+              signal(BRIDGE_PAGE_TYPES.CANVAS_ZOOM, { x: pinch.x, y: pinch.y, factor: next.distance / pinch.distance, dx: next.x - pinch.x, dy: next.y - pinch.y });
               pinch = next;
             }
             return;
           } else if ((type === 'touchend' || type === 'touchcancel') && pinch) {
             block(event);
-            ctx.suppressTouchClick = true;
-            setTimeout(() => { ctx.suppressTouchClick = false; }, 700);
+            state.suppressTouchClick = true;
+            setTimeout(() => { state.suppressTouchClick = false; }, 700);
             pinch = null;
             return;
           }
         }
-        if (ctx.canvasTool !== 'preview') block(event);
+        if (state.canvasTool !== 'preview') block(event);
       }, { capture: true, passive: false });
     }
 
     window.addEventListener('gesturestart', event => {
-      if (!ctx.canvas || !ctx.canvasInteractive) return;
+      if (!state.canvas || !state.canvasInteractive) return;
       if (!zoomScreenPoint(event.clientX, event.clientY)) return;
       setCanvasHover(null);
       block(event);
@@ -181,24 +182,24 @@ export function installGesturesAndKeys(ctx, { block, setCanvasHover, setCanvasPi
     }, { capture: true, passive: false });
 
     window.addEventListener('gesturechange', event => {
-      if (!ctx.canvas || !ctx.canvasInteractive) return;
+      if (!state.canvas || !state.canvasInteractive) return;
       if (pinch) { block(event); return; }
       if (!gestureScale) return;
       block(event);
       const pt = zoomScreenPoint(event.clientX, event.clientY);
       if (!pt || !Number.isFinite(event.scale) || event.scale <= 0) return;
-      ctx.signal(BRIDGE_PAGE_TYPES.CANVAS_ZOOM, { x: pt.x, y: pt.y, factor: event.scale / gestureScale });
+      signal(BRIDGE_PAGE_TYPES.CANVAS_ZOOM, { x: pt.x, y: pt.y, factor: event.scale / gestureScale });
       gestureScale = event.scale;
     }, { capture: true, passive: false });
 
     window.addEventListener('gestureend', event => {
-      if (!ctx.canvas || !ctx.canvasInteractive) return;
+      if (!state.canvas || !state.canvasInteractive) return;
       if (pinch || gestureScale) block(event);
       gestureScale = undefined;
     }, { capture: true, passive: false });
 
     const clearPointerHover = () => {
-      ctx.lastPointerClient = null;
+      state.lastPointerClient = null;
       setCanvasPick(false);
       setCanvasHover(null);
       setHoveredLinkAnchor(null);
@@ -209,34 +210,34 @@ export function installGesturesAndKeys(ctx, { block, setCanvasHover, setCanvasPi
     document.addEventListener('mouseleave', clearPointerHover);
 
     window.addEventListener('keydown', event => {
-      if (!ctx.canvasInteractive || isSpaceKey(event)) return;
-      if (ctx.canvasTool === 'preview' && !ctx.space && !ctx.hostSpace && hasPickModifier(event) &&
+      if (!state.canvasInteractive || isSpaceKey(event)) return;
+      if (state.canvasTool === 'preview' && !state.space && !state.hostSpace && hasPickModifier(event) &&
           (event.key === 'Meta' || event.key === 'Control')) {
         setCanvasPick(true);
       }
-      forwardCanvasKey(event, ctx.signal);
+      forwardCanvasKey(event, signal);
     }, true);
 
     window.addEventListener('keydown', event => {
-      if (!ctx.canvas || !ctx.canvasInteractive || ctx.canvasTool !== 'edit' || event.defaultPrevented ||
+      if (!state.canvas || !state.canvasInteractive || state.canvasTool !== 'edit' || event.defaultPrevented ||
           !event.isTrusted || event.isComposing || event.repeat || event.altKey || !event.shiftKey ||
           event.ctrlKey === event.metaKey || event.key.toLowerCase() !== 'z' ||
           isEditableEvent(event)) return;
       block(event);
-      ctx.signal(BRIDGE_PAGE_TYPES.SHORTCUT, { key: 'undo-style', redo: true });
+      signal(BRIDGE_PAGE_TYPES.SHORTCUT, { key: 'undo-style', redo: true });
     }, true);
   }
 
   function forwardCanvasKey(event, sendSignal) {
-    if (!ctx.canvas || !ctx.channel || event.isComposing || event.defaultPrevented) return;
+    if (!state.canvas || !channel || event.isComposing || event.defaultPrevented) return;
     if (event.isTrusted && !event.repeat && event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey &&
         event.key === '.' && !document.querySelector('dialog[open]')) {
       if (document.documentElement.matches(':hover')) block(event);
       sendSignal(BRIDGE_PAGE_TYPES.SHORTCUT, { key: 'toggle-panels' });
       return;
     }
-    if (event.composedPath().includes(ctx.host)) return;
-    const picking = ctx.canvasTool !== 'preview';
+    if (event.composedPath().includes(state.host)) return;
+    const picking = state.canvasTool !== 'preview';
     const key = event.key.toLowerCase();
     if (event.isTrusted && !event.repeat && key === 'tab' && !event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey &&
         !isTextInputEvent(event) && !document.querySelector('dialog[open]')) {
@@ -246,7 +247,7 @@ export function installGesturesAndKeys(ctx, { block, setCanvasHover, setCanvasPi
     }
     const input = isEditableEvent(event);
     if (input && key !== 'escape') return;
-    if (ctx.canvasZoomShortcuts && event.isTrusted && event.metaKey && !event.ctrlKey && !event.altKey) {
+    if (state.canvasZoomShortcuts && event.isTrusted && event.metaKey && !event.ctrlKey && !event.altKey) {
       const zoom = key === '0' ? 'zoom-fit' : key === '-' || key === '−' ? 'zoom-out'
         : key === '+' || key === '=' ? 'zoom-in' : '';
       if (zoom) {
@@ -255,7 +256,7 @@ export function installGesturesAndKeys(ctx, { block, setCanvasHover, setCanvasPi
         return;
       }
     }
-    if (ctx.canvasTool === 'edit' && event.isTrusted && key === 'z' && !event.repeat && !event.altKey && !event.shiftKey &&
+    if (state.canvasTool === 'edit' && event.isTrusted && key === 'z' && !event.repeat && !event.altKey && !event.shiftKey &&
       event.ctrlKey !== event.metaKey) {
       block(event);
       sendSignal(BRIDGE_PAGE_TYPES.SHORTCUT, { key: 'undo-style' });

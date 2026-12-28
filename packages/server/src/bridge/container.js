@@ -49,9 +49,18 @@ function parseViewportFitFromContent(content) {
   return (value === 'cover' || value === 'contain' || value === 'auto') ? value : 'auto';
 }
 
-export function installContainerModule(ctx) {
-  const { script, boardId, appendRawParam, paramName, miyooOverlaySelector, rewriteEnabled } = ctx;
-  const virtualScrollbar = createVirtualScrollbarController(ctx);
+export function createContainerModule(env, state, deps = {}) {
+  const { script, boardId, appendRawParam, paramName, miyooOverlaySelector, rewriteEnabled, later, unlater } = env;
+  const {
+    signal = () => {},
+    onTopCollisionChange,
+    applyNavigationSafeAreaUpdate,
+    classifyStackNavigation,
+    performLayerBack,
+    markSnapshotDirty,
+    syncNestedSafeArea,
+  } = deps;
+  const virtualScrollbar = createVirtualScrollbarController(env, state);
   const rawProxyViewportFit = script?.dataset?.miyooViewportFit;
   const proxyDetectedViewportFit = (rawProxyViewportFit === 'cover' || rawProxyViewportFit === 'contain' || rawProxyViewportFit === 'auto')
     ? rawProxyViewportFit
@@ -99,7 +108,7 @@ export function installContainerModule(ctx) {
   }
 
   function ensureViewportCover() {
-    if (ctx.isPc || typeof document?.querySelector !== 'function') return;
+    if (state.isPc || typeof document?.querySelector !== 'function') return;
     const head = document.head || document.documentElement;
     if (!head) return;
     const existing = document.querySelector('meta[name="viewport" i]');
@@ -130,10 +139,10 @@ export function installContainerModule(ctx) {
   // —— 容器适配器：把画板模拟成真实 App 容器（由服务配置 container 声明，核心代码不含任何业务写死） ——
   let container = null;
   try {
-    const raw = !ctx.isPc && script?.dataset.miyooContainer && JSON.parse(script.dataset.miyooContainer);
+    const raw = !state.isPc && script?.dataset.miyooContainer && JSON.parse(script.dataset.miyooContainer);
     if (raw && typeof raw === 'object' && !Array.isArray(raw)) container = raw;
   } catch { /* 忽略格式异常的容器配置。 */ }
-  ctx.containerBound = Boolean(container);
+  state.containerBound = Boolean(container);
   let containerVars = { ...(container?.vars && typeof container.vars === 'object' ? container.vars : {}) };
   const fullscreenParam = typeof container?.fullscreen?.param === 'string' ? container.fullscreen.param : '';
   const fullscreenValue = container?.fullscreen?.value != null ? String(container.fullscreen.value) : '1';
@@ -141,43 +150,43 @@ export function installContainerModule(ctx) {
 
   const rawInitialMode = script?.dataset?.miyooSafeAreaMode;
   if (rawInitialMode === 'inset' || rawInitialMode === 'cover') {
-    ctx.safeAreaMode = rawInitialMode;
+    state.safeAreaMode = rawInitialMode;
   } else if (rawInitialMode === 'auto') {
     const isFullscreen = Boolean(isAppContainer && fullscreenParam);
-    ctx.safeAreaMode = (detectViewportFit() === 'cover' || isFullscreen) ? 'cover' : 'inset';
-    if (ctx.safeAreaMode === 'inset') ctx.currentSafeArea = { top: 0, right: 0, bottom: 0, left: 0 };
+    state.safeAreaMode = (detectViewportFit() === 'cover' || isFullscreen) ? 'cover' : 'inset';
+    if (state.safeAreaMode === 'inset') state.currentSafeArea = { top: 0, right: 0, bottom: 0, left: 0 };
   }
 
-  function applySafeArea(area, pc = ctx.isPc, mode = ctx.safeAreaMode) {
-    ctx.isPc = Boolean(pc);
-    if (mode === 'inset' || mode === 'cover') ctx.safeAreaMode = mode;
+  function applySafeArea(area, pc = state.isPc, mode = state.safeAreaMode) {
+    state.isPc = Boolean(pc);
+    if (mode === 'inset' || mode === 'cover') state.safeAreaMode = mode;
     const root = document.documentElement;
-    if (ctx.isPc) {
+    if (state.isPc) {
       for (const edge of ['top', 'right', 'bottom', 'left']) root.style?.removeProperty?.('--miyoo-safe-' + edge);
       document.getElementById?.('miyoo-safe-style')?.remove?.();
       restoreViewportMeta();
       virtualScrollbar.sync();
       return;
     }
-    ctx.currentSafeArea = normalizeSafeArea(area);
+    state.currentSafeArea = normalizeSafeArea(area);
     for (const edge of ['top', 'right', 'bottom', 'left']) {
-      root.style?.setProperty?.('--miyoo-safe-' + edge, ctx.currentSafeArea[edge] + 'px');
+      root.style?.setProperty?.('--miyoo-safe-' + edge, state.currentSafeArea[edge] + 'px');
     }
     const styleEl = document.getElementById?.('miyoo-safe-style');
     if (styleEl) {
-      styleEl.textContent = `:root{--miyoo-safe-top:${ctx.currentSafeArea.top}px;--miyoo-safe-right:${ctx.currentSafeArea.right}px;--miyoo-safe-bottom:${ctx.currentSafeArea.bottom}px;--miyoo-safe-left:${ctx.currentSafeArea.left}px;}`;
+      styleEl.textContent = `:root{--miyoo-safe-top:${state.currentSafeArea.top}px;--miyoo-safe-right:${state.currentSafeArea.right}px;--miyoo-safe-bottom:${state.currentSafeArea.bottom}px;--miyoo-safe-left:${state.currentSafeArea.left}px;}`;
     }
     try {
-      window.__MIYOO_SAFE_AREA__ = Object.freeze({ ...ctx.currentSafeArea });
+      window.__MIYOO_SAFE_AREA__ = Object.freeze({ ...state.currentSafeArea });
     } catch { /* 只读属性场景跳过。 */ }
-    if (ctx.safeAreaMode === 'cover') ensureViewportCover();
-    else if (ctx.safeAreaMode === 'inset') restoreViewportMeta();
+    if (state.safeAreaMode === 'cover') ensureViewportCover();
+    else if (state.safeAreaMode === 'inset') restoreViewportMeta();
     virtualScrollbar.sync();
   }
 
-  if (!ctx.isPc) applySafeArea(ctx.currentSafeArea, false, ctx.safeAreaMode);
+  if (!state.isPc) applySafeArea(state.currentSafeArea, false, state.safeAreaMode);
 
-  let deviceSafeArea = { ...ctx.currentSafeArea };
+  let deviceSafeArea = { ...state.currentSafeArea };
   const containerValues = () => ({ top: deviceSafeArea.top, right: deviceSafeArea.right, bottom: deviceSafeArea.bottom, left: deviceSafeArea.left, ...containerVars });
   const isolatedStorageKeys = new Set(
     isAppContainer && boardId && container?.storage && typeof container.storage === 'object'
@@ -232,7 +241,7 @@ export function installContainerModule(ctx) {
   const nativeCalls = new Map();
   let nativeFlushQueued = false;
   function flushNativeCalls() {
-    if (ctx.binding && nativeCalls.size) ctx.signal(BRIDGE_PAGE_TYPES.NATIVE_CALLS, { calls: [...nativeCalls.values()].slice(0, 24) });
+    if (state.binding && nativeCalls.size) signal(BRIDGE_PAGE_TYPES.NATIVE_CALLS, { calls: [...nativeCalls.values()].slice(0, 24) });
   }
   function traceNative(channelName, name, handled) {
     const key = channelName + ':' + name;
@@ -373,11 +382,11 @@ export function installContainerModule(ctx) {
   function runNativeAction(spec, data) {
     const action = spec?.action;
     if (action === 'back') {
-      try { ctx.performLayerBack(); } catch { /* 忽略。 */ }
+      try { performLayerBack?.(); } catch { /* 忽略。 */ }
       return true;
     }
     if (action === 'close') {
-      if (ctx.hasStackParent) ctx.signal(BRIDGE_PAGE_TYPES.POP_PAGE);
+      if (state.hasStackParent) signal(BRIDGE_PAGE_TYPES.POP_PAGE);
       else traceNative('action', 'close（已是最底层，画板里忽略）', true);
       return true;
     }
@@ -386,10 +395,10 @@ export function installContainerModule(ctx) {
       const fromData = hasUrlPath ? pickPath(data, spec.urlPath) : (spec.url === undefined ? pickPath(data, spec.urlPath) : undefined);
       const target = typeof fromData === 'string' && fromData.length > 0 ? fromData : spec.url;
       if (!isValidBridgeUrl(target)) return false;
-      if (ctx.stackEnabled && ctx.binding && typeof ctx.classifyStackNavigation === 'function') {
-        const classified = ctx.classifyStackNavigation(target, '');
+      if (state.stackEnabled && state.binding && typeof classifyStackNavigation === 'function') {
+        const classified = classifyStackNavigation(target, '');
         if (classified.intercept) {
-          ctx.signal(BRIDGE_PAGE_TYPES.PUSH_PAGE, { url: classified.url, presentation: spec.presentation === 'present' ? 'present' : presentationOf(classified.url) });
+          signal(BRIDGE_PAGE_TYPES.PUSH_PAGE, { url: classified.url, presentation: spec.presentation === 'present' ? 'present' : presentationOf(classified.url) });
           return true;
         }
       }
@@ -403,7 +412,7 @@ export function installContainerModule(ctx) {
         traceNative('openNative', traceLabel, false);
         return false;
       }
-      ctx.signal(BRIDGE_PAGE_TYPES.OPEN_NATIVE, payload);
+      signal(BRIDGE_PAGE_TYPES.OPEN_NATIVE, payload);
       traceNative('openNative', traceLabel, true);
       return true;
     }
@@ -497,7 +506,7 @@ export function installContainerModule(ctx) {
   installContainer();
 
   function rewriteSafeAreaCss(css) {
-    if (ctx.isPc || !rewriteEnabled || typeof css !== 'string' || !/(?:env|constant)\s*\(/i.test(css)) return css;
+    if (state.isPc || !rewriteEnabled || typeof css !== 'string' || !/(?:env|constant)\s*\(/i.test(css)) return css;
     let out = '';
     let index = 0;
     while (index < css.length) {
@@ -559,7 +568,7 @@ export function installContainerModule(ctx) {
 
   let rewritingDynamicCss = false;
   function rewriteDomCssNode(node) {
-    if (ctx.isPc || !rewriteEnabled || rewritingDynamicCss || !isElementNode(node)) return;
+    if (state.isPc || !rewriteEnabled || rewritingDynamicCss || !isElementNode(node)) return;
     if (node.id === 'miyoo-safe-style' || node.closest(miyooOverlaySelector)) return;
     rewritingDynamicCss = true;
     try {
@@ -577,7 +586,7 @@ export function installContainerModule(ctx) {
     }
   }
 
-  if (!ctx.isPc && rewriteEnabled) {
+  if (!state.isPc && rewriteEnabled) {
     try {
       const origInsertRule = CSSStyleSheet.prototype.insertRule;
       CSSStyleSheet.prototype.insertRule = function (rule, ...rest) {
@@ -608,30 +617,39 @@ export function installContainerModule(ctx) {
   }
 
   const now = () => (typeof performance !== 'undefined' ? performance.now() : Date.now());
-  const statusSampler = createStatusSampler(ctx, { scanQuoted, now });
-  const safeAreaProbe = createSafeAreaProbe(ctx);
-
-  ctx.applySafeArea = applySafeArea;
-  ctx.detectViewportFit = detectViewportFit;
-  ctx.presentationOf = presentationOf;
-  ctx.flushNativeCalls = flushNativeCalls;
-  ctx.rewriteDomCssNode = rewriteDomCssNode;
-  ctx.isElementNode = isElementNode;
-  ctx.scheduleStatusSample = statusSampler.scheduleStatusSample;
-  ctx.scheduleSafeAreaProbe = safeAreaProbe.schedule;
-  ctx.cancelSafeAreaProbe = safeAreaProbe.cancel;
-  ctx.syncSafeAreaProbeRoute = safeAreaProbe.syncRoute;
-  ctx.getTopCollision = safeAreaProbe.getTopCollision;
+  const statusSampler = createStatusSampler({
+    get binding() { return state.binding; },
+    get boardTheme() { return state.boardTheme; },
+    get currentSafeArea() { return state.currentSafeArea; },
+    get isPc() { return state.isPc; },
+    miyooOverlaySelector,
+    signal: (type, detail) => signal(type, detail),
+  }, { scanQuoted, now });
+  const safeAreaProbe = createSafeAreaProbe({
+    get currentSafeArea() { return state.currentSafeArea; },
+    get isPc() { return state.isPc; },
+    get safeAreaMode() { return state.safeAreaMode; },
+    miyooOverlaySelector,
+    later,
+    unlater,
+    onTopCollisionChange: payload => onTopCollisionChange?.(payload),
+  });
   safeAreaProbe.schedule();
 
-  const safeAreaWaiter = createSafeAreaWaiter(ctx, now);
-  ctx.waitForSafeArea = safeAreaWaiter.wait;
+  const safeAreaWaiter = createSafeAreaWaiter({
+    get isPc() { return state.isPc; },
+    get hasReceivedSafeAreaUpdate() { return state.hasReceivedSafeAreaUpdate; },
+    set hasReceivedSafeAreaUpdate(v) { state.hasReceivedSafeAreaUpdate = v; },
+    later,
+    unlater,
+  }, now);
+
   let lastSafeAreaSig = '';
-  ctx.applyContainerSafeAreaUpdate = data => {
-    const nextIsPc = data.isPc ?? ctx.isPc;
+  const applyContainerSafeAreaUpdate = data => {
+    const nextIsPc = data.isPc ?? state.isPc;
     const nextMode = data.safeAreaMode === 'inset' || data.safeAreaMode === 'cover'
       ? data.safeAreaMode
-      : ctx.safeAreaMode;
+      : state.safeAreaMode;
     const isInset = !nextIsPc && nextMode === 'inset';
     if (nextIsPc || isInset) {
       deviceSafeArea = { top: 0, right: 0, bottom: 0, left: 0 };
@@ -642,8 +660,8 @@ export function installContainerModule(ctx) {
       ? { top: 0, right: 0, bottom: 0, left: 0 }
       : (isAppContainer ? deviceSafeArea : (data.safeArea ?? data));
     applySafeArea(targetSafeArea, nextIsPc, nextMode);
-    if (!ctx.isPc && rewriteEnabled) document.querySelectorAll?.('style, [style]')?.forEach?.(rewriteDomCssNode);
-    ctx.applyNavigationSafeAreaUpdate?.(data);
+    if (!state.isPc && rewriteEnabled) document.querySelectorAll?.('style, [style]')?.forEach?.(rewriteDomCssNode);
+    applyNavigationSafeAreaUpdate?.(data);
     if (nextIsPc) {
       const nextVars = { ...containerVars };
       delete nextVars.clientType;
@@ -661,17 +679,33 @@ export function installContainerModule(ctx) {
       seedContainerStorage();
       syncLegacyBridge();
     }
-    if (typeof data.theme === 'string') ctx.boardTheme = data.theme === 'dark' ? 'dark' : 'light';
-    ctx.syncNestedSafeArea?.();
+    if (typeof data.theme === 'string') state.boardTheme = data.theme === 'dark' ? 'dark' : 'light';
+    syncNestedSafeArea?.();
     safeAreaProbe.syncRoute();
-    if (!ctx.isPc && ctx.safeAreaMode === 'cover') safeAreaProbe.schedule();
-    const nextSig = JSON.stringify({ isPc: ctx.isPc, safeAreaMode: ctx.safeAreaMode ?? null, safeArea: ctx.currentSafeArea, deviceSafeArea });
+    if (!state.isPc && state.safeAreaMode === 'cover') safeAreaProbe.schedule();
+    const nextSig = JSON.stringify({ isPc: state.isPc, safeAreaMode: state.safeAreaMode ?? null, safeArea: state.currentSafeArea, deviceSafeArea });
     const changed = Boolean(lastSafeAreaSig && lastSafeAreaSig !== nextSig);
     lastSafeAreaSig = nextSig;
     safeAreaWaiter.notify();
-    if (changed) ctx.markSnapshotDirty?.('safe-area');
+    if (changed) markSnapshotDirty?.('safe-area');
     if (typeof CustomEvent === 'function') {
-      window.dispatchEvent?.(new CustomEvent('miyoo:safe-area', { detail: { ...ctx.currentSafeArea } }));
+      window.dispatchEvent?.(new CustomEvent('miyoo:safe-area', { detail: { ...state.currentSafeArea } }));
     }
+  };
+
+  return {
+    applySafeArea,
+    detectViewportFit,
+    presentationOf,
+    flushNativeCalls,
+    rewriteDomCssNode,
+    isElementNode,
+    scheduleStatusSample: statusSampler.scheduleStatusSample,
+    scheduleSafeAreaProbe: safeAreaProbe.schedule,
+    cancelSafeAreaProbe: safeAreaProbe.cancel,
+    syncSafeAreaProbeRoute: safeAreaProbe.syncRoute,
+    getTopCollision: safeAreaProbe.getTopCollision,
+    waitForSafeArea: safeAreaWaiter.wait,
+    applyContainerSafeAreaUpdate,
   };
 }

@@ -6,8 +6,22 @@ import {
   extractFrameworkSourceHint,
 } from './anchor-replay.js';
 
-export function installAnchorsModule(ctx) {
-  const { miyooOverlaySelector, sandboxed } = ctx;
+export function createAnchorsModule(env, state, deps = {}) {
+  const { miyooOverlaySelector, sandboxed, cleanURL, boardId, serviceId, entryRoute, stackDepth, identityId, mockId } = env;
+  const {
+    signal,
+    find,
+    getNestedFrames,
+    nestedDocument,
+    nestedNotes,
+    nestedPoint,
+    nestedPost,
+    pushTrailStep,
+    recordRouteTransition,
+    resolveByFingerprint,
+    restoreAnchorV2,
+    scheduleAsyncCropCapture,
+  } = deps;
   let anchorFrame = 0, anchorSignature = '';
   let anchorResizeObserver = null;
   let anchorMutationObserver = null;
@@ -16,7 +30,7 @@ export function installAnchorsModule(ctx) {
   let anchorEventsAttached = false;
 
   function selector(el) {
-    return buildSafeSelector(el, ctx.find) || 'body';
+    return buildSafeSelector(el, find) || 'body';
   }
   const textOf = el => (el?.getAttribute?.('aria-label') || el?.textContent || '').trim().replace(/\s+/g, ' ').slice(0, 160);
   function isUniqueTestId(rawTestId) {
@@ -131,8 +145,8 @@ export function installAnchorsModule(ctx) {
     const probeX = r.width > 1 ? Math.min(innerWidth - 0.5, Math.max(0.5, Math.min(r.right - 0.5, Math.max(r.left + 0.5, x)))) : x;
     const probeY = r.height > 1 ? Math.min(innerHeight - 0.5, Math.max(0.5, Math.min(r.bottom - 0.5, Math.max(r.top + 0.5, y)))) : y;
     const hit = document.elementsFromPoint(probeX, probeY).find(e => (
-      e !== ctx.host
-      && !ctx.host?.contains?.(e)
+      e !== state.host
+      && !state.host?.contains?.(e)
       && !e?.closest?.(miyooOverlaySelector)
     ));
     if (hit && hit !== el && !el.contains(hit) && !hit.contains(el)) {
@@ -158,8 +172,8 @@ export function installAnchorsModule(ctx) {
   // Track cross-page navigation & UI disclosure actions (modal/drawer/tab/accordion/popover) without clearing trail on route change.
   const overlaySelector = '[role="dialog"],[aria-modal="true"],dialog[open],[popover]:popover-open,[class*="modal"],[class*="Modal"],[class*="drawer"],[class*="Drawer"],[class*="popup"],[class*="Popup"],[class*="sheet"],[class*="Sheet"]';
   const overlays = () => [...document.querySelectorAll(overlaySelector)].filter(visible);
-  ctx.trail = [];
-  ctx.lastRoute = ctx.cleanURL();
+  state.trail = [];
+  state.lastRoute = cleanURL();
   const unsafe = el => Boolean(
     el?.closest?.('form')
     || el?.hasAttribute?.('form')
@@ -167,33 +181,33 @@ export function installAnchorsModule(ctx) {
     || /保存|提交|确认支付|删除|清空|发送|发放|下单|购买|充值|启用|停用|退出|登录/.test(textOf(el)),
   );
   document.addEventListener('click', e => {
-    if (ctx.mode || ctx.restoring || ctx.probingNavigation || e.composedPath().includes(ctx.host) || !e.isTrusted) return;
+    if (state.mode || state.restoring || state.probingNavigation || e.composedPath().includes(state.host) || !e.isTrusted) return;
     const el = e.target.closest?.('button,a,summary,[role="button"],[role="tab"],[aria-controls],[aria-expanded],[aria-haspopup],[tabindex]') || e.target;
     if (unsafe(el)) return;
-    const before = new Set(overlays()), route = ctx.cleanURL(), target = locator(el);
-    ctx.pendingClick = { target, route: sanitizeAnchorRoute(route), ts: Date.now() };
+    const before = new Set(overlays()), route = cleanURL(), target = locator(el);
+    state.pendingClick = { target, route: sanitizeAnchorRoute(route), ts: Date.now() };
     const wasExpanded = el.getAttribute?.('aria-expanded');
     const roleAttr = el.getAttribute?.('role');
     const isSummary = el.tagName === 'SUMMARY';
     const hasPopup = el.hasAttribute?.('aria-haspopup') || el.hasAttribute?.('popovertarget');
     scheduleDisclosure(() => {
-      const currentRoute = ctx.cleanURL();
+      const currentRoute = cleanURL();
       const opened = overlays().filter(x => !before.has(x));
       if (route !== currentRoute) {
         const openedOverlay = opened.length ? locator(opened[opened.length - 1]) : null;
-        ctx.recordRouteTransition?.(sanitizeAnchorRoute(route), sanitizeAnchorRoute(currentRoute), {
+        recordRouteTransition?.(sanitizeAnchorRoute(route), sanitizeAnchorRoute(currentRoute), {
           target,
           overlay: openedOverlay,
         });
-        ctx.lastRoute = currentRoute;
-        ctx.pendingClick = null;
+        state.lastRoute = currentRoute;
+        state.pendingClick = null;
         return;
       }
-      ctx.pendingClick = null;
+      state.pendingClick = null;
       if (opened.length) {
         const openedEl = opened[opened.length - 1];
         const kind = openedEl.matches?.('[popover]:popover-open') || hasPopup ? 'popover' : 'disclosure';
-        ctx.pushTrailStep?.({
+        pushTrailStep?.({
           kind,
           route: sanitizeAnchorRoute(currentRoute),
           target,
@@ -202,7 +216,7 @@ export function installAnchorsModule(ctx) {
           ts: Date.now(),
         });
       } else if (roleAttr === 'tab' || el.hasAttribute?.('aria-selected')) {
-        ctx.pushTrailStep?.({
+        pushTrailStep?.({
           kind: 'tab',
           route: sanitizeAnchorRoute(currentRoute),
           target,
@@ -210,7 +224,7 @@ export function installAnchorsModule(ctx) {
           ts: Date.now(),
         });
       } else if (isSummary || (wasExpanded !== null && el.getAttribute?.('aria-expanded') !== wasExpanded)) {
-        ctx.pushTrailStep?.({
+        pushTrailStep?.({
           kind: 'accordion',
           route: sanitizeAnchorRoute(currentRoute),
           target,
@@ -218,7 +232,7 @@ export function installAnchorsModule(ctx) {
           ts: Date.now(),
         });
       } else if (hasPopup) {
-        ctx.pushTrailStep?.({
+        pushTrailStep?.({
           kind: 'popover',
           route: sanitizeAnchorRoute(currentRoute),
           target,
@@ -239,24 +253,24 @@ export function installAnchorsModule(ctx) {
     const siblings = [...(el.parentElement?.children ?? [])].filter(s => s.tagName === el.tagName);
     const nthOfType = siblings.length > 0 ? siblings.indexOf(el) + 1 : null;
     const sourceHint = includeSourceHint ? extractFrameworkSourceHint(el, { budgetMs: 0.5 }) : null;
-    const cleanRoute = sanitizeAnchorRoute(ctx.cleanURL());
+    const cleanRoute = sanitizeAnchorRoute(cleanURL());
     const anchor = normalizeElementAnchor({
       version: 2,
       topology: {
-        boardId: ctx.boardId || null,
-        serviceId: ctx.serviceId || null,
-        entryRoute: ctx.entryRoute || cleanRoute,
+        boardId: boardId || null,
+        serviceId: serviceId || null,
+        entryRoute: entryRoute || cleanRoute,
         route: cleanRoute,
-        stackDepth: Number.isInteger(ctx.stackDepth) ? ctx.stackDepth : (ctx.hasStackParent ? 1 : 0),
+        stackDepth: Number.isInteger(stackDepth) ? stackDepth : (state.hasStackParent ? 1 : 0),
         frames: [],
       },
-      trail: Array.isArray(ctx.trail) ? ctx.trail.slice() : [],
+      trail: Array.isArray(state.trail) ? state.trail.slice() : [],
       scroll: scrollState(el),
       overlay: open.length ? locator(open[open.length - 1]) : null,
       runtime: {
-        identityId: ctx.identityId || null,
-        mockId: ctx.mockId || null,
-        theme: ctx.boardTheme || 'light',
+        identityId: identityId || null,
+        mockId: mockId || null,
+        theme: state.boardTheme || 'light',
         viewport: { w: typeof innerWidth === 'number' ? innerWidth : 0, h: typeof innerHeight === 'number' ? innerHeight : 0 },
       },
       element: {
@@ -280,25 +294,25 @@ export function installAnchorsModule(ctx) {
       x: relX,
       y: relY,
     });
-    if (captureCrop && ctx.binding && typeof ctx.scheduleAsyncCropCapture === 'function') {
-      ctx.scheduleAsyncCropCapture(el, crop => {
-        ctx.signal?.(BRIDGE_PAGE_TYPES.ANCHOR_CROP, { anchorId: anchor.anchorId, crop });
+    if (captureCrop && state.binding && typeof scheduleAsyncCropCapture === 'function') {
+      scheduleAsyncCropCapture(el, crop => {
+        signal?.(BRIDGE_PAGE_TYPES.ANCHOR_CROP, { anchorId: anchor.anchorId, crop });
       });
     }
     return anchor;
   }
 
   function scheduleDisclosure(callback, delay) {
-    const action = ++ctx.disclosureAction;
+    const action = ++state.disclosureAction;
     setTimeout(() => {
-      if (action === ctx.disclosureAction) callback();
+      if (action === state.disclosureAction) callback();
     }, delay);
   }
 
   async function focus(note, request) {
     const rawAnchor = note?.anchor ?? note?.['x-anchor'] ?? null;
     const isPublic = note?.['x-trust-domain'] === 'public' || rawAnchor?.['x-trust-domain'] === 'public';
-    return ctx.restoreAnchorV2({
+    return restoreAnchorV2({
       anchor: rawAnchor,
       note,
       request: request ?? Date.now(),
@@ -307,7 +321,7 @@ export function installAnchorsModule(ctx) {
   }
 
   function attachAnchorDirtyObservers() {
-    if (!ctx.notes.length) {
+    if (!state.notes.length) {
       anchorResizeObserver?.disconnect();
       anchorMutationObserver?.disconnect();
       if (anchorMutationTimer) { clearTimeout(anchorMutationTimer); anchorMutationTimer = 0; }
@@ -316,7 +330,7 @@ export function installAnchorsModule(ctx) {
     }
     if (!anchorEventsAttached) {
       anchorEventsAttached = true;
-      const onDirty = () => { if (ctx.notes.length) scheduleAnchors(); };
+      const onDirty = () => { if (state.notes.length) scheduleAnchors(); };
       window.addEventListener('scroll', onDirty, { capture: true, passive: true });
       window.addEventListener('resize', onDirty, { passive: true });
       window.addEventListener('hashchange', onDirty, { passive: true });
@@ -326,7 +340,7 @@ export function installAnchorsModule(ctx) {
     }
     if (typeof ResizeObserver !== 'undefined') {
       anchorResizeObserver ??= new ResizeObserver(() => {
-        if (ctx.notes.length) scheduleAnchors();
+        if (state.notes.length) scheduleAnchors();
       });
       anchorResizeObserver.disconnect();
       if (document.documentElement) anchorResizeObserver.observe(document.documentElement);
@@ -334,11 +348,11 @@ export function installAnchorsModule(ctx) {
     }
     if (typeof MutationObserver !== 'undefined' && document.documentElement) {
       anchorMutationObserver ??= new MutationObserver(mutations => {
-        if (!ctx.notes.length) return;
+        if (!state.notes.length) return;
         if (!anchorMutationTimer) {
           anchorMutationTimer = setTimeout(() => {
             anchorMutationTimer = 0;
-            if (ctx.notes.length) scheduleAnchors();
+            if (state.notes.length) scheduleAnchors();
           }, 120);
         }
         const hasOverlayToggle = Array.isArray(mutations) && mutations.some(m => (
@@ -348,7 +362,7 @@ export function installAnchorsModule(ctx) {
           if (anchorSettleTimer) clearTimeout(anchorSettleTimer);
           anchorSettleTimer = setTimeout(() => {
             anchorSettleTimer = 0;
-            if (ctx.notes.length) scheduleAnchors();
+            if (state.notes.length) scheduleAnchors();
           }, 340);
         }
       });
@@ -364,38 +378,38 @@ export function installAnchorsModule(ctx) {
   }
 
   function syncAnchors({ notes: entries }) {
-    ctx.notes = Array.isArray(entries) ? entries : [];
-    for (const record of ctx.nestedFrames.values()) ctx.nestedPost(record, BRIDGE_COMMANDS.SYNC_ANCHORS, { notes: ctx.nestedNotes(record) });
+    state.notes = Array.isArray(entries) ? entries : [];
+    for (const record of getNestedFrames().values()) nestedPost(record, BRIDGE_COMMANDS.SYNC_ANCHORS, { notes: nestedNotes(record) });
     attachAnchorDirtyObservers();
     scheduleAnchors(true);
   }
 
   function scheduleAnchors(force = false) {
     if (force) anchorSignature = '';
-    if (!ctx.binding || anchorFrame || (!ctx.notes.length && !anchorSignature)) return;
+    if (!state.binding || anchorFrame || (!state.notes.length && !anchorSignature)) return;
     anchorFrame = requestAnimationFrame(() => {
       anchorFrame = 0;
-      if (!ctx.binding) return;
-      const rawRoute = ctx.cleanURL();
+      if (!state.binding) return;
+      const rawRoute = cleanURL();
       const route = normalizeAnchorRouteKey(rawRoute);
       const points = Object.create(null);
-      for (const { id, anchor } of ctx.notes) {
+      for (const { id, anchor } of state.notes) {
         const anchorRoute = normalizeAnchorRouteKey(anchor?.topology?.route ?? anchor?.route ?? '');
         if (anchorRoute && anchorRoute !== route) continue;
         const frames = anchor?.topology?.frames?.length ? anchor.topology.frames : (anchor?.frames ?? []);
         if (frames.length) {
-          const record = ctx.nestedFrames.get(ctx.find(frames[0].selector));
+          const record = getNestedFrames().get(find(frames[0].selector));
           const local = record?.points?.[id];
           if (local === null || (record && !visible(record.frame))) points[id] = null;
           else if (local) {
-            const screen = ctx.nestedPoint(record, local);
+            const screen = nestedPoint(record, local);
             const hit = document.elementFromPoint(screen.x, screen.y);
             points[id] = hit === record.frame ? screen : null;
           }
           continue;
         }
         const legacyTarget = anchor?.target ?? (anchor?.element ? { css: anchor.element.selector, tag: anchor.element.tag, text: anchor.element.text } : null);
-        const el = resolve(legacyTarget) ?? ctx.resolveByFingerprint?.(anchor, { allowHidden: false }) ?? null;
+        const el = resolve(legacyTarget) ?? resolveByFingerprint?.(anchor, { allowHidden: false }) ?? null;
         if (!el) {
           // 仅明确属于未打开弹窗/深层步骤的元素上报 null（聚合到左上角待下钻）；普通当前页元素未命中时保留静态回退落点，避免抢占跨页下钻入口
           const hasDeepDisclosure = Boolean(anchor?.overlay || anchor?.trail?.some(step => step?.replayable === true));
@@ -409,7 +423,7 @@ export function installAnchorsModule(ctx) {
       const signature = `${route}::${JSON.stringify(points)}`;
       if (signature !== anchorSignature) {
         anchorSignature = signature;
-        ctx.signal(BRIDGE_PAGE_TYPES.ANCHOR_POINTS, { points, route: rawRoute });
+        signal(BRIDGE_PAGE_TYPES.ANCHOR_POINTS, { points, route: rawRoute });
       }
       // 事件驱动脏调度：绝不再自递归 requestAnimationFrame，页面静止时 CPU 占用 0%
     });
@@ -431,7 +445,7 @@ export function installAnchorsModule(ctx) {
   function anchorRouteMatches(expected) {
     if (typeof expected !== 'string' || !expected.trim()) return true;
     const target = expected.trim();
-    const current = ctx.cleanURL();
+    const current = cleanURL();
     if (current === target) return true;
     return !/[?#]/.test(target) && location.pathname === target;
   }
@@ -529,7 +543,7 @@ export function installAnchorsModule(ctx) {
     for (const entry of linkAnchorEntries) {
       const parsed = parseNestedLinkSelector(entry?.anchor?.selector);
       if (!parsed) continue;
-      if (ctx.find(parsed.frameSelector) !== record.frame) continue;
+      if (find(parsed.frameSelector) !== record.frame) continue;
       out.push({ id: entry.id, anchor: { ...entry.anchor, selector: parsed.innerSelector, route: undefined } });
     }
     return out;
@@ -539,7 +553,7 @@ export function installAnchorsModule(ctx) {
     if (!anchor || typeof anchor !== 'object' || !anchorRouteMatches(anchor.route)) return null;
     const sel = typeof anchor.selector === 'string' ? anchor.selector.trim() : '';
     if (parseNestedLinkSelector(sel)) return null;
-    if (sel) return ctx.find(sel);
+    if (sel) return find(sel);
     if (typeof anchor.text === 'string' && anchor.text.trim()) return resolveLinkByText(anchor.text);
     if (anchor.point) return resolveLinkByPoint(anchor.point);
     return null;
@@ -580,9 +594,9 @@ export function installAnchorsModule(ctx) {
     const sel = typeof anchor.selector === 'string' ? anchor.selector.trim() : '';
     const nested = parseNestedLinkSelector(sel);
     if (nested) {
-      const frame = ctx.find(nested.frameSelector);
-      const record = frame && ctx.nestedFrames.get(frame);
-      if (!frame || !record || !ctx.nestedDocument(record)) {
+      const frame = find(nested.frameSelector);
+      const record = frame && getNestedFrames().get(frame);
+      if (!frame || !record || !nestedDocument(record)) {
         return { status: 'not-found', rect: null, viewport };
       }
       if (!isLinkTargetVisible(frame)) {
@@ -604,7 +618,7 @@ export function installAnchorsModule(ctx) {
       return clipped ? { status: 'resolved', rect: clipped, viewport } : { status: 'offscreen', rect: null, viewport };
     }
     let el = null;
-    if (sel) el = ctx.find(sel);
+    if (sel) el = find(sel);
     else if (typeof anchor.text === 'string' && anchor.text.trim()) el = resolveLinkByText(anchor.text);
     else if (anchor.point) el = resolveLinkByPoint(anchor.point);
     if (!el) return { status: 'not-found', rect: null, viewport };
@@ -626,10 +640,10 @@ export function installAnchorsModule(ctx) {
   }
 
   function scheduleLinkAnchors() {
-    if (!ctx.binding || linkAnchorFrame || (!linkAnchorEntries.length && !linkAnchorSignature)) return;
+    if (!state.binding || linkAnchorFrame || (!linkAnchorEntries.length && !linkAnchorSignature)) return;
     linkAnchorFrame = requestAnimationFrame(() => {
       linkAnchorFrame = 0;
-      if (!ctx.binding) return;
+      if (!state.binding) return;
       const viewport = { w: innerWidth, h: innerHeight };
       const anchors = Object.create(null);
       for (const entry of linkAnchorEntries) {
@@ -639,15 +653,15 @@ export function installAnchorsModule(ctx) {
       const signature = JSON.stringify(anchors);
       if (signature !== linkAnchorSignature) {
         linkAnchorSignature = signature;
-        ctx.signal(BRIDGE_PAGE_TYPES.LINK_ANCHORS, { anchors });
+        signal(BRIDGE_PAGE_TYPES.LINK_ANCHORS, { anchors });
       }
     });
   }
 
   function syncLinkAnchors({ anchors: entries }) {
     linkAnchorEntries = Array.isArray(entries) ? entries : [];
-    for (const record of ctx.nestedFrames.values()) {
-      if (record.connected) ctx.nestedPost(record, BRIDGE_COMMANDS.SYNC_LINK_ANCHORS, { anchors: nestedLinkAnchors(record) });
+    for (const record of getNestedFrames().values()) {
+      if (record.connected) nestedPost(record, BRIDGE_COMMANDS.SYNC_LINK_ANCHORS, { anchors: nestedLinkAnchors(record) });
     }
     updateLinkResizeObserver();
     scheduleLinkAnchors();
@@ -666,10 +680,10 @@ export function installAnchorsModule(ctx) {
     }, { capture: true, passive: true });
   }
   function receiveNestedLinkEvent(event) {
-    if (!ctx.binding || sandboxed || event.origin !== window.origin) return;
+    if (!state.binding || sandboxed || event.origin !== window.origin) return;
     const data = event.data;
     if (data?.channel !== BRIDGE_CHANNEL) return;
-    const record = [...ctx.nestedFrames.values()].find(item => event.source === item.frame.contentWindow);
+    const record = [...getNestedFrames().values()].find(item => event.source === item.frame.contentWindow);
     if (!record) return;
     if (data.type === BRIDGE_PAGE_TYPES.PAGEHIDE) {
       record.linkAnchors = {};
@@ -677,11 +691,11 @@ export function installAnchorsModule(ctx) {
       if (linkAnchorEntries.length) scheduleLinkAnchors();
       return;
     }
-    if (!ctx.nestedDocument(record) || !record.connected || data.frameId !== record.frameId || data.token !== record.token) return;
+    if (!nestedDocument(record) || !record.connected || data.frameId !== record.frameId || data.token !== record.token) return;
     if (data.type === BRIDGE_PAGE_TYPES.STATE) {
       if (record.linkToken !== record.token) {
         record.linkToken = record.token;
-        if (linkAnchorEntries.length) ctx.nestedPost(record, BRIDGE_COMMANDS.SYNC_LINK_ANCHORS, { anchors: nestedLinkAnchors(record) });
+        if (linkAnchorEntries.length) nestedPost(record, BRIDGE_COMMANDS.SYNC_LINK_ANCHORS, { anchors: nestedLinkAnchors(record) });
       }
       if (linkAnchorEntries.length) scheduleLinkAnchors();
     } else if (data.type === BRIDGE_PAGE_TYPES.LINK_ANCHORS) {
@@ -690,19 +704,21 @@ export function installAnchorsModule(ctx) {
     }
   }
 
-  ctx.visible = visible;
-  ctx.point = point;
-  ctx.context = context;
-  ctx.buildElementAnchorV2 = context;
-  ctx.isUnsafeReplayTarget = unsafe;
-  ctx.focus = focus;
-  ctx.syncAnchors = syncAnchors;
-  ctx.scheduleAnchors = scheduleAnchors;
-  ctx.findMatchingLinkAnchor = findMatchingLinkAnchor;
-  ctx.syncLinkAnchors = syncLinkAnchors;
-  ctx.clearLinkAnchors = clearLinkAnchors;
-  ctx.receiveNestedLinkEvent = receiveNestedLinkEvent;
-  ctx.refreshLinkAnchors = () => {
-    if (linkAnchorEntries.length || linkAnchorSignature) scheduleLinkAnchors();
+  return {
+    visible,
+    point,
+    context,
+    buildElementAnchorV2: context,
+    isUnsafeReplayTarget: unsafe,
+    focus,
+    syncAnchors,
+    scheduleAnchors,
+    findMatchingLinkAnchor,
+    syncLinkAnchors,
+    clearLinkAnchors,
+    receiveNestedLinkEvent,
+    refreshLinkAnchors: () => {
+      if (linkAnchorEntries.length || linkAnchorSignature) scheduleLinkAnchors();
+    },
   };
 }

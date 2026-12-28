@@ -1,17 +1,155 @@
 import { BRIDGE_CHANNEL } from '@miyoo/schema/bridge-messages';
 import { sanitizeAnchorRoute } from '@miyoo/schema/element-anchor';
-import { installAnchorReplayModule } from './anchor-replay.js';
-import { installAnchorsModule } from './anchors.js';
-import { installContainerModule, normalizeSafeArea } from './container.js';
-import { installLoginMonitor } from './login-monitor.js';
-import { installMeasureModule } from './measure.js';
-import { installMessagingModule } from './messaging.js';
-import { installNavigationModule } from './navigation.js';
-import { installNestedModule } from './nested.js';
+import { createAnchorReplayModule } from './anchor-replay.js';
+import { createAnchorsModule } from './anchors.js';
+import { createContainerModule, normalizeSafeArea } from './container.js';
+import { createLoginMonitor } from './login-monitor.js';
+import { createMeasureModule } from './measure.js';
+import { createMessagingModule } from './messaging.js';
+import { createNavigationModule } from './navigation.js';
+import { createNestedModule } from './nested.js';
 import { installPhishingHint } from './phishing-hint.js';
-import { installSelectionModule } from './selection.js';
-import { installSnapshotModule } from './snapshot.js';
-import { installStylesModule } from './styles.js';
+import { createSelectionModule } from './selection.js';
+import { createSnapshotModule } from './snapshot.js';
+import { createStylesModule } from './styles.js';
+
+function createBridgeKernel(env, state) {
+  let messaging = null;
+  let selection = null;
+  let navigation = null;
+  let anchors = null;
+  let nested = null;
+  let snapshot = null;
+
+  const signal = (type, detail) => messaging?.signal(type, detail);
+  const updatePage = () => messaging?.updatePage();
+  const find = selector => selection?.find(selector) ?? null;
+  const selectorOf = element => selection?.selectorOf(element) ?? '';
+  const scheduleAnchors = force => anchors?.scheduleAnchors(force);
+  const getNestedFrames = () => nested?.nestedFrames ?? new Map();
+  const nestedPost = (record, cmd, payload, id) => nested?.nestedPost(record, cmd, payload, id);
+
+  const container = createContainerModule(env, state, {
+    signal,
+    onTopCollisionChange: () => messaging?.onTopCollisionChange(),
+    applyNavigationSafeAreaUpdate: data => navigation?.applyNavigationSafeAreaUpdate(data),
+    classifyStackNavigation: (rawHref, targetAttr, options) => navigation?.classifyStackNavigation(rawHref, targetAttr, options),
+    performLayerBack: args => navigation?.performLayerBack(args),
+    markSnapshotDirty: reason => snapshot?.markSnapshotDirty(reason),
+    syncNestedSafeArea: () => nested?.syncNestedSafeArea(),
+  });
+
+  const styles = createStylesModule(env, {
+    find,
+    describe: (el, sel, includeTokens) => selection?.describe(el, sel, includeTokens) ?? null,
+    renderOverlay: () => selection?.renderOverlay(),
+    getNestedFrames,
+    nestedPost,
+  });
+
+  const measure = createMeasureModule(env, state, {
+    find,
+    visible: el => anchors?.visible(el) ?? false,
+  });
+
+  snapshot = createSnapshotModule(env, state, {
+    signal,
+    waitForSafeArea: () => container.waitForSafeArea(),
+  });
+
+  nested = createNestedModule(env, state, {
+    signal,
+    find,
+    selectorOf,
+    pointerEnabled: () => selection?.pointerEnabled() ?? false,
+    clearCommentPointer: () => selection?.clearCommentPointer(),
+    commentPointer: (x, y, owner) => selection?.commentPointer(x, y, owner),
+    renderMeasurement: () => measure.renderMeasurement(),
+    scheduleAnchors,
+  });
+
+  const anchorReplay = createAnchorReplayModule(env, state, {
+    signal,
+    find,
+    visible: el => anchors?.visible(el) ?? false,
+    point: (el, anchor) => anchors?.point(el, anchor) ?? null,
+    isUnsafeReplayTarget: el => anchors?.isUnsafeReplayTarget(el) ?? false,
+    scheduleAnchors,
+    presentationOf: url => container.presentationOf(url),
+    classifyStackNavigation: (rawHref, targetAttr, options) => navigation?.classifyStackNavigation(rawHref, targetAttr, options),
+    updatePage,
+    getNestedFrames,
+    nestedRequest: (record, cmd, payload) => nested.nestedRequest(record, cmd, payload),
+  });
+
+  anchors = createAnchorsModule(env, state, {
+    signal,
+    find,
+    getNestedFrames,
+    nestedDocument: record => nested.nestedDocument(record),
+    nestedNotes: record => nested.nestedNotes(record),
+    nestedPoint: (record, pt) => nested.nestedPoint(record, pt),
+    nestedPost,
+    pushTrailStep: step => anchorReplay.pushTrailStep(step),
+    recordRouteTransition: (prev, next, meta) => anchorReplay.recordRouteTransition(prev, next, meta),
+    resolveByFingerprint: (anchor, opts) => anchorReplay.resolveByFingerprint(anchor, opts),
+    restoreAnchorV2: payload => anchorReplay.restoreAnchorV2(payload),
+    scheduleAsyncCropCapture: (el, cb) => anchorReplay.scheduleAsyncCropCapture(el, cb),
+  });
+
+  selection = createSelectionModule(env, state, {
+    signal,
+    clearSharedOutlines: () => styles.clearSharedOutlines(),
+    renderMeasurement: () => measure.renderMeasurement(),
+    buildElementAnchorV2: (el, x, y, opts) => anchors.buildElementAnchorV2(el, x, y, opts),
+    context: (el, x, y, opts) => anchors.context(el, x, y, opts),
+    findMatchingLinkAnchor: target => anchors.findMatchingLinkAnchor(target),
+    scheduleAnchors,
+    buildExpandableElementInfo: (node, sel, computed) => navigation?.buildExpandableElementInfo(node, sel, computed) ?? null,
+    resolveExpandableTarget: (rawTarget, opts) => navigation?.resolveExpandableTarget(rawTarget, opts) ?? null,
+    getNestedFrames,
+    nestedPost,
+  });
+
+  navigation = createNavigationModule(env, state, {
+    signal,
+    find,
+    selectorOf,
+    presentationOf: url => container.presentationOf(url),
+    updatePage,
+  });
+
+  const loginMonitor = createLoginMonitor(env, state);
+
+  messaging = createMessagingModule(env, state, {
+    container,
+    styles,
+    measure,
+    snapshot,
+    nested,
+    anchorReplay,
+    anchors,
+    selection,
+    navigation,
+    loginMonitor,
+  });
+
+  return {
+    env,
+    state,
+    container,
+    styles,
+    measure,
+    snapshot,
+    nested,
+    anchorReplay,
+    anchors,
+    selection,
+    navigation,
+    loginMonitor,
+    messaging,
+  };
+}
 
 function installBridge(entry) {
   'use strict';
@@ -73,11 +211,10 @@ function installBridge(entry) {
     if (rawLoadError && typeof rawLoadError === 'object' && !Array.isArray(rawLoadError)) loadError = rawLoadError;
   } catch { /* 忽略格式异常的错误元数据。 */ }
 
-  const ctx = {
+  const env = Object.freeze({
     script,
     bridgeURL,
     parentBridgeOrigin,
-    canvasOrigin,
     channel: BRIDGE_CHANNEL,
     miyooOverlaySelector: '[data-miyoo-overlay],[data-miyoo-vscroll]',
     sandboxed: window.origin === 'null',
@@ -89,12 +226,28 @@ function installBridge(entry) {
     mockId: script?.dataset.miyooMock || '',
     entryRoute: sanitizeAnchorRoute(cleanURL()),
     stackDepth: 0,
-    isPc: script?.dataset.miyooPc === 'true',
     rewriteEnabled: script?.dataset.miyooSafeAreaRewrite !== 'false',
+    accentBlue: '#009bff',
+    appendRawParam,
+    paramName,
+    later,
+    unlater,
+    cleanURL,
+    wait,
+    block,
+  });
+
+  const state = {
+    canvasOrigin,
     currentSafeArea,
+    safeAreaMode: undefined,
+    isPc: script?.dataset.miyooPc === 'true',
     boardTheme: 'light',
+    containerBound: false,
+    hasReceivedSafeAreaUpdate: false,
     binding: undefined,
     publishedState: undefined,
+    lastRoute: undefined,
     canvas: false,
     canvasInteractive: false,
     canvasTool: 'preview',
@@ -117,41 +270,26 @@ function installBridge(entry) {
     suppressTouchClick: false,
     host: undefined,
     measurement: undefined,
-    accentBlue: '#009bff',
     activeNested: undefined,
     pointerOwner: null,
     notes: [],
+    trail: [],
+    pendingClick: null,
     stackEnabled: false,
     stackDeclared: false,
     hasStackParent: false,
     probingNavigation: false,
     navProbe: null,
+    lastRestoredStackPushUrl: null,
     themeParam: script?.dataset?.miyooThemeParam || '',
-    appendRawParam,
-    paramName,
-    later,
-    unlater,
-    cleanURL,
-    wait,
-    block,
   };
 
-  installContainerModule(ctx);
-  installStylesModule(ctx);
-  installMeasureModule(ctx);
-  installSnapshotModule(ctx);
-  installNestedModule(ctx);
-  installAnchorReplayModule(ctx);
-  installAnchorsModule(ctx);
-  installSelectionModule(ctx);
-  installNavigationModule(ctx);
-  installLoginMonitor(ctx);
-  installMessagingModule(ctx);
+  const kernel = createBridgeKernel(env, state);
 
   if (typeof globalThis !== 'undefined' && script?.dataset?.miyooTestHooks === 'true') {
-    globalThis.__miyooClassifyStackNavigation = ctx.classifyStackNavigation;
-    globalThis.__miyooValidateExpandTarget = ctx.validateSafeSameOriginTarget;
-    globalThis.__miyooIsExpandableElement = ctx.isExpandableElement;
+    globalThis.__miyooClassifyStackNavigation = kernel.navigation.classifyStackNavigation;
+    globalThis.__miyooValidateExpandTarget = kernel.navigation.validateSafeSameOriginTarget;
+    globalThis.__miyooIsExpandableElement = kernel.navigation.isExpandableElement;
   }
 }
 

@@ -20,11 +20,11 @@ function isSameOriginUrl(rawUrl) {
  * - 在直属登录弹窗 iframe（unbound）内上报路由变化与登录态变化（供自动关窗判断）；
  * - 在画板 iframe（bound）内捕获同源 HTTP 401，上报 auth-required（供聚光灯引导触发）。
  */
-export function installLoginMonitor(ctx) {
-  const { canvasOrigin, later, unlater } = ctx;
-  const send = message => window.parent.postMessage({ channel: BRIDGE_CHANNEL, ...message }, canvasOrigin);
+export function createLoginMonitor(env, state) {
+  const { later, unlater, loadError } = env;
+  const send = message => window.parent.postMessage({ channel: BRIDGE_CHANNEL, ...message }, state.canvasOrigin);
   const signal = (type, detail) => {
-    if (ctx.binding) send({ type, ...ctx.binding, ...detail });
+    if (state.binding) send({ type, ...state.binding, ...detail });
   };
   const currentRoute = () => `${location.pathname}${location.search}${location.hash}`;
   const isDirectTopChild = window.parent === window.top && window.parent !== window;
@@ -38,14 +38,14 @@ export function installLoginMonitor(ctx) {
   const navEntry = (() => {
     try { return performance?.getEntriesByType?.('navigation')?.[0] ?? null; } catch { return null; }
   })();
-  if (ctx.loadError?.statusCode === 401 || navEntry?.responseStatus === 401) {
+  if (loadError?.statusCode === 401 || navEntry?.responseStatus === 401) {
     pending401 = true;
   }
 
   function emit401() {
     const now = Date.now();
     if (now - last401At < AUTH_401_COOLDOWN_MS) return;
-    if (ctx.binding) {
+    if (state.binding) {
       last401At = now;
       pending401 = false;
       signal(BRIDGE_PAGE_TYPES.AUTH_REQUIRED, { status: 401 });
@@ -55,11 +55,11 @@ export function installLoginMonitor(ctx) {
   }
 
   function notifyPendingAuthRequired() {
-    if (pending401 && ctx.binding) emit401();
+    if (pending401 && state.binding) emit401();
   }
 
   function emitLoginRoute(force = false) {
-    if (!isDirectTopChild || ctx.binding) return;
+    if (!isDirectTopChild || state.binding) return;
     const route = currentRoute();
     if (!force && route === lastReportedRoute) return;
     lastReportedRoute = route;
@@ -86,14 +86,14 @@ export function installLoginMonitor(ctx) {
     }
     const hasLoginCookie = await lastAuthCheckInFlight;
     const route = currentRoute();
-    if (emitUnbound && isDirectTopChild && !ctx.binding) {
+    if (emitUnbound && isDirectTopChild && !state.binding) {
       send({ type: BRIDGE_PAGE_TYPES.AUTH_STATE, hasLoginCookie, route });
     }
     return { hasLoginCookie, route };
   }
 
   function scheduleLoginCheck() {
-    if (!isDirectTopChild || ctx.binding) return;
+    if (!isDirectTopChild || state.binding) return;
     if (checkTimer) unlater(checkTimer);
     checkTimer = later(() => {
       checkTimer = null;
@@ -102,7 +102,7 @@ export function installLoginMonitor(ctx) {
   }
 
   window.addEventListener('message', event => {
-    if (event.source !== window.parent || event.origin !== canvasOrigin) return;
+    if (event.source !== window.parent || event.origin !== state.canvasOrigin) return;
     const data = event.data;
     if (data?.channel !== BRIDGE_CHANNEL) return;
     if (data.type === BRIDGE_HOST_TYPES.REQUEST_AUTH_STATE) {
@@ -113,14 +113,14 @@ export function installLoginMonitor(ctx) {
 
   if (isDirectTopChild) {
     const onRouteEvent = () => {
-      if (ctx.binding) return;
+      if (state.binding) return;
       emitLoginRoute();
       scheduleLoginCheck();
     };
     window.addEventListener('popstate', onRouteEvent);
     window.addEventListener('hashchange', onRouteEvent);
     const reportCurrentAuth = () => {
-      if (ctx.binding) return;
+      if (state.binding) return;
       emitLoginRoute(true);
       void checkAuthState({ emitUnbound: true });
     };
@@ -156,7 +156,7 @@ export function installLoginMonitor(ctx) {
       if (isSameOriginUrl(reqUrl)) {
         promise.then(res => {
           if (res?.status === 401) emit401();
-          else if (res && res.status >= 200 && res.status < 400 && isDirectTopChild && !ctx.binding) {
+          else if (res && res.status >= 200 && res.status < 400 && isDirectTopChild && !state.binding) {
             scheduleLoginCheck();
           }
         }, () => {});
@@ -178,7 +178,7 @@ export function installLoginMonitor(ctx) {
       if (isSameOriginUrl(url)) {
         this.addEventListener?.('load', () => {
           if (this.status === 401) emit401();
-          else if (this.status >= 200 && this.status < 400 && isDirectTopChild && !ctx.binding) {
+          else if (this.status >= 200 && this.status < 400 && isDirectTopChild && !state.binding) {
             scheduleLoginCheck();
           }
         }, { once: true });
@@ -187,6 +187,8 @@ export function installLoginMonitor(ctx) {
     };
   }
 
-  ctx.checkAuthState = () => checkAuthState({ emitUnbound: false });
-  ctx.notifyPendingAuthRequired = notifyPendingAuthRequired;
+  return {
+    checkAuthState: () => checkAuthState({ emitUnbound: false }),
+    notifyPendingAuthRequired,
+  };
 }

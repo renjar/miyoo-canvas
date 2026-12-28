@@ -1,7 +1,8 @@
 import { BRIDGE_PAGE_TYPES } from '@miyoo/schema/bridge-messages';
 
-export function installNavigationModule(ctx) {
-  const { script } = ctx;
+export function createNavigationModule(env, state, deps = {}) {
+  const { script, miyooOverlaySelector, later, unlater } = env;
+  const { signal, find, selectorOf, presentationOf, updatePage } = deps;
   const navigation = {
     back: () => history.back(),
     forward: () => history.forward(),
@@ -14,9 +15,9 @@ export function installNavigationModule(ctx) {
   const origHistoryBack = typeof history?.back === 'function' ? history.back : null;
   const origHistoryGo = typeof history?.go === 'function' ? history.go : null;
   const origReplaceState = typeof history?.replaceState === 'function' ? history.replaceState : null;
-  const canStampState = state => state === null || state === undefined || (typeof state === 'object' && !Array.isArray(state));
-  const readLayerSeq = state => (state && typeof state === 'object' && typeof state[layerSeqKey] === 'number' ? state[layerSeqKey] : null);
-  const stampLayerSeq = (state, seq) => (canStampState(state) ? { ...(state && typeof state === 'object' ? state : {}), [layerSeqKey]: seq } : state);
+  const canStampState = historyState => historyState === null || historyState === undefined || (typeof historyState === 'object' && !Array.isArray(historyState));
+  const readLayerSeq = historyState => (historyState && typeof historyState === 'object' && typeof historyState[layerSeqKey] === 'number' ? historyState[layerSeqKey] : null);
+  const stampLayerSeq = (historyState, seq) => (canStampState(historyState) ? { ...(historyState && typeof historyState === 'object' ? historyState : {}), [layerSeqKey]: seq } : historyState);
   let layerBaseSeq = 0;
   let layerCurrentSeq = 0;
   let layerNextSeq = 1;
@@ -24,8 +25,8 @@ export function installNavigationModule(ctx) {
   // 仅 App 页面栈需要内部层序号。服务端按与画布相同的规则在注入时同步声明是否启用页面栈
   // （data-miyoo-stack），保证首帧历史不丢；宿主随后下发的 stackEnabled 为最终准绳。
   // 普通网页、host:browser 与 navigation:single 的 history.state 全程原样透传。
-  const stackHint = script?.dataset?.miyooStack === 'true' && !ctx.isPc;
-  const layerTracking = () => !window.navigation && (ctx.stackDeclared ? ctx.stackEnabled : stackHint);
+  const stackHint = script?.dataset?.miyooStack === 'true' && !state.isPc;
+  const layerTracking = () => !window.navigation && (state.stackDeclared ? state.stackEnabled : stackHint);
   function adoptLayerHistory() {
     if (layerAdopted) return;
     layerAdopted = true;
@@ -58,7 +59,7 @@ export function installNavigationModule(ctx) {
   function classifyStackNavigation(rawHref, targetAttr, options = {}) {
     const currentHref = options.currentHref ?? location.href;
     const activeOrigin = options.origin ?? window.origin;
-    const activeThemeParam = options.themeParam ?? ctx.themeParam;
+    const activeThemeParam = options.themeParam ?? state.themeParam;
     if (!rawHref || typeof rawHref !== 'string' || options.hasDownload) return { intercept: false };
     const normalizedTarget = typeof targetAttr === 'string' ? targetAttr.trim().toLowerCase() : '';
     if (normalizedTarget && normalizedTarget !== '_self' && normalizedTarget !== '_blank') {
@@ -167,7 +168,7 @@ export function installNavigationModule(ctx) {
 
   function resolveExpandableTarget(rawTarget, { selector: initialSelector = '', computed: initialComputed } = {}) {
     if (!rawTarget || rawTarget.nodeType !== 1 || !rawTarget.isConnected) return null;
-    if (rawTarget.closest?.(ctx.miyooOverlaySelector)) return null;
+    if (rawTarget.closest?.(miyooOverlaySelector)) return null;
     const rawTag = (rawTarget.localName || '').toLowerCase();
     if (!rawTag || STOP_EXPANDABLE_ANCESTOR_TAGS.has(rawTag) || NON_BUBBLING_EXPANDABLE_TAGS.has(rawTag)) return null;
     if (rawTag === 'input') {
@@ -179,13 +180,13 @@ export function installNavigationModule(ctx) {
       node && node.nodeType === 1 && depth <= MAX_EXPANDABLE_ANCESTOR_DEPTH;
       node = node.parentElement, depth += 1
     ) {
-      if (node.closest?.(ctx.miyooOverlaySelector)) return null;
+      if (node.closest?.(miyooOverlaySelector)) return null;
       const tag = (node.localName || '').toLowerCase();
       if (!tag || STOP_EXPANDABLE_ANCESTOR_TAGS.has(tag)) break;
       if (node.hasAttribute?.('disabled') || node.getAttribute?.('aria-disabled') === 'true') return null;
       if (depth > 0 && isOversizedExpandableContainer(node)) continue;
       if (!isExpandableElement(node, depth === 0 ? initialComputed : undefined)) continue;
-      const selector = depth === 0 && initialSelector ? initialSelector : ctx.selectorOf?.(node);
+      const selector = depth === 0 && initialSelector ? initialSelector : selectorOf?.(node);
       if (selector) return { node, selector };
     }
     return null;
@@ -222,7 +223,7 @@ export function installNavigationModule(ctx) {
   function validateSafeSameOriginTarget(rawUrl, options = {}) {
     const currentHref = options.currentHref ?? location.href;
     const activeOrigin = options.origin ?? window.origin;
-    const activeThemeParam = options.themeParam ?? ctx.themeParam;
+    const activeThemeParam = options.themeParam ?? state.themeParam;
     if (options.hasDownload) return { ok: false, reason: 'download' };
     if (typeof rawUrl !== 'string') return { ok: false, reason: 'invalid' };
     if (/[\u0000-\u001F\u007F]/.test(rawUrl)) return { ok: false, reason: 'unsafe-protocol' };
@@ -261,8 +262,8 @@ export function installNavigationModule(ctx) {
   }
 
   function probeElementNavigation({ selector, timeoutMs } = {}) {
-    if (ctx.navProbe) return Promise.resolve({ status: 'busy' });
-    const element = ctx.find(selector);
+    if (state.navProbe) return Promise.resolve({ status: 'busy' });
+    const element = find(selector);
     if (!element || !element.isConnected) return Promise.resolve({ status: 'not-found' });
 
     const staticAnchor = element.closest?.('a[href], area[href]') ?? null;
@@ -293,38 +294,38 @@ export function installNavigationModule(ctx) {
       let timer = 0;
 
       const onDocClick = event => {
-        if (!ctx.navProbe || event.defaultPrevented) return;
+        if (!state.navProbe || event.defaultPrevented) return;
         const anchor = event.target?.closest?.('a[href], area[href]');
         if (!anchor) return;
         if (event.cancelable) event.preventDefault();
-        ctx.navProbe.capture(anchor.getAttribute('href') ?? '', 'anchor', {
+        state.navProbe.capture(anchor.getAttribute('href') ?? '', 'anchor', {
           hasDownload: anchor.hasAttribute('download'),
         });
       };
       const onDocSubmit = event => {
-        if (!ctx.navProbe) return;
+        if (!state.navProbe) return;
         if (event.cancelable) event.preventDefault();
       };
       const onHashChange = () => {
-        if (!ctx.navProbe) return;
+        if (!state.navProbe) return;
         const nextHref = location.href;
         if (origReplaceState && nextHref !== initialHref) {
           try { origReplaceState.call(history, initialState, '', initialHref); } catch { /* 忽略。 */ }
         }
-        ctx.navProbe.capture(nextHref, 'hashchange');
+        state.navProbe.capture(nextHref, 'hashchange');
       };
 
       function teardown() {
         if (cleanedUp) return;
         cleanedUp = true;
-        ctx.unlater(timer);
+        unlater(timer);
         timer = 0;
         document.removeEventListener?.('click', onDocClick);
         document.removeEventListener?.('submit', onDocSubmit);
         window.removeEventListener?.('hashchange', onHashChange, true);
         window.removeEventListener?.('pagehide', onPageHide);
-        ctx.navProbe = null;
-        ctx.probingNavigation = false;
+        state.navProbe = null;
+        state.probingNavigation = false;
       }
 
       function complete() {
@@ -345,7 +346,7 @@ export function installNavigationModule(ctx) {
         if (!settled) {
           settled = true;
           settledResult = result;
-          ctx.unlater(timer);
+          unlater(timer);
           timer = 0;
         }
         if (immediate) {
@@ -357,7 +358,7 @@ export function installNavigationModule(ctx) {
 
       const onPageHide = () => finish({ status: 'none' }, { immediate: true });
 
-      ctx.navProbe = {
+      state.navProbe = {
         capture(rawUrl, source, opts = {}) {
           if (settled) return;
           const checked = validateSafeSameOriginTarget(rawUrl, { ...opts, currentHref: initialHref });
@@ -375,9 +376,9 @@ export function installNavigationModule(ctx) {
       document.addEventListener?.('submit', onDocSubmit);
       window.addEventListener?.('hashchange', onHashChange, true);
       window.addEventListener?.('pagehide', onPageHide);
-      timer = ctx.later(() => finish({ status: 'none' }, { immediate: true }), waitMs);
+      timer = later(() => finish({ status: 'none' }, { immediate: true }), waitMs);
 
-      ctx.probingNavigation = true;
+      state.probingNavigation = true;
       dispatching = true;
       try {
         if (typeof element.click === 'function') {
@@ -389,7 +390,7 @@ export function installNavigationModule(ctx) {
         // 页面点击回调异常不应污染探测清理流程。
       } finally {
         dispatching = false;
-        ctx.probingNavigation = false;
+        state.probingNavigation = false;
         if (settled && !cleanedUp) {
           scheduleComplete();
         }
@@ -429,8 +430,8 @@ export function installNavigationModule(ctx) {
   }
   // 层内无历史可退：App 页面栈子层弹栈；首层与普通 H5 不弹栈，只发出边界事件，原生返回已被拦截，顶层窗口不会被带走。
   function backWithoutLayerHistory() {
-    if (ctx.stackEnabled && ctx.hasStackParent) ctx.signal(BRIDGE_PAGE_TYPES.POP_PAGE);
-    else ctx.signal(BRIDGE_PAGE_TYPES.BACK_BOUNDARY);
+    if (state.stackEnabled && state.hasStackParent) signal(BRIDGE_PAGE_TYPES.POP_PAGE);
+    else signal(BRIDGE_PAGE_TYPES.BACK_BOUNDARY);
   }
   function performLayerBack(args = []) {
     if (canGoBackInLayer()) {
@@ -440,18 +441,18 @@ export function installNavigationModule(ctx) {
     return undefined;
   }
   function publishNavigationState() {
-    if (!ctx.binding) return;
+    if (!state.binding) return;
     const next = canGoBackInLayer();
     if (next !== publishedCanGoBack) {
       publishedCanGoBack = next;
-      ctx.signal(BRIDGE_PAGE_TYPES.NAVIGATION_STATE, { canGoBack: next });
+      signal(BRIDGE_PAGE_TYPES.NAVIGATION_STATE, { canGoBack: next });
     }
   }
 
   for (const name of ['scroll', 'resize', 'hashchange', 'popstate', 'toggle', 'close']) {
     window.addEventListener(name, () => {
-      if (name === 'hashchange' && ctx.navProbe) return;
-      ctx.updatePage();
+      if (name === 'hashchange' && state.navProbe) return;
+      updatePage();
     }, { capture: true, passive: true });
   }
   window.addEventListener('popstate', event => {
@@ -460,7 +461,7 @@ export function installNavigationModule(ctx) {
     if (seq !== null) layerCurrentSeq = seq;
   }, { capture: true, passive: true });
   window.addEventListener('hashchange', () => {
-    if (ctx.navProbe) return;
+    if (state.navProbe) return;
     shadowSync();
     if (!layerTracking()) return;
     // 遍历历史（back / forward）进入已有条目时，history.state 已携带 __miyooLayerSeq；
@@ -479,29 +480,29 @@ export function installNavigationModule(ctx) {
   for (const name of ['pushState', 'replaceState']) {
     const original = history[name];
     if (typeof original !== 'function') continue;
-    history[name] = function (state, unused, url) {
-      if (ctx.navProbe) {
+    history[name] = function (historyState, unused, url) {
+      if (state.navProbe) {
         if (arguments.length > 2 && url !== undefined && url !== null) {
-          ctx.navProbe.capture(String(url), `history.${name}`);
+          state.navProbe.capture(String(url), `history.${name}`);
         }
         return undefined;
       }
       inHistoryCall += 1;
       try {
         let nextArgs = arguments;
-        if (layerTracking() && canStampState(state)) {
+        if (layerTracking() && canStampState(historyState)) {
           if (name === 'pushState') {
             const nextSeq = layerNextSeq++;
             layerCurrentSeq = nextSeq;
-            nextArgs = [stampLayerSeq(state, nextSeq), unused, ...(arguments.length > 2 ? [url] : [])];
+            nextArgs = [stampLayerSeq(historyState, nextSeq), unused, ...(arguments.length > 2 ? [url] : [])];
           } else {
-            nextArgs = [stampLayerSeq(state, layerCurrentSeq), unused, ...(arguments.length > 2 ? [url] : [])];
+            nextArgs = [stampLayerSeq(historyState, layerCurrentSeq), unused, ...(arguments.length > 2 ? [url] : [])];
           }
         }
         const result = Reflect.apply(original, this, nextArgs);
         if (name === 'pushState') shadowPush(layerHref());
         else shadowTrail.items[shadowTrail.cursor] = layerHref();
-        ctx.updatePage();
+        updatePage();
         return result;
       } finally {
         inHistoryCall -= 1;
@@ -510,8 +511,8 @@ export function installNavigationModule(ctx) {
   }
 
   document.addEventListener?.('click', event => {
-    if (ctx.navProbe) return;
-    if (!ctx.binding || !ctx.stackEnabled || (ctx.canvasTool !== 'preview' && !ctx.restoring) || event.defaultPrevented) return;
+    if (state.navProbe) return;
+    if (!state.binding || !state.stackEnabled || (state.canvasTool !== 'preview' && !state.restoring) || event.defaultPrevented) return;
     if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     const anchor = event.target?.closest?.('a[href]');
     if (!anchor) return;
@@ -520,21 +521,21 @@ export function installNavigationModule(ctx) {
     });
     if (!classified.intercept) return;
     event.preventDefault();
-    if (ctx.restoring) ctx.lastRestoredStackPushUrl = classified.url;
-    ctx.signal(BRIDGE_PAGE_TYPES.PUSH_PAGE, { url: classified.url, presentation: ctx.presentationOf(classified.url) });
+    if (state.restoring) state.lastRestoredStackPushUrl = classified.url;
+    signal(BRIDGE_PAGE_TYPES.PUSH_PAGE, { url: classified.url, presentation: presentationOf(classified.url) });
   });
 
   if (typeof window.open === 'function') {
     const origOpen = window.open;
     window.open = function (url, target, ...rest) {
-      if (ctx.navProbe) {
-        ctx.navProbe.capture(typeof url === 'string' ? url : String(url ?? ''), 'window.open');
+      if (state.navProbe) {
+        state.navProbe.capture(typeof url === 'string' ? url : String(url ?? ''), 'window.open');
         return null;
       }
-      if (ctx.binding && ctx.stackEnabled) {
+      if (state.binding && state.stackEnabled) {
         const classified = classifyStackNavigation(typeof url === 'string' ? url : String(url ?? ''), target);
         if (classified.intercept) {
-          ctx.signal(BRIDGE_PAGE_TYPES.PUSH_PAGE, { url: classified.url, presentation: ctx.presentationOf(classified.url) });
+          signal(BRIDGE_PAGE_TYPES.PUSH_PAGE, { url: classified.url, presentation: presentationOf(classified.url) });
           return null;
         }
       }
@@ -556,7 +557,7 @@ export function installNavigationModule(ctx) {
         // 多步回退超出层内历史时整体拦截，避免原生 go 把顶层窗口带走；单步无历史才走弹栈或边界语义。
         if (-delta > steps) {
           if (delta === -1) backWithoutLayerHistory();
-          else if (steps === 0 && !(ctx.stackEnabled && ctx.hasStackParent)) ctx.signal(BRIDGE_PAGE_TYPES.BACK_BOUNDARY);
+          else if (steps === 0 && !(state.stackEnabled && state.hasStackParent)) signal(BRIDGE_PAGE_TYPES.BACK_BOUNDARY);
           return;
         }
       }
@@ -565,41 +566,45 @@ export function installNavigationModule(ctx) {
   }
 
   window.navigation?.addEventListener?.('navigate', event => {
-    if (ctx.navProbe) {
+    if (state.navProbe) {
       if (event.navigationType === 'traverse' || event.navigationType === 'reload') return;
       if (event.cancelable) event.preventDefault();
-      ctx.navProbe.capture(event.destination?.url ?? '', 'navigation', {
+      state.navProbe.capture(event.destination?.url ?? '', 'navigation', {
         hasDownload: Boolean(event.downloadRequest),
       });
       return;
     }
-    if (!ctx.binding || !ctx.stackEnabled || inHistoryCall > 0) return;
+    if (!state.binding || !state.stackEnabled || inHistoryCall > 0) return;
     if (!event.canIntercept || event.hashChange || event.formData || event.downloadRequest) return;
     if (event.navigationType === 'traverse' || event.navigationType === 'reload') return;
     const classified = classifyStackNavigation(event.destination?.url, '');
     if (!classified.intercept) return;
     event.preventDefault();
-    ctx.signal(BRIDGE_PAGE_TYPES.PUSH_PAGE, { url: classified.url, presentation: ctx.presentationOf(classified.url) });
+    signal(BRIDGE_PAGE_TYPES.PUSH_PAGE, { url: classified.url, presentation: presentationOf(classified.url) });
   });
 
-  window.navigation?.addEventListener?.('currententrychange', () => ctx.updatePage());
+  window.navigation?.addEventListener?.('currententrychange', () => updatePage());
 
-  ctx.navigation = navigation;
-  ctx.classifyStackNavigation = classifyStackNavigation;
-  ctx.isExpandableElement = isExpandableElement;
-  ctx.resolveExpandableTarget = resolveExpandableTarget;
-  ctx.buildExpandableElementInfo = buildExpandableElementInfo;
-  ctx.validateSafeSameOriginTarget = validateSafeSameOriginTarget;
-  ctx.probeElementNavigation = probeElementNavigation;
-  ctx.performLayerBack = performLayerBack;
-  ctx.publishNavigationState = publishNavigationState;
-  ctx.applyNavigationSafeAreaUpdate = data => {
+  const applyNavigationSafeAreaUpdate = data => {
     if (typeof data.stackEnabled === 'boolean') {
-      ctx.stackEnabled = data.stackEnabled && !ctx.isPc;
-      ctx.stackDeclared = true;
+      state.stackEnabled = data.stackEnabled && !state.isPc;
+      state.stackDeclared = true;
       if (layerTracking()) adoptLayerHistory();
     }
-    if (typeof data.hasStackParent === 'boolean') ctx.hasStackParent = data.hasStackParent;
-    if (typeof data.themeParam === 'string') ctx.themeParam = data.themeParam;
+    if (typeof data.hasStackParent === 'boolean') state.hasStackParent = data.hasStackParent;
+    if (typeof data.themeParam === 'string') state.themeParam = data.themeParam;
+  };
+
+  return {
+    navigation,
+    classifyStackNavigation,
+    isExpandableElement,
+    resolveExpandableTarget,
+    buildExpandableElementInfo,
+    validateSafeSameOriginTarget,
+    probeElementNavigation,
+    performLayerBack,
+    publishNavigationState,
+    applyNavigationSafeAreaUpdate,
   };
 }
