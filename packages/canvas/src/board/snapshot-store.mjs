@@ -663,5 +663,3 @@ export function createSnapshotStore({
     },
   };
 }
-
-export { createBoardSnapshotController } from './snapshot-controller.mjs';

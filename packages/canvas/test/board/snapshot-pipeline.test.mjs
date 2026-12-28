@@ -9,10 +9,10 @@ import {
   isMonochromeRgbaSample,
   SNAPSHOT_PRIORITIES,
 } from '../../src/board/snapshot-pipeline.mjs';
+import { createBoardSnapshotController } from '../../src/board/snapshot-controller.mjs';
 import { createSnapshotExternalQueue } from '../../src/board/snapshot-external-queue.mjs';
 import {
   SNAPSHOT_FORMAT_VERSION,
-  createBoardSnapshotController,
   createSnapshotStore,
 } from '../../src/board/snapshot-store.mjs';
 import { loadBundledModule } from '../helpers/esbuild-test-helper.mjs';
