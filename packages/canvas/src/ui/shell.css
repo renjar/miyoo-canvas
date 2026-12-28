@@ -1186,21 +1186,17 @@ html[data-input-modality="keyboard"] .scene-icon-picker-item:focus-visible {
   border-radius: inherit;
   box-shadow: inset 0 0 0 1px var(--workspace-card-border);
 }
-.workspace-right-pane {
-  box-shadow: inset 1px 0 0 var(--workspace-card-border);
-}
-.workspace-right-pane[data-fullscreen="true"] {
-  box-shadow: none;
-}
 .workspace[data-canvas-fullscreen="true"] .workspace-unified-card,
 .workspace[data-drawer="true"] .workspace-unified-card {
   border-radius: 0;
   box-shadow: none;
 }
+.workspace-status-sim,
 .workspace-status-voice {
   border-radius: var(--rounded-sm);
   transition: background-color var(--motion-fast) var(--ease-out), color var(--motion-fast) var(--ease-out);
 }
+html[data-input-modality="keyboard"] .workspace-status-sim:focus-visible,
 html[data-input-modality="keyboard"] .workspace-status-voice:focus-visible {
   outline: 2px solid var(--focus-ring);
   outline-offset: 1px;
@@ -1219,11 +1215,28 @@ html[data-input-modality="keyboard"] .workspace-status-voice:focus-visible {
 .workspace-fullscreen-restore {
   transition: opacity var(--motion-fast) var(--ease-out);
 }
-.workspace-fullscreen-restore-btn,
-.workspace-right-restore-btn {
+.ui-icon-button.workspace-right-add-btn,
+.ui-icon-button.workspace-right-collapse-btn,
+.ui-icon-button.workspace-right-fullscreen-btn,
+.ui-icon-button.workspace-right-restore-btn {
+  inline-size: var(--workspace-icon-btn-size);
+  min-inline-size: var(--workspace-icon-btn-size);
+  block-size: var(--workspace-icon-btn-size);
+  min-block-size: var(--workspace-icon-btn-size);
+  padding: 0;
+}
+.ui-icon-button.workspace-right-restore-btn.ui-glass,
+.ui-icon-button.workspace-right-restore-btn.ui-glass[data-variant="ghost"],
+.workspace-fullscreen-restore-btn.ui-glass {
   border-radius: var(--rounded-md);
-  background: var(--glass-surface);
+  background-color: var(--glass-surface);
+  -webkit-backdrop-filter: var(--glass-filter);
+  backdrop-filter: var(--glass-filter);
   box-shadow: var(--elevation-float);
+}
+.ui-icon-button.workspace-right-restore-btn.ui-glass[data-variant="ghost"]:not(:disabled, [aria-disabled="true"]):hover,
+.workspace-fullscreen-restore-btn.ui-glass:not(:disabled, [aria-disabled="true"]):hover {
+  background-color: color-mix(in srgb, var(--glass-surface) 88%, var(--fill-hover));
 }
 .workspace-right-tab-close {
   border-radius: var(--rounded-sm);

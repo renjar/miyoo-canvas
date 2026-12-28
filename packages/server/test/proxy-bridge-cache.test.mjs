@@ -189,13 +189,14 @@ test('[代理] 安全区 CSS/HTML 改写平衡括号与注释，并正确处理�
     res.writeHead(200, { 'Content-Type': 'text/css' }).end('.plain{padding-top:env(safe-area-inset-top)}');
   });
 
-  // 默认配置下（example 中有 phone 场景）改写压缩 HTML/CSS 并剥离 ETag/Content-Encoding
+  // 默认配置（auto 模式）下普通页面未声明 viewport-fit=cover，不强塞 viewport-fit=cover 且安全区下发全 0 防双留白
   const gz = await f.request('/gz.html', { headers: { 'If-None-Match': '"v1"', Accept: 'text/html' } });
   const gzText = gz.body.toString('utf8');
   assert.equal(gz.headers['content-encoding'], undefined);
   assert.equal(gz.headers.etag, undefined);
-  assert.match(gzText, /viewport-fit=cover/);
+  assert.doesNotMatch(gzText, /viewport-fit=cover/);
   assert.match(gzText, /id="miyoo-safe-style"/);
+  assert.match(gzText, /--miyoo-safe-top:0px;/);
   assert.match(gzText, /padding-top:var\(--miyoo-safe-top, 0px\)/);
 
   const br = await f.request('/br.css', { headers: { Accept: 'text/css' } });

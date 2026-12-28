@@ -14,7 +14,9 @@ import {
   useBoardBridges,
   useBridgeDocument,
   useBridgeShell,
+  useBridgeTopCollision,
   useBridgeUpdates,
+  useBridgeViewportFit,
   useLinkAnchorUpdates,
 } from './board-bridge-hooks.mjs';
 
@@ -28,13 +30,16 @@ export {
   useBoardBridges,
   useBridgeDocument,
   useBridgeShell,
+  useBridgeTopCollision,
   useBridgeUpdates,
+  useBridgeViewportFit,
   useLinkAnchorUpdates,
 };
 
 export function LiveFrame({
   board, source, url, layerId, isTop = true, stackEnabled = false, hasStackParent = false,
   interactive, mode, bridges, hidden, onStatus, onStackEvent, deviceSafeArea,
+  effectiveSafeAreaMode = 'cover', declaredSafeAreaMode = 'auto',
 }) {
   const ref = useRef(null);
   const theme = useRef(board.theme);
@@ -68,7 +73,12 @@ export function LiveFrame({
         onStatus('loading');
         setResume(null);
       },
-      { expectAppContainer, onAuthRequired: () => emitBoardAuthRequired(bridges, board.id), onAnchorPoints: (pts, route) => bridges.recordAnchorPoints?.(board.id, pts, route) },
+      {
+        expectAppContainer,
+        onAuthRequired: () => emitBoardAuthRequired(bridges, board.id),
+        onAnchorPoints: (pts, route) => bridges.recordAnchorPoints?.(board.id, pts, route),
+        onOpenNative: payload => bridges.emitOpenNative?.(board.id, payload),
+      },
     );
     // 会话内校验草稿的来源和栈层，不写入修改单。
     frame.pageOwner = JSON.stringify([source.bridgeOrigin, source.url, layerId]);
@@ -126,15 +136,22 @@ export function LiveFrame({
 
   const { top, right, bottom, left, isPc } = board.device;
   const resolvedClientType = resolveContainerClientType(source.container, board.context, board.device);
+  const effectiveInset = !isPc && effectiveSafeAreaMode === 'inset';
+  const sentTop = effectiveInset ? 0 : top;
+  const sentRight = effectiveInset ? 0 : right;
+  const sentBottom = effectiveInset ? 0 : bottom;
+  const sentLeft = effectiveInset ? 0 : left;
   useLayoutEffect(() => {
     controller.current?.applySafeArea({
-      top, right, bottom, left, isPc, theme: board.theme,
+      top: sentTop, right: sentRight, bottom: sentBottom, left: sentLeft, isPc, theme: board.theme,
       stackEnabled, hasStackParent, themeParam: source.themeParam ?? '',
       clientType: resolvedClientType, version: board.context?.version,
       deviceSafeArea,
+      safeAreaMode: !isPc && (effectiveSafeAreaMode === 'inset' || effectiveSafeAreaMode === 'cover') ? effectiveSafeAreaMode : undefined,
+      declaredSafeAreaMode,
     });
-  }, [key, top, right, bottom, left, isPc, board.theme, stackEnabled, hasStackParent, source.themeParam, deviceSafeArea,
-    resolvedClientType, board.context?.version]);
+  }, [key, sentTop, sentRight, sentBottom, sentLeft, isPc, board.theme, stackEnabled, hasStackParent, source.themeParam, deviceSafeArea,
+    resolvedClientType, board.context?.version, effectiveSafeAreaMode, declaredSafeAreaMode]);
 
   return <iframe ref={ref} className="board-live-frame" title={board.title} src={frameUrl}
     style={hidden ? { position: 'absolute', inset: 0, visibility: 'hidden' } : undefined}

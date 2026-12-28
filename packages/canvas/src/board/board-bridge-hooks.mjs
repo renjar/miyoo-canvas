@@ -1,6 +1,7 @@
 import { createContext, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { BRIDGE_COMMANDS } from '@miyoo/schema/bridge-messages';
 import { createBackBoundaryHub } from './back-boundary.mjs';
+import { createOpenNativeHub } from './native-live-model.mjs';
 import { createBoardSnapshotController } from './snapshot-store.mjs';
 import {
   clearExitingLayer, createStackState, markStackUnloaded, MAX_STACK_DEPTH,
@@ -36,6 +37,7 @@ export function useBoardBridges({ isPublicReview = false } = {}) {
     const exitTimers = new Map();
     const listeners = new Set();
     const backBoundary = createBackBoundaryHub();
+    const openNative = createOpenNativeHub();
     let version = 0;
     const changed = () => {
       version += 1;
@@ -71,6 +73,8 @@ export function useBoardBridges({ isPublicReview = false } = {}) {
       // 页面在层内无历史可退且处于首层时发出的边界事件（原生返回已被桥拦截，画布保持不动）。
       onBackBoundary: backBoundary.subscribe,
       emitBackBoundary: backBoundary.emit,
+      onOpenNative: openNative.subscribe,
+      emitOpenNative: openNative.emit,
       mount(id, frame) {
         frames.set(id, frame);
         changed();
@@ -218,6 +222,18 @@ export function useBridgeDocument(bridges, id) {
 
 export function useBridgeShell(bridges, id) {
   return useExternal(bridges.subscribe, () => bridges.get(id)?.shellState ?? defaultShellSnapshot);
+}
+
+export function useBridgeViewportFit(bridges, id) {
+  return useExternal(bridges?.subscribe ?? noopSubscribe, () => bridges?.get?.(id)?.viewportFit ?? null);
+}
+
+export function useBridgeTopCollision(bridges, id) {
+  return useExternal(bridges?.subscribe ?? noopSubscribe, () => {
+    const frame = bridges?.get?.(id);
+    if (!frame || typeof frame.topCollision !== 'boolean') return null;
+    return frame.topCollision;
+  });
 }
 
 /**

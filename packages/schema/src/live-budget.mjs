@@ -70,6 +70,7 @@ export function liveSource(board, services, previews = [], scenarios = null) {
     bridgeOrigin: service.proxy && board.embed?.bridge !== false ? origin : null,
     ...(service.proxy && board.embed?.bridge === false && { disabledBridgeOrigin: origin }),
     themeVia: service.themeVia,
+    ...(service.safeAreaMode && { safeAreaMode: service.safeAreaMode }),
     ...(service.container && containerMatchesContext(service.container, board.context) && { container: service.container }),
     ...(configHash && { configHash }),
     ...(previewId && { previewId }),

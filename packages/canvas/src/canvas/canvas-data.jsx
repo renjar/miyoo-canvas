@@ -288,6 +288,7 @@ export function useCanvasData() {
   const [previews, setPreviews] = useState(noPreviews);
   const [oversizedServices, setOversizedServices] = useState(noOversized);
   const [changesEventKey, setChangesEventKey] = useState(0);
+  const [requirementBoardEventKey, setRequirementBoardEventKey] = useState(0);
   const [state, setState] = useState({});
   // 乐观布局覆盖：id -> { token, value }，保存成功并刷新后移除；失败则回退并由调用方提示。
   const [overrides, setOverrides] = useState(null);
@@ -348,6 +349,10 @@ export function useCanvasData() {
       const payload = JSON.parse(event.data);
       companionStreamStore.applyThreadStreamEvent(payload);
     } catch { /* 忽略格式异常的对话流式事件。 */ }
+  }, []);
+
+  const receiveRequirementBoard = useCallback(() => {
+    setRequirementBoardEventKey(prev => prev + 1);
   }, []);
 
   const refresh = useCallback(signal => {
@@ -419,6 +424,7 @@ export function useCanvasData() {
     events.addEventListener('changes', receiveChanges);
     events.addEventListener('ask-user', receiveAskUser);
     events.addEventListener('thread-stream', receiveThreadStream);
+    events.addEventListener('requirement-board', receiveRequirementBoard);
     events.onopen = () => {
       setConnected(true);
       if (deferredRefresh.current?.isDeferred()) {
@@ -453,7 +459,7 @@ export function useCanvasData() {
       controller.abort();
       events.close();
     };
-  }, [authRequired, scopeSlug, refresh, receiveAgents, receiveAskUser, receiveChanges, receivePresence, receivePreviews, receiveSafeAreaStatus, receiveThreadStream, resetPresence]);
+  }, [authRequired, scopeSlug, refresh, receiveAgents, receiveAskUser, receiveChanges, receivePresence, receivePreviews, receiveRequirementBoard, receiveSafeAreaStatus, receiveThreadStream, resetPresence]);
 
   const flushRefresh = useCallback(async () => {
     // An SSE refresh can supersede this request before the saved layout reaches the canvas.
@@ -600,7 +606,7 @@ export function useCanvasData() {
   return {
     ...state, data, connected, authRequired, authError, authPending, submitAuthToken,
     agents, connectedAgents, previews, oversizedServices,
-    changesEventKey, patchDocument, withDeferredRefresh, refresh, getLatestSnapshot,
+    changesEventKey, requirementBoardEventKey, patchDocument, withDeferredRefresh, refresh, getLatestSnapshot,
   };
 }
 

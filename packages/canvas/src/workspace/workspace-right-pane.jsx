@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { DropdownMenu, IconButton, Tab, TabList, Tooltip } from '../ui/controls';
-import { Glyph } from '../ui/icons';
+import { Glyph, MorphGlyph } from '../ui/icons';
 import { RIGHT_MIN_WIDTH } from './workspace-layout-model.mjs';
 
 /**
@@ -30,6 +30,11 @@ export function WorkspaceRightPane({
 }) {
   const [resizing, setResizing] = useState(false);
   const dragRef = useRef(null);
+  const lastExpandedWidthRef = useRef(width > 0 ? width : 340);
+
+  if (!collapsed && !fullscreen && width > 0) {
+    lastExpandedWidthRef.current = width;
+  }
 
   useEffect(() => {
     if (!resizing) return undefined;
@@ -60,6 +65,9 @@ export function WorkspaceRightPane({
   const activeDef = registry?.get?.(activeTab?.kind) ?? null;
   const effectiveMinWidth = activeDef?.minWidth ?? RIGHT_MIN_WIDTH;
   const effectiveMaxWidth = Math.min(activeDef?.maxWidth ?? maxWidth, maxWidth);
+  const stableWidth = (!collapsed && width > 0)
+    ? width
+    : (lastExpandedWidthRef.current || activeDef?.defaultWidth || 340);
 
   const plusItems = (Array.isArray(addableItems) ? addableItems : []).map(item => ({
     id: `right-add:${item.kind ?? item.id}`,
@@ -79,8 +87,9 @@ export function WorkspaceRightPane({
       data-collapsed={collapsed ? 'true' : undefined}
       data-resizing={resizing ? 'true' : undefined}
       data-testid="workspace-right-pane"
-      hidden={collapsed || undefined}
-      style={fullscreen ? undefined : { '--workspace-right-width': `${width}px` }}
+      aria-hidden={collapsed || undefined}
+      inert={collapsed || undefined}
+      style={{ '--workspace-right-width': `${stableWidth}px` }}
     >
       {!fullscreen && (
         <div
@@ -90,11 +99,11 @@ export function WorkspaceRightPane({
           aria-label="调整右侧分屏宽度"
           data-testid="workspace-split-resizer"
           onPointerDown={event => {
-            if (event.button !== 0) return;
+            if (event.button !== 0 || collapsed) return;
             event.preventDefault();
             dragRef.current = {
               startX: event.clientX,
-              startWidth: width,
+              startWidth: stableWidth,
               minWidth: effectiveMinWidth,
               maxWidth: Math.max(200, effectiveMaxWidth),
             };
@@ -102,7 +111,9 @@ export function WorkspaceRightPane({
           }}
         />
       )}
-      <div className="workspace-right-header" data-testid="workspace-right-header">
+      <div className="workspace-right-clip">
+      <div className="workspace-right-inner">
+        <div className="workspace-right-header" data-testid="workspace-right-header">
         <div className="workspace-right-tabs-strip">
           <TabList
             value={activeTab.id}
@@ -150,12 +161,12 @@ export function WorkspaceRightPane({
               renderTrigger={props => (
                 <IconButton
                   {...props}
-                  size="xs"
+                  size="sm"
                   variant="ghost"
                   className="workspace-right-add-btn"
                   data-testid="right-pane-add-btn"
                   label="新建右侧标签"
-                  icon={<Glyph name="Plus" size={14} />}
+                  icon={<Glyph name="Plus" />}
                 />
               )}
             />
@@ -165,25 +176,25 @@ export function WorkspaceRightPane({
           {onToggleCollapsed && (
             <Tooltip content="收起分屏" placement="below" alignment="end" hasHoverIndication={false}>
               <IconButton
-                size="xs"
+                size="sm"
                 variant="ghost"
                 className="workspace-right-collapse-btn"
                 data-testid="right-pane-collapse-btn"
                 label="收起分屏"
-                icon={<Glyph name="PanelRightClose" size={14} />}
+                icon={<Glyph name="ChevronsRight" />}
                 onClick={() => onToggleCollapsed?.()}
               />
             </Tooltip>
           )}
           <Tooltip content={fullscreen ? '恢复分屏' : '铺满中右区'} placement="below" alignment="end" hasHoverIndication={false}>
             <IconButton
-              size="xs"
+              size="sm"
               variant="ghost"
               className="workspace-right-fullscreen-btn"
               data-testid="right-pane-fullscreen-btn"
               label={fullscreen ? '恢复分屏' : '铺满中右区'}
               aria-pressed={fullscreen}
-              icon={<Glyph name={fullscreen ? 'PanelRight' : 'Maximize2'} size={14} />}
+              icon={<MorphGlyph kind="pane-fullscreen" name={fullscreen ? 'Minimize2' : 'Maximize2'} />}
               onClick={() => onToggleFullscreen?.()}
             />
           </Tooltip>
@@ -209,6 +220,8 @@ export function WorkspaceRightPane({
             </section>
           );
         })}
+      </div>
+      </div>
       </div>
     </aside>
   );

@@ -28,6 +28,19 @@ import { applySelectAll } from './top-level-selection.mjs';
 import { finishMarqueeGesture, forwardBoardAnnotation, marqueeRect, mergeMarqueeSelection, normalizeSelection, resolveMarqueeHits, sameSelection, screenRectToWorld, shouldRecaptureMarquee } from './board-selection.mjs';
 import { canvasDensity, shouldHideBoardTitles } from '../ui/panel-state.mjs';
 import { EmptyState } from '../ui';
+import { Button } from '../ui/controls';
+import {
+  NATIVE_LIVE_LAUNCH_EVENT,
+  NATIVE_SIM_CHANGED_EVENT,
+  buildExpandedNativeSceneAndLink,
+  findMatchingNativeBoard,
+  findScenePrewarmBoard,
+  formatNativePresentationLabel,
+  formatNativeTargetDisplayName,
+  setPendingNativeLaunch,
+} from '../board/native-live-model.mjs';
+import { boardLocalPosition } from './canvas-guides.mjs';
+import { projectUrl, withPageTokenHeaders } from './project-path.mjs';
 
 export { dispatchCanvasDeleteKeydown, forwardBoardAnnotation };
 
@@ -125,8 +138,27 @@ export function Canvas({ data, model, onChooseScene, scene, selected, inspectedB
     }
   }, [active, mode, setHostPick]);
   const suppressBoardClick = useRef(false);
+  const prewarmedBoardsRef = useRef(new Set());
   const restore = useRef(restoreCanvas);
   restore.current = restoreCanvas;
+  useEffect(() => {
+    if (!active || isPublicReview) return;
+    const targetBoard = findScenePrewarmBoard(scene, { isPublicReview });
+    if (!targetBoard) return;
+    const key = `${scene?.id ?? ''}:${targetBoard.id}`;
+    if (prewarmedBoardsRef.current.has(key)) return;
+    prewarmedBoardsRef.current.add(key);
+    void fetch(projectUrl('/api/native-live'), {
+      method: 'POST',
+      headers: withPageTokenHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify({ action: 'prewarm', boardId: targetBoard.id }),
+    }).then(() => {
+      if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function' && typeof CustomEvent === 'function') {
+        const platform = targetBoard.source?.platform ? String(targetBoard.source.platform).toLowerCase() : '';
+        window.dispatchEvent(new CustomEvent(NATIVE_SIM_CHANGED_EVENT, { detail: { platform, phase: 'prewarm' } }));
+      }
+    }).catch(() => {});
+  }, [active, isPublicReview, scene]);
   const [preview, setPreview] = useState(null);
   const [elementPreview, setElementPreview] = useState(null);
   const [sectionGuides, setSectionGuides] = useState(null);
@@ -292,6 +324,85 @@ export function Canvas({ data, model, onChooseScene, scene, selected, inspectedB
   const canvasBridgeRef = useRef(null);
   canvasBridgeRef.current = { mode, edges: scene.edges, runZoomCommand, zoomAt, stopCamera, follow, setSpacePan, select, inspectedBoardId };
   useCanvasBridgeSubscriptions({ active, bridges, area, sceneRef, selectedListRef, zoomToolRef, flowLinksRef, gesture, canvasBridgeRef });
+
+  const [pendingNativePrompt, setPendingNativePrompt] = useState(null);
+  const [expandingNative, setExpandingNative] = useState(false);
+  const dataRef = useRef(data);
+  dataRef.current = data;
+  const dispatchNativeLaunch = useCallback((boardId, payload) => {
+    const launchDetail = {
+      boardId,
+      ...(payload?.route ? { overrideRoute: payload.route } : {}),
+      ...(payload?.scheme ? { overrideScheme: payload.scheme } : {}),
+      ...(payload?.params ? { params: payload.params } : {}),
+      ...(payload?.presentation ? { presentation: payload.presentation } : {}),
+    };
+    setPendingNativeLaunch(boardId, launchDetail);
+    if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function' && typeof CustomEvent === 'function') {
+      window.dispatchEvent(new CustomEvent(NATIVE_LIVE_LAUNCH_EVENT, { detail: launchDetail }));
+    }
+  }, []);
+  useEffect(() => {
+    if (!active || isPublicReview || typeof bridges?.onOpenNative !== 'function') return undefined;
+    return bridges.onOpenNative((sourceBoardId, payload) => {
+      const currentScene = sceneRef.current;
+      if (!currentScene?.boards?.some(b => b.id === sourceBoardId)) return;
+      const target = findMatchingNativeBoard({
+        sourceBoardId,
+        boards: currentScene.boards,
+        edges: currentScene.edges,
+        payload,
+      });
+      if (target) {
+        setPendingNativePrompt(null);
+        dispatchNativeLaunch(target.id, payload);
+        follow(target.id, true);
+        return;
+      }
+      setPendingNativePrompt({ sourceBoardId, payload, key: Date.now() });
+    });
+  }, [active, isPublicReview, bridges, dispatchNativeLaunch, follow]);
+  const handleExpandNativeBoard = useCallback(async () => {
+    if (!pendingNativePrompt || expandingNative || !propertyHistory?.addScene) return;
+    const { sourceBoardId, payload } = pendingNativePrompt;
+    const currentScene = sceneRef.current;
+    const sourceBoard = currentScene?.boards?.find(b => b.id === sourceBoardId)
+      ?? modelRef.current?.boards?.get?.(sourceBoardId)
+      ?? null;
+    if (!sourceBoard) { setPendingNativePrompt(null); return; }
+    const latestData = dataRef.current;
+    const rawSourceScene = (latestData?.canvas?.scenes ?? []).find(item => item?.id === sourceBoardId) ?? null;
+    const existingIds = new Set();
+    for (const key of ['scenes', 'groups', 'pages', 'links', 'elements']) {
+      for (const item of latestData?.canvas?.[key] ?? []) {
+        if (item?.id) existingIds.add(item.id);
+      }
+    }
+    const { scene: newScene, link, worldPos } = buildExpandedNativeSceneAndLink({
+      sourceBoard,
+      rawSourceScene,
+      sceneBoards: currentScene.boards ?? [],
+      payload,
+      existingIds,
+    });
+    const localPos = modelRef.current ? boardLocalPosition(modelRef.current, sourceBoard, worldPos) : worldPos;
+    setExpandingNative(true);
+    try {
+      const res = await propertyHistory.addScene(newScene, {
+        link,
+        layoutNodes: { [newScene.id]: localPos },
+      });
+      if (res?.ok) {
+        setPendingNativePrompt(null);
+        dispatchNativeLaunch(newScene.id, payload);
+        select(newScene.id, false);
+      } else if (propertyHistory?.report) {
+        propertyHistory.report(res);
+      }
+    } finally {
+      setExpandingNative(false);
+    }
+  }, [pendingNativePrompt, expandingNative, propertyHistory, dispatchNativeLaunch, select]);
 
   const focused = useRef(null);
   useLayoutEffect(() => {
@@ -588,7 +699,23 @@ export function Canvas({ data, model, onChooseScene, scene, selected, inspectedB
         onResetAutoWidth={() => { void free.resetTextAutoWidth(toolbarTextIds); }} />}
       {canCollaborateAgent && <AgentCursorsLayer agents={sceneAgents} scene={paintedScene} elementBoxes={elementBoxes} />}
       {worldPinLayer}
-      {activeNotice ? <p className="board-move-notice" role="alert" data-testid={isSectionNotice ? 'section-notice' : undefined}>{activeNotice}</p>
+      {pendingNativePrompt ? (
+        <div className="native-bridge-prompt" role="status" data-testid="open-native-prompt">
+          <span className="native-bridge-prompt-text">
+            {`未找到${formatNativePresentationLabel(pendingNativePrompt.payload?.presentation)}「${formatNativeTargetDisplayName(pendingNativePrompt.payload)}」`}
+          </span>
+          <div className="native-bridge-prompt-actions">
+            {canMoveBoards && propertyHistory?.addScene && (
+              <Button size="sm" variant="solid" isLoading={expandingNative} onPress={() => { void handleExpandNativeBoard(); }}>
+                展开为新画板
+              </Button>
+            )}
+            <Button size="sm" variant="ghost" onPress={() => setPendingNativePrompt(null)}>
+              关闭
+            </Button>
+          </div>
+        </div>
+      ) : activeNotice ? <p className="board-move-notice" role="alert" data-testid={isSectionNotice ? 'section-notice' : undefined}>{activeNotice}</p>
         : refreshingScene && <p className="board-move-notice" role="status" data-testid="scene-refresh-notice">正在刷新当前场景画板…</p>}
       {!suppressEmptyState && scene.id === ':overview' && scene.boards.length === 0 && scene.captions.length === 0 && !(paintedScene.elements?.length) &&
         <div className="ui-canvas-empty"><EmptyState title="还没有画板。" hint="添加设计稿后，画板会显示在这里。" /></div>}

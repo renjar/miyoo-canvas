@@ -168,5 +168,5 @@ export function KbdCombo({ keys }) {
   </span>;
 }
 export const Card = ({ className, padding, ...props }) => <VStack className={['ui-card', className].filter(Boolean).join(' ')} padding={padding} {...props} />;
-export const Divider = () => <hr className="ui-divider astryx-divider" data-orientation="horizontal" />;
+export const Divider = ({ className } = {}) => <hr className={['ui-divider astryx-divider', className].filter(Boolean).join(' ')} data-orientation="horizontal" />;
 export const Center = ({ axis, minHeight, padding, ...props }) => <VStack className="ui-loading" align="center" justify="center" padding={padding} {...props} />;

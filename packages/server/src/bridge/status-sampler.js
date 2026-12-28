@@ -413,6 +413,17 @@ export function createStatusSampler(ctx, { scanQuoted, now }) {
   let sampleRaf = 0;
   let publishedAppearance = '';
 
+  function formatRgb(color) {
+    if (!Array.isArray(color) || color.length < 3) return null;
+    const clamp = v => Math.max(0, Math.min(255, Math.round(v)));
+    return `rgb(${clamp(color[0])}, ${clamp(color[1])}, ${clamp(color[2])})`;
+  }
+
+  function colorsClose(a, b, maxDiff = 32) {
+    if (!a || !b) return false;
+    return Math.abs(a[0] - b[0]) <= maxDiff && Math.abs(a[1] - b[1]) <= maxDiff && Math.abs(a[2] - b[2]) <= maxDiff;
+  }
+
   function runStatusSample() {
     sampleTimer = 0;
     sampleRaf = 0;
@@ -426,16 +437,30 @@ export function createStatusSampler(ctx, { scanQuoted, now }) {
       : 2;
     const leftRes = sampleSlot([w * 0.10, w * 0.16, w * 0.22], topY, prevLeftTone);
     const rightRes = sampleSlot([w * 0.78, w * 0.84, w * 0.90], topY, prevRightTone);
-    const bottomY = Math.max(2, h - Math.max(4, (ctx.currentSafeArea.bottom || 20) * 0.4));
-    const bottomRes = ctx.currentSafeArea.bottom > 0 ? sampleSlot([w * 0.35, w * 0.50, w * 0.65], bottomY, prevBottomTone) : null;
+    const bottomY = ctx.currentSafeArea.bottom > 0
+      ? Math.max(2, h - Math.max(4, ctx.currentSafeArea.bottom * 0.4))
+      : Math.max(2, h - 2);
+    const bottomRes = sampleSlot([w * 0.35, w * 0.50, w * 0.65], bottomY, prevBottomTone);
     prevLeftTone = leftRes.tone;
     prevRightTone = rightRes.tone;
-    if (bottomRes) prevBottomTone = bottomRes.tone;
+    prevBottomTone = bottomRes.tone;
+    const topBg = leftRes.confidence === 'high' && rightRes.confidence === 'high' && colorsClose(leftRes.color, rightRes.color)
+      ? formatRgb([
+        (leftRes.color[0] + rightRes.color[0]) / 2,
+        (leftRes.color[1] + rightRes.color[1]) / 2,
+        (leftRes.color[2] + rightRes.color[2]) / 2,
+      ])
+      : null;
+    const bottomBg = bottomRes.confidence === 'high' && bottomRes.color
+      ? formatRgb(bottomRes.color)
+      : null;
     const appearance = {
       leftTone: leftRes.tone,
       rightTone: rightRes.tone,
-      bottomTone: bottomRes ? bottomRes.tone : (ctx.boardTheme === 'dark' ? 'light' : 'dark'),
+      bottomTone: bottomRes.tone,
       confidence: leftRes.confidence === 'low' || rightRes.confidence === 'low' ? 'low' : 'high',
+      ...(topBg && { topBg }),
+      ...(bottomBg && { bottomBg }),
     };
     const sig = JSON.stringify(appearance);
     if (sig !== publishedAppearance) {

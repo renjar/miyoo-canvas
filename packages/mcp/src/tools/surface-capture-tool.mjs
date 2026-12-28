@@ -3,9 +3,12 @@ import path from 'node:path';
 import { read } from '@miyoo/schema';
 import { within } from '@miyoo/server/project-location';
 import {
+  MINIAPP_LOCAL_SERVICE_ID,
+  buildMiniappBoardPath,
   captureAndroidAdbSurface,
   captureHarmonyHdcSurface,
   captureIosSimulatorSurface,
+  isMiniappRuntimeInstalled,
   normalizeSnapshotBasename,
   prepareMiniappSurface,
   probeSurfaceEnvironment,
@@ -110,6 +113,10 @@ export const surfaceCaptureTools = [
       },
       entryPath: textSchema(512, '小程序页面路径（如 pages/home/index）。'),
       miniappDir: textSchema(260, '小程序目录相对项目根目录的路径（禁止越界）。'),
+      autoStartRuntime: {
+        type: 'boolean',
+        description: '可选：未显式传 url/service 时自动拉起零侵入本地小程序运行时并登记 miniapp-local 活页服务。',
+      },
       service: textSchema(30, '小程序活页接入的已登记服务 ID（需与 path 同时传入）。'),
       path: textSchema(512, '小程序活页服务相对路径（以 / 开头）。'),
       url: textSchema(512, '小程序活页直连地址（http/https）。'),
@@ -262,7 +269,7 @@ function resolveMiniappLiveBinding(args, profile) {
     const cleanEntry = String(args.entryPath || 'pages/index/index').trim().replace(/^\/+/, '').replace(/\.(?:wxml|json|js|ts)$/i, '');
     return {
       service: autoSvc.id,
-      path: `/${cleanEntry}`,
+      path: autoSvc.id === MINIAPP_LOCAL_SERVICE_ID ? buildMiniappBoardPath(cleanEntry) : `/${cleanEntry}`,
       url: undefined,
     };
   }
@@ -404,6 +411,11 @@ export async function handleSurfaceCaptureTool(toolName, args, ctx) {
     }
   } else if (args.mode === 'miniapp') {
     const liveBinding = resolveMiniappLiveBinding(args, profile);
+    const hasExplicitLive = Boolean(liveBinding.url || (liveBinding.service && liveBinding.path));
+    const shouldAutoStart = !hasExplicitLive && !args.snapshotSrc && (
+      args.autoStartRuntime === true
+      || (args.autoStartRuntime !== false && (Boolean(ctx.miniappRuntime) || isMiniappRuntimeInstalled({ miyooHomeDir: ctx.miyooHomeDir })))
+    );
     captured = await prepareMiniappSurface({
       projectDir: file.projectRoot,
       codeRoot: effectiveCodeRoot,
@@ -417,6 +429,11 @@ export async function handleSurfaceCaptureTool(toolName, args, ctx) {
       uiTree: args.uiTree,
       device: args.device || 'iphone-15-pro',
       emitPackageDir: hasExplicitCodeRoot,
+      autoStartRuntime: shouldAutoStart,
+      autoInstallRuntime: args.autoStartRuntime === true,
+      runtimeManager: ctx.miniappRuntime ?? null,
+      profileDir: profileDir ?? null,
+      miyooHomeDir: ctx.miyooHomeDir ?? null,
     });
   } else {
     throw new Error('不支持的采集模式：' + args.mode);

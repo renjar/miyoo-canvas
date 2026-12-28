@@ -1,0 +1,313 @@
+import { realpath } from 'node:fs/promises';
+import path from 'node:path';
+import { localRequest } from '@miyoo/server/control';
+import { resolveProjectLocation } from '@miyoo/server/project-location';
+import {
+  readRequirementBoardState,
+  writeMetricsSnapshots,
+  writeRequirementBoard,
+} from '@miyoo/server/requirement-board-api';
+import { resolvePreviewAuthHeaders } from '../project-routing.mjs';
+import {
+  CHART_KINDS,
+  CHART_TONES,
+  KPI_STATUSES,
+  REFERENCE_KINDS,
+  REQUIREMENT_BOARD_STAGES,
+  SCOPE_ITEM_STATUSES,
+  SNAPSHOT_PHASES,
+  TRACKING_STATUSES,
+} from '@miyoo/schema/requirement-board';
+import { enumeration, resolveBoundSlug, tool } from './common.mjs';
+
+const stringSchema = maxLength => ({ type: 'string', maxLength });
+const metricValueSchema = { anyOf: [{ type: 'number' }, { type: 'string', maxLength: 64 }] };
+
+const scopeItemSchema = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['title'],
+  properties: {
+    id: stringSchema(80),
+    title: stringSchema(160),
+    summary: stringSchema(400),
+    detail: stringSchema(4000),
+    status: enumeration(...SCOPE_ITEM_STATUSES),
+    linkedSceneId: stringSchema(128),
+    linkedBoardId: stringSchema(128),
+  },
+};
+
+const trackingItemSchema = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['event'],
+  properties: {
+    id: stringSchema(80),
+    event: stringSchema(160),
+    description: stringSchema(500),
+    status: enumeration(...TRACKING_STATUSES),
+    detail: stringSchema(3000),
+  },
+};
+
+const referenceItemSchema = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['title', 'url'],
+  properties: {
+    id: stringSchema(80),
+    title: stringSchema(160),
+    url: stringSchema(2048),
+    kind: enumeration(...REFERENCE_KINDS),
+  },
+};
+
+const kpiSchema = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['label'],
+  properties: {
+    id: stringSchema(80),
+    label: stringSchema(120),
+    unit: stringSchema(24),
+    baselineValue: metricValueSchema,
+    targetValue: metricValueSchema,
+    currentValue: metricValueSchema,
+    deltaLabel: stringSchema(48),
+    status: enumeration(...KPI_STATUSES),
+    detail: stringSchema(2000),
+  },
+};
+
+const chartSchema = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['title', 'kind'],
+  properties: {
+    id: stringSchema(80),
+    title: stringSchema(120),
+    kind: enumeration(...CHART_KINDS),
+    subtitle: stringSchema(240),
+    launchMarker: stringSchema(64),
+    categories: { type: 'array', maxItems: 60, items: stringSchema(64) },
+    series: {
+      type: 'array',
+      maxItems: 8,
+      items: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['name', 'values'],
+        properties: {
+          name: stringSchema(64),
+          values: { type: 'array', maxItems: 60, items: { type: 'number' } },
+          tone: enumeration(...CHART_TONES),
+        },
+      },
+    },
+    items: {
+      type: 'array',
+      maxItems: 40,
+      items: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['label', 'value'],
+        properties: {
+          label: stringSchema(80),
+          value: { type: 'number' },
+          share: { type: 'number' },
+          baselineValue: { type: 'number' },
+          detail: stringSchema(400),
+        },
+      },
+    },
+    detailRows: {
+      type: 'array',
+      maxItems: 120,
+      maxDepth: 3,
+      maxProperties: 20,
+      maxStringLength: 240,
+      maxBytes: 65536,
+      items: { type: 'object' },
+    },
+  },
+};
+
+const snapshotSchema = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['id', 'label', 'phase'],
+  properties: {
+    id: stringSchema(80),
+    label: stringSchema(120),
+    phase: enumeration(...SNAPSHOT_PHASES),
+    capturedAt: stringSchema(64),
+    windowLabel: stringSchema(120),
+    sourceSummary: stringSchema(240),
+    summaryNote: stringSchema(1500),
+    kpis: { type: 'array', maxItems: 40, items: kpiSchema },
+    charts: { type: 'array', maxItems: 30, items: chartSchema },
+  },
+};
+
+export const requirementBoardTools = [
+  tool(
+    'miyoo_get_requirement_board',
+    '读取当前项目需求看板（canvas/requirement-board.json）与多期指标快照摘要；传入 snapshotId 时返回对应单期快照完整 KPI 与图表数据。',
+    {
+      snapshotId: stringSchema(80),
+    },
+    [],
+  ),
+  tool(
+    'miyoo_upsert_requirement_board',
+    '创建或更新当前项目需求看板（canvas/requirement-board.json），默认 merge: true 局部合并更新，避免误清空已有章节；仅写入通用结构化需求内容，与指标快照分离存储。',
+    {
+      merge: { type: 'boolean', description: '默认 true（局部合并更新）；传 false 时整表替换。' },
+      title: stringSchema(120),
+      iteration: stringSchema(64),
+      stage: enumeration(...REQUIREMENT_BOARD_STAGES),
+      overview: {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          summary: stringSchema(500),
+          background: stringSchema(4000),
+          goals: { type: 'array', maxItems: 20, items: stringSchema(300) },
+          scopeItems: { type: 'array', maxItems: 80, items: scopeItemSchema },
+          notes: stringSchema(6000),
+        },
+      },
+      tracking: { type: 'array', maxItems: 120, items: trackingItemSchema },
+      references: { type: 'array', maxItems: 60, items: referenceItemSchema },
+    },
+    [],
+  ),
+  tool(
+    'miyoo_upsert_metrics_snapshot',
+    '按 snapshot.id 新增或更新一期指标快照到 canvas/metrics-snapshots.json，保留其他历史期次且不覆盖需求看板文档。',
+    {
+      snapshot: snapshotSchema,
+    },
+    ['snapshot'],
+  ),
+];
+
+async function resolveProjectDescDir(project) {
+  const location = await resolveProjectLocation(project);
+  const projectRoot = await realpath(location.root);
+  return path.join(projectRoot, 'canvas');
+}
+
+async function callServerWrite(ctx, subpath, body) {
+  if (!ctx?.origin || !ctx?.project) return { hit: false };
+  try {
+    const slug = await resolveBoundSlug({
+      project: ctx.project,
+      origin: ctx.origin,
+      profile: ctx.profile,
+      miyooHomeDir: ctx.miyooHomeDir,
+    });
+    const headers = await resolvePreviewAuthHeaders({
+      origin: ctx.origin,
+      miyooHomeDir: ctx.miyooHomeDir,
+      leaseToken: ctx.getLeaseToken?.() ?? null,
+      baseHeaders: { 'Content-Type': 'application/json' },
+    });
+    const res = await localRequest(ctx.origin.href, '/' + encodeURIComponent(slug) + subpath, {
+      method: 'PUT',
+      headers,
+      body: JSON.stringify(body),
+      timeoutMs: 8000,
+    });
+    if (!res) return { hit: false };
+    if (res.status === 404 || res.status === 405) return { hit: false };
+    if (res.status >= 200 && res.status < 300) {
+      return { hit: true, data: res.json };
+    }
+    if (res.status >= 400 && res.status < 500 && res.status !== 403) {
+      throw new Error(res.json?.message || `需求看板接口返回 HTTP ${res.status}`);
+    }
+    return { hit: false };
+  } catch (error) {
+    if (/HTTP 4\d\d|校验|不能为空|仅支持|必须是/.test(String(error?.message ?? ''))) {
+      throw error;
+    }
+    return { hit: false };
+  }
+}
+
+export async function handleRequirementBoardTool(toolName, args, ctx) {
+  if (toolName === 'miyoo_get_requirement_board') {
+    await ctx.waitForPendingWrite?.();
+    const descDir = await resolveProjectDescDir(ctx.project);
+    const { board, metrics } = await readRequirementBoardState(descDir);
+    if (args.snapshotId) {
+      const snapshot = metrics.snapshots.find(item => item.id === args.snapshotId) ?? null;
+      return {
+        ok: true,
+        board,
+        updatedAt: metrics.updatedAt,
+        snapshot,
+      };
+    }
+    return {
+      ok: true,
+      board,
+      metrics: {
+        schemaVersion: metrics.schemaVersion,
+        updatedAt: metrics.updatedAt,
+        snapshotCount: metrics.snapshots.length,
+        snapshots: metrics.snapshots.map(item => ({
+          id: item.id,
+          label: item.label,
+          phase: item.phase,
+          capturedAt: item.capturedAt,
+          windowLabel: item.windowLabel ?? null,
+          kpiCount: item.kpis.length,
+          chartCount: item.charts.length,
+        })),
+      },
+    };
+  }
+
+  return ctx.runSerializedWrite(async () => {
+    if (toolName === 'miyoo_upsert_requirement_board') {
+      const { merge = true, project: _project, ...boardPatch } = args;
+      const remote = await callServerWrite(ctx, '/api/requirement-board', {
+        board: boardPatch,
+        merge: merge !== false,
+      });
+      if (remote.hit) return { ok: true, mode: 'server', board: remote.data.board };
+      const descDir = await resolveProjectDescDir(ctx.project);
+      const written = await writeRequirementBoard(descDir, boardPatch, { merge: merge !== false });
+      if (!written.ok) throw new Error(written.errors.join('；'));
+      return { ok: true, mode: 'disk', board: written.data };
+    }
+
+    if (toolName === 'miyoo_upsert_metrics_snapshot') {
+      const remote = await callServerWrite(ctx, '/api/requirement-board/metrics', {
+        snapshot: args.snapshot,
+      });
+      if (remote.hit) {
+        return {
+          ok: true,
+          mode: 'server',
+          snapshot: remote.data.snapshot,
+          snapshotCount: remote.data.metrics?.snapshots?.length ?? 0,
+        };
+      }
+      const descDir = await resolveProjectDescDir(ctx.project);
+      const written = await writeMetricsSnapshots(descDir, { snapshot: args.snapshot });
+      if (!written.ok) throw new Error(written.errors.join('；'));
+      return {
+        ok: true,
+        mode: 'disk',
+        snapshot: written.snapshot,
+        snapshotCount: written.data.snapshots.length,
+      };
+    }
+
+    throw new Error('未知工具：' + toolName);
+  });
+}

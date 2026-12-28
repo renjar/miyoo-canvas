@@ -664,7 +664,17 @@ export async function serveStaticUpstream(request, response, service, runtime, b
       ? boardContext.frames.issue(service.proxyOrigin)
       : null;
     const body = helpers.injectBridge(rewritten, null, runtime.canvasOrigin, false, {
-      safeArea, isPc, rewriteEnabled, themeParam, frame, phishingMode: boardContext.phishingMode ?? null,
+      safeArea,
+      safeAreaMode: boardContext.context?.safeAreaMode,
+      serviceSafeAreaMode: service.safeAreaMode,
+      container: helpers.containerPayload ? helpers.containerPayload(service, boardContext.context, isPc, boardContext.device) : null,
+      isPc,
+      rewriteEnabled,
+      themeParam,
+      frame,
+      phishingMode: boardContext.phishingMode ?? null,
+      surfaceKind: boardContext.surfaceKind ?? null,
+      capsuleSafeArea: boardContext.capsuleSafeArea ?? null,
     });
     boardContext.applyStorageIsolation?.(headers);
     if (typeof body !== 'string') {

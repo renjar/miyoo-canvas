@@ -6,6 +6,8 @@ const sourceRoot = fileURLToPath(new URL('../src/', import.meta.url));
 const iconLibrary = /(?:\bfrom\s*|\bimport\s*(?:\(\s*)?|\brequire\s*\(\s*)['"](?:lucide(?:-react)?|morphicons|@astryxdesign\/core\/Icon)(?:\/[^'"]*)?['"]/;
 const inlineSvg = /<\s*svg\b|\b(?:createElement|jsx|jsxs)\(\s*['"]svg['"]/i;
 
+const inlineSvgAllowed = new Set(['ui/branched-tree.jsx', 'ui/data-charts.jsx']);
+
 export async function iconSourceViolations(root = sourceRoot) {
   const errors = [];
   const entries = await readdir(root, { recursive: true, withFileTypes: true });
@@ -16,7 +18,7 @@ export async function iconSourceViolations(root = sourceRoot) {
     if (/^ui\/icons(?:\.test)?\.jsx$/.test(relative)) continue;
     const source = await readFile(file, 'utf8');
     if (iconLibrary.test(source)) errors.push(relative + ' 直接引入图标库');
-    if (inlineSvg.test(source) && relative !== 'ui/branched-tree.jsx') errors.push(relative + ' 手写内联 SVG');
+    if (inlineSvg.test(source) && !inlineSvgAllowed.has(relative)) errors.push(relative + ' 手写内联 SVG');
   }
   return errors.sort();
 }

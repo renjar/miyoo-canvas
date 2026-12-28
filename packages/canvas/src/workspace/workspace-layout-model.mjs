@@ -24,6 +24,99 @@ export const LAYOUT_STORAGE_KEYS = Object.freeze({
   rightWidths: 'miyoo-workspace-right-widths-v1',
 });
 
+export const RIGHT_PANE_STORAGE_PREFIX = 'miyoo-workspace-right-pane-v1:';
+const NON_PERSISTED_RIGHT_TAB_KINDS = new Set(['inspector']);
+
+export function getRightPaneStorageKey(scope = 'default') {
+  const safeScope = typeof scope === 'string' && scope.trim() ? scope.trim() : 'default';
+  return `${RIGHT_PANE_STORAGE_PREFIX}${safeScope}`;
+}
+
+export function extractMaxRightTabSeq(tabs = []) {
+  let max = 0;
+  for (const tab of Array.isArray(tabs) ? tabs : []) {
+    if (typeof tab?.id !== 'string') continue;
+    const match = /-(\d+)$/.exec(tab.id);
+    if (!match) continue;
+    const num = Number(match[1]);
+    if (Number.isFinite(num) && num > max) max = num;
+  }
+  return max;
+}
+
+/**
+ * 读取按项目 scope 持久化的右侧分屏状态（过滤不可恢复/未注册 Tab，fullscreen 永不锁死）。
+ */
+export function readRightPaneState(storage, scope = 'default', registry = null) {
+  const empty = createInitialRightPaneState();
+  if (!storage || typeof storage.getItem !== 'function') return empty;
+  try {
+    const raw = storage.getItem(getRightPaneStorageKey(scope));
+    if (!raw) return empty;
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return empty;
+    const rawTabs = Array.isArray(parsed.tabs) ? parsed.tabs : [];
+    const seenIds = new Set();
+    const tabs = [];
+    for (const item of rawTabs) {
+      if (!item || typeof item !== 'object') continue;
+      const kind = typeof item.kind === 'string' ? item.kind.trim() : '';
+      const id = typeof item.id === 'string' ? item.id.trim() : '';
+      if (!kind || !id || seenIds.has(id) || NON_PERSISTED_RIGHT_TAB_KINDS.has(kind)) continue;
+      const def = registry?.get?.(kind);
+      if (!def) continue;
+      seenIds.add(id);
+      const title = typeof item.title === 'string' && item.title.trim() ? item.title : (def.label || kind);
+      const extra = typeof item.initialUrl === 'string' && item.initialUrl ? { initialUrl: item.initialUrl } : null;
+      tabs.push({ id, kind, title, ...(extra ?? null) });
+    }
+    if (tabs.length === 0) return empty;
+    const activeTabId = typeof parsed.activeTabId === 'string' && tabs.some(tab => tab.id === parsed.activeTabId)
+      ? parsed.activeTabId
+      : tabs[0].id;
+    return {
+      tabs,
+      activeTabId,
+      fullscreen: false,
+      collapsed: Boolean(parsed.collapsed),
+    };
+  } catch {
+    return empty;
+  }
+}
+
+/**
+ * 按项目 scope 持久化右侧分屏状态（排除临时 inspector，无合法 Tab 时清理 key）。
+ */
+export function writeRightPaneState(storage, scope = 'default', state = null) {
+  if (!storage || typeof storage.setItem !== 'function') return;
+  const key = getRightPaneStorageKey(scope);
+  try {
+    const tabs = (Array.isArray(state?.tabs) ? state.tabs : [])
+      .filter(tab => tab && typeof tab.id === 'string' && typeof tab.kind === 'string' && tab.id && tab.kind && !NON_PERSISTED_RIGHT_TAB_KINDS.has(tab.kind))
+      .map(tab => ({
+        id: tab.id,
+        kind: tab.kind,
+        title: typeof tab.title === 'string' ? tab.title : '',
+        ...(typeof tab.initialUrl === 'string' && tab.initialUrl ? { initialUrl: tab.initialUrl } : null),
+      }));
+    if (tabs.length === 0) {
+      storage.removeItem?.(key);
+      return;
+    }
+    const activeTabId = typeof state?.activeTabId === 'string' && tabs.some(tab => tab.id === state.activeTabId)
+      ? state.activeTabId
+      : tabs[0].id;
+    storage.setItem(key, JSON.stringify({
+      tabs,
+      activeTabId,
+      collapsed: Boolean(state?.collapsed),
+    }));
+  } catch {
+    // 本机存储不可写时沿用会话状态。
+  }
+}
+
 function clamp(value, min, max) {
   const num = Number(value);
   if (!Number.isFinite(num)) return min;
@@ -254,15 +347,16 @@ export function createInitialRightPaneState() {
   };
 }
 
-export function openRightTab(state, registry, kind, { id = null, title = null, seq = 1 } = {}) {
+export function openRightTab(state, registry, kind, { id = null, title = null, seq = 1, initialUrl = null } = {}) {
   const def = registry?.get?.(kind);
   if (!def) return state;
   const tabs = Array.isArray(state?.tabs) ? state.tabs : [];
+  const extra = typeof initialUrl === 'string' && initialUrl ? { initialUrl } : null;
   if (def.singleton !== false) {
     const existing = tabs.find(tab => tab.kind === kind);
     if (existing) {
-      const nextTabs = title && existing.title !== title
-        ? tabs.map(tab => (tab.id === existing.id ? { ...tab, title } : tab))
+      const nextTabs = (title && existing.title !== title) || extra
+        ? tabs.map(tab => (tab.id === existing.id ? { ...tab, ...(title ? { title } : null), ...(extra ?? null) } : tab))
         : tabs;
       return {
         ...state,
@@ -274,7 +368,7 @@ export function openRightTab(state, registry, kind, { id = null, title = null, s
     const tabId = id || def.kind;
     return {
       ...state,
-      tabs: [...tabs, { id: tabId, kind: def.kind, title: title || def.label }],
+      tabs: [...tabs, { id: tabId, kind: def.kind, title: title || def.label, ...(extra ?? null) }],
       activeTabId: tabId,
       collapsed: false,
     };
@@ -282,7 +376,7 @@ export function openRightTab(state, registry, kind, { id = null, title = null, s
   const tabId = id || `${def.kind}-${seq}`;
   return {
     ...state,
-    tabs: [...tabs, { id: tabId, kind: def.kind, title: title || def.label }],
+    tabs: [...tabs, { id: tabId, kind: def.kind, title: title || def.label, ...(extra ?? null) }],
     activeTabId: tabId,
     collapsed: false,
   };

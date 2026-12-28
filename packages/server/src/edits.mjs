@@ -18,7 +18,7 @@ export const writable = ['canvas', 'layout', 'annotations'];
 const MiB = 1024 ** 2;
 const idPattern = /^[a-z][a-z0-9_-]{1,63}$/;
 const sceneFields = ['title', 'device', 'radius', 'theme', 'status', 'context', 'data', 'x-agent-status'];
-const contextFields = ['host', 'safeArea', 'clientType', 'version', 'orientation', 'statusBarColor', 'navigation', 'tabBar'];
+const contextFields = ['host', 'safeArea', 'safeAreaMode', 'clientType', 'version', 'orientation', 'statusBarColor', 'navigation', 'tabBar'];
 const safeAreaFields = ['top', 'right', 'bottom', 'left'];
 const statusBarColorPattern = /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/;
 const maxElementTextLength = 20000;
@@ -80,6 +80,10 @@ function mergeContext(target, patch, at) {
   if (Object.hasOwn(patch, 'navigation') && patch.navigation !== null &&
       !['stack', 'single'].includes(patch.navigation)) {
     reject(422, 'PATCH_INVALID', at + '/navigation', '导航模式必须是 stack 或 single');
+  }
+  if (Object.hasOwn(patch, 'safeAreaMode') && patch.safeAreaMode !== null &&
+      !['auto', 'inset', 'cover'].includes(patch.safeAreaMode)) {
+    reject(422, 'PATCH_INVALID', at + '/safeAreaMode', '安全区模式必须是 auto、inset 或 cover');
   }
   if (Object.hasOwn(patch, 'tabBar') && patch.tabBar !== null) {
     const tabAt = at + '/tabBar';

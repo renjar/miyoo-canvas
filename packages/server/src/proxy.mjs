@@ -124,6 +124,7 @@ export function proxyRuntime(profile, host, previews = [], projectSlug, scenario
         ...buildServiceLoginSummary(service),
         originAgentCluster: service.originAgentCluster !== false,
         safeAreaRewrite: service.safeAreaRewrite !== false,
+        ...(service.safeAreaMode && ['auto', 'inset', 'cover'].includes(service.safeAreaMode) ? { safeAreaMode: service.safeAreaMode } : {}),
         shareCookies: service.shareCookies,
         container: service.container && typeof service.container === 'object'
           ? {
@@ -145,6 +146,7 @@ export function proxyRuntime(profile, host, previews = [], projectSlug, scenario
           aliases: service.aliases ?? null,
           originAgentCluster: service.originAgentCluster !== false,
           safeAreaRewrite: service.safeAreaRewrite !== false,
+          safeAreaMode: service.safeAreaMode ?? null,
           shareCookies: service.shareCookies,
           container: service.container ?? null,
           themeVia: service.themeVia ?? null,
@@ -398,7 +400,7 @@ export function proxyRequest(request, response, service, runtime, boardContext =
     }
     if (target.static) {
       void serveStaticUpstream(request, response, service, runtime, boardContext, {
-        injectBridge, rewriteSafeAreaHtml, rewriteSafeAreaCss, finishFrame, resetMockHitsOnHtmlNavigation, allowStaticCache: !matchedRule,
+        injectBridge, containerPayload, rewriteSafeAreaHtml, rewriteSafeAreaCss, finishFrame, resetMockHitsOnHtmlNavigation, allowStaticCache: !matchedRule,
       }).catch(fail);
       return;
     }
@@ -537,16 +539,44 @@ export function proxyRequest(request, response, service, runtime, boardContext =
           await sendSafeAreaCssResponse({ request, response, status, headers, rawText: text, cacheKey, safeAreaKey, allowCache: allowRewrittenCssCache, cssCache, rewriteSafeAreaCss });
           return;
         }
-        const rewritten = rewriteEnabled ? rewriteSafeAreaHtml(text) : text;
+        const isWxaInternalHtml = boardContext.surfaceKind === 'miniapp' && pathname.startsWith('/__wxa__/');
+        const isWxaLogicFrame = isWxaInternalHtml && (pathname === '/__wxa__/appservice.html' || pathname.startsWith('/__wxa__/worker'));
+        if (isWxaLogicFrame) {
+          headers['content-type'] = 'text/html; charset=utf-8';
+          delete headers['content-encoding'];
+          headers['content-length'] = Buffer.byteLength(text);
+          for (const header of ['etag', 'last-modified', 'content-md5', 'digest', 'accept-ranges']) delete headers[header];
+          response.writeHead(status, headers).end(text);
+          return;
+        }
+        const isWxaWebviewFrame = isWxaInternalHtml && pathname.startsWith('/__wxa__/webview/');
+        const effectiveRewrite = isWxaWebviewFrame ? false : rewriteEnabled;
+        const effectiveSafeArea = isWxaWebviewFrame ? { top: 0, right: 0, bottom: 0, left: 0 } : safeArea;
+        const effectiveCapsule = isWxaWebviewFrame ? null : (boardContext.capsuleSafeArea ?? null);
+        const rewritten = effectiveRewrite ? rewriteSafeAreaHtml(text) : text;
         const themeParam = service.themeVia === 'query' && service.themeParam ? service.themeParam : '';
         const opaque = policies(headers['content-security-policy']).some(items => items.some(item =>
           directive(item) === 'sandbox' && !item.toLowerCase().split(/\s+/).includes('allow-same-origin')));
-        const frame = boardContext.canBind && !opaque && request.headers['sec-fetch-dest'] === 'iframe' &&
+        const frame = !isWxaWebviewFrame && boardContext.canBind && !opaque && request.headers['sec-fetch-dest'] === 'iframe' &&
           !(status >= 300 && status < 400 && headers.location) &&
           boardContext.frames.issue(service.proxyOrigin);
         if (frame) headers['cache-control'] = 'no-store';
+        const effectiveContainer = containerPayload(service, boardContext.context, isPc, boardContext.device);
         const body = injectBridge(rewritten, headers['content-security-policy'], runtime.canvasOrigin, status >= 400,
-          { safeArea, isPc, rewriteEnabled, themeParam, frame, reportOnly: headers['content-security-policy-report-only'], phishingMode: boardContext.phishingMode ?? null, surfaceKind: boardContext.surfaceKind ?? null, capsuleSafeArea: boardContext.capsuleSafeArea ?? null });
+          {
+            safeArea: effectiveSafeArea,
+            safeAreaMode: boardContext.context?.safeAreaMode,
+            serviceSafeAreaMode: service.safeAreaMode,
+            container: effectiveContainer,
+            isPc,
+            rewriteEnabled: effectiveRewrite,
+            themeParam,
+            frame,
+            reportOnly: headers['content-security-policy-report-only'],
+            phishingMode: boardContext.phishingMode ?? null,
+            surfaceKind: boardContext.surfaceKind ?? null,
+            capsuleSafeArea: effectiveCapsule,
+          });
         headers['content-type'] = 'text/html; charset=utf-8';
         boardContext.applyStorageIsolation?.(headers);
         delete headers['content-encoding'];

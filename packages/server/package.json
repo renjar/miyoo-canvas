@@ -1,6 +1,6 @@
 {
   "name": "@miyoo/server",
-  "version": "0.15.0",
+  "version": "0.16.0",
   "private": true,
   "license": "Apache-2.0",
   "type": "module",
@@ -20,6 +20,7 @@
     "./mock-sanitizer": "./src/mock-sanitizer.mjs",
     "./presence": "./src/presence.mjs",
     "./project-location": "./src/project-location.mjs",
+    "./requirement-board-api": "./src/requirement-board-api.mjs",
     "./runtime-utils": "./src/runtime-utils.mjs",
     "./schema-backup": "./src/schema-backup.mjs",
     "./surface-capture": "./src/surface-capture.mjs",
@@ -32,6 +33,6 @@
     "test": "node build.mjs && node --test"
   },
   "dependencies": {
-    "@miyoo/schema": "0.15.0"
+    "@miyoo/schema": "0.16.0"
   }
 }

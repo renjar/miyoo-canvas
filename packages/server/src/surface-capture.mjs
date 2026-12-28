@@ -4,7 +4,16 @@ import { lstat, mkdir, readFile, realpath, rm, writeFile } from 'node:fs/promise
 import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
-import { analyzeMiniAppCapsuleCollisions } from './miniapp-sandbox.mjs';
+import { isValidNativePresentation } from '@miyoo/schema/container';
+import {
+  MINIAPP_LOCAL_SERVICE_ID,
+  MINIAPP_RUNTIME_PACKAGE,
+  MINIAPP_RUNTIME_VERSION,
+  analyzeMiniAppCapsuleCollisions,
+  buildMiniappBoardPath,
+  inspectMiniappProject,
+  isMiniappRuntimeInstalled,
+} from './miniapp-sandbox.mjs';
 import { within } from './project-location.mjs';
 import {
   extractWxmlLandmarks,
@@ -18,7 +27,13 @@ import {
 } from './surface-capture-parsers.mjs';
 
 export {
+  MINIAPP_LOCAL_SERVICE_ID,
+  MINIAPP_RUNTIME_PACKAGE,
+  MINIAPP_RUNTIME_VERSION,
+  buildMiniappBoardPath,
   extractWxmlLandmarks,
+  inspectMiniappProject,
+  isMiniappRuntimeInstalled,
   matchDevicePreset,
   parseAndroidUiAutomatorXml,
   parseAutoUiTreeInput,
@@ -281,6 +296,7 @@ export async function captureIosSimulatorSurface({
   route = '/',
   bundleId,
   scheme,
+  presentation,
   launchArgs,
   uiTree,
   contentHash = false,
@@ -321,6 +337,7 @@ export async function captureIosSimulatorSurface({
   const safeLaunchArgs = Array.isArray(launchArgs)
     ? launchArgs.filter(v => typeof v === 'string' && v.trim() && !/[\r\n\0]/.test(v)).slice(0, 16)
     : [];
+  const validPresentation = isValidNativePresentation(presentation) ? presentation : null;
   return {
     device: matched.device,
     source: {
@@ -329,6 +346,7 @@ export async function captureIosSimulatorSurface({
       route: route || '/',
       ...(bundleId ? { bundleId } : {}),
       ...(scheme ? { scheme } : {}),
+      ...(validPresentation ? { presentation: validPresentation } : {}),
       snapshotSrc: asset.snapshotSrc,
       liveAttach: {
         mode: 'simulator',
@@ -343,6 +361,7 @@ export async function captureIosSimulatorSurface({
       platform: 'ios',
       deviceId: target.id,
       deviceName: target.name,
+      ...(validPresentation ? { presentation: validPresentation } : {}),
       snapshotSrc: asset.snapshotSrc,
       pixelWidth: asset.pixelWidth,
       pixelHeight: asset.pixelHeight,
@@ -363,6 +382,7 @@ export async function captureAndroidAdbSurface({
   route,
   appId,
   scheme,
+  presentation,
   launchArgs,
   uiTree,
   contentHash = false,
@@ -420,6 +440,7 @@ export async function captureAndroidAdbSurface({
   const safeLaunchArgs = Array.isArray(launchArgs)
     ? launchArgs.filter(v => typeof v === 'string' && v.trim() && !/[\r\n\0]/.test(v)).slice(0, 16)
     : [];
+  const validPresentation = isValidNativePresentation(presentation) ? presentation : null;
   return {
     device: matched.device,
     source: {
@@ -428,6 +449,7 @@ export async function captureAndroidAdbSurface({
       route: detectedRoute || '/',
       ...(detectedAppId ? { appId: detectedAppId } : {}),
       ...(scheme ? { scheme } : {}),
+      ...(validPresentation ? { presentation: validPresentation } : {}),
       snapshotSrc: asset.snapshotSrc,
       liveAttach: {
         mode: 'emulator',
@@ -442,6 +464,7 @@ export async function captureAndroidAdbSurface({
       platform: 'android',
       deviceId: target.id,
       deviceName: target.name,
+      ...(validPresentation ? { presentation: validPresentation } : {}),
       snapshotSrc: asset.snapshotSrc,
       pixelWidth: asset.pixelWidth,
       pixelHeight: asset.pixelHeight,
@@ -463,6 +486,7 @@ export async function captureHarmonyHdcSurface({
   route = '/',
   appId,
   scheme,
+  presentation,
   launchArgs,
   uiTree,
   contentHash = false,
@@ -511,6 +535,7 @@ export async function captureHarmonyHdcSurface({
   const safeLaunchArgs = Array.isArray(launchArgs)
     ? launchArgs.filter(v => typeof v === 'string' && v.trim() && !/[\r\n\0]/.test(v)).slice(0, 16)
     : [];
+  const validPresentation = isValidNativePresentation(presentation) ? presentation : null;
   return {
     device: matched.device,
     source: {
@@ -519,6 +544,7 @@ export async function captureHarmonyHdcSurface({
       route: route || '/',
       ...(appId ? { appId } : {}),
       ...(scheme ? { scheme } : {}),
+      ...(validPresentation ? { presentation: validPresentation } : {}),
       snapshotSrc: asset.snapshotSrc,
       liveAttach: {
         mode: 'previewer',
@@ -533,6 +559,7 @@ export async function captureHarmonyHdcSurface({
       platform: 'harmony',
       deviceId: target.id,
       deviceName: target.name,
+      ...(validPresentation ? { presentation: validPresentation } : {}),
       snapshotSrc: asset.snapshotSrc,
       pixelWidth: asset.pixelWidth,
       pixelHeight: asset.pixelHeight,
@@ -559,11 +586,20 @@ export async function prepareMiniappSurface({
   uiTree,
   device = 'iphone-15-pro',
   emitPackageDir = false,
+  autoStartRuntime = false,
+  autoInstallRuntime = false,
+  runtimeManager = null,
+  profileDir = null,
+  miyooHomeDir = null,
+  slug = null,
+  serviceId = MINIAPP_LOCAL_SERVICE_ID,
 } = {}) {
   const searchBase = codeRoot || projectDir;
   let configInfo = parseMiniappProjectConfigs({ entryPath });
   let packageDirRel = null;
   let wxmlNodes = null;
+  let detected = false;
+  let subPackageCount = 0;
 
   if (searchBase) {
     const { rootDir, relDir } = await resolveMiniappRoot(searchBase, miniappDir);
@@ -573,12 +609,17 @@ export async function prepareMiniappSurface({
       : rootDir;
     const safeAppRoot = (appRoot === rootDir || within(rootDir, appRoot)) ? appRoot : rootDir;
     const appConfig = await readJsonOptional(path.join(safeAppRoot, 'app.json'));
+    detected = Boolean(projectConfig || appConfig);
+    subPackageCount = [
+      ...(Array.isArray(appConfig?.subPackages) ? appConfig.subPackages : []),
+      ...(Array.isArray(appConfig?.subpackages) ? appConfig.subpackages : []),
+    ].length;
     const preliminary = parseMiniappProjectConfigs({ projectConfig, appConfig, entryPath });
     const pageRel = preliminary.entryPath;
     const pageJsonPath = path.resolve(safeAppRoot, `${pageRel}.json`);
     const pageConfig = within(safeAppRoot, pageJsonPath) ? await readJsonOptional(pageJsonPath) : null;
     configInfo = parseMiniappProjectConfigs({ projectConfig, appConfig, pageConfig, entryPath: pageRel });
-    if (projectConfig || appConfig) packageDirRel = relDir || configInfo.miniprogramRoot || '.';
+    if (detected) packageDirRel = relDir || configInfo.miniprogramRoot || '.';
 
     const wxmlPath = path.resolve(safeAppRoot, `${pageRel}.wxml`);
     if (!uiTree && within(safeAppRoot, wxmlPath)) {
@@ -595,6 +636,42 @@ export async function prepareMiniappSurface({
     }
   }
 
+  let resolvedService = service;
+  let resolvedPath = servicePath;
+  let runtimeSession = null;
+  let runtimeError = null;
+  let registeredService = null;
+  const boardPath = buildMiniappBoardPath(configInfo.entryPath);
+  if (!url && !(resolvedService && resolvedPath) && detected && autoStartRuntime && searchBase) {
+    try {
+      const runtimeUrl = new URL('./miniapp-runtime.mjs', import.meta.url).href;
+      const runtimeMod = await import(runtimeUrl);
+      const manager = runtimeManager ?? runtimeMod.getSharedMiniappRuntime({ miyooHomeDir });
+      runtimeSession = await manager.start({
+        projectDir: searchBase,
+        miniappDir,
+        autoInstall: autoInstallRuntime,
+      });
+      if (projectDir) {
+        registeredService = await runtimeMod.upsertMiniappLocalService({
+          projectDir,
+          profileDir,
+          miyooHomeDir,
+          slug,
+          serviceId,
+          origin: runtimeSession.url,
+        });
+        resolvedService = registeredService.serviceId;
+        resolvedPath = boardPath;
+      } else {
+        resolvedService = serviceId;
+        resolvedPath = boardPath;
+      }
+    } catch (error) {
+      runtimeError = error?.message || String(error);
+    }
+  }
+
   const resolvedTree = uiTree
     ? parseAutoUiTreeInput(uiTree, { surfaceKind: 'miniapp', unit: 'rpx', viewport: { w: 393, h: 852, designWidth: 750 } })
     : wxmlNodes;
@@ -608,7 +685,7 @@ export async function prepareMiniappSurface({
     ...(emitPackageDir && packageDirRel && packageDirRel !== '.' ? { packageDir: packageDirRel } : {}),
     pageStack: configInfo.pageStack,
     capsuleSafeArea: { enabled: true, width: 87, height: 32, top: 48, right: 7 },
-    ...(url ? { url } : (service && servicePath ? { service, path: servicePath } : {})),
+    ...(url ? { url } : (resolvedService && resolvedPath ? { service: resolvedService, path: resolvedPath } : {})),
     ...(snapshotSrc ? { snapshotSrc } : {}),
     ...(resolvedTree?.nodes?.length ? { uiTree: resolvedTree } : {}),
   };
@@ -634,10 +711,15 @@ export async function prepareMiniappSurface({
       platform: 'miniapp',
       appId: source.appId ?? null,
       entryPath: configInfo.entryPath,
+      boardPath,
+      pages: configInfo.pages.slice(0, 64),
       pageCount: configInfo.pages.length,
+      subPackageCount,
       treeSource: uiTree ? 'provided' : (wxmlNodes?.nodes?.length ? 'wxml-landmarks' : 'none'),
       treeNodeCount: resolvedTree?.nodes?.length ?? 0,
-      hasLiveSource: Boolean(url || (service && servicePath)),
+      hasLiveSource: Boolean(url || (resolvedService && resolvedPath)),
+      ...(runtimeSession ? { runtime: { url: runtimeSession.url, port: runtimeSession.port, baseLibVersion: runtimeSession.baseLibVersion, serviceId: registeredService?.serviceId ?? resolvedService } } : {}),
+      ...(runtimeError ? { runtimeError } : {}),
     },
   };
 }
