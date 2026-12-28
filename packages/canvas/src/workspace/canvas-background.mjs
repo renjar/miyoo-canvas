@@ -5,7 +5,7 @@ export const CANVAS_BG_PRESETS = [
   { id: 'soft', label: '柔灰' },
   { id: 'warm', label: '暖灰' },
   { id: 'cool', label: '冷灰' },
-  { id: 'charcoal', label: '深炭' },
+  { id: 'sage', label: '青灰' },
 ];
 
 export const canvasBgIds = CANVAS_BG_PRESETS.map(preset => preset.id);

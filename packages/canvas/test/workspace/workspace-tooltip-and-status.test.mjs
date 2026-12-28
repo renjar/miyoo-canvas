@@ -33,9 +33,16 @@ test('右列底部状态栏收窄至 22px、垂直居中、已连接移至右侧
   assert.equal(workspaceBlock.get('flex-direction'), 'row', '主骨架改为左列全高 + 右列纵向两段');
   assert.doesNotMatch(workspaceShellSource, /className="workspace-upper"/);
 
+  const tokensCss = readFileSync(path.join(canvasRoot, 'src/tokens.css'), 'utf8');
   assert.equal(workspaceBlock.get('--workspace-card-border'), 'color-mix(in srgb, var(--colors-text) 10%, transparent)', '浅色主工作区边框使用 10% 半透明墨黑');
   assert.match(workspaceCss, /:root\[data-theme="dark"\]\s*\.workspace\s*\{[^}]*--workspace-card-border:\s*color-mix\(in srgb, var\(--colors-text\) 9%, transparent\);/s, '深色主工作区边框使用 9% 半透明白');
-  assert.match(workspaceCss, /:root\[data-canvas-bg="charcoal"\]\s*\.workspace\s*\{[^}]*--workspace-card-border:\s*color-mix\(in srgb, var\(--canvas-text\) 10%, transparent\);/s, '浅色深炭画布主工作区边框使用 10% 白透');
+  assert.match(tokensCss, /--workspace-shell-bg:\s*var\(--canvas-shell-bg,\s*var\(--colors-canvas\)\);/, '外层背景变量通过 --canvas-shell-bg 联动预设');
+  assert.equal(workspaceBlock.get('--workspace-shell-bg'), undefined, '.workspace 不应写死遮蔽 --workspace-shell-bg');
+  assert.doesNotMatch(workspaceCss, /:root\[data-theme="dark"\]\s*\.workspace\s*\{[^}]*--workspace-shell-bg:/s, '暗色 .workspace 不应写死遮蔽 --workspace-shell-bg');
+  assert.match(tokensCss, /:root\[data-canvas-bg="sage"\]\s*\{[^}]*--canvas-shell-bg:[^;]+;[^}]*--canvas-bg:[^;]+;/s, '浅色青灰预设同时定义 --canvas-shell-bg 与 --canvas-bg');
+  assert.match(tokensCss, /:root\[data-theme="dark"\]\[data-canvas-bg="sage"\]\s*\{[^}]*--canvas-shell-bg:[^;]+;[^}]*--canvas-bg:[^;]+;/s, '暗色青灰预设同时定义 --canvas-shell-bg 与 --canvas-bg');
+  assert.doesNotMatch(tokensCss, /charcoal/, 'tokens.css 无残留 charcoal 补丁');
+  assert.doesNotMatch(workspaceCss, /charcoal/, 'workspace.css 无残留 charcoal 补丁');
   const cardBlock = blockFor(workspaceCss, '.workspace-unified-card');
   assert.equal(cardBlock.get('border'), '0', '主工作区外边框归零，改由顶层内边框承载');
   const cardAfterBlock = blockFor(workspaceCss, '.workspace-unified-card::after');

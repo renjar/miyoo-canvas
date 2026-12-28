@@ -9,7 +9,7 @@
   min-block-size: 0;
   min-inline-size: 0;
   overflow: hidden;
-  background: var(--colors-surface);
+  background: var(--workspace-canvas-background);
 }
 
 .req-board-pane {
@@ -22,7 +22,7 @@
   block-size: 100%;
   min-block-size: 0;
   min-inline-size: 0;
-  background: var(--colors-surface);
+  background: var(--workspace-canvas-background);
   color: var(--colors-text);
   overflow: hidden;
 }
@@ -72,7 +72,7 @@
 .req-board-header {
   flex: none;
   padding: var(--spacing-lg) var(--spacing-xl) var(--spacing-sm);
-  background: var(--colors-surface);
+  background: var(--workspace-canvas-background);
 }
 
 .req-board-header-inner,
@@ -286,7 +286,7 @@
 .req-board-item-detail {
   margin-block-start: var(--spacing-xs);
   padding: var(--spacing-sm) var(--spacing-md);
-  background: var(--colors-surface);
+  background: var(--surface-card-subtle);
   font: var(--typography-body-sm);
   color: var(--colors-text-secondary);
   white-space: pre-wrap;

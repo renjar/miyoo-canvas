@@ -71,11 +71,19 @@ test('存储不可用时仍可使用并在当前会话切换字体大小与画�
   const store = createPreferencesStore(browser);
   assert.deepEqual(store.getSnapshot(), { fontSize: 'standard', canvasBg: 'default', hideDeviceNotch: true, ...defaultVoiceFields });
   store.setFontSize('large');
-  store.setCanvasBg('charcoal');
+  store.setCanvasBg('sage');
   store.setHideDeviceNotch(false);
   assert.equal(browser.document.documentElement.dataset.fontSize, 'large');
-  assert.equal(browser.document.documentElement.dataset.canvasBg, 'charcoal');
+  assert.equal(browser.document.documentElement.dataset.canvasBg, 'sage');
   assert.equal(browser.document.documentElement.dataset.hideDeviceNotch, undefined);
+});
+
+test('旧存储值 charcoal 加载时平滑回退到 default', () => {
+  const browser = environment();
+  browser.localStorage.setItem('miyoo-canvas-bg', 'charcoal');
+  const store = createPreferencesStore(browser);
+  assert.equal(store.getSnapshot().canvasBg, 'default');
+  assert.equal(browser.document.documentElement.dataset.canvasBg, 'default');
 });
 
 test('[持久化] 隐藏设备刘海开关默认开启，关闭后移除根节点属性并持久化，再次开启后恢复隐藏', () => {

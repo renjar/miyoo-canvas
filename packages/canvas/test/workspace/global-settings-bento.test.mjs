@@ -365,7 +365,10 @@ describe('全局设置单层面板、快捷键编排、渲染隔离与语音运�
     }));
     const appearanceCards = appearanceHtml.match(/class="global-settings-card(?:\s|")/g) ?? [];
     assert.equal(appearanceCards.length, 2, '外观与画布页仅包含「外观」「画布」2 张统一分组卡');
-    assert.match(appearanceHtml, /data-bg="charcoal"[^>]*data-canvas-bg-swatch="charcoal"[^>]*class="global-settings-bg-swatch"/);
+    assert.match(appearanceHtml, /data-bg="sage"[^>]*data-canvas-bg-swatch="sage"[^>]*class="global-settings-bg-swatch"/);
+    const swatchMatches = appearanceHtml.match(/class="global-settings-bg-swatch"/g) ?? [];
+    assert.equal(swatchMatches.length, 6, '外观与画布页包含 6 套画布背景预设');
+    assert.doesNotMatch(appearanceHtml, /data-bg="charcoal"|data-canvas-bg-swatch="charcoal"/, '浅色深炭预设已移除');
     assert.match(appearanceHtml, /class="global-settings-bg-swatch-label"/);
     assert.doesNotMatch(appearanceHtml, /global-settings-bg-preview/, '画布背景不再套外层小卡片');
 
