@@ -153,7 +153,7 @@ export function createStylesModule(env, deps) {
             for (const s of splitSelectors(rule.selectorText)) {
               if (DYNAMIC_PSEUDO_RE.test(s)) continue;
               let matched = false;
-              try { matched = el.matches(s); } catch {}
+              try { matched = el.matches(s); } catch { matched = false; }
               if (matched) {
                 record(s.trim(), rule.style.getPropertyPriority(cssProp), selectorSpecificity(s), rule);
               }
@@ -194,7 +194,7 @@ export function createStylesModule(env, deps) {
     const guard = isGuardedSelector(winner.selector, winner.rule);
     if (guard) return { mode: 'single', reason: guard, ruleSelector: winner.selector, count: 1 };
     let count = 1;
-    try { count = document.querySelectorAll(winner.selector).length || 1; } catch {}
+    try { count = document.querySelectorAll(winner.selector).length || 1; } catch { count = 1; }
     return { mode: 'rule', ruleSelector: winner.selector, count };
   }
 

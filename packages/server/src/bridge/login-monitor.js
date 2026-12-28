@@ -1,4 +1,5 @@
 import { BRIDGE_CHANNEL, BRIDGE_HOST_TYPES, BRIDGE_PAGE_TYPES } from '@miyoo/schema/bridge-messages';
+import { settleBrowserPromise } from './browser-errors.js';
 
 const AUTH_STATE_URL = '/__miyoo/auth-state';
 const AUTH_CHECK_DEBOUNCE_MS = 220;
@@ -71,18 +72,19 @@ export function createLoginMonitor(env, state) {
       return { hasLoginCookie: null, route: currentRoute() };
     }
     if (!lastAuthCheckInFlight) {
-      lastAuthCheckInFlight = fetch(AUTH_STATE_URL, {
-        method: 'GET',
-        credentials: 'include',
-        cache: 'no-store',
-      })
-        .then(res => (res.ok ? res.json().catch(() => null) : null))
-        .then(body => {
-          const val = body?.ok === true ? body.hasLoginCookie : null;
-          return val === true || val === false ? val : null;
+      lastAuthCheckInFlight = settleBrowserPromise(
+        fetch(AUTH_STATE_URL, {
+          method: 'GET',
+          credentials: 'include',
+          cache: 'no-store',
         })
-        .catch(() => null)
-        .finally(() => { lastAuthCheckInFlight = null; });
+          .then(res => (res.ok ? settleBrowserPromise(res.json(), null) : null))
+          .then(body => {
+            const val = body?.ok === true ? body.hasLoginCookie : null;
+            return val === true || val === false ? val : null;
+          }),
+        null,
+      ).finally(() => { lastAuthCheckInFlight = null; });
     }
     const hasLoginCookie = await lastAuthCheckInFlight;
     const route = currentRoute();

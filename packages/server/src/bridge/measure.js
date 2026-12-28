@@ -120,7 +120,7 @@ export function createMeasureModule(env, state, deps) {
           const raw = rule.style.getPropertyValue(prop)?.trim().toLowerCase();
           if (raw) {
             let matched = false;
-            try { matched = el.matches(rule.selectorText); } catch {}
+            try { matched = el.matches(rule.selectorText); } catch { matched = false; }
             if (matched) {
               let maxSpec = [0, 0, 0];
               for (const s of splitSelectors(rule.selectorText)) {
@@ -128,7 +128,7 @@ export function createMeasureModule(env, state, deps) {
                   if (!el.matches(s)) continue;
                   const spec = selectorSpecificity(s);
                   if (compareSpecificity(spec, maxSpec) > 0) maxSpec = spec;
-                } catch {}
+                } catch { /* 非法或不受支持的选择器分支跳过。 */ }
               }
               record(raw, rule.style.getPropertyPriority(prop), maxSpec);
             }

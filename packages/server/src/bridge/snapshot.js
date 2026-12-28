@@ -1,4 +1,5 @@
 import { BRIDGE_PAGE_TYPES } from '@miyoo/schema/bridge-messages';
+import { settleBrowserPromise } from './browser-errors.js';
 import {
   extractCssUrls,
   isSafeImageDataUrl,
@@ -133,7 +134,7 @@ export function createSnapshotModule(env, state, deps = {}) {
     } catch { /* 不支持或受限时忽略。 */ }
     try {
       if (document.fonts?.status === 'loading') {
-        document.fonts.ready.then(() => markSnapshotDirty('font')).catch(() => {});
+        void settleBrowserPromise(document.fonts.ready.then(() => markSnapshotDirty('font')), undefined);
       }
     } catch { /* 忽略字体监听异常。 */ }
   }
@@ -175,9 +176,9 @@ export function createSnapshotModule(env, state, deps = {}) {
    */
   async function captureSnapshot(payload = {}) {
     if (typeof waitForSafeArea === 'function') {
-      await waitForSafeArea().catch(() => {});
+      await settleBrowserPromise(waitForSafeArea(), undefined);
     }
-    await Promise.race([document.fonts?.ready, new Promise(resolve => setTimeout(resolve, 100))]).catch(() => {});
+    await settleBrowserPromise(Promise.race([document.fonts?.ready, new Promise(resolve => setTimeout(resolve, 100))]), undefined);
     const width = Math.max(1, Math.round(window.innerWidth || document.documentElement.clientWidth || 390));
     const height = Math.max(1, Math.round(window.innerHeight || document.documentElement.clientHeight || 844));
     const scale = resolveSnapshotScale(width, height, Number(payload?.scale));
@@ -347,7 +348,7 @@ export function createSnapshotModule(env, state, deps = {}) {
     const imageEntries = [...imageJobs.entries()];
     const [styleResult, imageResults] = await Promise.all([
       inlineSnapshotStyles({ origRoot, root, assets, budgetMs, nonce, quality, canvasOrigin: state.canvasOrigin }),
-      Promise.all(imageEntries.map(([, job]) => job.catch(() => null))),
+      Promise.all(imageEntries.map(([, job]) => settleBrowserPromise(job, null))),
     ]);
     const externalImages = [];
     const resolvedImages = new Map();

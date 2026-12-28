@@ -4,6 +4,7 @@
  */
 
 import { fontMimeFor, MAX_SNAPSHOT_FONT_BYTES } from '@miyoo/schema/snapshot-css';
+import { settleBrowserPromise } from './browser-errors.js';
 
 export { fontMimeFor };
 export const DIRECT_FETCH_TIMEOUT_MS = 1500;
@@ -129,7 +130,7 @@ function withTimeout(promise, ms) {
 
 function remember(cache, key, factory) {
   if (cache.has(key)) return cache.get(key);
-  const promise = Promise.resolve().then(factory).catch(() => null);
+  const promise = settleBrowserPromise(Promise.resolve().then(factory), null);
   cache.set(key, promise);
   while (cache.size > MAX_CACHE_ENTRIES) cache.delete(cache.keys().next().value);
   return promise;
@@ -224,7 +225,7 @@ export function createSnapshotAssetFetcher({ fetchImpl = (...args) => fetch(...a
       const blob = await response.blob();
       return blob && blob.size > 0 && /^image\//i.test(blob.type || 'image/') ? blob : null;
     });
-    return withTimeout(pendingBlob.then(async blob => {
+    return withTimeout(settleBrowserPromise(pendingBlob.then(async blob => {
       if (!blob || typeof createImageBitmap !== 'function') return null;
       const bitmap = await createImageBitmap(blob);
       try {
@@ -238,7 +239,7 @@ export function createSnapshotAssetFetcher({ fetchImpl = (...args) => fetch(...a
       } finally {
         bitmap.close?.();
       }
-    }).catch(() => null), Math.min(DIRECT_FETCH_TIMEOUT_MS, budgetMs));
+    }), null), Math.min(DIRECT_FETCH_TIMEOUT_MS, budgetMs));
   }
 
   return { fetchCss, fetchCssEntry, fetchFont, fetchImage };
