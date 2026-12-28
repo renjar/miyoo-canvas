@@ -17,7 +17,7 @@ export function RequirementBoardNavEntry({
     <SideNavItem
       className={['req-board-entry', collapsed && 'req-board-entry-rail'].filter(Boolean).join(' ')}
       data-testid="left-nav-requirement-board-btn"
-      isActive={active}
+      isSelected={active}
       icon={<Glyph name="FileText" size={16} />}
       label={REQUIREMENT_BOARD_TITLE}
       onClick={() => onOpen?.()}
@@ -47,7 +47,9 @@ export function RequirementBoardNavEntry({
         },
       ]}
     >
-      <div>{wrapped}</div>
+      <div className={collapsed ? 'req-board-entry-wrap req-board-entry-wrap--rail' : 'req-board-entry-wrap'}>
+        {wrapped}
+      </div>
     </ContextMenu>
   );
 }

@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Button, DropdownMenu, Tab, TabList } from '../ui/controls';
+import { Badge, DropdownMenu, IconButton, StatusDot, Tab, TabList, Tooltip } from '../ui/controls';
 import { Glyph } from '../ui/icons';
 import { RequirementBoardEditor } from './requirement-board-editor';
 import { RequirementBoardEmpty } from './requirement-board-empty';
@@ -16,6 +16,13 @@ import {
 import { RequirementBoardOverview } from './requirement-board-overview';
 import { RequirementBoardTracking } from './requirement-board-tracking';
 import '../ui/requirement-board.css';
+
+function toDotVariant(tone) {
+  if (tone === 'info') return 'accent';
+  if (tone === 'danger') return 'error';
+  if (tone === 'success' || tone === 'warning') return tone;
+  return 'neutral';
+}
 
 /**
  * 需求看板主面板：有数直看、空态引导、模块快捷切换（概览 / 数据看板 / 埋点与资料）、AI 更新与轻量编辑。
@@ -54,6 +61,8 @@ export function RequirementBoardPane({
   const activeTab = resolveActiveBoardTab(requestedTab, tabs);
   const stageInfo = board?.stage ? STAGE_LABELS[board.stage] : null;
   const updatedText = formatShortTime(board?.updatedAt || metrics?.updatedAt);
+  const hasMetaRow = Boolean(board?.iteration || stageInfo || updatedText);
+  const isWideTab = !editing && activeTab === 'metrics';
 
   const triggerAgentAction = async (prompt, successText) => {
     if (!canCollaborateAgent || typeof onSubmitPrompt !== 'function') {
@@ -67,7 +76,7 @@ export function RequirementBoardPane({
   const aiMenuItems = [
     {
       id: 'sync-doc',
-      label: '同步需求文档内容',
+      label: '同步需求文档',
       icon: <Glyph name="FileText" size={14} />,
       onClick: () => void triggerAgentAction(REQUIREMENT_BOARD_PROMPTS.syncDoc, '已发送需求文档同步指令'),
     },
@@ -122,87 +131,105 @@ export function RequirementBoardPane({
   }
 
   return (
-    <div className="req-board-pane" data-testid="requirement-board-pane">
+    <div
+      className="req-board-pane"
+      data-testid="requirement-board-pane"
+      data-layout={isWideTab ? 'wide' : 'reading'}
+    >
       <header className="req-board-header">
-        <div className="req-board-header-top">
-          <div className="req-board-title-row">
+        <div className="req-board-header-inner">
+          <div className="req-board-header-top">
             <h2 className="req-board-title">{board?.title || REQUIREMENT_BOARD_TITLE}</h2>
-            {board?.iteration && (
-              <span className="req-board-tone-chip" data-tone="neutral">{board.iteration}</span>
+            {!isPublicReview && (
+              <div className="req-board-actions">
+                {canCollaborateAgent && (
+                  <DropdownMenu
+                    placement="below"
+                    alignment="end"
+                    presentation="popover"
+                    hasChevron={false}
+                    menuWidth={164}
+                    items={aiMenuItems}
+                    renderTrigger={props => (
+                      <Tooltip content="AI 更新" placement="below" alignment="end" hasHoverIndication={false}>
+                        <IconButton
+                          {...props}
+                          size="sm"
+                          variant="ghost"
+                          data-testid="req-board-ai-update-btn"
+                          label="AI 更新"
+                          icon={<Glyph name="Sparkles" size={15} />}
+                        />
+                      </Tooltip>
+                    )}
+                  />
+                )}
+                <Tooltip content={editing ? '退出编辑' : '编辑'} placement="below" alignment="end" hasHoverIndication={false}>
+                  <IconButton
+                    size="sm"
+                    variant={editing ? 'secondary' : 'ghost'}
+                    data-testid="req-board-edit-btn"
+                    label={editing ? '退出编辑' : '编辑'}
+                    aria-pressed={editing}
+                    icon={<Glyph name={editing ? 'X' : 'Pencil'} size={15} />}
+                    onClick={() => setEditing(prev => !prev)}
+                  />
+                </Tooltip>
+              </div>
             )}
-            {stageInfo && (
-              <span className="req-board-tone-chip" data-tone={stageInfo.tone}>{stageInfo.label}</span>
-            )}
-            {updatedText && <span className="req-board-meta">{`更新 ${updatedText}`}</span>}
           </div>
-          {!isPublicReview && (
-            <div className="req-board-actions">
-              {canCollaborateAgent && (
-                <DropdownMenu
-                  placement="below"
-                  alignment="end"
-                  presentation="popover"
-                  hasChevron={false}
-                  menuWidth={176}
-                  items={aiMenuItems}
-                  renderTrigger={props => (
-                    <Button
-                      {...props}
-                      size="sm"
-                      variant="ghost"
-                      data-testid="req-board-ai-update-btn"
-                      label="AI 更新"
-                      icon={<Glyph name="Sparkles" size={14} />}
-                    />
-                  )}
-                />
+
+          {hasMetaRow && (
+            <div className="req-board-meta-row">
+              {board?.iteration && <Badge variant="neutral" label={board.iteration} />}
+              {stageInfo && (
+                <span className="req-board-status-inline">
+                  <StatusDot variant={toDotVariant(stageInfo.tone)} label={stageInfo.label} />
+                  <span>{stageInfo.label}</span>
+                </span>
               )}
-              <Button
+              {updatedText && <span className="req-board-meta">{updatedText}</span>}
+            </div>
+          )}
+
+          {!editing && tabs.length > 1 && (
+            <div className="req-board-tabs">
+              <TabList
+                value={activeTab}
+                onChange={setRequestedTab}
                 size="sm"
-                variant={editing ? 'secondary' : 'ghost'}
-                data-testid="req-board-edit-btn"
-                label={editing ? '退出编辑' : '轻编辑'}
-                icon={<Glyph name="Pencil" size={14} />}
-                onClick={() => setEditing(prev => !prev)}
-              />
+                edge="outsetStart"
+                role="tablist"
+                data-testid="req-board-tablist"
+              >
+                {tabs.map(tab => (
+                  <Tab key={tab.id} value={tab.id} label={tab.label} />
+                ))}
+              </TabList>
             </div>
           )}
         </div>
-        {!editing && tabs.length > 1 && (
-          <TabList
-            value={activeTab}
-            onChange={setRequestedTab}
-            size="sm"
-            role="tablist"
-            data-testid="req-board-tablist"
-          >
-            {tabs.map(tab => (
-              <Tab
-                key={tab.id}
-                value={tab.id}
-                label={tab.label}
-                icon={<Glyph name={tab.icon} size={14} />}
-              />
-            ))}
-          </TabList>
-        )}
       </header>
 
       {error && (
-        <div className="req-board-body">
-          <span className="req-board-tone-chip" data-tone="danger" role="alert">{error}</span>
+        <div className="req-board-alert-bar">
+          <div className="req-board-content-inner">
+            <Badge variant="error" label={error} role="alert" />
+          </div>
         </div>
       )}
 
       {editing ? (
         <div className="req-board-body">
-          <RequirementBoardEditor
-            board={board}
-            fallbackTitle={projectTitle}
-            saving={saving}
-            onSave={handleSave}
-            onCancel={() => setEditing(false)}
-          />
+          <div className="req-board-content-inner">
+            <RequirementBoardEditor
+              board={board}
+              fallbackTitle={projectTitle}
+              saving={saving}
+              onSave={handleSave}
+              onCancel={() => setEditing(false)}
+            />
+          </div>
         </div>
       ) : activeTab === 'metrics' ? (
         <RequirementBoardMetrics metrics={metrics} />

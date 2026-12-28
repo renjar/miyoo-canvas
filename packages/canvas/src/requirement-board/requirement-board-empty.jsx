@@ -4,13 +4,12 @@ import { buildSelectedBotDisplayAgent, launchPendingConfigIfNeeded, resolveSubmi
 import { shouldPromptAgentPickOnSubmit } from '../agents/companion-entry-model.mjs';
 import { resolveInitialPickerView } from '../agents/agent-launch-model.mjs';
 import { Button } from '../ui/controls';
-import { Glyph } from '../ui/icons';
 import { REQUIREMENT_BOARD_PROMPTS } from './requirement-board-model.mjs';
 
 const EMPTY = Object.freeze([]);
 
 /**
- * 需求看板空态引导：复用 CompanionCapsule 对话入口 + 2 个快捷生成芯片 + 「手动新建概览」兜底。
+ * 需求看板空态引导：克制留白，复用 CompanionCapsule + 纯文字快捷建议 + 手动新建兜底。
  */
 export function RequirementBoardEmpty({
   isPublicReview = false,
@@ -110,16 +109,14 @@ export function RequirementBoardEmpty({
   return (
     <div className="req-board-empty" data-testid="req-board-empty">
       <div className="req-board-empty-head">
-        <Glyph name="FileText" size={28} />
-        <h3 className="req-board-empty-title">暂无需求看板</h3>
-        <p className="req-board-empty-desc">
-          {isPublicReview ? '当前项目尚未发布需求看板内容。' : '通过关联 Agent 自动汇总需求与数据，或手动创建初版概览。'}
-        </p>
+        <h3 className="req-board-empty-title">
+          {isPublicReview ? '暂未发布需求看板' : '暂无需求看板'}
+        </h3>
       </div>
 
       {!isPublicReview && canCollaborateAgent && (
         <>
-          <div className="req-board-empty-composer ui-glass" data-testid="req-board-empty-composer">
+          <div className="req-board-empty-composer" data-testid="req-board-empty-composer">
             <CompanionCapsule
               text={text}
               onChangeText={next => { setText(next); if (submitError) setSubmitError(null); }}
@@ -193,24 +190,20 @@ export function RequirementBoardEmpty({
             />
           </div>
           <div className="req-board-empty-chips">
-            <button
-              type="button"
-              className="req-board-chip-btn"
+            <Button
+              size="sm"
+              variant="secondary"
               data-testid="req-empty-chip-overview"
+              label="从项目需求文档生成需求概览"
               onClick={() => void handleSubmit(REQUIREMENT_BOARD_PROMPTS.generateOverview)}
-            >
-              <Glyph name="Sparkles" size={14} />
-              <span>从项目需求文档生成需求概览</span>
-            </button>
-            <button
-              type="button"
-              className="req-board-chip-btn"
+            />
+            <Button
+              size="sm"
+              variant="secondary"
               data-testid="req-empty-chip-metrics"
+              label="拉取迭代基线与数据对比"
               onClick={() => void handleSubmit(REQUIREMENT_BOARD_PROMPTS.fetchMetrics)}
-            >
-              <Glyph name="BarChart3" size={14} />
-              <span>拉取迭代基线与数据对比</span>
-            </button>
+            />
           </div>
         </>
       )}
@@ -218,10 +211,9 @@ export function RequirementBoardEmpty({
       {!isPublicReview && typeof onManualCreate === 'function' && (
         <Button
           size="sm"
-          variant="secondary"
+          variant="ghost"
           data-testid="req-empty-manual-create"
           label="手动新建概览"
-          icon={<Glyph name="Pencil" size={14} />}
           onClick={onManualCreate}
         />
       )}

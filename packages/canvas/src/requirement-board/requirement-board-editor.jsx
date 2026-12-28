@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Button, SegmentedControl, SegmentedControlItem, TextArea, TextInput } from '../ui/controls';
+import { Badge, Button, IconButton, SegmentedControl, SegmentedControlItem, TextArea, TextInput, Tooltip } from '../ui/controls';
 import { Glyph } from '../ui/icons';
 import {
   SCOPE_STATUS_LABELS,
@@ -12,7 +12,7 @@ const STAGE_KEYS = Object.keys(STAGE_LABELS);
 const SCOPE_STATUS_KEYS = Object.keys(SCOPE_STATUS_LABELS);
 
 /**
- * 需求看板轻量就地编辑器：仅维护标题、迭代、阶段、一句话摘要、背景及简单范围项，不做重型富文本。
+ * 需求看板轻量就地编辑器：维护标题、迭代、阶段、摘要、背景及范围项。
  */
 export function RequirementBoardEditor({
   board = null,
@@ -71,17 +71,18 @@ export function RequirementBoardEditor({
       <div className="req-board-editor-row">
         <TextInput
           label="标题"
-          isRequired
           size="sm"
+          width="100%"
           value={draft.title}
-          placeholder="例如：订单详情页重构"
+          placeholder="例如：订单详情页改版"
           onChange={value => updateField('title', value)}
         />
         <TextInput
           label="迭代"
           size="sm"
+          width="100%"
           value={draft.iteration}
-          placeholder="例如：v0.18 / 2026-W52"
+          placeholder="例如：v0.18"
           onChange={value => updateField('iteration', value)}
         />
       </div>
@@ -90,9 +91,9 @@ export function RequirementBoardEditor({
         <span className="req-board-section-title">阶段</span>
         <SegmentedControl
           size="sm"
+          label="选择需求阶段"
           value={draft.stage}
           onChange={value => updateField('stage', value)}
-          aria-label="选择需求阶段"
         >
           {STAGE_KEYS.map(key => (
             <SegmentedControlItem key={key} value={key} label={STAGE_LABELS[key].label} />
@@ -101,64 +102,72 @@ export function RequirementBoardEditor({
       </div>
 
       <TextInput
-        label="一句话摘要"
+        label="摘要"
         size="sm"
+        width="100%"
         value={draft.summary}
-        placeholder="用一句话说清本次需求要达成什么"
+        placeholder="一句话说明核心目标"
         onChange={value => updateField('summary', value)}
       />
 
       <TextArea
-        label="背景与问题"
+        label="背景"
+        size="sm"
+        width="100%"
         rows={3}
         value={draft.background}
-        placeholder="记录背景、核心痛点或业务约束"
+        placeholder="背景、痛点或关键约束"
         onChange={value => updateField('background', value)}
       />
 
       <div className="req-board-section">
         <div className="req-board-item-head">
-          <span className="req-board-section-title">核心范围</span>
+          <span className="req-board-section-title">范围</span>
           <Button
             size="sm"
             variant="ghost"
-            label="添加范围项"
-            icon={<Glyph name="Plus" size={14} />}
+            label="添加范围"
             onClick={addScopeItem}
           />
         </div>
         {draft.scopeItems.map((item, idx) => (
           <div key={item.id ?? idx} className="req-board-editor-scope-item">
-            <div className="req-board-editor-row">
-              <TextInput
-                label={`范围 ${idx + 1}`}
-                isLabelHidden
-                size="sm"
-                value={item.title}
-                placeholder="范围项标题"
-                onChange={value => updateScopeItem(idx, { title: value })}
-              />
-              <Button
-                size="sm"
-                variant="ghost"
-                label="移除"
-                icon={<Glyph name="Trash2" size={14} />}
-                onClick={() => removeScopeItem(idx)}
-              />
+            <div className="req-board-editor-scope-head">
+              <div className="req-board-editor-scope-input">
+                <TextInput
+                  label={`范围 ${idx + 1}`}
+                  isLabelHidden
+                  size="sm"
+                  width="100%"
+                  value={item.title}
+                  placeholder="范围标题"
+                  onChange={value => updateScopeItem(idx, { title: value })}
+                />
+              </div>
+              <Tooltip content="移除" placement="above" alignment="end" hasHoverIndication={false}>
+                <IconButton
+                  size="sm"
+                  variant="ghost"
+                  label="移除"
+                  icon={<Glyph name="Trash2" size={14} />}
+                  onClick={() => removeScopeItem(idx)}
+                />
+              </Tooltip>
             </div>
             <TextInput
               label={`范围说明 ${idx + 1}`}
               isLabelHidden
               size="sm"
+              width="100%"
               value={item.summary}
               placeholder="简短说明（可选）"
               onChange={value => updateScopeItem(idx, { summary: value })}
             />
             <SegmentedControl
               size="sm"
+              label={`范围 ${idx + 1} 状态`}
               value={item.status || 'planned'}
               onChange={value => updateScopeItem(idx, { status: value })}
-              aria-label={`范围 ${idx + 1} 状态`}
             >
               {SCOPE_STATUS_KEYS.map(key => (
                 <SegmentedControlItem key={key} value={key} label={SCOPE_STATUS_LABELS[key].label} />
@@ -168,9 +177,7 @@ export function RequirementBoardEditor({
         ))}
       </div>
 
-      {formError && (
-        <span className="req-board-tone-chip" data-tone="danger" role="alert">{formError}</span>
-      )}
+      {formError && <Badge variant="error" label={formError} role="alert" />}
 
       <div className="req-board-editor-actions">
         <Button size="sm" variant="ghost" label="取消" isDisabled={saving} onClick={onCancel} />
