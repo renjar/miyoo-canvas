@@ -14,8 +14,11 @@ import {
   closeRightTabsByKind,
   computeResponsiveLayout,
   createInitialRightPaneState,
+  extractMaxRightTabSeq,
+  getRightPaneStorageKey,
   normalizeLeftBaseWidth,
   openRightTab,
+  readRightPaneState,
   readWorkspaceLayoutPrefs,
   resolveLeftBounds,
   resolveLeftRenderedWidth,
@@ -25,6 +28,7 @@ import {
   toggleRightPaneFullscreen,
   writeLeftCollapsedPref,
   writeLeftWidthPref,
+  writeRightPaneState,
   writeRightWidthsPref,
 } from '../../src/workspace/workspace-layout-model.mjs';
 import { FONT_SIZE_SCALES, resolveFontScale } from '../../src/workspace/preferences.mjs';
@@ -466,4 +470,53 @@ test('[业务] 侧边栏自适应大字体：standard / large / xlarge 默认宽
   }, React.createElement('div', null, '场景')));
   assert.match(railHtml, /--workspace-left-width:calc\(48px \* var\(--ui-font-scale, 1\)\)/);
   assert.match(railHtml, /data-testid="left-nav-new-btn"/);
+});
+
+test('[持久化] 右侧分屏按项目 scope 跨刷新保活：恢复 tabs/activeTabId/collapsed，过滤 inspector 与未注册 kind，重置 fullscreen（#254）', () => {
+  const storage = createMemoryStorage();
+  const fullRegistry = createRightPaneRegistry([
+    { kind: 'inspector', label: '属性', singleton: true, render: () => null },
+    { kind: 'requirement-board', label: '需求看板', singleton: true, render: () => null },
+    { kind: 'docs-browser', label: '网页资料', singleton: false, render: () => null },
+    { kind: 'changes', label: '变更清单', singleton: true, render: () => null },
+  ]);
+  const publicRegistry = createRightPaneRegistry([
+    { kind: 'requirement-board', label: '需求看板', singleton: true, render: () => null },
+  ]);
+
+  let state = createInitialRightPaneState();
+  state = openRightTab(state, fullRegistry, 'requirement-board', { title: '需求看板' });
+  state = openRightTab(state, fullRegistry, 'docs-browser', { seq: 3, title: 'PRD 文档', initialUrl: 'https://example.com/prd' });
+  state = openRightTab(state, fullRegistry, 'inspector', { title: '属性' });
+  state = toggleRightPaneFullscreen(state);
+  state = setRightPaneCollapsed(state, true);
+  writeRightPaneState(storage, 'proj-a', state);
+
+  // 完整恢复：保留 requirement-board 和 docs-browser（含 initialUrl），排除 inspector，fullscreen 强制 false
+  const restoredA = readRightPaneState(storage, 'proj-a', fullRegistry);
+  assert.equal(restoredA.tabs.length, 2);
+  assert.deepEqual(restoredA.tabs.map(t => ({ id: t.id, kind: t.kind, title: t.title, initialUrl: t.initialUrl })), [
+    { id: 'requirement-board', kind: 'requirement-board', title: '需求看板', initialUrl: undefined },
+    { id: 'docs-browser-3', kind: 'docs-browser', title: 'PRD 文档', initialUrl: 'https://example.com/prd' },
+  ]);
+  assert.equal(restoredA.activeTabId, 'requirement-board', '原 activeTab 为 inspector 被剔除后回退首个合法 Tab');
+  assert.equal(restoredA.collapsed, true);
+  assert.equal(restoredA.fullscreen, false);
+  assert.equal(extractMaxRightTabSeq(restoredA.tabs), 3);
+
+  // 公网模式注册表不含 docs-browser 时自动过滤
+  const restoredPublic = readRightPaneState(storage, 'proj-a', publicRegistry);
+  assert.deepEqual(restoredPublic.tabs.map(t => t.kind), ['requirement-board']);
+  assert.equal(restoredPublic.activeTabId, 'requirement-board');
+
+  // 不同 scope 互相隔离
+  assert.deepEqual(readRightPaneState(storage, 'proj-b', fullRegistry), createInitialRightPaneState());
+
+  // 清空时移除对应 key
+  writeRightPaneState(storage, 'proj-a', createInitialRightPaneState());
+  assert.equal(storage.getItem(getRightPaneStorageKey('proj-a')), null);
+
+  // 存储损坏时安全回退空态
+  storage.setItem(getRightPaneStorageKey('proj-corrupt'), '{bad json');
+  assert.deepEqual(readRightPaneState(storage, 'proj-corrupt', fullRegistry), createInitialRightPaneState());
 });

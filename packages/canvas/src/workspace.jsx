@@ -222,11 +222,7 @@ function Workspace({
     bindPanelActions,
   } = panelToggles;
 
-  const layout = useWorkspaceLayout({
-    storage: storage(),
-    rightPaneRegistry,
-    drawerLayout,
-  });
+  const layout = useWorkspaceLayout({ storage: storage(), rightPaneRegistry, drawerLayout, scope: data.scope });
   renameRightTabRef.current = layout.renameTab;
   activateCanvasRef.current = () => {
     if (layout.rightPane.fullscreen) layout.toggleRightFullscreen();
@@ -336,13 +332,18 @@ function Workspace({
     }
   }, [drawerLayout, inspectorPinned, inspectorVisible, layout.openTab, layout.closeTabsByKind]);
 
+  const syncedChangesOpenRef = useRef(false);
   useEffect(() => {
     if (drawerLayout) return;
-    if (capabilities.canManageChanges && changeSheet.open) {
-      layout.openTab('changes', { title: '变更清单' });
-    } else {
-      layout.closeTabsByKind('changes');
+    if (!syncedChangesOpenRef.current) {
+      syncedChangesOpenRef.current = true;
+      if (capabilities.canManageChanges && layout.rightPane.tabs.some(t => t.kind === 'changes')) {
+        if (!changeSheet.open) changeSheet.setOpen(true);
+        return;
+      }
     }
+    if (capabilities.canManageChanges && changeSheet.open) layout.openTab('changes', { title: '变更清单' });
+    else layout.closeTabsByKind('changes');
   }, [drawerLayout, capabilities.canManageChanges, changeSheet.open, layout.openTab, layout.closeTabsByKind]);
 
   function clearSelectedChangeItem() {

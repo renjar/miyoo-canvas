@@ -1,8 +1,14 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useCallback, useMemo, useRef, useState } from 'react';
 import { CompanionCapsule } from '../agents/companion-capsule';
-import { buildSelectedBotDisplayAgent, launchPendingConfigIfNeeded, resolveSubmitOutcome, useDefaultBotTarget } from '../agents/companion-inline-error';
-import { shouldPromptAgentPickOnSubmit } from '../agents/companion-entry-model.mjs';
-import { resolveInitialPickerView } from '../agents/agent-launch-model.mjs';
+import {
+  buildPendingLaunchDisplayAgent,
+  buildSelectedBotDisplayAgent,
+  launchPendingConfigIfNeeded,
+  resolveSubmitOutcome,
+  useDefaultBotTarget,
+} from '../agents/companion-inline-error';
+import { COMPANION_ANCHOR_KINDS, shouldPromptAgentPickOnSubmit } from '../agents/companion-entry-model.mjs';
+import { isSameLaunchConfig, resolveInitialPickerView } from '../agents/agent-launch-model.mjs';
 import { Button } from '../ui/controls';
 import { REQUIREMENT_BOARD_PROMPTS } from './requirement-board-model.mjs';
 
@@ -26,10 +32,12 @@ export function RequirementBoardEmpty({
   onConfirmLaunch = null,
   onSubmitPrompt = null,
   onManualCreate = null,
+  onNotify = null,
 }) {
   const [text, setText] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState(null);
+  const [submittedPrompt, setSubmittedPrompt] = useState(false);
   const [agentPickerOpen, setAgentPickerOpen] = useState(false);
   const [agentPickerView, setAgentPickerView] = useState('sessions');
   const [pendingLaunchConfig, setPendingLaunchConfig] = useState(null);
@@ -39,72 +47,126 @@ export function RequirementBoardEmpty({
   const pendingSubmitRef = useRef(null);
   const lastFailedSubmitRef = useRef(null);
 
-  const localOrControlledBot = controlledSelectedBot !== undefined ? controlledSelectedBot : selectedBot;
-  const activeSelectedBot = useDefaultBotTarget({
-    canCollaborateAgent,
-    isPublicReview,
-    hasSessionTarget: preferSessionTarget || Boolean(targetAgent?.agentId && !targetAgent?.isBot),
-    selectedBot: localOrControlledBot,
+  const isBotControlled = controlledSelectedBot !== undefined;
+  const { defaultBot, onlineBotCount } = useDefaultBotTarget({
     launchState,
     storage,
+    sceneId,
+    enabled: !isBotControlled,
   });
-
-  const effectiveTargetAgent = useMemo(
-    () => (activeSelectedBot ?? targetAgent ?? null),
-    [activeSelectedBot, targetAgent],
-  );
+  const activeSelectedBot = pendingLaunchConfig?.agent
+    ? null
+    : (isBotControlled ? controlledSelectedBot : (preferSessionTarget ? null : (selectedBot ?? (targetAgent?.kind === 'bot' ? targetAgent : defaultBot))));
+  const effectiveTargetAgent = pendingLaunchConfig?.agent
+    ? buildPendingLaunchDisplayAgent(pendingLaunchConfig, launchState)
+    : (activeSelectedBot ?? targetAgent);
 
   const sceneSessions = useMemo(() => {
     if (!sceneId || String(sceneId).startsWith(':')) return agents;
     const bound = agents.filter(item => Array.isArray(item?.groupIds) && item.groupIds.includes(sceneId));
-    return bound.length > 0 ? bound : agents;
+    return bound.length ? bound : agents;
   }, [agents, sceneId]);
 
-  async function handleSubmit(rawValue = text, overrideOptions = null) {
-    const trimmed = String(rawValue ?? '').trim();
-    if (!trimmed || submitting || !canCollaborateAgent) return;
-    setSubmitError(null);
-    const hasExplicitTarget = Boolean(overrideOptions?.targetAgentId);
-    if (!hasExplicitTarget && pendingLaunchConfig && onConfirmLaunch) {
-      setSubmitting(true);
-      try {
-        const res = await launchPendingConfigIfNeeded({ pendingLaunchConfig, onConfirmLaunch, onError: err => setSubmitError(err) });
-        if (!res?.ok) return;
-        const launchedId = res.agentId ?? res.agent?.agentId ?? res.session?.agentId ?? null;
-        setPendingLaunchConfig(null);
-        setPreferSessionTarget(true);
-        setSelectedBot(null);
-        return handleSubmit(trimmed, { targetAgentId: launchedId });
-      } finally {
-        setSubmitting(false);
-      }
+  const handleAgentPickerOpenChange = useCallback(nextOpen => {
+    const isOpen = Boolean(nextOpen);
+    if (!isOpen) {
+      pendingSubmitRef.current = null;
+      setHasPendingSubmit(false);
+    } else {
+      setAgentPickerView(resolveInitialPickerView({
+        agents,
+        launchAvailable: Boolean(launchState?.available),
+        pendingLaunchConfig,
+        hasBots: onlineBotCount > 0,
+      }));
     }
-    if (!hasExplicitTarget && shouldPromptAgentPickOnSubmit({ targetAgent: effectiveTargetAgent, agents, sceneSessions })) {
-      pendingSubmitRef.current = trimmed;
+    setAgentPickerOpen(isOpen);
+  }, [agents, launchState?.available, onlineBotCount, pendingLaunchConfig]);
+
+  const handleAgentPickerViewChange = useCallback(nextView => {
+    if (nextView === 'sessions') setPendingLaunchConfig(null);
+    setAgentPickerView(nextView);
+  }, []);
+
+  const handleLaunchSelectionChange = useCallback(cfg => {
+    if (!cfg?.agent) return;
+    setPreferSessionTarget(true);
+    setSelectedBot(null);
+    setPendingLaunchConfig(prev => (isSameLaunchConfig(prev, cfg) ? prev : cfg));
+  }, []);
+
+  const handleSubmit = async (submittedValue = text, options = null) => {
+    const resolvedText = String(submittedValue ?? text ?? '').trim();
+    if (submitting || !resolvedText || !canCollaborateAgent || !onSubmitPrompt) return;
+    let overrideAgentId = options?.targetAgentId ?? null;
+    const effectiveTarget = overrideAgentId ? { agentId: overrideAgentId } : (activeSelectedBot ?? targetAgent);
+    if (!overrideAgentId && pendingLaunchConfig?.agent && onConfirmLaunch) {
+      setSubmitting(true);
+      setSubmitError(null);
+      try {
+        const launched = await launchPendingConfigIfNeeded({
+          pendingLaunchConfig,
+          onConfirmLaunch,
+          groupId: sceneId,
+          groupTitle: sceneTitle,
+        });
+        if (!launched.ok) {
+          lastFailedSubmitRef.current = { value: resolvedText, options };
+          setSubmitError({ message: launched.message, code: launched.code });
+          setSubmitting(false);
+          return;
+        }
+        overrideAgentId = launched.agentId;
+        setPendingLaunchConfig(null);
+        setAgentPickerOpen(false);
+      } catch (err) {
+        setSubmitError({ message: err?.message || '拉起新会话失败，请重试', code: err?.code ?? null });
+        setSubmitting(false);
+        return;
+      }
+    } else if (!overrideAgentId && shouldPromptAgentPickOnSubmit({ targetAgent: effectiveTarget, agents, launchState })) {
+      pendingSubmitRef.current = resolvedText;
       setHasPendingSubmit(true);
-      setAgentPickerView(resolveInitialPickerView({ agents, sceneSessions, launchState }));
+      setAgentPickerView(resolveInitialPickerView({
+        agents,
+        launchAvailable: Boolean(launchState?.available),
+        pendingLaunchConfig,
+        hasBots: onlineBotCount > 0,
+      }));
       setAgentPickerOpen(true);
       return;
     }
     setSubmitting(true);
+    setSubmitError(null);
+    let capturedError = null;
     try {
-      const outcome = await resolveSubmitOutcome(() => onSubmitPrompt?.({
-        text: trimmed,
-        targetAgentId: overrideOptions?.targetAgentId ?? effectiveTargetAgent?.agentId ?? null,
-        onError: err => setSubmitError(err),
-      }));
+      const anchor = { kind: COMPANION_ANCHOR_KINDS.EMPTY_SCENE, sceneId: sceneId ?? ':overview' };
+      const result = await onSubmitPrompt({
+        text: resolvedText,
+        targetAgentId: overrideAgentId ?? effectiveTarget?.agentId ?? null,
+        anchor,
+        onError: err => { capturedError = err; },
+      });
+      const outcome = resolveSubmitOutcome(result, capturedError);
       if (outcome.ok) {
         lastFailedSubmitRef.current = null;
-        setText('');
         setSubmitError(null);
+        setText('');
+        setSubmittedPrompt(true);
+        onNotify?.('已发送给 AI，正在生成需求看板…');
       } else {
-        lastFailedSubmitRef.current = { value: trimmed, options: overrideOptions };
-        if (outcome.error) setSubmitError(outcome.error);
+        lastFailedSubmitRef.current = { value: resolvedText, options };
+        setSubmittedPrompt(false);
+        setSubmitError({ message: outcome.message, code: outcome.code });
       }
+    } catch (err) {
+      lastFailedSubmitRef.current = { value: resolvedText, options };
+      setSubmittedPrompt(false);
+      setSubmitError({ message: err?.message || '发送失败，请稍后重试', code: err?.code ?? null });
     } finally {
       setSubmitting(false);
     }
-  }
+  };
 
   return (
     <div className="req-board-empty" data-testid="req-board-empty">
@@ -143,9 +205,9 @@ export function RequirementBoardEmpty({
               agentPickerView={agentPickerView}
               hasPendingSubmit={hasPendingSubmit}
               selectedLaunchConfig={pendingLaunchConfig}
-              onAgentPickerViewChange={setAgentPickerView}
-              onAgentPickerOpenChange={setAgentPickerOpen}
-              onSelectionChange={setPendingLaunchConfig}
+              onAgentPickerViewChange={handleAgentPickerViewChange}
+              onAgentPickerOpenChange={handleAgentPickerOpenChange}
+              onSelectionChange={handleLaunchSelectionChange}
               onSelectBot={bot => {
                 const normalizedBot = buildSelectedBotDisplayAgent(bot);
                 setPendingLaunchConfig(null);
@@ -189,10 +251,16 @@ export function RequirementBoardEmpty({
               onClearSubmitError={() => { lastFailedSubmitRef.current = null; setSubmitError(null); }}
             />
           </div>
+          {submittedPrompt && !submitError && (
+            <span className="req-board-meta" data-testid="req-empty-submitted-hint">
+              已发送，等待 AI 生成回写…
+            </span>
+          )}
           <div className="req-board-empty-chips">
             <Button
               size="sm"
               variant="secondary"
+              isDisabled={submitting}
               data-testid="req-empty-chip-overview"
               label="从项目需求文档生成需求概览"
               onClick={() => void handleSubmit(REQUIREMENT_BOARD_PROMPTS.generateOverview)}
@@ -200,6 +268,7 @@ export function RequirementBoardEmpty({
             <Button
               size="sm"
               variant="secondary"
+              isDisabled={submitting}
               data-testid="req-empty-chip-metrics"
               label="拉取迭代基线与数据对比"
               onClick={() => void handleSubmit(REQUIREMENT_BOARD_PROMPTS.fetchMetrics)}

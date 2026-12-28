@@ -1,4 +1,6 @@
 import React, { useMemo, useState } from 'react';
+import { COMPANION_ANCHOR_KINDS } from '../agents/companion-entry-model.mjs';
+import { resolveSubmitOutcome } from '../agents/companion-inline-error';
 import { Badge, DropdownMenu, IconButton, StatusDot, Tab, TabList, Tooltip } from '../ui/controls';
 import { Glyph } from '../ui/icons';
 import { RequirementBoardEditor } from './requirement-board-editor';
@@ -69,8 +71,27 @@ export function RequirementBoardPane({
       onNotify?.('当前未启用 Agent 协作');
       return;
     }
-    const ok = await onSubmitPrompt({ text: prompt });
-    if (ok) onNotify?.(successText);
+    const effectiveTargetId = (selectedBot?.agentId ?? targetAgent?.agentId) || null;
+    let capturedError = null;
+    let result = false;
+    try {
+      const anchor = { kind: COMPANION_ANCHOR_KINDS.EMPTY_SCENE, sceneId: sceneId ?? ':overview' };
+      result = await onSubmitPrompt({
+        text: prompt,
+        targetAgentId: effectiveTargetId,
+        anchor,
+        onError: err => { capturedError = err; },
+      });
+    } catch (err) {
+      capturedError = err;
+      result = false;
+    }
+    const outcome = resolveSubmitOutcome(result, capturedError);
+    if (outcome.ok) {
+      onNotify?.(successText);
+    } else {
+      onNotify?.(outcome.message || '发送失败，请稍后重试');
+    }
   };
 
   const aiMenuItems = [
@@ -125,6 +146,7 @@ export function RequirementBoardPane({
           onConfirmLaunch={onConfirmLaunch}
           onSubmitPrompt={onSubmitPrompt}
           onManualCreate={() => setEditing(true)}
+          onNotify={onNotify}
         />
       </div>
     );
