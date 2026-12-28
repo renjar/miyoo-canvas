@@ -291,19 +291,10 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--spacing-xs);
+  gap: var(--spacing-sm);
   padding: var(--spacing-xs);
   margin-block: calc(-1 * var(--spacing-xs));
   margin-inline: 0;
-}
-
-.review-portrait-option {
-  padding: 0;
-  border: 0;
-  background: transparent;
-  cursor: pointer;
-  display: grid;
-  place-items: center;
 }
 
 .review-author-error {

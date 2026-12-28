@@ -86,7 +86,7 @@ export function ReviewAuthorEditor({
       />
       {PRESET_PORTRAITS.map(preset => {
         const selected = avatar?.kind === 'preset' && avatar.id === preset.id;
-        return <button key={preset.id} type="button" className="ui-icon-button review-portrait-option"
+        return <button key={preset.id} type="button" className="review-portrait-option"
           data-portrait-id={preset.id} data-selected={selected ? 'true' : undefined}
           aria-label={preset.label} aria-pressed={selected}
           disabled={disabled || uploading}

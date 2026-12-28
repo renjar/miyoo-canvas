@@ -530,14 +530,14 @@ button.ui-section-header { cursor: pointer; }
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 10px;
-  padding: 2px;
+  padding: 4px;
 }
 .global-settings-bg-row {
   display: grid;
   grid-auto-flow: column;
   grid-auto-columns: minmax(0, 1fr);
   gap: 10px;
-  padding: 2px;
+  padding: 4px;
 }
 .global-settings-graphic-option {
   position: relative;
@@ -803,18 +803,33 @@ button.ui-section-header { cursor: pointer; }
   gap: var(--spacing-md);
 }
 .global-settings-panel .review-portrait-grid {
-  gap: 10px;
-  padding: 4px 2px;
+  gap: var(--spacing-sm);
+  padding: 4px;
   margin: 0;
 }
 .review-portrait-option {
   position: relative;
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
   inline-size: 32px;
   block-size: 32px;
   min-inline-size: 32px;
   min-block-size: 32px;
+  padding: 0;
+  margin: 0;
+  border: 0;
+  line-height: 0;
   border-radius: var(--rounded-full);
   background: transparent;
+  cursor: pointer;
+}
+.review-portrait-option > .review-avatar {
+  display: block;
+  inline-size: 100%;
+  block-size: 100%;
 }
 .review-portrait-option:hover:not(:disabled, [aria-disabled="true"]):not([data-selected="true"]) {
   box-shadow: 0 0 0 2px var(--surface-hover-bg);

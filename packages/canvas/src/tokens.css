@@ -499,18 +499,6 @@
   --canvas-swatch-ring: rgb(255 255 255 / 10%);
 }
 
-/* 修复 @zhoujieh/miyoo-design@0.3.1 canvas-semantic.css 将 --text-body-leading 设为 px 导致 Astryx TextInput calc(size * leading) 失效的问题：恢复无单位行高倍率 */
-:root,
-[data-astryx-theme="canvas"],
-[data-astryx-theme="canvas"][data-theme="light"],
-[data-font-size="large"],
-:root[data-font-size="large"] [data-astryx-theme="canvas"],
-[data-font-size="xlarge"],
-:root[data-font-size="xlarge"] [data-astryx-theme="canvas"] {
-  --text-body-leading: 1.5385;
-  --text-label-leading: 1.3333;
-}
-
 @supports not ((backdrop-filter: blur(24px)) or (-webkit-backdrop-filter: blur(24px))) {
   :root, :root[data-theme="dark"] {
     --glass-surface: var(--glass-surface-opaque);
