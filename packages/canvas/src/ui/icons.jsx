@@ -41,6 +41,7 @@ export const icons = Object.freeze({
   Tablet, Tags, Terminal, Ticket, Trash2, Tv, Type, Undo2, Upload, User, Users, Video, Wallet, Wifi, Workflow, X: 'close', Zap,
 });
 
+/** @type {typeof baseCanvasTheme} */
 export const canvasUiTheme = {
   ...baseCanvasTheme,
   icons: { ...baseCanvasTheme.icons, 'numberInput:stepperDown': <StepperChevron size="1em" aria-hidden="true" /> },

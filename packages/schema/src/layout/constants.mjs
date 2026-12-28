@@ -33,6 +33,9 @@ export const CUSTOM_BOARD_MAX_SIZE = 4096;
 
 /**
  * 计算单块画板含上方标题带与可选外扩间距后的外接矩形。
+ * @param {{ x: number, y: number, w: number, h: number }} rect
+ * @param {number} [padding]
+ * @param {number} [headingHeight]
  */
 export function boardBounds({ x, y, w, h }, padding = 0, headingHeight = BOARD_HEADING_HEIGHT) {
   return {
