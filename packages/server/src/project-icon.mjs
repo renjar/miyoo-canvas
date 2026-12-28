@@ -1,9 +1,11 @@
+// @ts-check
 import { execFile } from 'node:child_process';
 import { constants } from 'node:fs';
 import { lstat, open, readdir, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { promisify } from 'node:util';
+import { disposeQuietly } from '@miyoo/schema/errors';
 import { sanitizeOrcaCliErrorMessage, tryParseOrcaJson } from './orca-workspace.mjs';
 import { within } from './project-location.mjs';
 import { isPlainObject, resolveSafeCwd } from './runtime-utils.mjs';
@@ -71,6 +73,7 @@ const SUBAPP_RELATIVE_CANDIDATES = Object.freeze([
 ]);
 const SKIPPED_SUBAPP_DIRS = new Set(['node_modules', '.git']);
 
+/** @param {unknown} raw @param {number} [maxLen] */
 function tailText(raw, maxLen = 160) {
   if (typeof raw !== 'string') return '';
   const trimmed = raw.trim();
@@ -82,6 +85,7 @@ function tailText(raw, maxLen = 160) {
 
 /**
  * 校验并归一化 Orca repoIcon：仅接受合规 base64 图片 data URL（<=256KB）、http(s) 图片 URL 或短 emoji。
+ * @param {any} repoIcon
  */
 export function parseOrcaRepoIcon(repoIcon) {
   if (!isPlainObject(repoIcon)) return null;
@@ -123,6 +127,7 @@ export function parseOrcaRepoIcon(repoIcon) {
   return null;
 }
 
+/** @param {any} payload @returns {any[]} */
 function extractOrcaRepos(payload) {
   if (!isPlainObject(payload)) return [];
   if (Array.isArray(payload.result?.repos)) return payload.result.repos;
@@ -132,6 +137,9 @@ function extractOrcaRepos(payload) {
 
 /**
  * 在 Orca 仓库列表中按 realpath 匹配 projectDir：精确路径优先，其次取拥有有效 repoIcon 的最深祖先目录。
+ * @param {string} projectDir
+ * @param {any[]} repos
+ * @param {{ realpathImpl?: typeof realpath }} [options]
  */
 export async function matchOrcaRepoIcon(projectDir, repos, { realpathImpl = realpath } = {}) {
   if (!projectDir || !Array.isArray(repos) || repos.length === 0) return null;
@@ -164,6 +172,11 @@ export async function matchOrcaRepoIcon(projectDir, repos, { realpathImpl = real
   return bestAncestor;
 }
 
+/**
+ * @param {string} realProjectDir
+ * @param {string} relPath
+ * @param {{ restrictDir?: string | null, lstatImpl?: typeof lstat, realpathImpl?: typeof realpath }} [options]
+ */
 async function resolveSafeLocalIcon(realProjectDir, relPath, {
   restrictDir = null,
   lstatImpl = lstat,
@@ -179,7 +192,7 @@ async function resolveSafeLocalIcon(realProjectDir, relPath, {
     try {
       lastStat = await lstatImpl(current);
     } catch (error) {
-      if (['ENOENT', 'ENOTDIR', 'ELOOP', 'EACCES'].includes(error?.code)) return null;
+      if (['ENOENT', 'ENOTDIR', 'ELOOP', 'EACCES'].includes(/** @type {any} */ (error)?.code)) return null;
       return null;
     }
     if (lastStat.isSymbolicLink()) return null;
@@ -207,6 +220,10 @@ async function resolveSafeLocalIcon(realProjectDir, relPath, {
   };
 }
 
+/**
+ * @param {string} realProjectDir
+ * @param {{ readdirImpl?: typeof readdir, lstatImpl?: typeof lstat, realpathImpl?: typeof realpath }} [options]
+ */
 async function scanSubappIconCandidates(realProjectDir, {
   readdirImpl = readdir,
   lstatImpl = lstat,
@@ -244,6 +261,10 @@ async function scanSubappIconCandidates(realProjectDir, {
   return null;
 }
 
+/**
+ * @param {string} projectDir
+ * @param {{ isPublicReview?: boolean, lstatImpl?: typeof lstat, realpathImpl?: typeof realpath, readdirImpl?: typeof readdir }} [options]
+ */
 async function scanProjectBrandIcon(projectDir, {
   isPublicReview = false,
   lstatImpl = lstat,
@@ -280,6 +301,10 @@ async function scanProjectBrandIcon(projectDir, {
   });
 }
 
+/**
+ * @param {any} resolved
+ * @param {string | null} [slug]
+ */
 function toPublicIconMeta(resolved, slug = null) {
   if (!resolved) return null;
   if (resolved.kind === 'url') {
@@ -297,6 +322,7 @@ function toPublicIconMeta(resolved, slug = null) {
 
 /**
  * 创建带内存缓存（默认 TTL 60s）的项目图标解析器，支持本地 Orca repoIcon 与仓内品牌资产兜底。
+ * @param {{ execFileImpl?: any, orcaBin?: string, timeoutMs?: number, cacheTtlMs?: number, failureCacheTtlMs?: number, realpathImpl?: typeof realpath, lstatImpl?: typeof lstat, readdirImpl?: typeof readdir, nowFn?: () => number, warnFn?: (message: string) => void }} [options]
  */
 export function createProjectIconResolver({
   execFileImpl = execFileAsync,
@@ -310,8 +336,11 @@ export function createProjectIconResolver({
   nowFn = () => Date.now(),
   warnFn = message => console.warn(message),
 } = {}) {
+  /** @type {Map<string, { value: any, expiresAt: number }>} */
   const projectCache = new Map();
+  /** @type {{ repos: any[], expiresAt: number } | null} */
   let repoListCache = null;
+  /** @type {Promise<any[]> | null} */
   let repoListInflight = null;
 
   async function loadOrcaRepos() {
@@ -322,7 +351,7 @@ export function createProjectIconResolver({
     if (repoListInflight) return repoListInflight;
     repoListInflight = (async () => {
       try {
-        const cwd = resolveSafeCwd();
+        const cwd = resolveSafeCwd(undefined);
         const opts = cwd ? { timeout: timeoutMs, cwd } : { timeout: timeoutMs };
         const result = await execFileImpl(orcaBin, ['repo', 'list', '--json'], opts);
         const parsed = tryParseOrcaJson(result?.stdout ?? '');
@@ -336,7 +365,8 @@ export function createProjectIconResolver({
         repoListCache = { repos, expiresAt: nowFn() + cacheTtlMs };
         return repos;
       } catch (error) {
-        const errDetail = tailText(error?.stderr || error?.message || String(error));
+        const err = /** @type {any} */ (error);
+        const errDetail = tailText(err?.stderr || err?.message || String(error));
         warnFn(`[miyoo-server] 调用 Orca CLI 获取项目图标失败，已降级为仓内资源扫描: ${errDetail}`);
         repoListCache = { repos: [], expiresAt: nowFn() + failureCacheTtlMs };
         return [];
@@ -347,6 +377,7 @@ export function createProjectIconResolver({
     return repoListInflight;
   }
 
+  /** @param {{ projectDir?: string, isPublicReview?: boolean }} [params] */
   async function resolve({ projectDir, isPublicReview = false } = {}) {
     if (typeof projectDir !== 'string' || !projectDir.trim()) return null;
     const key = `${isPublicReview ? 'public' : 'local'}:${projectDir}`;
@@ -372,6 +403,7 @@ export function createProjectIconResolver({
     return resolved;
   }
 
+  /** @param {{ projectDir?: string, slug?: string | null, isPublicReview?: boolean }} [params] */
   async function resolveMeta({ projectDir, slug = null, isPublicReview = false } = {}) {
     const resolved = await resolve({ projectDir, isPublicReview });
     return toPublicIconMeta(resolved, slug);
@@ -389,6 +421,9 @@ export function createProjectIconResolver({
 
 /**
  * 安全只读输出本地命中的项目图标文件（防 symlink 穿越、防路径泄露、SVG 强制 sandbox CSP）。
+ * @param {any} request
+ * @param {any} response
+ * @param {{ projectDir: string, isPublicReview?: boolean, resolver?: any, send: any, realpathImpl?: typeof realpath, lstatImpl?: typeof lstat, openImpl?: typeof open }} options
  */
 export async function serveProjectIcon(request, response, {
   projectDir,
@@ -455,8 +490,8 @@ export async function serveProjectIcon(request, response, {
     await pipeline(handle.createReadStream(), response);
     return undefined;
   } catch (error) {
-    await handle?.close?.().catch(() => {});
-    if (['ENOENT', 'ENOTDIR', 'ELOOP'].includes(error?.code)) {
+    await disposeQuietly(handle?.close?.());
+    if (['ENOENT', 'ENOTDIR', 'ELOOP'].includes(/** @type {any} */ (error)?.code)) {
       return send(response, 404, '项目图标不存在');
     }
     throw error;

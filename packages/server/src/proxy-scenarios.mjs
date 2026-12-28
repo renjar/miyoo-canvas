@@ -1,3 +1,4 @@
+// @ts-check
 import { setTimeout as delay } from 'node:timers/promises';
 import {
   boardNeedsIsolatedSubdomain,
@@ -27,8 +28,11 @@ import {
 
 /**
  * 为项目构建画板子域索引（b--<boardKey> -> board）及扩展 frame-src 来源集合。
+ * @param {any[]} [canvasScenes]
+ * @returns {Map<string, any>}
  */
 export function buildBoardSubdomainIndex(canvasScenes = []) {
+  /** @type {Map<string, any>} */
   const byLabel = new Map();
   for (const scene of Array.isArray(canvasScenes) ? canvasScenes : []) {
     if (!scene?.id) continue;
@@ -40,8 +44,16 @@ export function buildBoardSubdomainIndex(canvasScenes = []) {
   return byLabel;
 }
 
+/**
+ * @param {any[]} [scenes]
+ * @param {Map<string, any> | undefined} [services]
+ * @param {any[]} [previews]
+ * @returns {string[]}
+ */
 export function collectBoardProxyOrigins(scenes = [], services, previews = []) {
+  /** @type {string[]} */
   const origins = [];
+  /** @type {Map<string, any>} */
   const serviceById = new Map();
   for (const svc of services?.values?.() ?? []) {
     if (svc?.id && svc.proxyOrigin) serviceById.set(svc.id, svc);
@@ -63,9 +75,17 @@ export function collectBoardProxyOrigins(scenes = [], services, previews = []) {
   return origins;
 }
 
+/**
+ * @param {any[]} [canvasScenes]
+ * @param {Map<string, any> | undefined} [services]
+ * @param {string | undefined} [slug]
+ * @returns {Map<string, { board: any, serviceId: string, slug: string }>}
+ */
 export function buildFlatBoardSubdomainIndex(canvasScenes = [], services, slug) {
+  /** @type {Map<string, { board: any, serviceId: string, slug: string }>} */
   const byLabel = new Map();
   if (!slug) return byLabel;
+  /** @type {Set<string>} */
   const serviceIds = new Set();
   for (const svc of services?.values?.() ?? []) {
     if (svc?.id && svc.proxy !== false) serviceIds.add(svc.id);
@@ -83,6 +103,11 @@ export function buildFlatBoardSubdomainIndex(canvasScenes = [], services, slug) 
 
 /**
  * 解析带 `b--<boardKey>.` 或公网单层 `b--<hash12>.` 前缀的画板级代理目标；非 `b--` 前缀返回 null 交回既有逻辑。
+ * @param {any} routing
+ * @param {string} reqHost
+ * @param {any[]} previews
+ * @param {(routing: any, restHost: string, previews: any[]) => any} resolveBase
+ * @returns {any}
  */
 export function resolveBoardSubdomainTarget(routing, reqHost, previews, resolveBase) {
   if (!routing || typeof reqHost !== 'string') return null;
@@ -151,10 +176,13 @@ export function resolveBoardSubdomainTarget(routing, reqHost, previews, resolveB
 /**
  * 本机代理进程内存主预览域 Cookie 镜像（按 serviceId 隔离，挂载在单项目 runtime 上等价按 (project, service) 隔离）。
  * 仅在非公网评审台模式下启用，不落盘、重启清空。
+ * @param {{ maxServices?: number, maxCookies?: number, maxBytes?: number }} [options]
  */
 export function createMainCookieMirror({ maxServices = 32, maxCookies = 64, maxBytes = 16 * 1024 } = {}) {
+  /** @type {Map<string, Map<string, string>>} */
   const jars = new Map();
 
+  /** @param {string} serviceId */
   function getOrCreateJar(serviceId) {
     if (!serviceId) return null;
     let jar = jars.get(serviceId);
@@ -170,6 +198,7 @@ export function createMainCookieMirror({ maxServices = 32, maxCookies = 64, maxB
   }
 
   return {
+    /** @param {string} serviceId @param {string} rawCookieHeader */
     observeRequestCookie(serviceId, rawCookieHeader) {
       if (!serviceId || typeof rawCookieHeader !== 'string') return false;
       const cleaned = stripInternalMiyooCookies(rawCookieHeader);
@@ -177,6 +206,7 @@ export function createMainCookieMirror({ maxServices = 32, maxCookies = 64, maxB
       const parsed = parseCookieString(cleaned);
       if (!parsed.size) return false;
       const jar = getOrCreateJar(serviceId);
+      if (!jar) return false;
       let changed = false;
       let currentBytes = 0;
       for (const [k, v] of jar) currentBytes += Buffer.byteLength(k, 'utf8') + Buffer.byteLength(v, 'utf8') + 2;
@@ -185,7 +215,7 @@ export function createMainCookieMirror({ maxServices = 32, maxCookies = 64, maxB
         const prevVal = hasExisting ? jar.get(name) : null;
         if (hasExisting && prevVal === value) continue;
         if (!hasExisting && jar.size >= maxCookies) continue;
-        const prevBytes = hasExisting ? Buffer.byteLength(name, 'utf8') + Buffer.byteLength(prevVal, 'utf8') + 2 : 0;
+        const prevBytes = hasExisting ? Buffer.byteLength(name, 'utf8') + Buffer.byteLength(prevVal ?? '', 'utf8') + 2 : 0;
         const nextBytes = Buffer.byteLength(name, 'utf8') + Buffer.byteLength(value, 'utf8') + 2;
         if (currentBytes - prevBytes + nextBytes > maxBytes) continue;
         currentBytes = currentBytes - prevBytes + nextBytes;
@@ -194,6 +224,7 @@ export function createMainCookieMirror({ maxServices = 32, maxCookies = 64, maxB
       }
       return changed;
     },
+    /** @param {string} serviceId @param {any} rawSetCookies */
     observeSetCookies(serviceId, rawSetCookies) {
       if (!serviceId || !rawSetCookies) return false;
       const list = Array.isArray(rawSetCookies) ? rawSetCookies : [rawSetCookies];
@@ -202,6 +233,7 @@ export function createMainCookieMirror({ maxServices = 32, maxCookies = 64, maxB
       const jar = getOrCreateJar(serviceId);
       return applySetCookieToJar(jar, safe, { maxCookies, maxBytes });
     },
+    /** @param {string} serviceId @param {string | undefined | null} boardCookieHeader */
     mergeWithMirror(serviceId, boardCookieHeader) {
       const jar = serviceId ? jars.get(serviceId) : null;
       if (!jar || !jar.size) return typeof boardCookieHeader === 'string' && boardCookieHeader ? boardCookieHeader : null;
@@ -224,6 +256,7 @@ export function createMainCookieMirror({ maxServices = 32, maxCookies = 64, maxB
 
 /**
  * 为代理请求组装身份隔离会话、Set-Cookie 回写与 Vault 过滤、公网写策略门控、模拟方案与脱敏流量采集器。
+ * @param {{ resolved: any, routing: any, identityStore: any, traffic: any, mainCookieMirror?: any, mockHitTracker?: any, publicSession?: any, isPublicReview?: boolean }} params
  */
 export function buildScenarioProxyContext({
   resolved,
@@ -274,29 +307,29 @@ export function buildScenarioProxyContext({
     phishingMode: resolvePublicPhishingMode({ isPublicReview, service: resolved?.service, isScenarioOnly }),
     identitySession,
     observeMainRequestCookie: isMainPreviewDomain
-      ? rawCookie => mainCookieMirror.observeRequestCookie(resolved.service.id, rawCookie)
+      ? /** @param {string} rawCookie */ rawCookie => mainCookieMirror.observeRequestCookie(resolved.service.id, rawCookie)
       : null,
     mergeInheritedCookies: shouldInheritMainCookies
-      ? boardCookie => mainCookieMirror.mergeWithMirror(resolved.service.id, boardCookie)
+      ? /** @param {string | undefined | null} boardCookie */ boardCookie => mainCookieMirror.mergeWithMirror(resolved.service.id, boardCookie)
       : null,
     recordSetCookies: effectiveIdentityId && identityStore && hasVisitorScope
-      ? setCookies => {
+      ? /** @param {any} setCookies */ setCookies => {
           const safe = filterUpstreamSetCookies(Array.isArray(setCookies) ? setCookies : [setCookies]);
           if (!safe.length) return false;
           return identityStore.recordSetCookies(effectiveIdentityId, safe, routing?.profileIdentities, visitorScope);
         }
       : (isMainPreviewDomain
-          ? setCookies => mainCookieMirror.observeSetCookies(resolved.service.id, setCookies)
+          ? /** @param {any} setCookies */ setCookies => mainCookieMirror.observeSetCookies(resolved.service.id, setCookies)
           : null),
     filterSetCookies: isPublicReview
-      ? (rawSetCookies, rewriteSetCookie) => filterPublicProxyResponseSetCookies(rawSetCookies, {
+      ? /** @param {any} rawSetCookies @param {any} rewriteSetCookie */ (rawSetCookies, rewriteSetCookie) => filterPublicProxyResponseSetCookies(rawSetCookies, {
           service: resolved?.service,
           isScenarioOnly,
           rewriteSetCookie,
         })
       : null,
     checkWriteGate: isPublicReview
-      ? pathname => checkPublicProxyWriteGate({
+      ? /** @param {string} pathname */ pathname => checkPublicProxyWriteGate({
           service: resolved?.service,
           pathname,
           role: publicSession?.role ?? null,
@@ -304,14 +337,14 @@ export function buildScenarioProxyContext({
         })
       : null,
     applyStorageIsolation: boardId && identityStore?.consumeBoardStorageReset && hasVisitorScope
-      ? headers => {
+      ? /** @param {Record<string, any>} headers */ headers => {
           const plan = identityStore.consumeBoardStorageReset(boardId, visitorScope);
           if (!plan) return headers;
           if (isScenarioOnly) {
             const exposed = new Set(Array.isArray(resolved?.service?.exposeCookieNames) ? resolved.service.exposeCookieNames : []);
             return applyBoardStorageIsolationHeaders(headers, {
               ...plan,
-              expireCookieNames: (plan.expireCookieNames ?? []).filter(name => exposed.has(name)),
+              expireCookieNames: (plan.expireCookieNames ?? []).filter(/** @param {string} name */ name => exposed.has(name)),
             });
           }
           return applyBoardStorageIsolationHeaders(headers, plan);
@@ -327,6 +360,8 @@ export function buildScenarioProxyContext({
 /**
  * 同画板切换身份后的首份 HTML 响应注入子域存储清理头与旧 Host-only Cookie 过期指令，
  * 仅作用于当前 `b--` 画板子域，不触及父域共享 Cookie。
+ * @param {Record<string, any>} headers
+ * @param {any} resetPlan
  */
 export function applyBoardStorageIsolationHeaders(headers, resetPlan) {
   if (!resetPlan || !headers || typeof headers !== 'object') return headers;
@@ -356,6 +391,10 @@ export function applyBoardStorageIsolationHeaders(headers, resetPlan) {
  * 向上游请求头注入隔离后的场景身份 Cookie 与认证头；
  * 只要画板绑定了 identityId，就剥离浏览器自带 Cookie、Authorization 及其他身份已声明的认证头，
  * 防止父域共享 Cookie 或旧身份 Authorization 残留串号。
+ * @param {Record<string, any>} headers
+ * @param {any} identitySession
+ * @param {any} [service]
+ * @param {any} [cookieHooks]
  */
 export function applyIdentityToUpstreamHeaders(headers, identitySession, service = null, cookieHooks = null) {
   if (cookieHooks?.observeMainRequestCookie && typeof headers.cookie === 'string') {
@@ -390,6 +429,11 @@ export function applyIdentityToUpstreamHeaders(headers, identitySession, service
 
 /**
  * 画板重新加载主 HTML 文档时重置该画板的 skipFirst/times Mock 命中计数。
+ * @param {any} request
+ * @param {number} status
+ * @param {boolean} isHtml
+ * @param {boolean} readOnly
+ * @param {any} boardContext
  */
 export function resetMockHitsOnHtmlNavigation(request, status, isHtml, readOnly, boardContext) {
   if (!isHtml || status < 200 || status >= 300 || !boardContext?.resetMockHits) return;
@@ -405,6 +449,9 @@ const SHORT_CIRCUIT_DRAIN_TIMEOUT_MS = 1000;
 /**
  * POST/PUT/PATCH 等带请求体的请求被模拟规则短路时，安全排空已暂停的请求流；
  * 若请求体超限或超时未完成，则标记关闭连接，防止 HTTP/1.1 Keep-Alive 复用时发生帧错位。
+ * @param {any} request
+ * @param {{ maxBytes?: number, timeoutMs?: number }} [options]
+ * @returns {Promise<{ closeConnection: boolean }>}
  */
 function drainRequestForShortCircuit(request, { maxBytes = MAX_SHORT_CIRCUIT_DRAIN_BYTES, timeoutMs = SHORT_CIRCUIT_DRAIN_TIMEOUT_MS } = {}) {
   if (!request || request.complete || request.readableEnded || request.destroyed) {
@@ -413,6 +460,7 @@ function drainRequestForShortCircuit(request, { maxBytes = MAX_SHORT_CIRCUIT_DRA
   return new Promise(resolve => {
     let settled = false;
     let total = 0;
+    /** @param {boolean} closeConnection */
     const finish = closeConnection => {
       if (settled) return;
       settled = true;
@@ -423,6 +471,7 @@ function drainRequestForShortCircuit(request, { maxBytes = MAX_SHORT_CIRCUIT_DRA
       request.off('close', onClose);
       resolve({ closeConnection });
     };
+    /** @param {Buffer} chunk */
     const onData = chunk => {
       total += chunk.length;
       if (total > maxBytes) {
@@ -445,11 +494,13 @@ function drainRequestForShortCircuit(request, { maxBytes = MAX_SHORT_CIRCUIT_DRA
   });
 }
 
+/** @param {number} ms */
 function clampDelay(ms) {
   if (!Number.isFinite(ms) || ms <= 0) return 0;
   return Math.min(MAX_MOCK_DELAY_MS, Math.round(ms));
 }
 
+/** @param {number} ms @param {any} response */
 async function waitDelay(ms, response) {
   const wait = clampDelay(ms);
   if (wait <= 0) return !response.destroyed;
@@ -468,6 +519,11 @@ async function waitDelay(ms, response) {
 
 /**
  * 代理转发前检查并执行可短路模拟规则（replace / fault:disconnect / fault:http-error / fault:business-error / fault:delay）。
+ * @param {any} request
+ * @param {any} response
+ * @param {string} upstreamPath
+ * @param {any} mockProfile
+ * @param {Record<string, any>} [options]
  */
 export async function handlePreUpstreamMock(request, response, upstreamPath, mockProfile, options = {}) {
   if (!mockProfile) return { matched: false, handled: false, rule: null };
@@ -486,8 +542,9 @@ export async function handlePreUpstreamMock(request, response, upstreamPath, moc
     ]);
     if (!alive) return { matched: true, handled: true, rule };
     const status = rule.status ?? 200;
-    const { headers, payload } = serializeMockBody(rule.body, rule.headers);
-    headers['x-miyoo-mock'] = mockTag;
+    const { headers: rawHeaders, payload } = serializeMockBody(rule.body, rule.headers);
+    /** @type {Record<string, any>} */
+    const headers = { ...rawHeaders, 'x-miyoo-mock': mockTag };
     if (drain.closeConnection) headers.connection = 'close';
     response.writeHead(status, headers);
     response.end(request.method === 'HEAD' ? undefined : payload);
@@ -511,8 +568,9 @@ export async function handlePreUpstreamMock(request, response, upstreamPath, moc
       if (!alive) return { matched: true, handled: true, rule };
       const status = rule.status ?? 500;
       const body = rule.body !== undefined ? rule.body : { error: 'MOCK_HTTP_ERROR', status };
-      const { headers, payload } = serializeMockBody(body, rule.headers);
-      headers['x-miyoo-mock'] = mockTag;
+      const { headers: rawHeaders, payload } = serializeMockBody(body, rule.headers);
+      /** @type {Record<string, any>} */
+      const headers = { ...rawHeaders, 'x-miyoo-mock': mockTag };
       if (drain.closeConnection) headers.connection = 'close';
       response.writeHead(status, headers);
       response.end(request.method === 'HEAD' ? undefined : payload);
@@ -532,8 +590,9 @@ export async function handlePreUpstreamMock(request, response, upstreamPath, moc
             message: typeof rule.businessMessage === 'string' && rule.businessMessage ? rule.businessMessage : '模拟业务错误',
             data: null,
           };
-      const { headers, payload } = serializeMockBody(body, rule.headers);
-      headers['x-miyoo-mock'] = mockTag;
+      const { headers: rawHeaders, payload } = serializeMockBody(body, rule.headers);
+      /** @type {Record<string, any>} */
+      const headers = { ...rawHeaders, 'x-miyoo-mock': mockTag };
       if (drain.closeConnection) headers.connection = 'close';
       response.writeHead(status, headers);
       response.end(request.method === 'HEAD' ? undefined : payload);
@@ -551,6 +610,7 @@ export async function handlePreUpstreamMock(request, response, upstreamPath, moc
 
 /**
  * 代理收到真实上游响应后，对 patch 规则做深层字段覆盖（含可选延迟与状态/响应头覆盖）。
+ * @param {any} params
  */
 export async function applyPostUpstreamMock({ rule, mockTag, status, headers, rawBuffer, encoding, decompress, response }) {
   if (!rule || rule.mode !== 'patch') return null;
@@ -563,6 +623,7 @@ export async function applyPostUpstreamMock({ rule, mockTag, status, headers, ra
     decoded = null;
   }
   const nextStatus = rule.status ?? status;
+  /** @type {Record<string, any>} */
   const nextHeaders = { ...headers };
   if (rule.headers && typeof rule.headers === 'object') {
     for (const [k, v] of Object.entries(rule.headers)) {
@@ -592,6 +653,8 @@ export async function applyPostUpstreamMock({ rule, mockTag, status, headers, ra
 
 /**
  * 以零延迟流式旁路采集真实 API 响应，写入脱敏流量环形缓冲区。
+ * @param {any} result
+ * @param {any} ctx
  */
 export function tapTrafficResponse(result, { traffic, boardId, serviceId, method, url, status, headers, decompress }) {
   if (!traffic) return;
@@ -600,10 +663,11 @@ export function tapTrafficResponse(result, { traffic, boardId, serviceId, method
   const encoding = (headers['content-encoding'] ?? '').trim().toLowerCase();
   if (encoding && !['identity', 'gzip', 'x-gzip', 'br', 'deflate'].includes(encoding)) return;
   const maxBytes = 512 * 1024;
+  /** @type {Buffer[]} */
   const chunks = [];
   let total = 0;
   let overflow = false;
-  result.on('data', chunk => {
+  result.on('data', /** @param {Buffer} chunk */ chunk => {
     if (overflow) return;
     total += chunk.length;
     if (total > maxBytes) {

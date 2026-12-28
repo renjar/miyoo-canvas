@@ -1,3 +1,4 @@
+// @ts-check
 import { createHash } from 'node:crypto';
 import http from 'node:http';
 import https from 'node:https';
@@ -51,19 +52,21 @@ const loopbackHosts = new Set(['127.0.0.1', 'localhost', '[::1]']);
 const hopHeaders = ['connection', 'keep-alive', 'proxy-authenticate', 'proxy-authorization',
   'proxy-connection', 'te', 'trailer', 'transfer-encoding', 'upgrade'];
 
+/** @param {string} value */
 function loopbackOrigin(value) {
   const url = URL.parse(value);
   return url && ['http:', 'https:'].includes(url.protocol) && url.origin === value && loopbackHosts.has(url.hostname)
     ? url : null;
 }
 
+/** @param {any[]} services */
 export function serviceDiagnostics(services) {
   const seen = new Map();
   const diagnostics = [];
   for (const [index, service] of services.entries()) {
     const base = '/profile.json/services/' + index;
     const sources = [[service.origin, base + '/origin'],
-      ...(service.aliases ?? []).map((alias, i) => [alias, base + '/aliases/' + i])];
+      ...(service.aliases ?? []).map(/** @param {string} alias @param {number} i */ (alias, i) => [alias, base + '/aliases/' + i])];
     for (const [source, path] of sources) {
       if (seen.has(source) && seen.get(source) !== index) {
         diagnostics.push({ level: 'error', path, code: 'SERVICE_ORIGIN_OVERLAP', message: '多个服务登记了相同的来源' });
@@ -74,6 +77,13 @@ export function serviceDiagnostics(services) {
   return diagnostics;
 }
 
+/**
+ * @param {any} profile
+ * @param {string} host
+ * @param {any[]} [previews]
+ * @param {string} [projectSlug]
+ * @param {Record<string, any>} [scenarioContext]
+ */
 export function proxyRuntime(profile, host, previews = [], projectSlug, scenarioContext = {}) {
   const services = new Map();
   const protocol = scenarioContext.publicProtocol === 'https' ? 'https' : 'http';
@@ -161,6 +171,11 @@ export function proxyRuntime(profile, host, previews = [], projectSlug, scenario
   };
 }
 
+/**
+ * @param {any} routing
+ * @param {string} reqHost
+ * @param {any[]} [previews]
+ */
 function resolveBaseProxyTarget(routing, reqHost, previews = routing?.previews ?? []) {
   if (!routing || typeof reqHost !== 'string') return { kind: 'invalid' };
   const main = routing.services.get(reqHost);
@@ -173,7 +188,7 @@ function resolveBaseProxyTarget(routing, reqHost, previews = routing?.previews ?
     if (validPreviewId(previewId) && baseService && baseService.proxy !== false) {
       const expectedProxyOrigin = `${routing.protocol === 'https' ? 'https' : 'http'}://${reqHost}`;
       const now = Date.now();
-      const preview = (previews ?? []).find(item =>
+      const preview = (previews ?? []).find(/** @param {any} item */ item =>
         item.previewId === previewId &&
         item.serviceId === baseService.id &&
         item.proxyOrigin === expectedProxyOrigin &&
@@ -194,15 +209,27 @@ function resolveBaseProxyTarget(routing, reqHost, previews = routing?.previews ?
   return { kind: 'invalid' };
 }
 
+/**
+ * @param {any} routing
+ * @param {string} reqHost
+ * @param {any[]} [previews]
+ * @returns {any}
+ */
 export function resolveProxyTarget(routing, reqHost, previews = routing?.previews ?? []) {
   const boardTarget = resolveBoardSubdomainTarget(routing, reqHost, previews, resolveBaseProxyTarget);
   if (boardTarget) return boardTarget;
   return resolveBaseProxyTarget(routing, reqHost, previews);
 }
 
+/**
+ * @param {any} data
+ * @param {any} runtime
+ * @param {any[]} [previews]
+ */
 export function frameSources(data, runtime, previews = runtime.previews ?? runtime.summary?.previews ?? []) {
+  /** @type {Set<string>} */
   const origins = new Set();
-  const direct = new Map(runtime.summary.services.filter(service => !service.proxy).map(service => [service.id, service.origin]));
+  const direct = new Map(runtime.summary.services.filter(/** @param {any} service */ service => !service.proxy).map(/** @param {any} service */ service => [service.id, service.origin]));
   for (const service of runtime.services.values()) if (service.proxyOrigin) origins.add(service.proxyOrigin);
   for (const preview of previews ?? []) if (preview?.proxyOrigin) origins.add(preview.proxyOrigin);
   for (const boardOrigin of collectBoardProxyOrigins(data.view?.scenes, runtime.services, previews)) {
@@ -220,13 +247,16 @@ export function frameSources(data, runtime, previews = runtime.previews ?? runti
   }).join(' ') || "'none'";
 }
 
+/** @param {Record<string, any>} headers */
 function cleanHeaders(headers) {
+  /** @type {Record<string, any>} */
   const result = { ...headers };
   const connection = String(headers.connection ?? '').split(',').map(value => value.trim().toLowerCase());
   for (const name of [...hopHeaders, ...connection]) delete result[name];
   return result;
 }
 
+/** @param {string} rawQuery @param {string} name */
 export function stripQueryParamRaw(rawQuery, name) {
   const qIndex = rawQuery?.indexOf('?') ?? -1;
   if (qIndex < 0) return rawQuery;
@@ -239,6 +269,15 @@ export function stripQueryParamRaw(rawQuery, name) {
   return kept.length ? prefix + '?' + kept.join('&') : prefix;
 }
 
+/**
+ * @param {any} request
+ * @param {any} service
+ * @param {any} target
+ * @param {boolean} upgrade
+ * @param {any} [options]
+ * @param {any} [identitySession]
+ * @param {any} [cookieHooks]
+ */
 function upstreamHeaders(request, service, target, upgrade, options = {}, identitySession = null, cookieHooks = null) {
   const { disableConditional = false, allowCompression = false } = typeof options === 'boolean'
     ? { disableConditional: options, allowCompression: false }
@@ -264,7 +303,7 @@ function upstreamHeaders(request, service, target, upgrade, options = {}, identi
   if (headers.origin === source) headers.origin = target.origin;
   if (typeof headers.referer === 'string') {
     const referer = URL.parse(headers.referer);
-    if (referer?.origin === source) {
+    if (referer && referer.origin === source) {
       headers.referer = target.origin + referer.pathname + stripQueryParamRaw(referer.search, '__miyoo_board') + referer.hash;
     }
   }
@@ -273,12 +312,18 @@ function upstreamHeaders(request, service, target, upgrade, options = {}, identi
   return applyIdentityToUpstreamHeaders(headers, identitySession, service, cookieHooks);
 }
 
+/** @param {any} request @param {any} service */
 function allowsWrite(request, service) {
   if (request.headers.origin !== service.proxyOrigin) return false;
   const fetchSite = request.headers['sec-fetch-site'];
   return fetchSite === undefined || fetchSite === 'same-origin';
 }
 
+/**
+ * @param {string} cookie
+ * @param {string | null | undefined} cookieDomain
+ * @param {{ secure?: boolean }} [options]
+ */
 export function rewriteSetCookie(cookie, cookieDomain, { secure = false } = {}) {
   if (typeof cookie !== 'string') return cookie;
   const parts = cookie.split(';');
@@ -310,6 +355,14 @@ export function rewriteSetCookie(cookie, cookieDomain, { secure = false } = {}) 
   return [nameValue, ...kept].join(';');
 }
 
+/**
+ * @param {any} response
+ * @param {any} target
+ * @param {string} path
+ * @param {any} service
+ * @param {any} policy
+ * @param {any} [filterSetCookies]
+ */
 function responseHeaders(response, target, path, service, policy, filterSetCookies = null) {
   const headers = cleanHeaders(response.headers);
   const removeFrame = policy?.stripFrameHeaders !== false;
@@ -340,6 +393,16 @@ function responseHeaders(response, target, path, service, policy, filterSetCooki
   return headers;
 }
 
+/**
+ * @param {any} request
+ * @param {any} target
+ * @param {any} service
+ * @param {string} [path]
+ * @param {boolean} [upgrade]
+ * @param {any} [options]
+ * @param {any} [identitySession]
+ * @param {any} [cookieHooks]
+ */
 function upstreamRequest(request, target, service, path = request.url, upgrade = false, options = {}, identitySession = null, cookieHooks = null) {
   const transport = target.protocol === 'https:' ? https : http;
   const lookupFn = service.upstreamType === 'remote' ? (service.allowPrivateTarget ? lookup : lookupPublicOnly) : lookupLoopback;
@@ -349,6 +412,7 @@ function upstreamRequest(request, target, service, path = request.url, upgrade =
   });
 }
 
+/** @param {any} service @returns {any} */
 function targetFor(service) {
   if (!service?.proxyOrigin) return null;
   if (service.upstreamType === 'static') return { static: true };
@@ -356,14 +420,23 @@ function targetFor(service) {
   return loopbackOrigin(service.origin);
 }
 
+/** @param {string | undefined | null} url */
 function requestPath(url) {
   return url?.startsWith('/') && !url.startsWith('//') && !/[\\#]/.test(url) ? url.split('?')[0] : null;
 }
 
+/** @param {Buffer} buffer @param {string} encoding */
 function decompressBody(buffer, encoding) {
-  return decompressResponseBody(buffer, encoding, { maxOutputLength: maxRewriteBytes, onUnknown: 'null' });
+  return decompressResponseBody(buffer, encoding, /** @type {any} */ ({ maxOutputLength: maxRewriteBytes, onUnknown: 'null' }));
 }
 
+/**
+ * @param {any} request
+ * @param {any} response
+ * @param {any} service
+ * @param {any} runtime
+ * @param {Record<string, any>} [boardContext]
+ */
 export function proxyRequest(request, response, service, runtime, boardContext = {}) {
   if (response.destroyed) return;
   const target = targetFor(service);
@@ -386,10 +459,12 @@ export function proxyRequest(request, response, service, runtime, boardContext =
   const isPc = Boolean(boardContext.isPc);
   const rewriteEnabled = service.safeAreaRewrite !== false && !isPc;
   const safeArea = boardContext.safeArea ?? { top: 0, right: 0, bottom: 0, left: 0 };
+  /** @param {any} [err] */
   const fail = err => sendProxyFailure({ err, request, response, service, target, upstreamPath, runtime, boardContext, safeArea, isPc, rewriteEnabled, injectBridge });
   const isGetOrHead = request.method === 'GET' || request.method === 'HEAD';
   const fetchDest = request.headers['sec-fetch-dest'] ?? '';
   const isDocumentOrStyleDest = fetchDest === 'document' || fetchDest === 'iframe' || (rewriteEnabled && fetchDest === 'style');
+  /** @param {any} [matchedRule] @param {string | null} [mockTag] */
   const forwardToUpstream = (matchedRule = null, mockTag = null) => {
     if (response.destroyed) return;
     const writeGate = readOnly ? null : (boardContext.checkWriteGate?.(pathname) ?? (allowsUpstreamWrite(service, pathname) ? null : { status: 403, code: 'UPSTREAM_WRITE_BLOCKED', message: '公网评审模式禁止向远程上游发送写请求' }));
@@ -415,7 +490,7 @@ export function proxyRequest(request, response, service, runtime, boardContext =
     request.on('error', () => upstream.destroy());
     upstream.on('response', async result => {
       try {
-        const status = result.statusCode;
+        const status = result.statusCode ?? 502;
         const upstreamEtag = typeof result.headers.etag === 'string' ? result.headers.etag.trim() : '';
         const observedCookieChange = result.headers['set-cookie']?.length ? (boardContext.recordSetCookies?.(result.headers['set-cookie']) ?? null) : null;
         const headers = responseHeaders(result, target, upstreamPath, service, runtime.policy, boardContext.filterSetCookies);
@@ -524,7 +599,7 @@ export function proxyRequest(request, response, service, runtime, boardContext =
         try {
           decoded = decompressBody(rawBuffer, encoding);
         } catch (error) {
-          if (error?.code === 'ERR_BUFFER_TOO_LARGE') boardContext.onOversized?.(service.id);
+          if (/** @type {any} */ (error)?.code === 'ERR_BUFFER_TOO_LARGE') boardContext.onOversized?.(service.id);
           decoded = null;
         }
         if (!decoded) {
@@ -604,13 +679,24 @@ export function proxyRequest(request, response, service, runtime, boardContext =
   forwardToUpstream();
 }
 
+/**
+ * @param {any} request
+ * @param {any} client
+ * @param {Buffer} head
+ * @param {any} service
+ * @param {any} policy
+ * @param {any} [identitySession]
+ * @param {any} [wsHooks]
+ */
 export function proxyUpgrade(request, client, head, service, policy, identitySession = null, wsHooks = null) {
   const target = targetFor(service);
   const pathname = requestPath(request.url);
   if (!target || target.static || !pathname || pathname === bridgePath || pathname === bindPath || pathname === AUTH_STATE_PATH || request.method !== 'GET' ||
       request.headers.upgrade?.toLowerCase() !== 'websocket' || !client || client.destroyed || client.readableEnded || !client.writable) return client?.destroy();
   const upstream = upstreamRequest(request, target, service, request.url, true, false, identitySession);
+  /** @type {any} */
   let peer;
+  /** @type {NodeJS.Timeout | undefined} */
   let handshakeTimer;
   const close = () => { clearTimeout(handshakeTimer); upstream.destroy(); peer?.destroy(); client.destroy(); };
   handshakeTimer = setTimeout(close, 15_000).unref();
@@ -619,7 +705,7 @@ export function proxyUpgrade(request, client, head, service, policy, identitySes
   upstream.on('response', response => {
     clearTimeout(handshakeTimer); response.destroy();
     if (client.destroyed) return close();
-    rejectUpgradeSocket(client, response.statusCode, 'Upgrade Rejected');
+    rejectUpgradeSocket(client, response.statusCode ?? 502, 'Upgrade Rejected');
   });
   upstream.on('upgrade', (response, socket, buffered) => {
     clearTimeout(handshakeTimer);

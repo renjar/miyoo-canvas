@@ -1,3 +1,4 @@
+// @ts-check
 export const ADMIN_PAGE_CSS = `
 :root {
   color-scheme: light dark;

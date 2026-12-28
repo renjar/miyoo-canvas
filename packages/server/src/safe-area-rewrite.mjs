@@ -1,3 +1,5 @@
+// @ts-check
+/** @type {Record<string, string>} */
 const safeAreaVars = {
   'safe-area-inset-top': '--miyoo-safe-top',
   'safe-area-inset-right': '--miyoo-safe-right',
@@ -5,6 +7,11 @@ const safeAreaVars = {
   'safe-area-inset-left': '--miyoo-safe-left',
 };
 
+/**
+ * @param {string} source
+ * @param {number} start
+ * @returns {number}
+ */
 function scanQuoted(source, start) {
   const quote = source[start];
   let index = start + 1;
@@ -16,6 +23,10 @@ function scanQuoted(source, start) {
   return source.length;
 }
 
+/**
+ * @param {string} css
+ * @returns {string}
+ */
 export function rewriteSafeAreaCss(css) {
   if (typeof css !== 'string' || !/(?:env|constant)\s*\(/i.test(css)) return css;
   let out = '';
@@ -84,6 +95,10 @@ export function rewriteSafeAreaCss(css) {
   return out;
 }
 
+/**
+ * @param {string} html
+ * @returns {string}
+ */
 export function rewriteSafeAreaHtml(html) {
   if (typeof html !== 'string' || !/(?:env|constant)\s*\(/i.test(html)) return html;
   const pattern = /<!--[\s\S]*?-->|<script\b(?:[^>"']|"[^"]*"|'[^']*')*>[\s\S]*?<\/script\s*>|<style\b(?:[^>"']|"[^"]*"|'[^']*')*>([\s\S]*?)<\/style\s*>|<([a-z][\w:-]*)((?:[^>"']|"[^"]*"|'[^']*')*)>/gi;

@@ -1,3 +1,4 @@
+// @ts-check
 import http from 'node:http';
 import https from 'node:https';
 import { lookup as dnsLookup } from 'node:dns';
@@ -35,6 +36,12 @@ const BLOCKED_HOSTNAMES = new Set([
 const BLOCKED_HOST_SUFFIXES = ['.localhost', '.local', '.internal', '.home.arpa'];
 
 export class SnapshotFetchError extends Error {
+  /**
+   * @param {number} status
+   * @param {string} message
+   * @param {Record<string, any>} [headers]
+   * @param {{ retryable?: boolean }} [options]
+   */
   constructor(status, message, headers, { retryable = false } = {}) {
     super(message);
     this.status = status;
@@ -43,6 +50,7 @@ export class SnapshotFetchError extends Error {
   }
 }
 
+/** @param {string} ip */
 function isBlockedIpv4(ip) {
   const parts = ip.split('.');
   if (parts.length !== 4) return true;
@@ -71,6 +79,7 @@ function isBlockedIpv4(ip) {
   return false;
 }
 
+/** @param {string} raw @returns {number[] | null} */
 export function parseIpv6Groups(raw) {
   let ip = raw.toLowerCase();
   if (ip.includes('%')) return null;
@@ -102,6 +111,7 @@ export function parseIpv6Groups(raw) {
   return groups;
 }
 
+/** @param {string} ip */
 function isBlockedIpv6(ip) {
   const g = parseIpv6Groups(ip);
   if (!g) return true;
@@ -120,6 +130,8 @@ function isBlockedIpv6(ip) {
 
 /**
  * Returns true if the given IPv4/IPv6 literal is non-global, reserved, or unparseable.
+ * @param {unknown} rawIp
+ * @returns {boolean}
  */
 export function isBlockedIp(rawIp) {
   if (typeof rawIp !== 'string' || !rawIp) return true;
@@ -132,6 +144,7 @@ export function isBlockedIp(rawIp) {
   return true;
 }
 
+/** @param {string} hostname */
 function isBlockedHostname(hostname) {
   const normalized = hostname.toLowerCase().replace(/\.+$/, '');
   if (!normalized) return true;
@@ -139,6 +152,7 @@ function isBlockedHostname(hostname) {
   return BLOCKED_HOST_SUFFIXES.some(suffix => normalized.endsWith(suffix));
 }
 
+/** @param {string} raw */
 function extractRawAuthorityHost(raw) {
   const match = /^[a-z][a-z0-9+.-]*:\/\/([^/?#]*)/i.exec(raw);
   if (!match) return null;
@@ -155,6 +169,8 @@ function extractRawAuthorityHost(raw) {
 
 /**
  * Strictly parse and validate an external http(s) URL (without performing DNS).
+ * @param {unknown} raw
+ * @param {{ allowedPorts?: Set<number> }} [options]
  */
 export function parseExternalUrl(raw, { allowedPorts = DEFAULT_ALLOWED_PORTS } = {}) {
   if (typeof raw !== 'string' || !raw || raw.length > MAX_URL_LENGTH || UNSAFE_URL_CHARS.test(raw)) {
@@ -186,6 +202,7 @@ export function parseExternalUrl(raw, { allowedPorts = DEFAULT_ALLOWED_PORTS } =
   return { url: parsed, hostname: unbracketed, port, ipKind };
 }
 
+/** @param {string} hostname @returns {Promise<Array<{ address: string, family: number }>>} */
 function defaultLookupAll(hostname) {
   return new Promise((resolve, reject) => {
     dnsLookup(hostname, { all: true, verbatim: true }, (error, addresses) => {
@@ -195,6 +212,11 @@ function defaultLookupAll(hostname) {
   });
 }
 
+/**
+ * @param {{ hostname: string, ipKind: number }} target
+ * @param {(hostname: string) => Promise<Array<{ address: string, family: number }>>} [lookupAll]
+ * @param {string} [noun]
+ */
 export async function resolvePinnedAddresses(target, lookupAll = defaultLookupAll, noun = '外链图片') {
   if (target.ipKind) {
     if (isBlockedIp(target.hostname)) throw new SnapshotFetchError(403, '禁止访问内网或受限地址');
@@ -223,10 +245,13 @@ export async function resolvePinnedAddresses(target, lookupAll = defaultLookupAl
   return validated;
 }
 
+/** @param {number} maxConcurrent @param {number} maxQueue @param {string} [noun] */
 export function createSemaphore(maxConcurrent, maxQueue, noun = '外链图片') {
   let active = 0;
+  /** @type {Array<{ resolve: (v?: any) => void, reject: (err: any) => void, signal?: AbortSignal | null, onAbort: (() => void) | null }>} */
   const queue = [];
 
+  /** @param {AbortSignal | null | undefined} [signal] */
   function acquire(signal) {
     if (signal?.aborted) return Promise.reject(new SnapshotFetchError(499, '请求已取消'));
     if (active < maxConcurrent) {
@@ -237,6 +262,7 @@ export function createSemaphore(maxConcurrent, maxQueue, noun = '外链图片') 
       return Promise.reject(new SnapshotFetchError(429, `${noun}请求并发已达上限`));
     }
     return new Promise((resolve, reject) => {
+      /** @type {{ resolve: (v?: any) => void, reject: (err: any) => void, signal?: AbortSignal | null, onAbort: (() => void) | null }} */
       const entry = { resolve, reject, signal, onAbort: null };
       if (signal) {
         entry.onAbort = () => {
@@ -252,7 +278,7 @@ export function createSemaphore(maxConcurrent, maxQueue, noun = '外链图片') 
 
   function release() {
     while (queue.length > 0) {
-      const next = queue.shift();
+      const next = /** @type {{ resolve: (v?: any) => void, reject: (err: any) => void, signal?: AbortSignal | null, onAbort: (() => void) | null }} */ (queue.shift());
       if (next.onAbort) next.signal?.removeEventListener('abort', next.onAbort);
       next.resolve();
       return;
@@ -263,6 +289,7 @@ export function createSemaphore(maxConcurrent, maxQueue, noun = '外链图片') 
   return { acquire, release };
 }
 
+/** @param {unknown} referer @param {string} origin @param {string | undefined} slug */
 function isValidSameOriginReferer(referer, origin, slug) {
   if (referer === undefined) return true;
   if (typeof referer !== 'string') return false;
@@ -276,7 +303,8 @@ function isValidSameOriginReferer(referer, origin, slug) {
   }
 }
 
-export async function readStrictJsonBody(request, { allowedKeys, validate } = {}) {
+/** @param {any} request @param {{ allowedKeys?: Set<string>, validate?: ((body: any) => void) | null }} [opts] */
+export async function readStrictJsonBody(request, { allowedKeys = new Set(), validate } = {}) {
   const mediaType = String(request.headers['content-type'] ?? '').split(';')[0].trim().toLowerCase();
   if (mediaType !== 'application/json') {
     throw new SnapshotFetchError(415, '请求 Content-Type 必须为 application/json');
@@ -317,6 +345,11 @@ export async function readStrictJsonBody(request, { allowedKeys, validate } = {}
   return parsed;
 }
 
+/**
+ * @param {any} request
+ * @param {string} origin
+ * @param {{ slug?: string, verifyPageToken?: any, noun?: string }} opts
+ */
 export function assertAuthorized(request, origin, { slug, verifyPageToken, noun = '外链图片' }) {
   if (request.method !== 'POST') {
     throw new SnapshotFetchError(405, '请求方法不受支持', { Allow: 'POST' });
@@ -352,13 +385,14 @@ export function assertAuthorized(request, origin, { slug, verifyPageToken, noun 
   }
 }
 
+/** @param {string} boardId @param {() => Promise<any>} load */
 export async function assertBoardInProject(boardId, load) {
   const { canvas, view, routing } = await load();
-  const board = (view ?? canvas)?.scenes?.find(item => item.id === boardId);
+  const board = (view ?? canvas)?.scenes?.find(/** @param {any} item */ item => item.id === boardId);
   if (!board || (board.source?.kind !== 'url' && board.source?.kind !== 'miniapp')) {
     throw new SnapshotFetchError(404, '未找到对应的画板');
   }
-  const services = new Map(routing.summary.services.map(service => [service.id, service]));
+  const services = new Map(routing.summary.services.map(/** @param {any} service */ service => [service.id, service]));
   const previews = routing.summary.previews ?? routing.previews ?? [];
   const source = liveSource(board, services, previews);
   if (!source || source.offline || !source.bridgeOrigin) {
@@ -366,6 +400,7 @@ export async function assertBoardInProject(boardId, load) {
   }
 }
 
+/** @param {string} encoding */
 function createBodyDecoder(encoding) {
   const options = { chunkSize: DECOMPRESS_CHUNK_SIZE };
   if (encoding === 'gzip' || encoding === 'x-gzip') return createGunzip(options);
@@ -374,9 +409,11 @@ function createBodyDecoder(encoding) {
   return null;
 }
 
+/** @param {Record<string, any>} params @returns {Promise<any>} */
 function fetchHop({ target, pinned, signal, maxBytes, createConnection, accept, classify, finalize, noun }) {
   return new Promise((resolve, reject) => {
     const transport = target.url.protocol === 'https:' ? https : http;
+    /** @param {string} _hostname @param {any} options @param {any} cb */
     const pinnedLookup = (_hostname, options, cb) => {
       const callback = typeof options === 'function' ? options : cb;
       if (options && typeof options === 'object' && options.all) {
@@ -408,7 +445,9 @@ function fetchHop({ target, pinned, signal, maxBytes, createConnection, accept, 
 
     let settled = false;
     let responseReceived = false;
+    /** @type {any[]} */
     const activeStreams = [];
+    /** @param {any} error */
     const fail = error => {
       if (settled) return;
       settled = true;
@@ -486,6 +525,7 @@ function fetchHop({ target, pinned, signal, maxBytes, createConnection, accept, 
         return;
       }
       const decoder = createBodyDecoder(encoding);
+      /** @type {import('node:stream').Readable} */
       let outputStream = res;
       res.on('error', () => {
         cleanup();
@@ -515,9 +555,10 @@ function fetchHop({ target, pinned, signal, maxBytes, createConnection, accept, 
         res.pipe(compressedLimiter).pipe(decoder);
         outputStream = decoder;
       }
+      /** @type {Buffer[]} */
       const chunks = [];
       let total = 0;
-      outputStream.on('data', chunk => {
+      outputStream.on('data', /** @param {Buffer} chunk */ chunk => {
         if (settled) return;
         total += chunk.length;
         if (total > maxBytes) {
@@ -551,6 +592,7 @@ function fetchHop({ target, pinned, signal, maxBytes, createConnection, accept, 
  * 创建外链抓取代理（鉴权 → 严格请求体 → 画板校验 → URL 校验 → 并发信号量 → 逐跳抓取）。
  * `selectProfile(body)` 按请求体选抓取档案 `{ kind, accept, maxBytes, classify(rawMime) → descriptor, finalize(bytes, descriptor) → mime }`，
  * classify / finalize 校验失败应抛 SnapshotFetchError(415)。`cache` 为可选的 `createExternalFetchCache()`，仅本地模式传入。
+ * @param {Record<string, any>} [options]
  */
 export function createExternalFetchProxy({
   noun,
@@ -568,6 +610,11 @@ export function createExternalFetchProxy({
 } = {}) {
   const semaphore = createSemaphore(maxConcurrent, maxQueue, noun);
 
+  /**
+   * @param {string} rawUrl
+   * @param {AbortSignal | undefined} signal
+   * @param {any} profile
+   */
   async function fetchResource(rawUrl, signal, profile) {
     let current = parseExternalUrl(rawUrl, { allowedPorts });
     if (!current) throw new SnapshotFetchError(403, `${noun}地址不受支持或被拒绝`);
@@ -577,6 +624,7 @@ export function createExternalFetchProxy({
         const timedOut = signal.reason === 'timeout';
         throw new SnapshotFetchError(timedOut ? 504 : 499, timedOut ? `${noun}请求超时` : '请求已取消');
       }
+      /** @type {any} */
       let outcome;
       let lastError;
       for (const pinned of pinnedList) {
@@ -609,6 +657,12 @@ export function createExternalFetchProxy({
     throw new SnapshotFetchError(502, `${noun}重定向次数过多`);
   }
 
+  /**
+   * @param {any} request
+   * @param {string} origin
+   * @param {() => Promise<any>} load
+   * @param {{ slug?: string, verifyPageToken?: any, response?: any }} [opts]
+   */
   async function handle(request, origin, load, { slug, verifyPageToken, response } = {}) {
     try {
       assertAuthorized(request, origin, { slug, verifyPageToken, noun });
