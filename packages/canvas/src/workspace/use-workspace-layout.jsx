@@ -9,9 +9,10 @@ import {
   closeRightTab,
   closeRightTabsByKind,
   computeResponsiveLayout,
-  createInitialRightPaneState,
+  extractMaxRightTabSeq,
   normalizeLeftBaseWidth,
   openRightTab,
+  readRightPaneState,
   readWorkspaceLayoutPrefs,
   renameRightTab,
   resolveRightTabWidth,
@@ -20,6 +21,7 @@ import {
   toggleRightPaneFullscreen,
   writeLeftCollapsedPref,
   writeLeftWidthPref,
+  writeRightPaneState,
   writeRightWidthsPref,
 } from './workspace-layout-model.mjs';
 
@@ -39,21 +41,34 @@ function readViewportWidth() {
  * - 不锁死：一键全屏画布、右栏铺满中右区全屏；
  * - 窄窗挤压保底：中栏画布最小 360px，优先自动收窄左栏为字号缩放窄条，再限制右栏最大宽度。
  */
-export function useWorkspaceLayout({ storage, rightPaneRegistry, drawerLayout = false }) {
+export function useWorkspaceLayout({ storage, rightPaneRegistry, drawerLayout = false, scope = 'default' }) {
   const prefs = useSyncExternalStore(
     subscribePreferences,
     getPreferencesSnapshot,
     getServerPreferencesSnapshot,
   );
   const fontScale = resolveFontScale(prefs?.fontSize);
+  const resolvedScope = typeof scope === 'string' && scope.trim() ? scope.trim() : 'default';
   const initialPrefs = useMemo(() => readWorkspaceLayoutPrefs(storage), [storage]);
   const [leftCollapsedPref, setLeftCollapsedPrefState] = useState(initialPrefs.leftCollapsed);
   const [leftWidthPref, setLeftWidthPrefState] = useState(initialPrefs.leftWidth);
   const [rightWidthsByKind, setRightWidthsByKind] = useState(initialPrefs.rightWidthsByKind);
   const [canvasFullscreen, setCanvasFullscreen] = useState(false);
-  const [rightPane, setRightPane] = useState(createInitialRightPaneState);
+  const [rightPane, setRightPane] = useState(() => readRightPaneState(storage, resolvedScope, rightPaneRegistry));
   const [viewportWidth, setViewportWidth] = useState(readViewportWidth);
-  const tabSeqRef = useRef(0);
+  const tabSeqRef = useRef(extractMaxRightTabSeq(rightPane.tabs));
+  const lastHydratedScopeRef = useRef(resolvedScope);
+
+  useEffect(() => {
+    if (lastHydratedScopeRef.current !== resolvedScope) {
+      lastHydratedScopeRef.current = resolvedScope;
+      const restored = readRightPaneState(storage, resolvedScope, rightPaneRegistry);
+      tabSeqRef.current = extractMaxRightTabSeq(restored.tabs);
+      setRightPane(restored);
+      return;
+    }
+    writeRightPaneState(storage, resolvedScope, rightPane);
+  }, [storage, resolvedScope, rightPane, rightPaneRegistry]);
 
   useEffect(() => {
     if (typeof window === 'undefined') return undefined;

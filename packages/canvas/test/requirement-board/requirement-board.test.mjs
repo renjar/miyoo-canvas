@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { loadBundledModule } from '../helpers/esbuild-test-helper.mjs';
+import { buildAndStop, canvasRoot, loadBundledModule } from '../helpers/esbuild-test-helper.mjs';
 import {
   buildBoardSavePayload,
   draftFromBoard,
@@ -268,4 +268,229 @@ test('requirement-board ui: 概览、数据看板、埋点与空态/有数状态
   assert.ok(createRequirementBoardSlotEntry({ isPublicReview: true, hasContent: true, onOpen: () => {} }));
   assert.equal(createRequirementBoardSlotEntry({ isPublicReview: false, hidden: true, hasContent: true, onOpen: () => {} }), null);
   assert.ok(createRequirementBoardSlotEntry({ isPublicReview: false, hidden: false, hasContent: false, onOpen: () => {} }));
+});
+
+test('requirement-board empty: 点击快捷芯片真实调用 onSubmitPrompt、无可用 Agent 时弹选择器暂存续发、失败就地报错', async () => {
+  const { REQUIREMENT_BOARD_PROMPTS } = await import('../../src/requirement-board/requirement-board-model.mjs');
+  const fakeKey = '__miyooReqBoardEmptyReact';
+  const createHookHarness = () => {
+    const slots = [];
+    let cursor = 0;
+    const sameDeps = (a, b) => Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((v, i) => Object.is(v, b[i]));
+    return {
+      api: {
+        useState(init) {
+          const i = cursor++;
+          if (!(i in slots)) slots[i] = typeof init === 'function' ? init() : init;
+          return [slots[i], next => { slots[i] = typeof next === 'function' ? next(slots[i]) : next; }];
+        },
+        useRef(init) {
+          const i = cursor++;
+          if (!(i in slots)) slots[i] = { current: init };
+          return slots[i];
+        },
+        useMemo(fn, deps) {
+          const i = cursor++;
+          if (!(i in slots) || !sameDeps(slots[i].deps, deps)) {
+            slots[i] = { value: fn(), deps };
+          }
+          return slots[i].value;
+        },
+        useCallback(fn, deps) {
+          const i = cursor++;
+          if (!(i in slots) || !sameDeps(slots[i].deps, deps)) {
+            slots[i] = { value: fn, deps };
+          }
+          return slots[i].value;
+        },
+        useEffect() {},
+        createElement: (type, props, ...children) => ({ type, props: props ?? {}, children }),
+        Fragment: Symbol.for('react.fragment'),
+      },
+      render(fn, props) {
+        cursor = 0;
+        return fn(props);
+      },
+    };
+  };
+
+  function findNode(node, predicate) {
+    if (!node || typeof node !== 'object') return null;
+    if (predicate(node)) return node;
+    const list = [];
+    if (Array.isArray(node.children)) list.push(...node.children);
+    if (Array.isArray(node.props?.children)) list.push(...node.props.children);
+    else if (node.props?.children) list.push(node.props.children);
+    for (const child of list) {
+      if (Array.isArray(child)) {
+        for (const item of child) {
+          const hit = findNode(item, predicate);
+          if (hit) return hit;
+        }
+      } else {
+        const hit = findNode(child, predicate);
+        if (hit) return hit;
+      }
+    }
+    return null;
+  }
+
+  const built = await buildAndStop({
+    absWorkingDir: canvasRoot,
+    entryPoints: ['src/requirement-board/requirement-board-empty.jsx'],
+    bundle: true,
+    write: false,
+    format: 'esm',
+    platform: 'node',
+    jsx: 'automatic',
+    plugins: [{
+      name: 'req-empty-mocks',
+      setup(plugin) {
+        plugin.onResolve({ filter: /\.css$/ }, args => ({ path: args.path, namespace: 'ignore-css' }));
+        plugin.onLoad({ filter: /.*/, namespace: 'ignore-css' }, () => ({ contents: '', loader: 'js' }));
+        plugin.onResolve({ filter: /^react$/ }, () => ({ path: 'mock-react', namespace: 'mock-react' }));
+        plugin.onLoad({ filter: /.*/, namespace: 'mock-react' }, () => ({
+          contents: `
+            const g = () => globalThis.${fakeKey};
+            export const useState = (...a) => g().useState(...a);
+            export const useRef = (...a) => g().useRef(...a);
+            export const useMemo = (...a) => g().useMemo(...a);
+            export const useCallback = (...a) => g().useCallback(...a);
+            export const useEffect = (...a) => g().useEffect(...a);
+            export const createElement = (...a) => g().createElement(...a);
+            export default { useState, useRef, useMemo, useCallback, useEffect, createElement };
+          `,
+          loader: 'js',
+        }));
+        plugin.onResolve({ filter: /^react\/jsx-runtime$/ }, () => ({ path: 'mock-jsx', namespace: 'mock-jsx' }));
+        plugin.onLoad({ filter: /.*/, namespace: 'mock-jsx' }, () => ({
+          contents: `
+            export const Fragment = Symbol.for('react.fragment');
+            export function jsx(type, props) { return { type, props: props ?? {}, children: [] }; }
+            export const jsxs = jsx;
+          `,
+          loader: 'js',
+        }));
+        plugin.onResolve({ filter: /companion-capsule$/ }, () => ({ path: 'mock-capsule', namespace: 'mock-capsule' }));
+        plugin.onLoad({ filter: /.*/, namespace: 'mock-capsule' }, () => ({
+          contents: 'export function CompanionCapsule(props) { return { type: "CompanionCapsule", props }; }',
+          loader: 'js',
+        }));
+        plugin.onResolve({ filter: /ui\/controls$/ }, () => ({ path: 'mock-controls', namespace: 'mock-controls' }));
+        plugin.onLoad({ filter: /.*/, namespace: 'mock-controls' }, () => ({
+          contents: 'export function Button(props) { return { type: "Button", props }; } export function IconButton(props) { return { type: "IconButton", props }; }',
+          loader: 'js',
+        }));
+        plugin.onResolve({ filter: /ui\/icons$/ }, () => ({ path: 'mock-icons', namespace: 'mock-icons' }));
+        plugin.onLoad({ filter: /.*/, namespace: 'mock-icons' }, () => ({
+          contents: 'export function Glyph() { return null; }',
+          loader: 'js',
+        }));
+        plugin.onResolve({ filter: /companion-stream-store\.mjs$/ }, () => ({ path: 'mock-store', namespace: 'mock-store' }));
+        plugin.onLoad({ filter: /.*/, namespace: 'mock-store' }, () => ({
+          contents: 'export const companionStreamStore = { getSnapshot: () => ({}), subscribe: () => () => {} };',
+          loader: 'js',
+        }));
+      },
+    }],
+  });
+
+  const dataUrl = `data:text/javascript;base64,${Buffer.from(built.outputFiles[0].text).toString('base64')}`;
+  const { RequirementBoardEmpty } = await import(dataUrl);
+
+  // 场景 1：有目标 Agent 时点击「从项目需求文档生成需求概览」真实调用 onSubmitPrompt 一次，且触发通知与已发送提示
+  {
+    const h = createHookHarness();
+    globalThis[fakeKey] = h.api;
+    const calls = [];
+    const notices = [];
+    const props = {
+      isPublicReview: false,
+      canCollaborateAgent: true,
+      agents: [],
+      targetAgent: { agentId: 'agent-1', displayName: 'Claude' },
+      sceneId: 'home',
+      onNotify: msg => notices.push(msg),
+      onSubmitPrompt: async payload => { calls.push(payload); return { ok: true }; },
+    };
+    let tree = h.render(RequirementBoardEmpty, props);
+    const overviewBtn = findNode(tree, n => n.props?.['data-testid'] === 'req-empty-chip-overview');
+    assert.ok(overviewBtn, '应渲染生成需求概览芯片');
+    await overviewBtn.props.onClick();
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].text, REQUIREMENT_BOARD_PROMPTS.generateOverview);
+    assert.equal(calls[0].targetAgentId, 'agent-1');
+    assert.deepEqual(calls[0].anchor, { kind: 'empty-scene', sceneId: 'home' });
+    assert.equal(notices.length, 1);
+    tree = h.render(RequirementBoardEmpty, props);
+    assert.ok(findNode(tree, n => n.props?.['data-testid'] === 'req-empty-submitted-hint'), '发送成功后应显示等待回写提示');
+  }
+
+  // 场景 2：无可用 Agent 但 launchState.available === true 时弹出选择器并暂存 prompt，选完会话后自动续发
+  {
+    const h = createHookHarness();
+    globalThis[fakeKey] = h.api;
+    const calls = [];
+    const props = {
+      isPublicReview: false,
+      canCollaborateAgent: true,
+      agents: [],
+      targetAgent: null,
+      launchState: { available: true, bots: [], agents: [{ id: 'claude', displayName: 'Claude' }] },
+      sceneId: ':overview',
+      onSubmitPrompt: async payload => { calls.push(payload); return { ok: true }; },
+    };
+    let tree = h.render(RequirementBoardEmpty, props);
+    const overviewBtn = findNode(tree, n => n.props?.['data-testid'] === 'req-empty-chip-overview');
+    await overviewBtn.props.onClick();
+    assert.equal(calls.length, 0, '无目标 Agent 时不应直接发送');
+
+    tree = h.render(RequirementBoardEmpty, props);
+    const capsule = findNode(tree, n => n.props?.activeDraftId === 'requirement-board-empty');
+    assert.equal(capsule.props.agentPickerOpen, true, '应自动弹出 Agent 选择器');
+    assert.equal(capsule.props.agentPickerView, 'create', '无在线 Bot 与会话时应打开 create 视图');
+    assert.equal(capsule.props.hasPendingSubmit, true, '应标记存在待续发 prompt');
+
+    capsule.props.onSelectSession({ agentId: 'session-42', displayName: '新会话' });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(calls.length, 1, '选完会话后应自动续发暂存的 prompt');
+    assert.equal(calls[0].text, REQUIREMENT_BOARD_PROMPTS.generateOverview);
+    assert.equal(calls[0].targetAgentId, 'session-42');
+  }
+
+  // 场景 3：onSubmitPrompt 返回失败时就地展示错误信息，不静默吞错
+  {
+    const h = createHookHarness();
+    globalThis[fakeKey] = h.api;
+    const props = {
+      isPublicReview: false,
+      canCollaborateAgent: true,
+      agents: [],
+      targetAgent: { agentId: 'agent-err', displayName: 'Claude' },
+      onSubmitPrompt: async () => ({ ok: false, message: '会话已断开', code: 'SESSION_OFFLINE' }),
+    };
+    let tree = h.render(RequirementBoardEmpty, props);
+    const metricsBtn = findNode(tree, n => n.props?.['data-testid'] === 'req-empty-chip-metrics');
+    await metricsBtn.props.onClick();
+    tree = h.render(RequirementBoardEmpty, props);
+    const capsule = findNode(tree, n => n.props?.activeDraftId === 'requirement-board-empty');
+    assert.equal(capsule.props.submitError, '会话已断开');
+    assert.equal(capsule.props.submitErrorCode, 'SESSION_OFFLINE');
+    assert.equal(findNode(tree, n => n.props?.['data-testid'] === 'req-empty-submitted-hint'), null);
+  }
+
+  delete globalThis[fakeKey];
+});
+
+test('resolveSubmitOutcome: 传入函数回调时直接抛 TypeError 杜绝静默吞错', async () => {
+  const { resolveSubmitOutcome } = await loadBundledModule('src/agents/companion-inline-error.jsx');
+  assert.throws(
+    () => resolveSubmitOutcome(() => ({ ok: true })),
+    err => err instanceof TypeError && err.message.includes('resolveSubmitOutcome'),
+  );
+  assert.deepEqual(resolveSubmitOutcome({ ok: true }), { ok: true, message: '', code: null });
+  assert.deepEqual(
+    resolveSubmitOutcome({ ok: false, message: '失败', code: 'E_FAIL' }),
+    { ok: false, message: '失败', code: 'E_FAIL' },
+  );
 });
