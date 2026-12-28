@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { formatErrorMessage } from '@miyoo/schema/errors';
 import {
   clearSessionProtocolSent,
   hasSessionProtocolSent,
@@ -33,6 +34,7 @@ import {
   enqueueQueuedDirectDelivery,
   resumePendingDirectWaitsForProject,
 } from './orca-direct.mjs';
+import { redactHeadersAndSecrets } from './public-proxy-policy.mjs';
 import { allocateBatchTurnId, persistInitialRunningTurn } from './thread-store.mjs';
 import {
   computeReminderThrottleState,
@@ -43,6 +45,11 @@ import {
   resolveDispatchPlan,
   resolveDispatchRouting,
 } from './wakeup-message.mjs';
+
+function logDeliveryError(scope, error) {
+  console.warn(`[miyoo-changes-delivery] ${scope}: ${redactHeadersAndSecrets(formatErrorMessage(error))}`);
+}
+const catchDelivery = (scope, fallback) => error => { logDeliveryError(scope, error); return fallback; };
 
 export const DEFAULT_INFLIGHT_LEASE_MS = 30000;
 export const DEFAULT_MERGE_MAX_AGE_MS = 10 * 60 * 1000;
@@ -124,23 +131,26 @@ export function createChangesDelivery(deps) {
     assertProjectMatches(body.projectId, projectId);
     const [profile, deliveries, preCanvasRes] = await Promise.all([
       readSafeProfile({ projectReal, profileDir, projectId }),
-      readAllDeliveryReceipts({ projectDir: projectReal, profileDir }).catch(() => ({})),
+      readAllDeliveryReceipts({ projectDir: projectReal, profileDir }).catch(catchDelivery('notifyChanges-readAllReceipts', {})),
       readOptionalDoc(canvasFile),
     ]);
     if (profileDir && preCanvasRes?.data) {
-      await pruneOrphanGroupBindings({ projectDir: projectReal, profileDir, projectId, canvas: preCanvasRes.data }).catch(() => {});
+      await pruneOrphanGroupBindings({ projectDir: projectReal, profileDir, projectId, canvas: preCanvasRes.data })
+        .catch(catchDelivery('notifyChanges-pruneOrphanGroupBindings', undefined));
     }
     const agentSessions = profileDir
-      ? await readAgentSessions({ projectDir: projectReal, profileDir, projectId }).catch(() => null)
+      ? await readAgentSessions({ projectDir: projectReal, profileDir, projectId }).catch(catchDelivery('notifyChanges-readAgentSessions', null))
       : null;
     const botLifecycleState = profileDir
-      ? await readBotLifecycleState({ projectDir: projectReal, profileDir, projectId }).catch(() => null)
+      ? await readBotLifecycleState({ projectDir: projectReal, profileDir, projectId }).catch(catchDelivery('notifyChanges-readBotLifecycleState', null))
       : null;
     const adapter = resolveHostAdapter(hostAdapter);
     const availableBots = _availableBots !== undefined
       ? _availableBots
       : (adapter.canListBots && adapter.canSendToBot
-          ? await adapter.listBots({ force: false }).then(r => (r?.ok && Array.isArray(r.bots) ? r.bots : null)).catch(() => null)
+          ? await adapter.listBots({ force: false })
+              .then(r => (r?.ok && Array.isArray(r.bots) ? r.bots : null))
+              .catch(catchDelivery('notifyChanges-listBots', null))
           : null);
 
     if (body.serviceId !== undefined && body.serviceId !== null && (typeof body.serviceId !== 'string' || !projectIdPattern.test(body.serviceId))) {
@@ -235,16 +245,7 @@ export function createChangesDelivery(deps) {
       }
     }
 
-    let preparedBatch = null;
-    let mergedResult = null;
-    let routing = null;
-    let messageText = '';
-    let textHash = '';
-    let directQueued = false;
-    let usedProtocolSent = false;
-    let isReminderSend = false;
     const batchId = `batch-${randomUUID().slice(0, 12)}`;
-    let queuedResult = null;
     const preflightCache = new Map();
 
     await prefetchQueuedTargetPreflight({
@@ -276,21 +277,21 @@ export function createChangesDelivery(deps) {
     let directReservedSessionId = null;
     try {
       for (let attempt = 0; attempt < 2; attempt += 1) {
-        let needsPreflightRouting = null;
         lockResult = await lockBatchInFlightMutation({
           changesFile,
           annotationsFile,
           projectId,
           batchId,
+          pure: true,
           mutator: async current => {
-            mergedResult = null;
-            queuedResult = null;
-            preparedBatch = null;
             const [annotationsRes, canvasRes, latestDeliveries] = await Promise.all([
               readOptionalDoc(annotationsFile),
               readOptionalDoc(canvasFile),
               profileDir
-                ? readAllDeliveryReceipts({ projectDir: projectReal, profileDir }).catch(() => deliveries)
+                ? readAllDeliveryReceipts({ projectDir: projectReal, profileDir }).catch(error => {
+                    logDeliveryError('notifyChanges-latestReceipts', error);
+                    return deliveries;
+                  })
                 : Promise.resolve(deliveries),
             ]);
             const canvas = canvasRes?.data ?? null;
@@ -325,7 +326,7 @@ export function createChangesDelivery(deps) {
               reject(422, 'EMPTY_DELIVERY', '当前没有需要通知的新增修改或新补评');
             }
 
-            routing = resolveDispatchRouting({
+            let routing = resolveDispatchRouting({
               profile,
               projectId,
               items: deliverable,
@@ -347,10 +348,9 @@ export function createChangesDelivery(deps) {
             assertHostAdapterSupported(routing, hostAdapter);
             const isDirect = routing.connectionMode === 'orca-direct';
             const isBotTarget = routing.kind === 'bot';
-            usedProtocolSent = isBotTarget
+            const usedProtocolSent = isBotTarget
               ? hasBotProtocolSent(botLifecycleState, routing)
               : hasSessionProtocolSent(agentSessions, routing.sessionId);
-            directQueued = false;
 
             const isBatchRead = targetBatchId => (
               Boolean(latestDeliveries?.[targetBatchId]?.readAt)
@@ -403,8 +403,7 @@ export function createChangesDelivery(deps) {
             const targetCacheKey = adapter.getTargetCacheKey(routing);
             const needsPreflight = Boolean((mergeCandidate || pendingNotifiedBatches.length > 0) && adapter.canInspectTarget && targetCacheKey);
             if (needsPreflight && !preflightCache.has(targetCacheKey)) {
-              needsPreflightRouting = routing;
-              return current;
+              return { abort: true, decision: { needsPreflightRouting: routing } };
             }
             const preflight = needsPreflight ? (preflightCache.get(targetCacheKey) ?? null) : null;
             if (mergeCandidate && preflight && !preflight.ok) mergeCandidate = null;
@@ -448,22 +447,35 @@ export function createChangesDelivery(deps) {
                 updatedAt: now,
               };
               const targetIds = new Set(deliverable.map(item => item.id));
-              mergedResult = { batch: mergedBatch, annotations, sendIdleReminder: shouldSendIdleReminder };
               return {
-                ...synced,
-                items: synced.items.map(item => (
-                  targetIds.has(item.id)
-                    ? {
-                        ...item,
-                        status: CHANGE_STATUS.NOTIFIED,
-                        activeBatchId: mergedBatch.batchId,
-                        pendingDeliveredRevision: item.revision ?? 1,
-                        hasUnverifiedFollowUp: false,
-                        updatedAt: now,
-                      }
-                    : item
-                )),
-                batches: synced.batches.map(b => (b.batchId === mergedBatch.batchId ? mergedBatch : b)),
+                nextDoc: {
+                  ...synced,
+                  items: synced.items.map(item => (
+                    targetIds.has(item.id)
+                      ? {
+                          ...item,
+                          status: CHANGE_STATUS.NOTIFIED,
+                          activeBatchId: mergedBatch.batchId,
+                          pendingDeliveredRevision: item.revision ?? 1,
+                          hasUnverifiedFollowUp: false,
+                          updatedAt: now,
+                        }
+                      : item
+                  )),
+                  batches: synced.batches.map(b => (b.batchId === mergedBatch.batchId ? mergedBatch : b)),
+                },
+                decision: {
+                  needsPreflightRouting: null,
+                  routing,
+                  usedProtocolSent,
+                  directQueued: false,
+                  isReminderSend: false,
+                  messageText: '',
+                  textHash: '',
+                  preparedBatch: null,
+                  queuedResult: null,
+                  mergedResult: { batch: mergedBatch, annotations, sendIdleReminder: shouldSendIdleReminder },
+                },
               };
             }
 
@@ -480,8 +492,8 @@ export function createChangesDelivery(deps) {
             const queueOnly = isDirect
               ? hasActiveDirect
               : (pendingNotifiedBatches.length > 0 && !shouldSendIdleReminder && (!preflight || preflight.ok));
-            directQueued = Boolean(isDirect && hasActiveDirect);
-            isReminderSend = !isDirect && shouldSendIdleReminder && pendingNotifiedBatches.length > 0;
+            const directQueued = Boolean(isDirect && hasActiveDirect);
+            const isReminderSend = !isDirect && shouldSendIdleReminder && pendingNotifiedBatches.length > 0;
             const reminderItems = isReminderSend
               ? [...pendingNotifiedBatches.flatMap(b => b.frozenItems ?? []), ...frozenItems]
               : frozenItems;
@@ -489,7 +501,7 @@ export function createChangesDelivery(deps) {
             const botInfo = isBotTarget
               ? { id: routing.botId ?? null, botId: routing.botId ?? null, host: routing.host, name: routing.agentLabel, targetAddress: routing.targetAddress ?? null }
               : null;
-            messageText = (queueOnly && !directQueued)
+            const messageText = (queueOnly && !directQueued)
               ? ''
               : formatWakeupBatchMessage({
                   projectName: profile?.name ?? null,
@@ -505,13 +517,13 @@ export function createChangesDelivery(deps) {
                   hostAdapter,
                   cropPathById,
                 });
-            textHash = hashDeliveryText(messageText);
+            const textHash = hashDeliveryText(messageText);
 
             const targetIds = new Set(deliverable.map(item => item.id));
             const sceneIds = Array.from(new Set(deliverable.map(item => item.sceneId)));
             const leaseExpiresAt = queueOnly ? null : new Date((Date.parse(now) || Date.now()) + leaseMs).toISOString();
             const batchTurnId = allocateBatchTurnId(batchId);
-            preparedBatch = {
+            const preparedBatch = {
               batchId,
               turnId: batchTurnId,
               projectId,
@@ -544,28 +556,40 @@ export function createChangesDelivery(deps) {
               reportedAt: null,
               frozenItems,
             };
-            if (queueOnly) {
-              queuedResult = { batch: preparedBatch, annotations };
-            }
 
             return {
-              ...synced,
-              items: synced.items.map(item => (
-                targetIds.has(item.id)
-                  ? {
-                      ...item,
-                      status: CHANGE_STATUS.NOTIFIED,
-                      activeBatchId: batchId,
-                      pendingDeliveredRevision: item.revision ?? 1,
-                      hasUnverifiedFollowUp: false,
-                      updatedAt: now,
-                    }
-                  : item
-              )),
-              batches: [...synced.batches, preparedBatch],
+              nextDoc: {
+                ...synced,
+                items: synced.items.map(item => (
+                  targetIds.has(item.id)
+                    ? {
+                        ...item,
+                        status: CHANGE_STATUS.NOTIFIED,
+                        activeBatchId: batchId,
+                        pendingDeliveredRevision: item.revision ?? 1,
+                        hasUnverifiedFollowUp: false,
+                        updatedAt: now,
+                      }
+                    : item
+                )),
+                batches: [...synced.batches, preparedBatch],
+              },
+              decision: {
+                needsPreflightRouting: null,
+                routing,
+                usedProtocolSent,
+                directQueued,
+                isReminderSend,
+                messageText,
+                textHash,
+                preparedBatch,
+                queuedResult: queueOnly ? { batch: preparedBatch, annotations } : null,
+                mergedResult: null,
+              },
             };
           },
         });
+        const needsPreflightRouting = lockResult.decision?.needsPreflightRouting ?? null;
         if (!needsPreflightRouting || attempt === 1) break;
         await getCachedPreflight(adapter, needsPreflightRouting, preflightCache, sanitizeOrcaErrorMessage);
       }
@@ -575,6 +599,8 @@ export function createChangesDelivery(deps) {
       }
       throw error;
     }
+
+    const { preparedBatch, mergedResult, queuedResult, routing, messageText, textHash, directQueued, usedProtocolSent, isReminderSend } = lockResult.decision;
 
     await persistInitialRunningTurn({ projectDir: projectReal, profileDir, projectId, batch: (mergedResult ?? queuedResult)?.batch ?? preparedBatch, routing, now });
 
@@ -603,49 +629,33 @@ export function createChangesDelivery(deps) {
           bot: isReminderBot ? { id: routing.botId ?? null, botId: routing.botId ?? null, host: routing.host, name: routing.agentLabel, targetAddress: routing.targetAddress ?? null } : null,
           hostAdapter,
         });
-        const sent = await adapter.sendToTarget(routing, { text: reminderText, retryRequestId: null }).catch(() => null);
+        const sent = await adapter.sendToTarget(routing, { text: reminderText, retryRequestId: null })
+          .catch(error => { logDeliveryError('notifyChanges-sendIdleReminder', error); return null; });
         if (sent?.ok) {
           wakeupSkipped = false;
           if (isReminderBot && !usedProtocolSent) {
-            await markBotProtocolSent({ projectDir: projectReal, profileDir, projectId, bot: routing }).catch(() => {});
+            await markBotProtocolSent({ projectDir: projectReal, profileDir, projectId, bot: routing })
+              .catch(error => logDeliveryError('notifyChanges-markBotProtocolSent', error));
           } else if (routing.connectionMode !== 'orca-direct' && !usedProtocolSent && routing.sessionId) {
-            await markSessionProtocolSent({ projectDir: projectReal, profileDir, projectId, sessionId: routing.sessionId, now }).catch(() => {});
+            await markSessionProtocolSent({ projectDir: projectReal, profileDir, projectId, sessionId: routing.sessionId, now })
+              .catch(error => logDeliveryError('notifyChanges-markSessionProtocolSent', error));
           }
         }
       }
       if (directQueued) {
         enqueueQueuedDirectDelivery({
-          directManager,
-          projectReal,
-          profileDir,
-          projectId,
-          changesFile,
-          annotationsFile,
-          batchId: targetBatch.batchId,
-          routing,
-          messageText,
-          textHash,
-          payloadHash: targetBatch.payloadHash,
-          caller,
-          adapter,
-          onMutated,
-          presenceHub,
-          onDirectSettled,
-          hasActiveSseClients,
-          onObserverUpdate,
-          onSessionReplaced,
+          directManager, projectReal, profileDir, projectId, changesFile, annotationsFile,
+          batchId: targetBatch.batchId, routing, messageText, textHash, payloadHash: targetBatch.payloadHash,
+          caller, adapter, onMutated, presenceHub, onDirectSettled, hasActiveSseClients, onObserverUpdate, onSessionReplaced,
           sceneGroupId: routing.groupId ?? null,
-          retryAtomicChanges,
-          readOptionalDoc,
-          syncCommentResolutions,
-          restoreItemFromNotSentBatch,
-          readDeliveryReceipt,
-          saveDeliveryReceipt,
-          onFenced: () => clearSessionProtocolSent({ projectDir: projectReal, profileDir, projectId, sessionId: routing.sessionId }).catch(() => {}),
+          retryAtomicChanges, readOptionalDoc, syncCommentResolutions, restoreItemFromNotSentBatch, readDeliveryReceipt, saveDeliveryReceipt,
+          onFenced: () => clearSessionProtocolSent({ projectDir: projectReal, profileDir, projectId, sessionId: routing.sessionId })
+            .catch(error => logDeliveryError('notifyChanges-clearSessionProtocolSent', error)),
         });
       }
       const existingReceipt = deliveries?.[targetBatch.batchId]
-        ?? await readDeliveryReceipt({ projectDir: projectReal, profileDir, batchId: targetBatch.batchId }).catch(() => null);
+        ?? await readDeliveryReceipt({ projectDir: projectReal, profileDir, batchId: targetBatch.batchId })
+          .catch(error => { logDeliveryError('notifyChanges-readReceipt', error); return null; });
       if (existingReceipt || queuedResult) {
         await saveDeliveryReceipt({
           projectDir: projectReal, profileDir, projectId,
@@ -653,10 +663,11 @@ export function createChangesDelivery(deps) {
             ...(existingReceipt ?? { batchId: targetBatch.batchId, caller, ...adapter.buildReceiptTarget(routing), sceneGroupId: routing.groupId ?? null, agentId: routing.agentId ?? null, itemId: targetBatch.frozenItems?.[0]?.id ?? null, requestId: null, state: 'notified', createdAt: now }),
             turnId: targetBatch.turnId ?? existingReceipt?.turnId ?? null, payloadHash: targetBatch.payloadHash, updatedAt: now,
           },
-        }).catch(() => {});
+        }).catch(error => logDeliveryError('notifyChanges-saveReceipt', error));
       }
       const hydratedItems = hydrateItemsForView(lockResult.data, targetAnnotations, { connectedAgents });
-      const updatedDeliveries = await readAllDeliveryReceipts({ projectDir: projectReal, profileDir }).catch(() => deliveries);
+      const updatedDeliveries = await readAllDeliveryReceipts({ projectDir: projectReal, profileDir })
+        .catch(error => { logDeliveryError('notifyChanges-updatedDeliveries', error); return deliveries; });
       const boardOwners = derivePersistedBoardOwners({ doc: lockResult.data, deliveries: updatedDeliveries, hostAdapter });
       if (!directQueued) {
         applyNotifiedBatchPresence({
@@ -702,7 +713,7 @@ export function createChangesDelivery(deps) {
         bot: botInfo,
         serverName: DEFAULT_BOT_MCP_SERVER_NAME,
         miyooHomeDir,
-      }).catch(() => {});
+      }).catch(error => logDeliveryError('notifyChanges-ensureBotToolsOnce', error));
       await createBotCheckpoint({
         projectDir: projectReal,
         profileDir,
@@ -711,7 +722,7 @@ export function createChangesDelivery(deps) {
         bot: botInfo,
         hostAdapter: adapter,
         now,
-      }).catch(() => {});
+      }).catch(error => logDeliveryError('notifyChanges-createBotCheckpoint', error));
     }
 
     return executeHostDeliveryAndSettle({
@@ -772,7 +783,8 @@ export function createChangesDelivery(deps) {
     return resumePendingDirectWaitsForProject({
       projectReal, profileDir, projectId, changesFile, annotationsFile, adapter: resolveHostAdapter(hostAdapter), directManager, onMutated, presenceHub, onDirectSettled, hasActiveSseClients, onObserverUpdate, onSessionReplaced,
       readOptionalDoc, readAllDeliveryReceipts, retryAtomicChanges, syncCommentResolutions, restoreItemFromNotSentBatch, readDeliveryReceipt, saveDeliveryReceipt,
-      onFencedForSession: sessionId => clearSessionProtocolSent({ projectDir: projectReal, profileDir, projectId, sessionId }).catch(() => {}),
+      onFencedForSession: sessionId => clearSessionProtocolSent({ projectDir: projectReal, profileDir, projectId, sessionId })
+        .catch(error => logDeliveryError('resumePendingDirectWaits-clearSessionProtocolSent', error)),
     });
   };
 

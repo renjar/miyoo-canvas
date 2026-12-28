@@ -1,10 +1,16 @@
+import { disposeQuietly, formatErrorMessage } from '@miyoo/schema/errors';
 import { readAgentSessions } from './agent-sessions.mjs';
 import { applyBatchPresence, deriveBatchPresence, PRESENCE_MAX_TTL_MS } from './presence.mjs';
+import { redactHeadersAndSecrets } from './public-proxy-policy.mjs';
 import {
   isRecoverableSessionOfflineError,
   listThreadTurns,
   silentResumeOrcaSession,
 } from './thread-store.mjs';
+
+function logQueueError(scope, error) {
+  console.warn(`[miyoo-orca-direct-queue] ${scope}: ${redactHeadersAndSecrets(formatErrorMessage(error))}`);
+}
 
 export function applyNotifiedBatchPresenceHelper({ presenceHub, doc, batch, connectedAgents = [], accepted = false, BATCH_STATUS, CHANGE_STATUS }) {
   const canShowThinking = batch?.status === BATCH_STATUS.NOTIFIED
@@ -39,7 +45,9 @@ export function applyNotifiedBatchPresenceHelper({ presenceHub, doc, batch, conn
       action: 'thinking',
       ttlMs: PRESENCE_MAX_TTL_MS,
     });
-  } catch {}
+  } catch (error) {
+    logQueueError('applyNotifiedBatchPresence', error);
+  }
 }
 
 export function settleDirectPresence({ presenceHub, agentId, doc }) {
@@ -48,7 +56,7 @@ export function settleDirectPresence({ presenceHub, agentId, doc }) {
   const nextActive = batches.find(entry => entry?.agentId === agentId && entry.status === 'acked')
     ?? batches.find(entry => entry?.agentId === agentId && entry.status === 'notified');
   if (!nextActive) {
-    try { presenceHub.removeIfPresent?.(agentId); } catch {}
+    disposeQuietly(() => presenceHub.removeIfPresent?.(agentId), error => logQueueError('settleDirectPresence-remove', error));
     return;
   }
   const live = presenceHub.snapshot?.()?.agents?.find(agent => agent?.agentId === agentId);
@@ -67,10 +75,10 @@ export function settleDirectPresence({ presenceHub, agentId, doc }) {
     action: nextActive.status === 'acked' ? 'editing' : 'thinking',
   });
   if (derived.mode === 'active') {
-    try { presenceHub.upsert?.(derived.payload); } catch {}
+    disposeQuietly(() => presenceHub.upsert?.(derived.payload), error => logQueueError('settleDirectPresence-upsert', error));
     return;
   }
-  try { presenceHub.removeIfPresent?.(agentId); } catch {}
+  disposeQuietly(() => presenceHub.removeIfPresent?.(agentId), error => logQueueError('settleDirectPresence-remove-idle', error));
 }
 
 export function aggregateSplitNotifyResults(results, projectId) {
@@ -133,7 +141,10 @@ export async function resumePendingDirectWaitsForProject({
   if (!profileDir || !directManager || !adapter?.canWaitForRequest) return { resumedBatchIds: [] };
   const [changesRes, deliveries] = await Promise.all([
     readOptionalDoc(changesFile),
-    readAllDeliveryReceipts({ projectDir: projectReal, profileDir }).catch(() => ({})),
+    readAllDeliveryReceipts({ projectDir: projectReal, profileDir }).catch(error => {
+      logQueueError('resumePendingDirectWaits-receipts', error);
+      return {};
+    }),
   ]);
   const doc = changesRes?.data;
   if (!doc || (doc.projectId && doc.projectId !== projectId)) return { resumedBatchIds: [] };
@@ -197,9 +208,15 @@ export async function trySilentResumeDirectTarget({
   if (!adapter || typeof adapter.launchSession !== 'function' || !routing?.sessionId) {
     return { ok: false, reason: 'launch_unavailable' };
   }
-  const sessDoc = await readAgentSessions({ projectDir: projectReal, profileDir, projectId }).catch(() => null);
+  const sessDoc = await readAgentSessions({ projectDir: projectReal, profileDir, projectId }).catch(error => {
+    logQueueError('trySilentResume-readAgentSessions', error);
+    return null;
+  });
   const oldSession = sessDoc?.sessions?.[routing.sessionId] ?? { sessionId: routing.sessionId, provider: 'claude' };
-  const recentTurns = await listThreadTurns({ projectDir: projectReal, profileDir, sessionId: routing.sessionId, limit: 3 }).catch(() => []);
+  const recentTurns = await listThreadTurns({ projectDir: projectReal, profileDir, sessionId: routing.sessionId, limit: 3 }).catch(error => {
+    logQueueError('trySilentResume-listThreadTurns', error);
+    return [];
+  });
   const resumed = await silentResumeOrcaSession({
     adapter,
     projectDir: projectReal,
@@ -332,7 +349,10 @@ export function enqueueQueuedDirectDelivery({
     batchId,
     run: async signal => {
       if (signal?.aborted) return;
-      const curDoc = await readOptionalDoc(changesFile).catch(() => null);
+      const curDoc = await readOptionalDoc(changesFile).catch(error => {
+        logQueueError('queuedDelivery-readOptionalDoc', error);
+        return null;
+      });
       const curBatch = curDoc?.data?.batches?.find(b => b.batchId === batchId);
       if (!curBatch || curBatch.status !== 'notified' || curBatch.hasHostReceipt) return;
 
@@ -341,7 +361,10 @@ export function enqueueQueuedDirectDelivery({
         sessionId: routing.sessionId,
         environment: routing.environment ?? null,
         signal,
-      }).catch(() => null);
+      }).catch(error => {
+        logQueueError('queuedDelivery-captureCursor', error);
+        return null;
+      });
 
       let activeRouting = routing;
       let sendRes;
@@ -381,7 +404,7 @@ export function enqueueQueuedDirectDelivery({
               ? { ...b, agentId: activeRouting.agentId, hasHostReceipt: true, sendingAt: nowIso, updatedAt: nowIso }
               : b)),
           }),
-        }).catch(() => {});
+        }).catch(error => logQueueError('queuedDelivery-markHasHostReceipt', error));
         await saveDeliveryReceipt({
           projectDir: projectReal,
           profileDir,
@@ -403,7 +426,7 @@ export function enqueueQueuedDirectDelivery({
             createdAt: nowIso,
             updatedAt: nowIso,
           },
-        }).catch(() => {});
+        }).catch(error => logQueueError('queuedDelivery-saveReceipt', error));
         onMutated?.();
         await directManager.executeWaitAndSettle({
           projectReal,
@@ -440,46 +463,54 @@ export function enqueueQueuedDirectDelivery({
       }
 
       const failMsg = sendRes?.message || '排队直发发送失败，修改已退回「待发送」';
-      let failedAgentId = null;
-      let failedDoc = null;
-      const savedFailed = await retryAtomicChanges({
-        changesFile,
-        projectId,
-        mutator: current => {
-          failedAgentId = null;
-          failedDoc = null;
-          const b = (current.batches ?? []).find(entry => entry.batchId === batchId);
-          if (!b || b.status !== 'notified') return current;
-          failedAgentId = b.agentId ?? null;
-          failedDoc = {
-            ...current,
-            items: (current.items ?? []).map(item => (
-              item.activeBatchId === batchId ? restoreItemFromNotSentBatch(item, nowIso) : item
-            )),
-            batches: (current.batches ?? []).map(entry => (entry.batchId === batchId
-              ? {
-                  ...entry,
-                  status: 'delivery_failed',
-                  deliveryState: 'failed_not_sent',
-                  errorReason: sendRes?.reason ?? 'delivery_failed',
-                  errorMessage: failMsg,
-                  updatedAt: nowIso,
-                }
-              : entry)),
-          };
-          return failedDoc;
-        },
-      }).catch(() => null);
-      onMutated?.();
-      if (failedAgentId) {
-        settleDirectPresence({
-          presenceHub,
-          agentId: failedAgentId,
-          doc: savedFailed?.data ?? failedDoc,
+      let persistedFailed = null;
+      try {
+        let attemptAgentId = null;
+        const savedFailed = await retryAtomicChanges({
+          changesFile,
+          projectId,
+          mutator: current => {
+            attemptAgentId = null;
+            const b = (current.batches ?? []).find(entry => entry.batchId === batchId);
+            if (!b || b.status !== 'notified') return current;
+            attemptAgentId = b.agentId ?? null;
+            return {
+              ...current,
+              items: (current.items ?? []).map(item => (
+                item.activeBatchId === batchId ? restoreItemFromNotSentBatch(item, nowIso) : item
+              )),
+              batches: (current.batches ?? []).map(entry => (entry.batchId === batchId
+                ? {
+                    ...entry,
+                    status: 'delivery_failed',
+                    deliveryState: 'failed_not_sent',
+                    errorReason: sendRes?.reason ?? 'delivery_failed',
+                    errorMessage: failMsg,
+                    updatedAt: nowIso,
+                  }
+                : entry)),
+            };
+          },
         });
-        try {
-          onDirectSettled?.({ sessionId: routing.sessionId, agentId: failedAgentId, state: 'delivery_failed' });
-        } catch {}
+        if (savedFailed) {
+          persistedFailed = { data: savedFailed.data, agentId: attemptAgentId };
+        }
+      } catch (error) {
+        logQueueError('queuedDelivery-rollback-persist', error);
+      }
+      if (persistedFailed) {
+        onMutated?.();
+        if (persistedFailed.agentId) {
+          settleDirectPresence({
+            presenceHub,
+            agentId: persistedFailed.agentId,
+            doc: persistedFailed.data,
+          });
+          disposeQuietly(
+            () => onDirectSettled?.({ sessionId: routing.sessionId, agentId: persistedFailed.agentId, state: 'delivery_failed' }),
+            error => logQueueError('queuedDelivery-onDirectSettled', error),
+          );
+        }
       }
     },
   });

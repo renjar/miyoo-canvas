@@ -1,5 +1,6 @@
 import { lstat, realpath } from 'node:fs/promises';
 import path from 'node:path';
+import { formatErrorMessage } from '@miyoo/schema/errors';
 import { applyDraftOperation } from './changes-drafts.mjs';
 import { buildFrozenSnapshotItem } from './changes-prompt.mjs';
 import {
@@ -13,9 +14,15 @@ import {
   readAllDeliveryReceipts,
   resolveHostAdapter,
 } from './host-wakeup.mjs';
+import { mutateProjectDocument, runPureDocumentMutation } from './mutation-coordinator.mjs';
 import { projectIdFor, within } from './project-location.mjs';
+import { redactHeadersAndSecrets } from './public-proxy-policy.mjs';
 import { isPlainObject as isObject } from './runtime-utils.mjs';
 import { patch, read, SCHEMA_VERSION, StoreError, validateDocument, write } from './schema-backup.mjs';
+
+function logChangesStoreError(scope, error) {
+  console.warn(`[miyoo-changes-store] ${scope}: ${redactHeadersAndSecrets(formatErrorMessage(error))}`);
+}
 
 export const activeInFlightDeliveries = new Set();
 export const readBatchTimestamps = new Map();
@@ -235,18 +242,47 @@ export async function saveChangesWithEtag({ changesFile, projectId, expectedEtag
   }, { expectedEtag });
 }
 
-export async function retryAtomicChanges({ changesFile, projectId, mutator }) {
-  for (let attempt = 0; attempt < 12; attempt++) {
-    const existing = await readOptionalDoc(changesFile);
-    const etag = existing ? existing.etag : null;
-    try {
-      return await saveChangesWithEtag({ changesFile, projectId, expectedEtag: etag, mutator });
-    } catch (error) {
-      if (error instanceof StoreError && error.code === 'ETAG_CONFLICT' && attempt < 11) continue;
-      throw error;
-    }
-  }
-  throw new StoreError('LOCK_TIMEOUT', '并发更新修改单重试耗尽');
+export async function mutateAtomicChanges({
+  changesFile,
+  projectId,
+  withInternalWrite = null,
+  mutator,
+  maxAttempts = 12,
+}) {
+  return mutateProjectDocument({
+    filePath: changesFile,
+    docs: ['changes'],
+    withInternalWrite,
+    createInitialDoc: () => emptyChangesDoc(projectId),
+    validateDoc: next => {
+      if (next?.projectId && next.projectId !== projectId) {
+        reject(403, 'PROJECT_MISMATCH', 'changes.json 的 projectId 与当前项目不一致');
+      }
+      assertValidChangesSchema(next);
+    },
+    mutator: async (current, ctx) => {
+      if (current?.projectId && current.projectId !== projectId) {
+        reject(403, 'PROJECT_MISMATCH', 'changes.json 的 projectId 与当前项目不一致');
+      }
+      return mutator(current, ctx);
+    },
+    maxAttempts,
+  });
+}
+
+export async function retryAtomicChanges({ changesFile, projectId, mutator, withInternalWrite = null }) {
+  const result = await runPureDocumentMutation({
+    withInternalWrite,
+    docs: ['changes'],
+    maxAttempts: 12,
+    runAttempt: async () => {
+      const existing = await readOptionalDoc(changesFile);
+      const etag = existing ? existing.etag : null;
+      const saved = await saveChangesWithEtag({ changesFile, projectId, expectedEtag: etag, mutator });
+      return { persisted: true, doc: saved.data, etag: saved.etag, decision: null };
+    },
+  });
+  return { data: result.doc, etag: result.etag };
 }
 
 export async function withLockedAnnotations(file, action) {
@@ -286,12 +322,41 @@ export async function persistCommentResolutions({ projectId, changesFile, annota
   });
 }
 
-export async function lockBatchInFlightMutation({ changesFile, annotationsFile, projectId, batchId, mutator }) {
+export async function lockBatchInFlightMutation({
+  changesFile,
+  annotationsFile,
+  projectId,
+  batchId,
+  mutator,
+  pure = false,
+  withInternalWrite = null,
+}) {
   let registered = false;
   try {
+    if (pure) {
+      const outcome = await mutateAtomicChanges({
+        changesFile,
+        projectId,
+        withInternalWrite,
+        mutator: async current => {
+          if (registered) {
+            activeInFlightDeliveries.delete(batchId);
+            registered = false;
+          }
+          const step = await mutator(current);
+          if (!step?.abort) {
+            activeInFlightDeliveries.add(batchId);
+            registered = true;
+          }
+          return step;
+        },
+      });
+      return { data: outcome.doc, etag: outcome.etag, persisted: outcome.persisted, decision: outcome.decision };
+    }
     return await retryAtomicChanges({
       changesFile,
       projectId,
+      withInternalWrite,
       mutator: async current => {
         if (registered) {
           activeInFlightDeliveries.delete(batchId);
@@ -321,8 +386,7 @@ async function updateAnnotationRemovalFlag({ projectDir, annotationId, transform
   const existing = await readOptionalDoc(changesFile);
   const targetId = commentItemKey(annotationId);
   if (!existing || !(existing.data.items ?? []).some(item => item?.id === targetId)) return { changed: false };
-  let updated = false;
-  await retryAtomicChanges({
+  const outcome = await mutateAtomicChanges({
     changesFile,
     projectId,
     mutator: current => {
@@ -334,11 +398,11 @@ async function updateAnnotationRemovalFlag({ projectDir, annotationId, transform
         localChanged = true;
         return next;
       });
-      updated = localChanged;
-      return localChanged ? { ...current, items } : current;
+      if (!localChanged) return { abort: true, decision: { changed: false } };
+      return { nextDoc: { ...current, items }, decision: { changed: true } };
     },
   });
-  return { changed: updated };
+  return { changed: Boolean(outcome.persisted && outcome.decision?.changed) };
 }
 
 export const markAnnotationRemovedInChanges = ({ projectDir, annotationId, noteText, now = new Date().toISOString() } = {}) =>
@@ -482,7 +546,10 @@ export async function readPersistedBoardOwners({ projectDir, profileDir, hostAda
   const { projectReal, projectId, changesFile } = await assertSafeProjectDir(projectDir);
   const [changesRes, deliveries] = await Promise.all([
     readOptionalDoc(changesFile),
-    readAllDeliveryReceipts({ projectDir: projectReal, profileDir }).catch(() => ({})),
+    readAllDeliveryReceipts({ projectDir: projectReal, profileDir }).catch(error => {
+      logChangesStoreError('readPersistedBoardOwners-receipts', error);
+      return {};
+    }),
   ]);
   if (!changesRes?.data) return {};
   if (changesRes.data.projectId && changesRes.data.projectId !== projectId) return {};
