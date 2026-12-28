@@ -504,7 +504,7 @@
   box-sizing: border-box;
   inline-size: 106px;
   block-size: 68px;
-  background: var(--surface-card-subtle);
+  background: var(--fill-hover);
   transform: rotate(-4.5deg);
 }
 
@@ -525,7 +525,7 @@
   inline-size: 118px;
   block-size: 76px;
   padding: 10px 11px;
-  background: var(--surface-card-bg);
+  background: color-mix(in srgb, var(--colors-text) 5%, var(--workspace-canvas-background));
 }
 
 .req-empty-illu-top {
@@ -613,7 +613,7 @@
   block-size: 30px;
   padding: 4px 5px;
   box-sizing: border-box;
-  background: var(--surface-card-subtle);
+  background: color-mix(in srgb, var(--colors-text) 6%, transparent);
 }
 
 .req-empty-illu-bar {
@@ -635,7 +635,7 @@
   align-items: center;
   gap: 5px;
   padding: 5px 8px;
-  background: var(--surface-card-bg);
+  background: color-mix(in srgb, var(--colors-text) 9%, var(--workspace-canvas-background));
   transform: rotate(2.5deg);
 }
 
@@ -696,7 +696,11 @@
 
 .req-board-empty-composer {
   margin-block-start: calc(var(--spacing-xxl) + var(--spacing-lg));
-  background: var(--surface-card-bg);
+  background: var(--fill-input);
+}
+
+.req-board-empty-composer:focus-within {
+  background: var(--fill-input-hover);
 }
 
 .req-board-generating-ring {
