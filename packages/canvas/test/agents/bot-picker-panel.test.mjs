@@ -441,6 +441,14 @@ test('[SSR] #233 默认打开第一层统一列表、有在线 Bot 时输入框�
   assert.match(entryCss, /\.companion-capsule-icon-btn\[data-has-echo="true"\][\s\S]*background:\s*transparent;/);
   assert.match(entryCss, /\.companion-capsule-icon-btn\[data-has-echo="true"\]\s+\.companion-trigger-morph-slot\s*\{[\s\S]*inline-size:\s*100%;[\s\S]*block-size:\s*100%;/);
   assert.match(entryCss, /\.companion-capsule-icon-btn\[data-has-echo="true"\]\s+\.agent-target-icon\s*\{[\s\S]*inline-size:\s*100%;[\s\S]*block-size:\s*100%;/);
+  const baseIconRule = entryCss.match(/\.companion-capsule-icon-btn\[data-has-echo="true"\]\s+\.agent-target-icon\s*\{([^}]*)\}/);
+  assert.ok(baseIconRule, '应存在回显目标图标基础规则');
+  assert.doesNotMatch(baseIconRule[1], /padding\s*:/, 'Bot 头像与首字圆标容器必须保持无内边距满铺');
+  assert.match(
+    entryCss,
+    /\.companion-capsule-icon-btn\[data-has-echo="true"\]\s+\.agent-target-icon:not\(\.agent-target-icon--bot\):not\(\.agent-target-icon--initial\)\s*\{[\s\S]*box-sizing:\s*border-box;[\s\S]*padding:\s*5px;/,
+    'Agent 品牌图标容器应设置 box-sizing: border-box 与 padding: 5px',
+  );
   assert.match(entryCss, /\.companion-capsule-icon-btn\[data-has-echo="true"\]\s+\.agent-target-icon--bot:not\(\.agent-target-icon--bot-initial\)\s*\{[\s\S]*background:\s*transparent;/);
   assert.match(entryCss, /\.companion-capsule-icon-btn\[data-has-echo="true"\]\s+\.agent-target-icon\s*>\s*\.agent-brand-svg\s*\{[\s\S]*inline-size:\s*100%;[\s\S]*block-size:\s*100%;/);
   assert.doesNotMatch(entryCss, /\.astryx-/);

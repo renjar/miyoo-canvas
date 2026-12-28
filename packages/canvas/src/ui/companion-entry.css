@@ -556,7 +556,7 @@ html[data-input-modality="keyboard"] .companion-delete-draft-btn:focus-visible {
   cursor: not-allowed;
 }
 
-/* 回显 Bot 头像或 Agent 图标时：去掉灰底，内容 100% 撑满圆形按钮容器（仅基于语义属性，零私有覆盖） */
+/* 回显 Bot 头像或 Agent 图标时：去掉灰底，Bot/首字徽章满铺圆形容器，Agent 品牌图标留内边距（28px 按钮内呈 18px） */
 .companion-capsule .companion-capsule-icon-btn.ui-icon-button[data-has-echo="true"],
 .companion-capsule-icon-btn[data-has-echo="true"],
 :root[data-theme="dark"] .companion-capsule .companion-capsule-icon-btn.ui-icon-button[data-has-echo="true"],
@@ -589,6 +589,12 @@ html[data-input-modality="keyboard"] .companion-delete-draft-btn:focus-visible {
 .companion-capsule-icon-btn[data-has-echo="true"] .agent-target-icon {
   inline-size: 100%;
   block-size: 100%;
+}
+
+/* Agent 品牌图标（排除 Bot 头像与首字圆标）在 28px 圆形按钮内留出 5px 内边距，呈 18px */
+.companion-capsule-icon-btn[data-has-echo="true"] .agent-target-icon:not(.agent-target-icon--bot):not(.agent-target-icon--initial) {
+  box-sizing: border-box;
+  padding: 5px;
 }
 
 .companion-capsule-icon-btn[data-has-echo="true"] .agent-target-icon--bot:not(.agent-target-icon--bot-initial) {
