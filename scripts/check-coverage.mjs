@@ -59,16 +59,23 @@ export function collectPackageCoverage(rootDir, pkgSpec) {
   const pkgDir = path.join(rootDir, pkgSpec.dir);
   const args = [
     '--test',
+    '--test-concurrency=4',
     '--experimental-test-coverage',
     '--test-reporter=lcov',
     ...pkgSpec.extraArgs,
   ];
-  const stdout = execFileSync(process.execPath, args, {
-    cwd: pkgDir,
-    encoding: 'utf8',
-    stdio: ['ignore', 'pipe', 'pipe'],
-    maxBuffer: 64 * 1024 * 1024,
-  });
+  let stdout = '';
+  try {
+    stdout = execFileSync(process.execPath, args, {
+      cwd: pkgDir,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
+      maxBuffer: 64 * 1024 * 1024,
+    });
+  } catch (error) {
+    const stderrTail = String(error.stderr ?? '').trim().split(/\r?\n/).slice(-12).join('\n');
+    throw new Error(`${pkgSpec.name} 覆盖率采集失败（退出码 ${error.status ?? 'unknown'}）${stderrTail ? `：\n${stderrTail}` : ''}`);
+  }
   return parseLcovSummary(stdout, pkgDir);
 }
 
