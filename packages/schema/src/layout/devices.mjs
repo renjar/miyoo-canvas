@@ -12,7 +12,7 @@ export const devicePresets = {
     source: 'Apple HIG / iPhone 12-14 逻辑尺寸（历史兼容预设）', confidence: 'high',
   },
   'phone-small': {
-    w: 360, h: 640, kind: 'phone', category: 'mobile', label: '小屏手机', listed: false,
+    w: 360, h: 640, kind: 'phone', category: 'mobile', label: '小屏手机', listed: false, radius: 20,
     insets: [20, 0], insetsPortrait: [20, 0, 0, 0], insetsLandscape: [0, 0, 0, 0],
     source: '经典小屏移动设备（历史兼容预设）', confidence: 'medium',
   },
@@ -32,7 +32,7 @@ export const devicePresets = {
     source: '1080p 宽屏桌面视口（历史兼容预设）', confidence: 'high',
   },
   'iphone-se': {
-    w: 375, h: 667, kind: 'phone', category: 'mobile', label: 'iPhone SE', listed: true,
+    w: 375, h: 667, kind: 'phone', category: 'mobile', label: 'iPhone SE', listed: true, radius: 20,
     insets: [20, 0], insetsPortrait: [20, 0, 0, 0], insetsLandscape: [0, 0, 0, 0],
     source: 'Apple HIG / Xcode Simulator iPhone SE (3rd gen)', confidence: 'high',
   },
@@ -52,7 +52,7 @@ export const devicePresets = {
     source: 'Apple HIG / Xcode Simulator / useyourloaf', confidence: 'high',
   },
   'iphone-15-pro-max': {
-    w: 430, h: 932, kind: 'phone', category: 'mobile', label: 'iPhone 15 Pro Max', listed: false,
+    w: 430, h: 932, kind: 'phone', category: 'mobile', label: 'iPhone 15 Pro Max', listed: false, radius: 55,
     insets: [59, 34], insetsPortrait: [59, 0, 34, 0], insetsLandscape: [0, 59, 21, 59],
     source: 'Apple HIG / Xcode Simulator / useyourloaf', confidence: 'high',
   },
@@ -62,7 +62,7 @@ export const devicePresets = {
     source: 'Xcode 16 Simulator / 1440px / useyourloaf（实测顶栏 62pt）', confidence: 'high',
   },
   'iphone-16-pro-max': {
-    w: 440, h: 956, kind: 'phone', category: 'mobile', label: 'iPhone 16 Pro Max', listed: true,
+    w: 440, h: 956, kind: 'phone', category: 'mobile', label: 'iPhone 16 Pro Max', listed: true, radius: 55,
     insets: [62, 34], insetsPortrait: [62, 0, 34, 0], insetsLandscape: [0, 62, 21, 62],
     source: 'Xcode 16 Simulator / 1440px / useyourloaf（实测顶栏 62pt）', confidence: 'high',
   },
@@ -72,25 +72,25 @@ export const devicePresets = {
     source: 'ios-resolution.com 逻辑分辨率 420×912；mobileviewers.org 安全区（推测）', confidence: 'medium', estimated: true,
   },
   'iphone-duo-outer': {
-    w: 466, h: 678, kind: 'phone', category: 'mobile', label: 'iPhone Duo 外屏', listed: true,
+    w: 466, h: 678, kind: 'phone', category: 'mobile', label: 'iPhone Duo 外屏', listed: true, radius: 46,
     insets: [0, 34], insetsPortrait: [0, 84, 34, 0], insetsLandscape: [0, 84, 34, 0],
     statusPosition: 'right', cameraCutout: true,
     source: '旧原型画布取值', confidence: 'high',
   },
   'iphone-duo-unfolded': {
-    w: 951, h: 669, kind: 'phone', category: 'mobile', label: 'iPhone Duo 内屏', listed: true,
+    w: 951, h: 669, kind: 'phone', category: 'mobile', label: 'iPhone Duo 内屏', listed: true, radius: 30,
     defaultOrientation: 'landscape',
     insets: [0, 34], insetsPortrait: [0, 84, 34, 0], insetsLandscape: [0, 84, 34, 0],
     statusPosition: 'right', cameraCutout: false,
     source: '旧原型画布取值', confidence: 'high',
   },
   'pixel-8': {
-    w: 412, h: 915, kind: 'phone', category: 'mobile', label: 'Pixel 8', listed: true,
+    w: 412, h: 915, kind: 'phone', category: 'mobile', label: 'Pixel 8', listed: true, radius: 38,
     insets: [24, 24], insetsPortrait: [24, 0, 24, 0], insetsLandscape: [24, 0, 24, 0],
     source: 'Blisk 分辨率 412×915；安全区为推测值', confidence: 'low', estimated: true,
   },
   'galaxy-s24': {
-    w: 360, h: 780, kind: 'phone', category: 'mobile', label: 'Galaxy S24', listed: true,
+    w: 360, h: 780, kind: 'phone', category: 'mobile', label: 'Galaxy S24', listed: true, radius: 36,
     insets: [24, 24], insetsPortrait: [24, 0, 24, 0], insetsLandscape: [24, 0, 24, 0],
     source: 'Blisk 分辨率 360×780（3x）；安全区为推测值', confidence: 'low', estimated: true,
   },
@@ -140,7 +140,7 @@ export function listedPresetsForCategory(category) {
   return Object.entries(devicePresets).filter(([, preset]) => preset.category === category && preset.listed !== false);
 }
 
-const radiusRatio = { phone: 0.075, tablet: 0.023, pc: 0.012, none: 0.02 };
+const radiusRatio = { phone: 0.13, tablet: 0.023, pc: 0.012, none: 0.02 };
 
 export function categoryForDevice(device, customDevices = {}) {
   const resolve = value => {

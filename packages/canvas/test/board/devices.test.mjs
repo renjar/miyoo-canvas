@@ -104,6 +104,15 @@ test('[业务] iPhone Duo 外屏与内屏几何、右侧状态栏、摄像头标
     [outer.w, outer.h, outer.top, outer.right, outer.bottom, outer.left, outer.statusPosition, outer.cameraCutout, outer.orientationLocked, outer.orientation],
     [466, 678, 0, 84, 34, 0, 'right', true, false, 'portrait'],
   );
+  assert.equal(outer.radius, 46);
+  assert.equal(deviceGeometry({ device: 'iphone-duo-unfolded' }).radius, 30);
+  assert.equal(deviceGeometry({ device: 'iphone-se' }).radius, 20);
+  assert.equal(deviceGeometry({ device: 'phone-small' }).radius, 20);
+  assert.equal(deviceGeometry({ device: 'pixel-8' }).radius, 38);
+  assert.equal(deviceGeometry({ device: 'galaxy-s24' }).radius, 36);
+  assert.equal(deviceGeometry({ device: 'iphone-15-pro-max' }).radius, 55);
+  assert.equal(deviceGeometry({ device: 'iphone-16-pro-max' }).radius, 55);
+  assert.ok(deviceGeometry({ device: 'iphone-14' }).radius >= 50);
 
   const outerPortrait = deviceGeometry({ device: 'iphone-duo-outer', context: { orientation: 'portrait' } });
   assert.deepEqual(
