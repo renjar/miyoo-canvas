@@ -659,8 +659,8 @@ html:not([data-input-modality="keyboard"]) .astryx-selector:focus-within { outli
 :is(.device-status-end, .device-duo-icons)[data-tone="dark"] img { filter: none; }
 :is(.device-status-end, .device-duo-icons)[data-tone="light"] img { filter: brightness(0) invert(1); }
 .device-island {
-  position: absolute; top: 11px; left: 50%; transform: translateX(-50%);
-  width: min(120px, calc(var(--screen-width) * 0.305)); height: 34px; border-radius: var(--radius-full); background: var(--colors-device-cutout);
+  position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%);
+  width: min(120px, calc(var(--screen-width) * 0.305)); height: min(34px, calc(100% - 14px)); border-radius: var(--radius-full); background: var(--colors-device-cutout);
 }
 :root[data-hide-device-notch="true"] :is(.device-island, .device-duo-camera) {
   display: none;
