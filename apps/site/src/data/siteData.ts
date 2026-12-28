@@ -340,7 +340,7 @@ export const VIDEO_CHAPTERS: VideoChapter[] = [
       en: 'Live routes straight onto the canvas',
     },
     summary: {
-      'zh-CN': '连接本地回环服务后，桌面、平板与移动端真实页面并排呈现并支持热更新。',
+      'zh-CN': '连接本地回环服务后，桌面、平板与移动端真实页面并排呈现并支持热更新',
       en: 'Connect loopback dev servers to inspect desktop, tablet, and mobile routes live side by side.',
     },
     badge: { 'zh-CN': '章节 01', en: 'Chapter 01' },
@@ -353,7 +353,7 @@ export const VIDEO_CHAPTERS: VideoChapter[] = [
       en: 'Element-anchored feedback to AI',
     },
     summary: {
-      'zh-CN': '按 V 调整字号圆角，按 C 落钉评论，携带选择器与截图一键派给当前会话。',
+      'zh-CN': '按 V 调整字号圆角，按 C 落钉评论，携带选择器与截图一键派给当前会话',
       en: 'Press V to adjust styles or C to pin notes with selector context straight into your AI session.',
     },
     badge: { 'zh-CN': '章节 02', en: 'Chapter 02' },
@@ -366,7 +366,7 @@ export const VIDEO_CHAPTERS: VideoChapter[] = [
       en: 'Public review & live presence',
     },
     summary: {
-      'zh-CN': '将白名单快照发布至评审台，外部团队免装插件即可评论、回传附件与验收。',
+      'zh-CN': '将白名单快照发布至评审台，外部团队免装插件即可评论、回传附件与验收',
       en: 'Publish whitelisted snapshots to the review hub so teammates comment and verify with zero setup.',
     },
     badge: { 'zh-CN': '章节 03', en: 'Chapter 03' },
