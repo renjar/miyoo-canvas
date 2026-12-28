@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import {
   boardAlignment,
@@ -11,6 +10,8 @@ import {
   snapBoardDrag,
 } from '../../src/canvas/canvas-guides.mjs';
 import { createSceneModel } from '../../src/workspace/scene-model.mjs';
+import { buildAndStop, createNodeBundlePlugin, canvasRoot } from '../helpers/esbuild-test-helper.mjs';
+import { mountHook } from '../helpers/react-hook-harness.mjs';
 
 test('[业务] 画板位移按缩放换算，默认吸附 4px，Alt 保留原始坐标', () => {
   const origin = { x: 10, y: -9 }, delta = { x: 2.4, y: 3.2 };
@@ -98,10 +99,47 @@ test('自由拖动支持对齐边与标准间距（48/160/120）轻量磁吸及 
 });
 
 test('[持久化] #45: 画板拖动落位与持久化彻底解耦自动弹开与清距回退', async () => {
-  const [canvasSrc, dataSrc] = await Promise.all([
-    readFile(new URL('../../src/canvas/canvas.jsx', import.meta.url), 'utf8'),
-    readFile(new URL('../../src/canvas/canvas-data.jsx', import.meta.url), 'utf8'),
-  ]);
-  assert.doesNotMatch(canvasSrc, /nearestBoardPosition|nearestGroupDelta|animateOffset/);
-  assert.doesNotMatch(dataSrc, /nearestBoardPosition|fitsMany|此位置会与自动排布的画板重叠/);
+  const { loadBundledModule } = await import('../helpers/esbuild-test-helper.mjs');
+  const { useBoardMoves } = await loadBundledModule('src/canvas/canvas-data.jsx', { shimReactDom: true, jsx: 'automatic' });
+
+  // 行为验证：将画板 b1 拖动到与 b2 重叠的目标坐标 (10, 20)，patchDocument 收到原始目标坐标且不被自动弹开
+  const canvas = {
+    defaults: { device: { w: 320, h: 400 } },
+    groups: [],
+    pages: [],
+    scenes: [{ id: 'b1' }, { id: 'b2' }],
+  };
+  const layout = { nodes: { b1: { x: 0, y: 0 }, b2: { x: 10, y: 20 } } };
+  const model = createSceneModel(canvas, layout, {});
+  const patches = [];
+  const patchDocument = async (name, body, etag, options) => {
+    patches.push({ name, body, etag, options });
+    return { ok: true, status: 200 };
+  };
+  const data = { layout, etags: { layout: 'etag-1' } };
+  const hook = mountHook(useBoardMoves, [data, model, patchDocument]);
+  const b1 = model.boards.get('b1');
+  await hook.result.move(b1, { x: 0, y: 0 }, { x: 10, y: 20 }, 'etag-1');
+  hook.unmount();
+
+  assert.equal(patches.length, 1);
+  assert.equal(patches[0].name, 'layout');
+  assert.deepEqual(patches[0].body.nodes, { b1: { x: 10, y: 20 } });
+  assert.equal(patches[0].options?.optimistic, true);
+
+  // 依赖图验证：canvas.jsx 与 canvas-data.jsx 编译产物不再引用自动弹开与旧清距函数
+  for (const entry of ['src/canvas/canvas.jsx', 'src/canvas/canvas-data.jsx']) {
+    const out = await buildAndStop({
+      absWorkingDir: canvasRoot,
+      entryPoints: [entry],
+      bundle: false,
+      write: false,
+      format: 'esm',
+      platform: 'node',
+      jsx: 'automatic',
+      plugins: [createNodeBundlePlugin({ shimReactDom: true })],
+    });
+    const code = out.outputFiles[0].text;
+    assert.doesNotMatch(code, /\b(?:nearestBoardPosition|nearestGroupDelta|animateOffset|fitsMany)\b/, entry);
+  }
 });

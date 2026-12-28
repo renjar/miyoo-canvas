@@ -100,21 +100,122 @@ test('移除出视口停靠逻辑：完全在左侧外时不再反向贴右边�
 });
 
 test('浮动面板切换画板时不触发跨坐标飞移，仅在 Pin/取消 Pin 时播放位移动效', async () => {
-  const { readFileSync } = await import('node:fs');
-  const floatingSource = readFileSync(new URL('../../src/workspace/floating-panel.jsx', import.meta.url), 'utf8');
-  const togglesSource = readFileSync(new URL('../../src/workspace/use-panel-toggles.jsx', import.meta.url), 'utf8');
-  const flowSource = readFileSync(new URL('../../src/flow/flow-adapter.jsx', import.meta.url), 'utf8');
-  // useFloatingPanel 自身不得调用 snapshot，确保切换选中画板不跨坐标飞移；但须调用 play 承接 Pin 快照
-  assert.equal(/motion(?:\?\.)?\.snapshot|floatingMoving/.test(floatingSource), false);
-  assert.match(floatingSource, /motion\?\.play\?\.\(panel\)/);
-  assert.match(togglesSource, /inspectorMotion\.snapshot\(inspectorRef\.current\)/);
-  assert.match(flowSource, /board-multi-drag-layer[\s\S]*data-board-move-handle="surface"/);
+  const { loadBundledModule } = await import('../helpers/esbuild-test-helper.mjs');
+  const { mountHook } = await import('../helpers/react-hook-harness.mjs');
+  const { useFloatingPanel } = await loadBundledModule('src/workspace/floating-panel.jsx', { shimReactDom: true, jsx: 'automatic' });
+  const { usePanelToggles } = await loadBundledModule('src/workspace/use-panel-toggles.jsx', { shimReactDom: true, jsx: 'automatic' });
+
+  const surface = { offsetHeight: 200 };
+  const plane = {
+    getBoundingClientRect: () => ({ left: 0, top: 0, right: 1200, bottom: 800, width: 1200, height: 800 }),
+    querySelector: () => null,
+    closest: () => null,
+  };
+  const panel = {
+    dataset: {},
+    style: { setProperty() {} },
+    getBoundingClientRect: () => ({ left: 0, top: 0, right: 280, bottom: 200, width: 280, height: 200 }),
+    parentElement: { querySelector: sel => (sel === '.canvas-plane' ? plane : null) },
+    closest: () => null,
+    contains: () => false,
+    querySelector: sel => (sel === '.workspace-inspector' ? surface : null),
+    querySelectorAll: () => [],
+    addEventListener() {},
+    removeEventListener() {},
+  };
+  const savedMO = globalThis.MutationObserver;
+  const savedRO = globalThis.ResizeObserver;
+  const savedRaf = globalThis.requestAnimationFrame;
+  const savedCancelRaf = globalThis.cancelAnimationFrame;
+  const savedMatrix = globalThis.DOMMatrixReadOnly;
+  const savedDoc = globalThis.document;
+  const savedInnerW = globalThis.innerWidth;
+  const savedInnerH = globalThis.innerHeight;
+  const savedMatchMedia = globalThis.matchMedia;
+  globalThis.MutationObserver = class { observe() {} disconnect() {} };
+  globalThis.ResizeObserver = class { observe() {} unobserve() {} disconnect() {} };
+  globalThis.requestAnimationFrame = () => 1;
+  globalThis.cancelAnimationFrame = () => {};
+  globalThis.DOMMatrixReadOnly = class { constructor() { this.a = 1; this.d = 1; this.e = 0; this.f = 0; } };
+  globalThis.document = { activeElement: null, addEventListener() {}, removeEventListener() {}, querySelector: () => null };
+  globalThis.innerWidth = 1200;
+  globalThis.innerHeight = 800;
+  globalThis.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} });
+
+  try {
+    const events = [];
+    const motion = {
+      snapshot: () => events.push('snapshot'),
+      play: () => events.push('play'),
+    };
+    const panelRef = { current: panel };
+    const hook = mountHook(useFloatingPanel, [panelRef, true, { id: 'b1', x: 100, y: 100, w: 300, h: 400 }, null, motion, () => {}, false, true]);
+    hook.flush();
+    assert.deepEqual(events, ['play'], 'useFloatingPanel 只调用 play 不得自己调用 snapshot');
+    assert.ok(panel.dataset.floatingSide);
+
+    // 切换选中画板仍不触发 snapshot
+    events.length = 0;
+    hook.render([panelRef, true, { id: 'b2', x: 500, y: 200, w: 300, h: 400 }, null, motion, () => {}, false, true], { flushEffects: true });
+    assert.deepEqual(events, ['play']);
+    hook.unmount();
+
+    // Pin/取消 Pin 由 usePanelToggles 调用 inspectorMotion.snapshot
+    const togglesHook = mountHook(usePanelToggles, [{
+      storage: null,
+      resumeEdit: false,
+      hasInitialBoard: true,
+      bridges: { entries: () => [], subscribe: () => () => {} },
+      canvasActive: false,
+    }]);
+    let snapshotCalled = false;
+    togglesHook.result.inspectorRef.current = panel;
+    const origSnapshot = togglesHook.result.inspectorMotion.snapshot;
+    togglesHook.result.inspectorMotion.snapshot = el => {
+      snapshotCalled = el === panel;
+      return origSnapshot?.(el);
+    };
+    togglesHook.result.toggleInspectorPin();
+    assert.equal(snapshotCalled, true, 'toggleInspectorPin 必须调用 inspectorMotion.snapshot');
+    togglesHook.unmount();
+  } finally {
+    globalThis.MutationObserver = savedMO;
+    globalThis.ResizeObserver = savedRO;
+    globalThis.requestAnimationFrame = savedRaf;
+    globalThis.cancelAnimationFrame = savedCancelRaf;
+    globalThis.DOMMatrixReadOnly = savedMatrix;
+    globalThis.document = savedDoc;
+    globalThis.innerWidth = savedInnerW;
+    globalThis.innerHeight = savedInnerH;
+    globalThis.matchMedia = savedMatchMedia;
+  }
 });
 
 test('未钉住浮板关闭时保留浮动定位与 data-floating-side 原地淡出，仅取消浮动（如 Pin）时才复位', async () => {
-  const { readFileSync } = await import('node:fs');
-  const workspaceSource = readFileSync(new URL('../../src/workspace.jsx', import.meta.url), 'utf8');
-  const floatingSource = readFileSync(new URL('../../src/workspace/floating-panel.jsx', import.meta.url), 'utf8');
-  assert.match(workspaceSource, /const floating = !inspectorPinned && !drawerLayout && \(mode === 'edit' \|\| showingBoard \|\| !inspectorOpen\);/);
-  assert.match(floatingSource, /if \(!enabled \|\| !boardId\) \{\s*if \(!floating\) \{[\s\S]*delete panel\.dataset\.floatingSide;/);
+  const { loadBundledModule } = await import('../helpers/esbuild-test-helper.mjs');
+  const { mountHook } = await import('../helpers/react-hook-harness.mjs');
+  const { useFloatingPanel } = await loadBundledModule('src/workspace/floating-panel.jsx', { shimReactDom: true, jsx: 'automatic' });
+
+  const panel = { dataset: { floatingSide: 'right', floatingHidden: 'true' } };
+  const panelRef = { current: panel };
+  const plays = [];
+  const motion = { play: node => plays.push(node) };
+  const hiddenChanges = [];
+
+  // floating=true（未钉住浮板关闭）：保留 floatingSide 与 floatingHidden，原地淡出
+  const keepHook = mountHook(useFloatingPanel, [panelRef, false, null, null, motion, v => hiddenChanges.push(v), false, true]);
+  keepHook.flush();
+  assert.equal(panel.dataset.floatingSide, 'right');
+  assert.equal(panel.dataset.floatingHidden, 'true');
+  assert.equal(plays.length, 0);
+  keepHook.unmount();
+
+  // floating=false（取消浮动/Pin）：清理 dataset 并触发 motion.play
+  const resetHook = mountHook(useFloatingPanel, [panelRef, false, null, null, motion, v => hiddenChanges.push(v), false, false]);
+  resetHook.flush();
+  assert.equal(panel.dataset.floatingSide, undefined);
+  assert.equal(panel.dataset.floatingHidden, undefined);
+  assert.deepEqual(hiddenChanges, [false]);
+  assert.equal(plays.length, 1);
+  resetHook.unmount();
 });
