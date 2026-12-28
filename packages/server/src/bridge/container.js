@@ -8,6 +8,7 @@ import {
   isValidNativeScheme,
 } from '@miyoo/schema/container';
 import { createLegacyBridgeSync } from './container-legacy.js';
+import { createSafeAreaProbe } from './safe-area-probe.js';
 import { createSafeAreaWaiter } from './safe-area-wait.js';
 import { createStatusSampler, isElementNode } from './status-sampler.js';
 import { createVirtualScrollbarController } from './virtual-scrollbar.js';
@@ -608,6 +609,7 @@ export function installContainerModule(ctx) {
 
   const now = () => (typeof performance !== 'undefined' ? performance.now() : Date.now());
   const statusSampler = createStatusSampler(ctx, { scanQuoted, now });
+  const safeAreaProbe = createSafeAreaProbe(ctx);
 
   ctx.applySafeArea = applySafeArea;
   ctx.detectViewportFit = detectViewportFit;
@@ -616,6 +618,11 @@ export function installContainerModule(ctx) {
   ctx.rewriteDomCssNode = rewriteDomCssNode;
   ctx.isElementNode = isElementNode;
   ctx.scheduleStatusSample = statusSampler.scheduleStatusSample;
+  ctx.scheduleSafeAreaProbe = safeAreaProbe.schedule;
+  ctx.cancelSafeAreaProbe = safeAreaProbe.cancel;
+  ctx.syncSafeAreaProbeRoute = safeAreaProbe.syncRoute;
+  ctx.getTopCollision = safeAreaProbe.getTopCollision;
+  safeAreaProbe.schedule();
 
   const safeAreaWaiter = createSafeAreaWaiter(ctx, now);
   ctx.waitForSafeArea = safeAreaWaiter.wait;
@@ -656,6 +663,8 @@ export function installContainerModule(ctx) {
     }
     if (typeof data.theme === 'string') ctx.boardTheme = data.theme === 'dark' ? 'dark' : 'light';
     ctx.syncNestedSafeArea?.();
+    safeAreaProbe.syncRoute();
+    if (!ctx.isPc && ctx.safeAreaMode === 'cover') safeAreaProbe.schedule();
     const nextSig = JSON.stringify({ isPc: ctx.isPc, safeAreaMode: ctx.safeAreaMode ?? null, safeArea: ctx.currentSafeArea, deviceSafeArea });
     const changed = Boolean(lastSafeAreaSig && lastSafeAreaSig !== nextSig);
     lastSafeAreaSig = nextSig;

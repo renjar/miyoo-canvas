@@ -206,6 +206,7 @@ export const BRIDGE_MESSAGE_CATALOG = deepFreeze({
         'documentSize',
         'sandboxed',
         'viewportFit',
+        'topCollision',
         'transparentBackground',
         'safeAreaReady',
         'loadFailed',

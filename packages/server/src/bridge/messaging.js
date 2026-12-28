@@ -50,12 +50,14 @@ export function installMessagingModule(ctx) {
     const root = document.documentElement;
     const transparentBackground = hasTransparentBackground();
     const viewportFit = typeof ctx.detectViewportFit === 'function' ? ctx.detectViewportFit() : undefined;
+    const topCollision = typeof ctx.getTopCollision === 'function' ? ctx.getTopCollision() : false;
     return {
       url: location.href, route: location.pathname + location.search + location.hash,
       ...(loadFailed && { loadFailed }),
       ...(loadFailed && loadError && { loadError }),
       ...(transparentBackground && { transparentBackground }),
       ...(viewportFit && { viewportFit }),
+      ...(topCollision && { topCollision: true }),
       title: document.title, scrollX: window.scrollX, scrollY: window.scrollY,
       viewport: { w: window.innerWidth, h: window.innerHeight },
       documentSize: { w: root.scrollWidth, h: root.scrollHeight }, sandboxed,
@@ -107,6 +109,7 @@ export function installMessagingModule(ctx) {
       // 跨页切路由不清空 trail，改为记录路由迁移步进
       ctx.recordRouteTransition?.(ctx.lastRoute, nextRoute);
       ctx.lastRoute = nextRoute;
+      ctx.syncSafeAreaProbeRoute?.();
       ctx.markSnapshotDirty?.('route');
       if (ctx.hasStyleEntries()) ctx.reconcileStyles();
     }
@@ -116,6 +119,7 @@ export function installMessagingModule(ctx) {
     ctx.renderOverlay();
     ctx.repositionSharedOutlines();
     ctx.scheduleStatusSample();
+    ctx.scheduleSafeAreaProbe?.();
     if (ctx.hasStyleEntries()) ctx.scheduleStyles();
     ctx.refreshLinkAnchors();
     for (const record of ctx.nestedFrames.values()) {
@@ -254,6 +258,7 @@ export function installMessagingModule(ctx) {
       publishFallbackTimer = 0;
     }
     scheduled = false;
+    ctx.cancelSafeAreaProbe?.();
     ctx.modifierPickPress = false;
     ctx.setCanvasPick(false);
     releaseSpace('hidden');
@@ -442,6 +447,7 @@ export function installMessagingModule(ctx) {
         ctx.publishNavigationState();
         ctx.flushNativeCalls();
         ctx.scheduleStatusSample();
+        ctx.scheduleSafeAreaProbe?.();
         ctx.notifyPendingAuthRequired?.();
       };
       if (hasInitialSafeArea && !ctx.isPc && typeof requestAnimationFrame === 'function') {
@@ -479,4 +485,5 @@ export function installMessagingModule(ctx) {
   ctx.send = send;
   ctx.signal = signal;
   ctx.updatePage = updatePage;
+  ctx.onTopCollisionChange = () => publish();
 }

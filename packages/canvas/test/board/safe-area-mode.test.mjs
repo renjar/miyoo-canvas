@@ -8,8 +8,14 @@ import {
 } from '../../src/board/safe-area-mode.mjs';
 import { loadBundledModule } from '../helpers/esbuild-test-helper.mjs';
 
-function makeBridges(viewportFit = null) {
-  const frame = viewportFit ? { viewportFit, shellState: { statusAppearance: null, native: [] } } : undefined;
+function makeBridges(viewportFit = null, { topCollision = undefined, statusAppearance = null } = {}) {
+  const frame = (viewportFit || topCollision !== undefined || statusAppearance)
+    ? {
+      ...(viewportFit ? { viewportFit } : {}),
+      ...(topCollision !== undefined ? { topCollision } : {}),
+      shellState: { statusAppearance, native: [] },
+    }
+    : undefined;
   return {
     subscribe: () => () => {},
     get: () => frame,
@@ -102,7 +108,7 @@ test('[业务] DeviceFrame：inset 内缩定位含 iPhone Duo、cover 全屏铺�
     shimReactDom: true,
     jsx: 'automatic',
   });
-  const baseSource = { url: 'http://web.demo.127.0.0.1.nip.io:47632/', bridgeOrigin: 'http://web.demo.127.0.0.1.nip.io:47632' };
+  const baseSource = { url: 'http://web.demo.127.0.0.1.nip.io:49001/', bridgeOrigin: 'http://web.demo.127.0.0.1.nip.io:49001' };
 
   // 1) 普通 Web H5 在 auto 模式（无 viewport-fit=cover）下走 inset，.device-content 精准内缩
   const insetHtml = renderToStaticMarkup(React.createElement(DeviceFrame, {
@@ -216,4 +222,184 @@ test('[业务] BoardProperties：仅对非 PC、非原生、非小程序画板�
     { w: 402, h: 874, orientation: 'portrait', isPc: false, orientationLocked: false },
   );
   assert.doesNotMatch(miniappHtml, /aria-label="安全区"/);
+});
+
+test('[业务] DeviceFrame：topCollision 自动回退 inset、尊重显式 cover 覆盖并应用 inset 状态栏与底栏融色', async () => {
+  const { DeviceFrame } = await loadBundledModule('src/board/device-frame.jsx', {
+    shimReactDom: true,
+    jsx: 'automatic',
+  });
+  const baseSource = { url: 'http://web.demo.127.0.0.1.nip.io:49001/', bridgeOrigin: 'http://web.demo.127.0.0.1.nip.io:49001' };
+  const appearance = {
+    leftTone: 'light',
+    rightTone: 'light',
+    bottomTone: 'dark',
+    confidence: 'high',
+    topBg: 'rgb(7, 193, 96)',
+    bottomBg: 'rgb(242, 242, 242)',
+  };
+
+  // 1) auto + viewport-fit=cover + topCollision=true → 回退 inset 并融色顶/底栏
+  const fallbackHtml = renderToStaticMarkup(React.createElement(DeviceFrame, {
+    board: makeWebBoard({ context: { safeAreaMode: 'auto' } }),
+    source: baseSource,
+    display: 'live',
+    interactive: false,
+    mode: 'preview',
+    bridges: makeBridges('cover', { topCollision: true, statusAppearance: appearance }),
+  }));
+  assert.match(fallbackHtml, /class="device-screen"[^>]*data-safe-area-mode="inset"/);
+  assert.match(fallbackHtml, /class="device-content"[^>]*data-safe-area-mode="inset"[^>]*style="top:62px;left:0;width:402px;height:778px"/);
+  assert.match(fallbackHtml, /class="device-status"[^>]*style="height:62px;background:rgb\(7, 193, 96\)"/);
+  assert.match(fallbackHtml, /data-slot="left"[^>]*data-tone="light"/);
+  assert.match(fallbackHtml, /data-slot="right"[^>]*data-tone="light"/);
+  assert.match(fallbackHtml, /class="device-home"[^>]*data-tone="dark"[^>]*style="height:34px;background:rgb\(242, 242, 242\)"/);
+
+  // 2) 用户显式选择 cover 时无视 topCollision，且 cover 下状态栏与底栏保持透明
+  const forcedCoverHtml = renderToStaticMarkup(React.createElement(DeviceFrame, {
+    board: makeWebBoard({ context: { safeAreaMode: 'cover' } }),
+    source: baseSource,
+    display: 'live',
+    interactive: false,
+    mode: 'preview',
+    bridges: makeBridges('cover', { topCollision: true, statusAppearance: appearance }),
+  }));
+  assert.match(forcedCoverHtml, /class="device-screen"[^>]*data-safe-area-mode="cover"/);
+  assert.match(forcedCoverHtml, /class="device-content"[^>]*data-safe-area-mode="cover"[^>]*style="width:402px;height:874px"/);
+  assert.doesNotMatch(forcedCoverHtml, /background:rgb\(7, 193, 96\)/);
+  assert.doesNotMatch(forcedCoverHtml, /background:rgb\(242, 242, 242\)/);
+
+  // 3) inset 模式下未拿到 topBg（如低置信度 hero）时保留默认深色字，避免白底白字
+  const noTopBgHtml = renderToStaticMarkup(React.createElement(DeviceFrame, {
+    board: makeWebBoard({ context: { safeAreaMode: 'inset' } }),
+    source: baseSource,
+    display: 'live',
+    interactive: false,
+    mode: 'preview',
+    bridges: makeBridges('auto', { statusAppearance: { leftTone: 'light', rightTone: 'light', bottomTone: 'light', confidence: 'low' } }),
+  }));
+  assert.match(noTopBgHtml, /data-slot="left"[^>]*data-tone="dark"/);
+  assert.match(noTopBgHtml, /class="device-home"[^>]*data-tone="dark"/);
+
+  // 4) Android / iPad / 横屏 / PC 回归
+  const androidHtml = renderToStaticMarkup(React.createElement(DeviceFrame, {
+    board: makeWebBoard({
+      id: 'b-android',
+      w: 412,
+      h: 915,
+      device: { w: 412, h: 915, kind: 'phone', top: 24, right: 0, bottom: 24, left: 0, isPc: false },
+    }),
+    source: baseSource,
+    display: 'live',
+    interactive: false,
+    mode: 'preview',
+    bridges: makeBridges('cover', { topCollision: true, statusAppearance: appearance }),
+  }));
+  assert.match(androidHtml, /data-safe-area-mode="inset"/);
+  assert.match(androidHtml, /style="top:24px;left:0;width:412px;height:867px"/);
+
+  const pcHtml = renderToStaticMarkup(React.createElement(DeviceFrame, {
+    board: makeWebBoard({
+      id: 'b-pc',
+      w: 1440,
+      h: 900,
+      device: { w: 1440, h: 900, kind: 'pc', top: 0, right: 0, bottom: 0, left: 0, isPc: true },
+    }),
+    source: baseSource,
+    display: 'live',
+    interactive: false,
+    mode: 'preview',
+    bridges: makeBridges('cover', { topCollision: true }),
+  }));
+  assert.match(pcHtml, /data-safe-area-mode="cover"/);
+});
+
+test('[业务] board-bridge-connect：topCollision 锁定与跨路由释放及 statusBarAppearance RGB 校验', async () => {
+  const { connect } = await import('../../src/board/board-bridge-connect.mjs');
+  const savedWindow = globalThis.window;
+  const listeners = new Map();
+  const sentToFrame = [];
+  const iframe = {
+    dataset: {},
+    closest: () => null,
+    addEventListener(name, fn) { listeners.set(`iframe:${name}`, fn); },
+    removeEventListener(name) { listeners.delete(`iframe:${name}`); },
+    contentWindow: { postMessage: msg => sentToFrame.push(msg) },
+  };
+  globalThis.window = {
+    addEventListener(name, fn) { listeners.set(`win:${name}`, fn); },
+    removeEventListener(name) { listeners.delete(`win:${name}`); },
+  };
+  try {
+    const origin = 'http://web.demo.127.0.0.1.nip.io:49001';
+    const frame = connect(iframe, { url: origin + '/', bridgeOrigin: origin }, 'b-1', () => {}, () => {});
+    const onMsg = listeners.get('win:message');
+    const source = iframe.contentWindow;
+    listeners.get('iframe:load')();
+    onMsg({ source, origin, data: { channel: 'miyoo-bridge/1', type: 'hello', sandboxed: false, containerBound: true, viewportFit: 'cover' } });
+    const initMsg = sentToFrame.find(m => m.type === 'init');
+    const auth = { channel: 'miyoo-bridge/1', frameId: initMsg.frameId, token: initMsg.token };
+
+    const sendState = (route, extra = {}) => onMsg({
+      source,
+      origin,
+      data: {
+        ...auth,
+        type: 'state',
+        state: {
+          url: origin + route,
+          route,
+          title: 't',
+          scrollX: 0,
+          scrollY: 0,
+          viewport: { w: 390, h: 844 },
+          documentSize: { w: 390, h: 844 },
+          sandboxed: false,
+          viewportFit: 'cover',
+          ...extra,
+        },
+      },
+    });
+
+    sendState('/index.html#/goods_num_rule', { topCollision: true });
+    assert.equal(frame.topCollision, true);
+    assert.equal(frame.collisionRoute, '/index.html#/goods_num_rule');
+
+    // 同路由未携带 topCollision 字段时保持锁定
+    sendState('/index.html#/goods_num_rule');
+    assert.equal(frame.topCollision, true);
+
+    // 切换路由自动释放锁定
+    sendState('/index.html#/moments');
+    assert.equal(frame.topCollision, false);
+    assert.equal(frame.collisionRoute, null);
+
+    // statusBarAppearance 仅接受合法 rgb(r, g, b)
+    onMsg({
+      source,
+      origin,
+      data: {
+        ...auth,
+        type: 'statusBarAppearance',
+        appearance: {
+          leftTone: 'light',
+          rightTone: 'light',
+          bottomTone: 'dark',
+          confidence: 'high',
+          topBg: 'rgb(7, 193, 96)',
+          bottomBg: 'url(evil)',
+        },
+      },
+    });
+    assert.deepEqual(frame.shellState.statusAppearance, {
+      leftTone: 'light',
+      rightTone: 'light',
+      bottomTone: 'dark',
+      confidence: 'high',
+      topBg: 'rgb(7, 193, 96)',
+    });
+    frame.close();
+  } finally {
+    globalThis.window = savedWindow;
+  }
 });
