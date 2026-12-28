@@ -249,10 +249,8 @@ test('世界锚点层层级低于左右侧栏、Chat 圆角继承裁切与 14px 
   assert.equal(cscRoot.get('border-radius'), 'inherit');
   assert.equal(cscRoot.get('overflow'), 'hidden');
 
-  assert.equal(declarations(entryCss, '.companion-capsule-input').get('font-size'), 'calc(14px * var(--ui-font-scale, 1))');
-  assert.equal(declarations(entryCss, '.companion-capsule-input').get('line-height'), '20px');
-  assert.equal(declarations(cardCss, '.csc-composer-input').get('font-size'), 'calc(14px * var(--ui-font-scale, 1))');
-  assert.equal(declarations(cardCss, '.csc-composer-input').get('line-height'), '20px');
+  assert.equal(declarations(entryCss, '.companion-capsule-input').get('font'), 'var(--typography-body)');
+  assert.equal(declarations(cardCss, '.csc-composer-input').get('font'), 'var(--typography-body)');
 
   // Chat 底部输入区无硬分隔线（顶缘渐变自然过渡）+ 100% 不透明实体底色 + 均衡底边距 + 无边框输入壳 + 多行操作栏独占底行守卫
   const cscFooter = declarations(cardCss, '.csc-footer');
@@ -334,9 +332,7 @@ test('hover / 选中背景圆角按场景统一语义令牌化，禁止散落手
     [slashCss, '.slash-command-active-pill', '--rounded-hover-popover-item'],
     [branchedCss, '.bm-hover-pill', '--rounded-hover-panel-item'],
     [branchedCss, '.bm-item-row', '--rounded-hover-panel-item'],
-    [shellCss, '.global-settings-nav-item', '--rounded-hover-panel-item'],
     [primitives, '.ui-list-row', '--rounded-hover-card-item'],
-    [shellCss, '.global-settings-bot-row', '--rounded-hover-card-item'],
     [shellCss, '.canvas-token-option', '--rounded-hover-card-item'],
     [agentCss, '.agent-picker-provider-btn', '--rounded-hover-popover-item'],
     [agentCss, '.agent-picker-rail-back', '--rounded-hover-popover-item'],
@@ -367,7 +363,6 @@ test('hover / 选中背景圆角按场景统一语义令牌化，禁止散落手
   assert.equal(declarations(slashCss, '.slash-command-list').get('padding'), '10px');
   assert.equal(declarations(slashCss, '.slash-command-active-pill').get('inset'), '0 10px auto 10px');
   assert.equal(declarations(agentCss, '.agent-link-panel-list').get('padding'), '10px');
-  assert.equal(declarations(shellCss.split('@media (max-width: 600px)')[0], '.global-settings-nav').get('padding'), 'var(--spacing-xs) var(--spacing-sm) var(--spacing-md) var(--spacing-md)');
 });
 
 test('shell.css 禁止出现无容器作用域的裸 [role="menuitem"] / [role="option"] 全局覆写规则', () => {

@@ -605,20 +605,18 @@ function Workspace({
   );
 
   const globalSettingsRef = useRef(null);
+  const globalSettingsAnchorRef = useRef(null);
   const openVoiceSettings = useCallback(() => globalSettingsRef.current?.openCategory?.('ai-voice'), []);
-  const globalSettingsLeftOffset = !drawerLayout && !layout.canvasFullscreen ? layout.leftEffectiveWidth : 0;
   const globalSettingsTrigger = (
-    <div className="workspace-top-action-chip" data-testid="comment-author-chip">
+    <div ref={globalSettingsAnchorRef} className="workspace-top-action-chip" data-testid="comment-author-chip">
       <GlobalSettingsMenu profile={review.authorProfile}
         onChangeName={review.changeAuthorName} onSelectPreset={review.selectAuthorPreset}
         onUploadFile={review.uploadAuthorAvatar} onResetAvatar={review.resetAuthorAvatar}
         capabilities={capabilities} serverMode={capabilities.serverMode}
         voiceSummarizeEnabled={Boolean(data?.runtime?.voiceSummarizeEnabled)}
-        voiceSummarizeSource={data?.runtime?.voiceSummarizeSource ?? 'none'}
-        voiceSttSource={data?.runtime?.voiceSttSource ?? 'none'}
         browserStt={data?.runtime?.browserStt ?? null} appVersion={data?.runtime?.version ?? ''}
         agentLaunch={agentLaunch} projectId={data.scope} storage={storage()}
-        leftOffset={globalSettingsLeftOffset} controllerRef={globalSettingsRef} />
+        anchorRef={globalSettingsAnchorRef} controllerRef={globalSettingsRef} />
     </div>
   );
 
@@ -784,6 +782,8 @@ function App() {
   const { mode } = useSyncExternalStore(themeStore.subscribe, themeStore.getSnapshot);
   const { fontSize } = useSyncExternalStore(preferencesStore.subscribe, preferencesStore.getSnapshot);
   const slug = projectSlugFromLocation();
+
+  useEffect(() => { preferencesStore?.reconcileThemeMode?.(mode); }, [mode]);
 
   return <MiYooProvider theme={canvasTheme} mode={mode}>
     <SizeProvider value={fontSize === 'standard' ? 'md' : 'lg'}>

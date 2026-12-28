@@ -1,5 +1,4 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
 import {
   Divider,
   DropdownMenu,
@@ -9,9 +8,10 @@ import {
   SideNavItem,
   SideNavSection,
   Tooltip,
+  canvasTheme,
 } from '../ui/controls';
 import { Glyph, MorphGlyph } from '../ui/icons';
-import { PanelShell } from '../ui';
+import { OverlayPortal, PanelShell } from '../ui';
 import { useEscapeDismiss } from '../ui/use-overlay-dismiss';
 import { LeftTopSlot } from './workspace-slots';
 import { ThemeToggle } from './theme-toggle';
@@ -191,9 +191,11 @@ function CollapsedSceneRail({ activeSceneTitle = '场景', children }) {
           {triggerButton}
         </Tooltip>
       )}
-      {flyoutNode && (typeof document !== 'undefined' && typeof createPortal === 'function'
-        ? createPortal(flyoutNode, document.body)
-        : flyoutNode)}
+      {flyoutNode && (
+        <OverlayPortal theme={canvasTheme} disabled={typeof document === 'undefined'}>
+          {flyoutNode}
+        </OverlayPortal>
+      )}
     </div>
   );
 }

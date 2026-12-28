@@ -137,10 +137,14 @@ test('场景导航模型移除全部场景与硬编码三分类，纯画布 Sect
 test('[业务] workspace.css：自由文本段落与行内代码继承外层字号而不被主题 :where(p) 锁死 14px（#200）', () => {
   const repoRoot = fileURLToPath(new URL('../../../..', import.meta.url));
   const css = readFileSync(path.join(repoRoot, 'packages/canvas/src/workspace.css'), 'utf8');
+  const tokens = readFileSync(path.join(repoRoot, 'packages/canvas/src/tokens.css'), 'utf8');
   assert.match(css, /\.canvas-free-text-body p\s*\{[^}]*font-size:\s*inherit;[^}]*line-height:\s*inherit;[^}]*color:\s*inherit;/s);
-  assert.match(css, /\.canvas-free-text-body small\s*\{[^}]*font-size:\s*0\.85em;[^}]*line-height:\s*inherit;/s);
-  assert.match(css, /\.canvas-free-text-body pre\s*\{[^}]*font-size:\s*0\.88em;/s);
-  assert.match(css, /\.canvas-free-text-body pre code\s*\{[^}]*font-size:\s*1em;/s);
+  assert.match(css, /\.canvas-free-text-body small\s*\{[^}]*font-size:\s*var\(--free-text-small-size\);[^}]*line-height:\s*inherit;/s);
+  assert.match(css, /\.canvas-free-text-body pre\s*\{[^}]*font-size:\s*var\(--free-text-pre-size\);/s);
+  assert.match(css, /\.canvas-free-text-body pre code\s*\{[^}]*font-size:\s*var\(--free-text-h5-size\);/s);
+  assert.match(tokens, /--free-text-small-size:\s*0\.85em;/);
+  assert.match(tokens, /--free-text-pre-size:\s*0\.88em;/);
+  assert.match(tokens, /--free-text-h5-size:\s*1em;/);
 });
 
 test('插件图标、画布 Favicon 与右上角浏览器入口按钮配置完整', () => {
@@ -362,6 +366,8 @@ test('SceneEntry 提交改名后立即乐观展示新标题不闪回，服务端
               export const SectionHeader = props => ({ type: 'SectionHeader', props });
               export const ContextMenu = props => ({ type: 'ContextMenu', props });
               export const Tooltip = props => ({ type: 'Tooltip', props });
+              export const OverlayPortal = ({ children }) => children;
+              export const canvasTheme = {};
               export const BranchedTreeSvg = () => null;
               export const Collapse = props => ({ type: 'Collapse', props });
               export const LayoutGroup = ({ children }) => children;
@@ -570,39 +576,26 @@ test('毛玻璃首帧直出与全局 .ui-glass 复用、右侧工具栏 hover �
   assert.doesNotMatch(primitivesCss, /--liquid-glass-filter-refract/);
   assert.match(primitivesCss, /\.workspace \.canvas-controls \.ui-tool-capsule:hover\s*\{[\s\S]*?backdrop-filter:\s*var\(--liquid-glass-filter\);/);
 
-  // 4) 弹窗/抽屉毛玻璃与遮罩统一：全局设置彻底移除 Astryx Drawer 补丁，改由原生顶层 .global-settings-overlay + 单层 .global-settings-panel 承载毛玻璃
+  // 4) 弹窗/抽屉毛玻璃与遮罩统一：全局设置彻底清删 ui/shell.css 私有全高抽屉样式，改由底座 SettingsSheet + AnchoredPanel 承载高不透明浮层与内容自适应高度
   assert.match(tokensCss, /--dialog-backdrop:\s*color-mix\(in srgb, var\(--colors-black\) 22%, transparent\);/);
   assert.match(shellCss, /:is\(dialog\.ui-dialog, dialog\.ui-drawer\)::backdrop\s*\{\s*background:\s*var\(--dialog-backdrop\);/);
   assert.doesNotMatch(shellCss, /dialog\.ui-drawer\.global-settings-drawer/);
   assert.doesNotMatch(motionCss, /dialog\.ui-drawer\.global-settings-drawer/);
-  const settingsOverlayRule = shellCss.match(/\.global-settings-overlay\s*\{([^}]*)\}/)?.[1] ?? '';
-  assert.match(settingsOverlayRule, /position:\s*fixed;/);
-  assert.match(tokensCss, /--settings-backdrop:\s*color-mix\(in srgb, var\(--colors-black\) 10%, transparent\);/);
-  assert.match(tokensCss, /:root\[data-theme="dark"\]\s*\{[\s\S]*?--settings-backdrop:\s*color-mix\(in srgb, var\(--colors-black\) 24%, transparent\);/);
-  const settingsBackdropRule = shellCss.match(/\.global-settings-backdrop\s*\{([^}]*)\}/)?.[1] ?? '';
-  assert.match(settingsBackdropRule, /background-color:\s*var\(--settings-backdrop\);/);
-  const settingsPanelRule = shellCss.match(/\.global-settings-panel\s*\{([^}]*)\}/)?.[1] ?? '';
-  assert.match(settingsPanelRule, /border-radius:\s*var\(--rounded-panel\);/);
-  assert.match(settingsPanelRule, /background-color:\s*var\(--glass-drawer-surface\);/);
-  assert.match(settingsPanelRule, /backdrop-filter:\s*var\(--glass-drawer-filter\);/);
-  assert.match(settingsPanelRule, /will-change:\s*transform;/);
-  assert.match(settingsPanelRule, /contain:\s*layout style paint;/);
-  assert.match(tokensCss, /:root\s*\{[\s\S]*?--glass-card-surface:\s*[^;]+;[\s\S]*?--glass-card-border:\s*[^;]+;/);
-  assert.match(tokensCss, /:root\[data-theme="dark"\]\s*\{[\s\S]*?--glass-card-surface:\s*[^;]+;[\s\S]*?--glass-card-border:\s*[^;]+;/);
-  const settingsSectionRule = shellCss.match(/\.global-settings-section\s*\{([^}]*)\}/)?.[1] ?? '';
-  assert.match(settingsSectionRule, /background:\s*transparent;/);
-  assert.match(settingsSectionRule, /border:\s*0;/);
+  assert.doesNotMatch(shellCss, /\.global-settings-panel\s*\{/);
+  assert.doesNotMatch(shellCss, /\.global-settings-overlay\s*\{/);
+  assert.match(tokensCss, /:root\s*\{[\s\S]*?--glass-card-surface:\s*var\(--surface-card-bg\);[\s\S]*?--glass-card-border:\s*[^;]+;/);
+  assert.match(tokensCss, /:root\[data-theme="dark"\]\s*\{[\s\S]*?--glass-card-surface:\s*var\(--surface-card-bg\);[\s\S]*?--glass-card-border:\s*[^;]+;/);
+  assert.match(primitivesCss, /\.global-settings-section\s*\{[^}]*background:\s*transparent;/);
+  assert.match(primitivesCss, /\.global-settings-section\s*\{[^}]*border:\s*0;/);
   assert.doesNotMatch(shellCss, /data-bento-slot="runtime"/);
   assert.doesNotMatch(shellCss, /\.global-settings-bento-card/);
-  assert.match(shellCss, /\.global-settings-nav\s*\{[^}]*background:\s*transparent;/);
   assert.match(shellCss, /\.desktop-panel \.ui-panel,[\s\S]*dialog\.ui-drawer \.ui-panel\s*\{[^}]*background-color:\s*transparent;/);
 
   // 5) 全局毛玻璃入场保持 opacity: 1 首帧直出（去掉 opacity 0→1 渐变，仅保留 transform 入场）
   assert.match(motionCss, /:is\(\[popover\]:popover-open, dialog\.ui-dialog\[open\], dialog\.ui-drawer\[open\]\)\s*\{[^}]*transition:\s*transform var\(--motion-base\) var\(--ease-out\);/);
   assert.match(motionCss, /\[popover\]:popover-open:has\(> :is\(\.astryx-popover, \.astryx-context-menu, \.astryx-dropdown-menu, \[role="tooltip"\]\)\) > :is\(\.astryx-popover, \.astryx-context-menu, \.astryx-dropdown-menu, \[role="tooltip"\]\)\s*\{[^}]*transition:\s*transform var\(--motion-base\) var\(--ease-out\);/);
   const settingsStackSource = readFileSync(path.join(srcRoot, 'ui/motion/settings-stack.jsx'), 'utf8');
-  assert.match(settingsStackSource, /initial:\s*\{\s*x:\s*SETTINGS_MOTION_SPEC\.panelOffsetX,\s*opacity:\s*1\s*\}/);
-  assert.match(settingsStackSource, /opacity:\s*\{\s*duration:\s*0\s*\}/);
+  assert.match(settingsStackSource, /export function SettingsCategoryStage/);
   assert.match(motionCss, /@starting-style\s*\{[\s\S]*?:is\(\[popover\]:popover-open:not\(:has\(> :is\(\.astryx-popover, \.astryx-context-menu, \.astryx-dropdown-menu, \[role="tooltip"\]\)\)\)[\s\S]*?opacity:\s*1;\s*transform:\s*var\(--motion-from\);/);
 
   // 6) 底部通栏状态条左右段安全间距 >= 16px (--spacing-lg)
@@ -671,11 +664,11 @@ test('branched-menu：左侧场景菜单层级字号、字重、箭头色与 she
   // 1) 分组标题采用极简 label 字阶，顶部面板标题不动
   assert.match(css, /\.workspace-scene-heading \.ui-panel-title\s*\{[^}]*font:\s*var\(--typography-title\);/);
   assert.match(css, /\.bm-section-head\s*\{[^}]*font:\s*var\(--typography-label\);/);
-  // 2) 场景行默认一级文本色，字号跟随全局缩放 14px，选中态保持 500
+  // 2) 场景行默认一级文本色，字号走 --typography-body 语义令牌，选中态走 --font-weight-medium
   assert.match(css, /\.bm-item-row\s*\{[^}]*color:\s*var\(--bm-ink\);/);
-  assert.match(css, /\.bm-item-row\[data-active="true"\]\s*\{[^}]*font-weight:\s*500;/);
-  assert.match(css, /\.bm-drag-overlay\s*\{[^}]*font-size:\s*calc\(14px \* var\(--ui-font-scale, 1\)\);/);
-  assert.match(css, /\.bm-item\s*\{[^}]*font-size:\s*calc\(14px \* var\(--ui-font-scale, 1\)\);/);
+  assert.match(css, /\.bm-item-row\[data-active="true"\]\s*\{[^}]*font-weight:\s*var\(--font-weight-medium\);/);
+  assert.match(css, /\.bm-drag-overlay\s*\{[^}]*font:\s*var\(--typography-body\);/);
+  assert.match(css, /\.bm-item\s*\{[^}]*font:\s*var\(--typography-body\);/);
   // 3) 分组箭头弱化一级，悬停分组头微抬
   assert.match(css, /\.bm-chevron\s*\{[^}]*color:\s*var\(--colors-text-tertiary\);/);
   assert.match(css, /\.bm-section-head:hover \.bm-chevron\s*\{[^}]*color:\s*var\(--colors-text-secondary\);/);

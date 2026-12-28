@@ -60,7 +60,7 @@
 .ui-voice-pill-swipe-hint {
   position: absolute;
   inset-inline-start: var(--spacing-xs);
-  font-size: calc(11px * var(--ui-font-scale, 1));
+  font: var(--typography-caption);
   line-height: 1;
   color: var(--colors-text-secondary);
   white-space: nowrap;
@@ -69,7 +69,7 @@
 
 .ui-voice-pill-timer {
   font-variant-numeric: tabular-nums;
-  font-size: calc(11px * var(--ui-font-scale, 1));
+  font: var(--typography-caption);
   line-height: 1;
   color: var(--colors-text-secondary);
   padding-inline: var(--spacing-xxs);
@@ -136,7 +136,7 @@
   inline-size: 100%;
   block-size: 100%;
   padding-inline: var(--spacing-xxs);
-  font-size: calc(11px * var(--ui-font-scale, 1));
+  font: var(--typography-caption);
   line-height: 1;
   color: var(--colors-text);
 }
@@ -153,7 +153,7 @@
   border: 0;
   background: transparent;
   color: var(--colors-text-secondary);
-  font-size: calc(11px * var(--ui-font-scale, 1));
+  font: var(--typography-caption);
   line-height: 1;
   padding: 2px var(--spacing-xs);
   border-radius: var(--rounded-hover-compact);
@@ -195,12 +195,13 @@
   block-size: 28px;
   padding-inline: var(--spacing-sm);
   border-radius: var(--rounded-full);
-  border: 1px solid var(--edge-weak);
+  border: 0;
   background: var(--glass-surface);
+  box-shadow: var(--elevation-float);
   backdrop-filter: var(--glass-filter);
   -webkit-backdrop-filter: var(--glass-filter);
   color: var(--colors-text);
-  font-size: calc(11px * var(--ui-font-scale, 1));
+  font: var(--typography-caption);
   cursor: pointer;
 }
 
@@ -210,9 +211,9 @@
 
 /* 录音中头像极光层（100% 复用 AgentAuroraGlow + .agent-toolbar-aurora 定位公式） */
 .ui-voice-pin-aurora {
-  --rainbow-1: #0dc1fd;
-  --rainbow-2: #d915ef;
-  --rainbow-3: #ff3f2e;
+  --rainbow-1: var(--aurora-rainbow-1);
+  --rainbow-2: var(--aurora-rainbow-2);
+  --rainbow-3: var(--aurora-rainbow-3);
   --rainbow-gradient: linear-gradient(
     90deg,
     var(--rainbow-1),
@@ -247,9 +248,9 @@
   background-size: 200% 100%;
   opacity: 0.92;
   animation: agent-rainbow 2s linear infinite;
-  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask: linear-gradient(var(--colors-black) 0 0) content-box, linear-gradient(var(--colors-black) 0 0);
   -webkit-mask-composite: xor;
-  mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  mask: linear-gradient(var(--colors-black) 0 0) content-box, linear-gradient(var(--colors-black) 0 0);
   mask-composite: exclude;
 }
 
@@ -284,9 +285,9 @@
 
 .ui-voice-card-aurora,
 .ui-voice-reply-aurora {
-  --rainbow-1: #0dc1fd;
-  --rainbow-2: #d915ef;
-  --rainbow-3: #ff3f2e;
+  --rainbow-1: var(--aurora-rainbow-1);
+  --rainbow-2: var(--aurora-rainbow-2);
+  --rainbow-3: var(--aurora-rainbow-3);
   --rainbow-gradient: linear-gradient(
     90deg,
     var(--rainbow-1),
@@ -341,9 +342,9 @@
   background-size: 200% 100%;
   opacity: 0.9;
   animation: agent-rainbow 2s linear infinite;
-  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask: linear-gradient(var(--colors-black) 0 0) content-box, linear-gradient(var(--colors-black) 0 0);
   -webkit-mask-composite: xor;
-  mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  mask: linear-gradient(var(--colors-black) 0 0) content-box, linear-gradient(var(--colors-black) 0 0);
   mask-composite: exclude;
 }
 
@@ -377,8 +378,8 @@
   flex: none;
   border-radius: var(--rounded-full);
   background: conic-gradient(var(--colors-inspect) var(--voice-progress, 4%), var(--edge-weak) 0);
-  -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 2.5px), #000 calc(100% - 2px));
-  mask: radial-gradient(farthest-side, transparent calc(100% - 2.5px), #000 calc(100% - 2px));
+  -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 2.5px), var(--colors-black) calc(100% - 2px));
+  mask: radial-gradient(farthest-side, transparent calc(100% - 2.5px), var(--colors-black) calc(100% - 2px));
 }
 
 /* 原始逐字稿极简折叠区（默认收起，零视觉噪音） */
@@ -397,7 +398,7 @@
   padding: 2px 0;
   background: transparent;
   color: var(--colors-text-tertiary);
-  font-size: calc(11px * var(--ui-font-scale, 1));
+  font: var(--typography-caption);
   cursor: pointer;
 }
 
@@ -411,7 +412,7 @@
   border-radius: var(--rounded-sm);
   background: var(--fill-control);
   color: var(--colors-text-secondary);
-  font-size: calc(11px * var(--ui-font-scale, 1));
+  font: var(--typography-caption);
   line-height: 1.5;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
