@@ -1,4 +1,6 @@
+// @ts-check
 import { clearSessionProtocolSent } from './agent-sessions.mjs';
+import { disposeQuietly } from '@miyoo/schema/errors';
 import {
   createDefaultHostAdapter,
   hashDeliveryText,
@@ -9,7 +11,7 @@ import {
 import { defaultOrcaDirectManager, enqueueQueuedDirectDelivery } from './orca-direct.mjs';
 import { formatWakeupBatchMessage, resolveDispatchRouting } from './wakeup-message.mjs';
 
-export function confirmedRetryResult(projectId, batch, etag) {
+export function confirmedRetryResult(/** @type {string} */ projectId, /** @type {any} */ batch, /** @type {string | null} */ etag) {
   return {
     ok: true,
     idempotent: true,
@@ -26,7 +28,7 @@ export function confirmedRetryResult(projectId, batch, etag) {
 /**
  * 构建修改单批次幂等重试（`retryBatchDelivery`）与显式废止（`supersedeUnconfirmedBatch`）能力。
  */
-export function createChangesDeliveryRetry(deps) {
+export function createChangesDeliveryRetry(/** @type {any} */ deps) {
   const {
     CHANGE_STATUS,
     BATCH_STATUS,
@@ -53,6 +55,7 @@ export function createChangesDeliveryRetry(deps) {
     notifyChanges,
   } = deps;
 
+  /** @param {Record<string, any>} [opts] */
   async function retryBatchDelivery({
     projectDir,
     profileDir,
@@ -81,6 +84,7 @@ export function createChangesDeliveryRetry(deps) {
     assertProjectMatches(reqProjectId, projectId);
     const profile = await readSafeProfile({ projectReal, profileDir, projectId });
 
+    /** @type {any} */
     let changesRes = await readOptionalDoc(changesFile);
     if (!changesRes) reject(404, 'BATCH_NOT_FOUND', '修改单不存在');
     const staleCheck = reconcileInFlightDoc(changesRes.data, { serverInstanceId, now });
@@ -88,11 +92,11 @@ export function createChangesDeliveryRetry(deps) {
       changesRes = await retryAtomicChanges({
         changesFile,
         projectId,
-        mutator: current => reconcileInFlightDoc(current, { serverInstanceId, now }).doc,
+        mutator: (/** @type {any} */ current) => reconcileInFlightDoc(current, { serverInstanceId, now }).doc,
       });
     }
 
-    const batch = (changesRes.data.batches ?? []).find(b => b.batchId === batchId);
+    const batch = (changesRes.data.batches ?? []).find((/** @type {any} */ b) => b.batchId === batchId);
     if (!batch) reject(404, 'BATCH_NOT_FOUND', `找不到批次：${batchId}`);
 
     if ([BATCH_STATUS.NOTIFIED, BATCH_STATUS.ACKED, BATCH_STATUS.REPLIED, BATCH_STATUS.DONE].includes(batch.status)) {
@@ -176,14 +180,14 @@ export function createChangesDeliveryRetry(deps) {
         changesFile,
         projectId,
         batchId,
-        mutator: current => {
-          const curBatch = (current.batches ?? []).find(b => b.batchId === batchId);
+        mutator: (/** @type {any} */ current) => {
+          const curBatch = (current.batches ?? []).find((/** @type {any} */ b) => b.batchId === batchId);
           if (!curBatch || curBatch.status !== BATCH_STATUS.UNCONFIRMED) {
             reject(409, 'IN_FLIGHT', '该批次状态已变更或正在重放中');
           }
           return {
             ...current,
-            batches: (current.batches ?? []).map(b => (b.batchId === batchId
+            batches: (current.batches ?? []).map((/** @type {any} */ b) => (b.batchId === batchId
               ? {
                   ...b,
                   status: BATCH_STATUS.SENDING,
@@ -210,6 +214,7 @@ export function createChangesDeliveryRetry(deps) {
 
       const isDirectRetry = dispatchRouting?.connectionMode === 'orca-direct';
       let retryDirectQueued = false;
+      /** @type {string | null} */
       let retryReservedSessionId = null;
       let queuedLockResult = null;
       let queuedAnnotations = null;
@@ -219,7 +224,7 @@ export function createChangesDeliveryRetry(deps) {
           annotationsFile,
           projectId,
           batchId,
-          mutator: async current => {
+          mutator: async (/** @type {any} */ current) => {
             const [annotationsRes, canvasRes] = await Promise.all([
               readOptionalDoc(annotationsFile),
               readOptionalDoc(canvasFile),
@@ -232,7 +237,7 @@ export function createChangesDeliveryRetry(deps) {
               now,
             });
 
-          const curBatchIndex = (synced.batches ?? []).findIndex(b => b.batchId === batchId);
+          const curBatchIndex = (synced.batches ?? []).findIndex((/** @type {any} */ b) => b.batchId === batchId);
           const curBatch = curBatchIndex >= 0 ? synced.batches[curBatchIndex] : null;
           if (!curBatch) reject(404, 'BATCH_NOT_FOUND', `找不到批次：${batchId}`);
           if (curBatch.status === BATCH_STATUS.SUPERSEDED) {
@@ -246,14 +251,14 @@ export function createChangesDeliveryRetry(deps) {
           }
 
           const frozenItems = curBatch.frozenItems ?? [];
-          const targetIds = new Set(frozenItems.map(fi => fi.id));
-          const frozenRevisionById = new Map(frozenItems.map(fi => [fi.id, fi.revision ?? 1]));
-          const itemById = new Map((synced.items ?? []).filter(Boolean).map(it => [it.id, it]));
+          const targetIds = new Set(frozenItems.map((/** @type {any} */ fi) => fi.id));
+          const frozenRevisionById = new Map(frozenItems.map((/** @type {any} */ fi) => [fi.id, fi.revision ?? 1]));
+          const itemById = new Map((synced.items ?? []).filter(Boolean).map((/** @type {any} */ it) => [it.id, it]));
 
           for (let idx = 0; idx < (synced.batches ?? []).length; idx++) {
             const otherBatch = synced.batches[idx];
             if (!otherBatch || otherBatch.batchId === batchId) continue;
-            const overlaps = (otherBatch.frozenItems ?? []).some(fi => targetIds.has(fi.id));
+            const overlaps = (otherBatch.frozenItems ?? []).some((/** @type {any} */ fi) => targetIds.has(fi.id));
             if (!overlaps) continue;
             const isOlderInFlightBatch = [
               BATCH_STATUS.PREPARING,
@@ -304,7 +309,7 @@ export function createChangesDeliveryRetry(deps) {
 
           return {
             ...synced,
-            items: (synced.items ?? []).map(item => {
+            items: (synced.items ?? []).map((/** @type {any} */ item) => {
               if (!targetIds.has(item.id)) return item;
               const frozenRev = frozenRevisionById.get(item.id) ?? (item.revision ?? 1);
               return {
@@ -316,7 +321,7 @@ export function createChangesDeliveryRetry(deps) {
                 updatedAt: now,
               };
             }),
-            batches: (synced.batches ?? []).map(b => (b.batchId === batchId
+            batches: (synced.batches ?? []).map((/** @type {any} */ b) => (b.batchId === batchId
               ? {
                   ...b,
                   status: queueRetryDirect ? BATCH_STATUS.NOTIFIED : BATCH_STATUS.PREPARING,
@@ -349,7 +354,7 @@ export function createChangesDeliveryRetry(deps) {
 
       if (retryDirectQueued && queuedLockResult) {
         const adapter = resolveHostAdapter(hostAdapter);
-        const targetBatch = (queuedLockResult.data.batches ?? []).find(b => b.batchId === batchId);
+        const targetBatch = (queuedLockResult.data.batches ?? []).find((/** @type {any} */ b) => b.batchId === batchId);
         enqueueQueuedDirectDelivery({
           directManager,
           projectReal,
@@ -376,12 +381,12 @@ export function createChangesDeliveryRetry(deps) {
           restoreItemFromNotSentBatch,
           readDeliveryReceipt,
           saveDeliveryReceipt,
-          onFenced: () => clearSessionProtocolSent({
+          onFenced: /** @type {any} */ (() => disposeQuietly(() => clearSessionProtocolSent({
             projectDir: projectReal,
             profileDir,
             projectId,
             sessionId: dispatchRouting.sessionId,
-          }).catch(() => {}),
+          }))),
         });
         const hydratedItems = hydrateItemsForView(queuedLockResult.data, queuedAnnotations, { connectedAgents });
         const boardOwners = typeof derivePersistedBoardOwners === 'function'
@@ -412,7 +417,7 @@ export function createChangesDeliveryRetry(deps) {
       projectId,
       changesFile,
       annotationsFile,
-      hasComments: batch.frozenItems.some(item => item.kind === 'comment'),
+      hasComments: batch.frozenItems.some((/** @type {any} */ item) => item.kind === 'comment'),
       batchId,
       routing: dispatchRouting,
       messageText,
@@ -439,6 +444,7 @@ export function createChangesDeliveryRetry(deps) {
     });
   }
 
+  /** @param {Record<string, any>} [opts] */
   async function supersedeUnconfirmedBatch({
     projectDir,
     profileDir,
@@ -478,10 +484,10 @@ export function createChangesDeliveryRetry(deps) {
       changesFile,
       projectId,
       expectedEtag,
-      mutator: current => {
+      mutator: (/** @type {any} */ current) => {
         const recovered = reconcileInFlightDoc(current, { serverInstanceId, now }).doc;
         const synced = syncDocumentWithAnnotations(recovered, { projectId, canvas, annotations, now });
-        const batchIndex = (synced.batches ?? []).findIndex(b => b.batchId === batchId);
+        const batchIndex = (synced.batches ?? []).findIndex((/** @type {any} */ b) => b.batchId === batchId);
         if (batchIndex < 0) reject(404, 'BATCH_NOT_FOUND', `找不到批次：${batchId}`);
         const batch = synced.batches[batchIndex];
 
@@ -498,7 +504,7 @@ export function createChangesDeliveryRetry(deps) {
           reject(409, 'BATCH_NOT_SUPERSEDABLE', `仅未确认（unconfirmed）批次允许确认风险后废止，当前状态：${batch.status}`);
         }
 
-        const frozenRevisionById = new Map((batch.frozenItems ?? []).map(fi => [fi.id, fi.revision]));
+        const frozenRevisionById = new Map((batch.frozenItems ?? []).map((/** @type {any} */ fi) => [fi.id, fi.revision]));
         for (const item of synced.items) {
           if (item.activeBatchId === batchId && item.status !== CHANGE_STATUS.NOTIFIED) {
             reject(409, 'BATCH_ALREADY_ACKED', `条目 ${item.id} 状态已推进为 ${item.status}，不能废止该批次`);
@@ -516,7 +522,7 @@ export function createChangesDeliveryRetry(deps) {
           updatedAt: now,
         };
 
-        const nextItems = synced.items.map(item => {
+        const nextItems = synced.items.map((/** @type {any} */ item) => {
           if (item.activeBatchId !== batchId) return item;
           const frozenRev = frozenRevisionById.get(item.id);
           const restored = restoreItemFromNotSentBatch(item, now);
@@ -530,9 +536,14 @@ export function createChangesDeliveryRetry(deps) {
       },
     });
 
-    const existingReceipt = await readDeliveryReceipt({ projectDir: projectReal, profileDir, batchId }).catch(() => null);
+    let existingReceipt = null;
+    try {
+      existingReceipt = await readDeliveryReceipt({ projectDir: projectReal, profileDir, batchId });
+    } catch (err) {
+      console.warn('[miyoo-changes-retry] 读取投递回执失败:', /** @type {Error} */ (err)?.message ?? err);
+    }
     if (existingReceipt) {
-      await saveDeliveryReceipt({
+      await disposeQuietly(() => saveDeliveryReceipt({
         projectDir: projectReal,
         profileDir,
         projectId,
@@ -542,7 +553,7 @@ export function createChangesDeliveryRetry(deps) {
           errorReason: 'superseded_by_user',
           updatedAt: now,
         },
-      }).catch(() => {});
+      }), err => console.warn('[miyoo-changes-retry] 保存投递回执失败:', /** @type {Error} */ (err)?.message ?? err));
     }
 
     if (renotify) {
@@ -575,7 +586,7 @@ export function createChangesDeliveryRetry(deps) {
       projectId,
       supersededBatchId: batchId,
       etag: result.etag,
-      batch: result.data.batches.find(b => b.batchId === batchId),
+      batch: result.data.batches.find((/** @type {any} */ b) => b.batchId === batchId),
       data: { ...result.data, items: hydratedItems },
       summary: summarizeView(hydratedItems, result.data.batches),
     };

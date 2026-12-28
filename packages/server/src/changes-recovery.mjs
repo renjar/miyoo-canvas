@@ -1,9 +1,11 @@
+// @ts-check
 import { defaultOrcaDirectManager } from './orca-direct.mjs';
+import { disposeQuietly } from '@miyoo/schema/errors';
 import { reconcileZombiePresence } from './presence.mjs';
 
 export const DEFAULT_UNACKED_TIMEOUT_MS = 10 * 60 * 1000;
 
-function laterIsoTimestamp(a, b) {
+function laterIsoTimestamp(/** @type {string | null | undefined} */ a, /** @type {string | null | undefined} */ b) {
   const tsA = Date.parse(a ?? '');
   const tsB = Date.parse(b ?? '');
   if (Number.isFinite(tsA) && Number.isFinite(tsB)) return tsA >= tsB ? a : b;
@@ -16,7 +18,7 @@ function laterIsoTimestamp(a, b) {
  * 当某个 Agent 的 acked 批次全部完结时，刷新其排队中 notified 批次的计时基准，
  * 避免前一批处理耗时超过超时阈值后，刚轮到的下一批在 0 秒内被误解锁。
  */
-export function releaseQueuedBatchesForAgent(batches, agentId, now) {
+export function releaseQueuedBatchesForAgent(/** @type {any} */ batches, /** @type {string} */ agentId, /** @type {string} */ now) {
   if (!Array.isArray(batches) || !agentId || !now) return batches;
   const hasRemainingAcked = batches.some(
     entry => entry && entry.agentId === agentId && entry.status === 'acked',
@@ -33,6 +35,7 @@ export function releaseQueuedBatchesForAgent(batches, agentId, now) {
   return changed ? next : batches;
 }
 
+/** @param {any} doc @param {{ now?: string, unackedTimeoutMs?: number, directManager?: any }} [opts] */
 export function applyExpiredUnackedUnlock(doc, {
   now = new Date().toISOString(),
   unackedTimeoutMs = DEFAULT_UNACKED_TIMEOUT_MS,
@@ -44,8 +47,8 @@ export function applyExpiredUnackedUnlock(doc, {
   const nowMs = Date.parse(now) || Date.now();
   const ackedAgentIds = new Set(
     (doc.batches ?? [])
-      .filter(batch => batch && batch.status === 'acked' && batch.agentId)
-      .map(batch => batch.agentId),
+      .filter((/** @type {any} */ batch) => batch && batch.status === 'acked' && batch.agentId)
+      .map((/** @type {any} */ batch) => batch.agentId),
   );
   const expiredIds = new Set();
   for (const batch of doc.batches ?? []) {
@@ -66,8 +69,9 @@ export function applyExpiredUnackedUnlock(doc, {
     return { changed: false, doc, unlockedBatchIds: [], unlockedItemIds: [], notice: null };
   }
 
+  /** @type {string[]} */
   const unlockedItemIds = [];
-  const nextItems = (doc.items ?? []).map(item => {
+  const nextItems = (doc.items ?? []).map((/** @type {any} */ item) => {
     if (!item || !expiredIds.has(item.activeBatchId)) return item;
     if (item.status !== 'notified') return item;
     unlockedItemIds.push(item.id);
@@ -80,7 +84,7 @@ export function applyExpiredUnackedUnlock(doc, {
     };
   });
 
-  const nextBatches = (doc.batches ?? []).map(batch => {
+  const nextBatches = (doc.batches ?? []).map((/** @type {any} */ batch) => {
     if (!batch || !expiredIds.has(batch.batchId)) return batch;
     return {
       ...batch,
@@ -102,14 +106,17 @@ export function applyExpiredUnackedUnlock(doc, {
   };
 }
 
+/** @param {any} doc @param {{ itemIds?: string[], now?: string }} [opts] */
 export function applyMarkItemsHandled(doc, { itemIds = [], now = new Date().toISOString() } = {}) {
   const targetIds = new Set((Array.isArray(itemIds) ? itemIds : []).filter(id => typeof id === 'string' && id.length > 0));
   if (!doc || typeof doc !== 'object' || !targetIds.size) {
     return { changed: false, doc, markedIds: [], completedBatches: [] };
   }
+  /** @type {string[]} */
   const markedIds = [];
+  /** @type {Set<string>} */
   const affectedBatchIds = new Set();
-  const nextItems = (doc.items ?? []).map(item => {
+  const nextItems = (doc.items ?? []).map((/** @type {any} */ item) => {
     if (!item || !targetIds.has(item.id) || item.legacyResolved) return item;
     if (!['pending', 'notified', 'acked'].includes(item.status)) return item;
     markedIds.push(item.id);
@@ -129,12 +136,13 @@ export function applyMarkItemsHandled(doc, { itemIds = [], now = new Date().toIS
     return { changed: false, doc, markedIds: [], completedBatches: [] };
   }
 
-  const itemById = new Map(nextItems.map(item => [item.id, item]));
+  const itemById = new Map(nextItems.map((/** @type {any} */ item) => [item.id, item]));
+  /** @type {any[]} */
   const completedBatches = [];
-  const nextBatches = (doc.batches ?? []).map(batch => {
+  const nextBatches = (doc.batches ?? []).map((/** @type {any} */ batch) => {
     if (!batch || !affectedBatchIds.has(batch.batchId)) return batch;
     if (!['notified', 'acked', 'unconfirmed', 'sending'].includes(batch.status)) return batch;
-    const allDone = (batch.frozenItems ?? []).every(fi => {
+    const allDone = (batch.frozenItems ?? []).every((/** @type {any} */ fi) => {
       const live = itemById.get(fi.id);
       return !live || live.legacyResolved || ['done', 'verified'].includes(live.status);
     });
@@ -152,8 +160,8 @@ export function applyMarkItemsHandled(doc, { itemIds = [], now = new Date().toIS
   let releasedBatches = nextBatches;
   const completedAgentIds = new Set(
     completedBatches
-      .filter(batch => batch?.status === 'acked' && batch.agentId)
-      .map(batch => batch.agentId),
+      .filter((/** @type {any} */ batch) => batch?.status === 'acked' && batch.agentId)
+      .map((/** @type {any} */ batch) => batch.agentId),
   );
   for (const agentId of completedAgentIds) {
     releasedBatches = releaseQueuedBatchesForAgent(releasedBatches, agentId, now);
@@ -167,6 +175,7 @@ export function applyMarkItemsHandled(doc, { itemIds = [], now = new Date().toIS
   };
 }
 
+/** @param {any} deps @param {{ projectDir?: string, profileDir?: any, expectedEtag?: string | null, body?: any, connectedAgents?: any[], presenceHub?: any, now?: string }} [opts] */
 export async function runMarkChangeItemsHandled(deps, {
   projectDir,
   profileDir,
@@ -179,12 +188,13 @@ export async function runMarkChangeItemsHandled(deps, {
   const itemIds = Array.isArray(body?.itemIds) ? body.itemIds : (typeof body?.id === 'string' ? [body.id] : []);
   if (!itemIds.length) deps.reject(422, 'PATCH_INVALID', 'mark-handled 必须提供 itemIds');
   const { projectReal, projectId, changesFile, annotationsFile } = await deps.assertSafeProjectDir(projectDir);
+  /** @type {any} */
   let outcome = null;
   const saved = await deps.retryAtomicChanges({
     changesFile,
     projectId,
     expectedEtag,
-    mutator: async current => {
+    mutator: async (/** @type {any} */ current) => {
       const source = await deps.readOptionalDoc(annotationsFile);
       const synced = deps.syncCommentResolutions(current, source?.data, now);
       outcome = applyMarkItemsHandled(synced, { itemIds, now });
@@ -195,14 +205,19 @@ export async function runMarkChangeItemsHandled(deps, {
     reconcileZombiePresence(presenceHub, saved.data);
   }
   for (const batch of outcome?.completedBatches ?? []) {
-    const existing = await deps.readDeliveryReceipt({ projectDir: projectReal, profileDir, batchId: batch.batchId }).catch(() => null);
+    let existing = null;
+    try {
+      existing = await deps.readDeliveryReceipt({ projectDir: projectReal, profileDir, batchId: batch.batchId });
+    } catch (err) {
+      console.warn('[miyoo-changes-recovery] 读取投递回执失败:', /** @type {Error} */ (err)?.message ?? err);
+    }
     if (existing) {
-      await deps.saveDeliveryReceipt({
+      await disposeQuietly(() => deps.saveDeliveryReceipt({
         projectDir: projectReal,
         profileDir,
         projectId,
         receipt: { ...existing, state: 'done', updatedAt: now },
-      }).catch(() => {});
+      }), err => console.warn('[miyoo-changes-recovery] 保存投递回执失败:', /** @type {Error} */ (err)?.message ?? err));
     }
   }
   const annotations = (await deps.readOptionalDoc(annotationsFile))?.data ?? null;
@@ -216,6 +231,7 @@ export async function runMarkChangeItemsHandled(deps, {
   };
 }
 
+/** @param {any} deps @param {{ changesRes?: any, changesFile?: string, projectId?: string, serverInstanceId?: any, now?: string, unackedTimeoutMs?: number, presenceHub?: any, directManager?: any }} [opts] */
 export async function reconcileAndUnlockChanges(deps, {
   changesRes,
   changesFile,
@@ -236,12 +252,14 @@ export async function reconcileAndUnlockChanges(deps, {
     reconcileZombiePresence(presenceHub, changesRes.data);
     return { changesRes, autoUnlockedNotice: null };
   }
+  /** @type {string | null} */
   let autoUnlockedNotice = null;
+  /** @type {string[]} */
   let unlockedBatches = [];
   const nextRes = await deps.retryAtomicChanges({
     changesFile,
     projectId,
-    mutator: current => {
+    mutator: (/** @type {any} */ current) => {
       const r1 = deps.reconcileInFlightDoc(current, { serverInstanceId }).doc;
       const r2 = applyExpiredUnackedUnlock(r1, { now, unackedTimeoutMs, directManager });
       if (r2.changed) {
@@ -254,12 +272,12 @@ export async function reconcileAndUnlockChanges(deps, {
   if (presenceHub) {
     if (unlockedBatches.length) {
       for (const bid of unlockedBatches) {
-        const b = (nextRes.data.batches ?? []).find(entry => entry.batchId === bid);
+        const b = (nextRes.data.batches ?? []).find((/** @type {any} */ entry) => entry.batchId === bid);
         if (b?.agentId) {
           const hasActive = (nextRes.data.batches ?? []).some(
-            entry => entry?.agentId === b.agentId && (entry.status === 'acked' || entry.status === 'notified'),
+            (/** @type {any} */ entry) => entry?.agentId === b.agentId && (entry.status === 'acked' || entry.status === 'notified'),
           );
-          if (!hasActive) try { presenceHub.removeIfPresent?.(b.agentId); } catch {}
+          if (!hasActive) disposeQuietly(() => presenceHub.removeIfPresent?.(b.agentId));
         }
       }
     }

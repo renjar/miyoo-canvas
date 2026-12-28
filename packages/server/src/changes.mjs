@@ -1,3 +1,4 @@
+// @ts-check
 import { formatErrorMessage } from '@miyoo/schema/errors';
 import {
   handleAcceptanceVerified,
@@ -73,7 +74,7 @@ import { applyBatchPresence, reconcileZombiePresence } from './presence.mjs';
 import { redactHeadersAndSecrets } from './public-proxy-policy.mjs';
 import { SCHEMA_VERSION } from './schema-backup.mjs';
 
-function logChangesError(scope, error) {
+function logChangesError(/** @type {string} */ scope, /** @type {unknown} */ error) {
   console.warn(`[miyoo-changes] ${scope}: ${redactHeadersAndSecrets(formatErrorMessage(error))}`);
 }
 
@@ -95,6 +96,7 @@ export {
   unmarkAnnotationRemovedInChanges,
 };
 
+/** @param {Record<string, any>} [opts] */
 export async function loadChangeSheet({
   projectDir,
   profileDir,
@@ -173,6 +175,7 @@ export async function loadChangeSheet({
   };
 }
 
+/** @param {Record<string, any>} opts */
 export async function mutateChangeSheetDrafts({
   projectDir,
   profileDir,
@@ -200,14 +203,14 @@ export async function mutateChangeSheetDrafts({
     changesFile,
     projectId,
     expectedEtag,
-    mutator: current => {
+    mutator: (/** @type {any} */ current) => {
       const synced = syncDocumentWithAnnotations(current, { projectId, canvas, annotations, now });
       return applyDraftOperation(synced, body, { projectId, canvas, now, reject });
     },
   });
 
   if (body.op === 'attachAnchorCrop' && typeof body.anchorId === 'string' && body.anchorId.trim() && body.cropRef?.id) {
-    await withLockedAnnotations(annotationsFile, async annotationsDoc => {
+    await withLockedAnnotations(annotationsFile, async (/** @type {any} */ annotationsDoc) => {
       const { changed, doc: updatedAnn } = attachCropRefToAnnotations(annotationsDoc, {
         anchorId: body.anchorId.trim(),
         cropRef: body.cropRef,
@@ -266,6 +269,7 @@ const {
 
 export { notifyChanges, retryBatchDelivery, supersedeUnconfirmedBatch, resumePendingDirectWaits };
 
+/** @param {Record<string, any>} [opts] */
 export async function verifyChangeItems({
   projectDir,
   profileDir,
@@ -293,18 +297,18 @@ export async function verifyChangeItems({
   const annotations = annotationsRes?.data ?? null;
   const canvas = canvasRes?.data ?? null;
   const idSet = new Set(itemIds);
-  const verifiedIds = [];
-  const verifiedAnnotationIds = new Set();
+  /** @type {string[]} */ const verifiedIds = [];
+  /** @type {Set<string>} */ const verifiedAnnotationIds = new Set();
 
   const result = await saveChangesWithEtag({
     changesFile,
     projectId,
     expectedEtag,
-    mutator: current => {
+    mutator: (/** @type {any} */ current) => {
       verifiedIds.length = 0;
       verifiedAnnotationIds.clear();
       const synced = syncDocumentWithAnnotations(current, { projectId, canvas, annotations, now });
-      const byId = new Map(synced.items.map(item => [item.id, item]));
+      const byId = new Map(synced.items.map((/** @type {any} */ item) => [item.id, item]));
       for (const targetId of idSet) {
         const item = byId.get(targetId);
         if (!item) reject(404, 'ITEM_NOT_FOUND', `找不到待验证条目：${targetId}`);
@@ -319,7 +323,7 @@ export async function verifyChangeItems({
           reject(409, 'ITEM_NOT_DONE', `条目 ${targetId} 尚未完成改完或存在新补评，不能跳过待验证直接核验通过`);
         }
       }
-      const nextItems = synced.items.map(item => {
+      const nextItems = synced.items.map((/** @type {any} */ item) => {
         if (!idSet.has(item.id)) return item;
         verifiedIds.push(item.id);
         return {
@@ -341,7 +345,7 @@ export async function verifyChangeItems({
   let nextAnnotations = annotations;
   if (verifiedAnnotationIds.size > 0 && annotationsRes) {
     try {
-      await withLockedAnnotations(annotationsFile, async annotationsDoc => {
+      await withLockedAnnotations(annotationsFile, async (/** @type {any} */ annotationsDoc) => {
         for (const note of annotationsDoc.items ?? []) {
           if (!note || !verifiedAnnotationIds.has(note.id)) continue;
           note.status = 'resolved';
@@ -350,7 +354,7 @@ export async function verifyChangeItems({
         nextAnnotations = annotationsDoc;
       });
     } catch (error) {
-      if (error?.code !== 'FILE_MISSING') throw error;
+      if (/** @type {NodeJS.ErrnoException} */ (error)?.code !== 'FILE_MISSING') throw error;
     }
   }
 
@@ -358,15 +362,15 @@ export async function verifyChangeItems({
     reconcileZombiePresence(presenceHub, result.data);
   }
 
-  let acceptanceNotifications = [];
+  /** @type {any[]} */ let acceptanceNotifications = [];
   if (verifiedIds.length > 0) {
     try {
       const deliveries = await readAllDeliveryReceipts({ projectDir: projectReal, profileDir }).catch(error => {
         logChangesError('verifyChangeItems-receipts', error);
         return {};
       });
-      const verifiedItems = (result.data.items ?? []).filter(item => verifiedIds.includes(item.id));
-      const acceptanceRes = await handleAcceptanceVerified({
+      const verifiedItems = (result.data.items ?? []).filter((/** @type {any} */ item) => verifiedIds.includes(item.id));
+      const acceptanceRes = await handleAcceptanceVerified(/** @type {any} */ ({
         projectDir: projectReal,
         profileDir,
         projectId,
@@ -376,7 +380,7 @@ export async function verifyChangeItems({
         hostAdapter: resolveHostAdapter(hostAdapter),
         askUserHub,
         now,
-      });
+      }));
       acceptanceNotifications = acceptanceRes?.notifications ?? [];
     } catch (error) {
       logChangesError('verifyChangeItems-acceptanceCallback', error);
@@ -394,13 +398,14 @@ export async function verifyChangeItems({
   };
 }
 
-export async function markChangeItemsHandled(opts = {}) {
+export async function markChangeItemsHandled(/** @type {Record<string, any>} */ opts = {}) {
   return runMarkChangeItemsHandled(
     { reject, assertSafeProjectDir, retryAtomicChanges, readOptionalDoc, syncCommentResolutions, readDeliveryReceipt, saveDeliveryReceipt, hydrateItemsForView, summarizeView },
     opts,
   );
 }
 
+/** @param {Record<string, any>} [opts] */
 export async function recallChangeItems({
   projectDir,
   profileDir,
@@ -428,20 +433,20 @@ export async function recallChangeItems({
   const annotations = annotationsRes?.data ?? null;
   const canvas = canvasRes?.data ?? null;
   const targetSet = new Set(itemIds);
-  const recalledIds = [];
-  let touchedBatches = [];
+  /** @type {string[]} */ const recalledIds = [];
+  /** @type {any[]} */ let touchedBatches = [];
 
   const result = await saveChangesWithEtag({
     changesFile,
     projectId,
     expectedEtag,
-    mutator: current => {
+    mutator: (/** @type {any} */ current) => {
       recalledIds.length = 0;
       touchedBatches = [];
       const recovered = reconcileInFlightDoc(current, { serverInstanceId, now }).doc;
       const synced = syncDocumentWithAnnotations(recovered, { projectId, canvas, annotations, now });
-      const byId = new Map(synced.items.map(item => [item.id, item]));
-      const batchesById = new Map((synced.batches ?? []).map(batch => [batch.batchId, batch]));
+      const byId = new Map(synced.items.map((/** @type {any} */ item) => [item.id, item]));
+      const batchesById = new Map((synced.batches ?? []).map((/** @type {any} */ batch) => [batch.batchId, batch]));
       const recalledByBatch = new Map();
 
       for (const id of targetSet) {
@@ -473,14 +478,14 @@ export async function recallChangeItems({
         recalledByBatch.set(batch.batchId, list);
       }
 
-      const nextItems = synced.items.map(item => (
+      const nextItems = synced.items.map((/** @type {any} */ item) => (
         targetSet.has(item.id) ? restoreItemFromNotSentBatch(item, now) : item
       ));
 
-      const nextBatches = (synced.batches ?? []).map(batch => {
+      const nextBatches = (synced.batches ?? []).map((/** @type {any} */ batch) => {
         const removedSet = recalledByBatch.get(batch.batchId);
         if (!removedSet) return batch;
-        const remainingFrozen = (batch.frozenItems ?? []).filter(fi => !removedSet.has(fi.id));
+        const remainingFrozen = (batch.frozenItems ?? []).filter((/** @type {any} */ fi) => !removedSet.has(fi.id));
         if (!remainingFrozen.length) {
           const updated = {
             ...batch,
@@ -501,7 +506,7 @@ export async function recallChangeItems({
           touchedBatches.push({ batch: updated, emptied: true });
           return updated;
         }
-        const nextSceneIds = Array.from(new Set(remainingFrozen.map(fi => fi.sceneId)));
+        const nextSceneIds = Array.from(new Set(remainingFrozen.map((/** @type {any} */ fi) => fi.sceneId)));
         const nextPayloadHash = hashDeliveryPayload({
           projectId,
           agentId: batch.agentId ?? null,
@@ -554,19 +559,19 @@ export async function recallChangeItems({
     logChangesError('recallChangeItems-readAllReceipts', error);
     return {};
   });
-  const rollbackResults = [];
+  /** @type {any[]} */ const rollbackResults = [];
   for (const { batch, emptied } of touchedBatches) {
     if (!emptied || !batch?.batchId) continue;
     const receipt = deliveries?.[batch.batchId] ?? null;
     if (!isBotOwnedBatch({ batch, receipt })) continue;
-    const rb = await rollbackBotCheckpoint({
+    const rb = await rollbackBotCheckpoint(/** @type {any} */ ({
       projectDir: projectReal,
       profileDir,
       projectId,
       batchId: batch.batchId,
       hostAdapter: resolveHostAdapter(hostAdapter),
       reason: 'recalled_by_user',
-    }).catch(error => {
+    })).catch(error => {
       logChangesError('recallChangeItems-rollbackBotCheckpoint', error);
       return null;
     });
@@ -577,13 +582,13 @@ export async function recallChangeItems({
       const liveAgents = presenceHub.snapshot?.()?.agents ?? [];
       for (const { batch, emptied } of touchedBatches) {
         if (!batch?.agentId) continue;
-        const live = liveAgents.find(a => a.agentId === batch.agentId);
+        const live = liveAgents.find((/** @type {any} */ a) => a.agentId === batch.agentId);
         if (!live || live.batchId !== batch.batchId) continue;
         if (emptied) {
           presenceHub.removeIfPresent?.(batch.agentId);
         } else {
-          const liveById = new Map((result.data.items ?? []).map(item => [item.id, item]));
-          const remainingItems = (batch.frozenItems ?? []).map(fi => {
+          const liveById = new Map((result.data.items ?? []).map((/** @type {any} */ item) => [item.id, item]));
+          const remainingItems = (batch.frozenItems ?? []).map((/** @type {any} */ fi) => {
             const item = liveById.get(fi.id);
             return {
               ...fi,
@@ -591,7 +596,7 @@ export async function recallChangeItems({
               legacyResolved: Boolean(item?.legacyResolved),
             };
           });
-          const conn = connectedAgents.find(a => a.agentId === batch.agentId);
+          const conn = connectedAgents.find((/** @type {any} */ a) => a.agentId === batch.agentId);
           applyBatchPresence(presenceHub, {
             agentId: batch.agentId,
             name: conn?.name || batch.agentLabel || batch.agentId,

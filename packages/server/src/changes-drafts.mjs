@@ -1,3 +1,4 @@
+// @ts-check
 import { applyPromptDraftOperation, extractStyleAnchorFields } from './changes-prompt.mjs';
 import { BATCH_STATUS, buildSceneMap, CHANGE_STATUS } from './changes-sync.mjs';
 import { isPlainObject as isObject } from './runtime-utils.mjs';
@@ -5,12 +6,13 @@ import { isPlainObject as isObject } from './runtime-utils.mjs';
 export const sceneIdPattern = /^[a-z][a-z0-9_-]{1,63}$/;
 export const projectIdPattern = /^(?!xn-)[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
-export function styleItemKey(sceneId, selector, prop) {
+export function styleItemKey(/** @type {string} */ sceneId, /** @type {string} */ selector, /** @type {string} */ prop) {
   return `style:${sceneId}::${selector}::${prop}`;
 }
 
-const styleRoute = route => route || '/';
+const styleRoute = (/** @type {unknown} */ route) => route || '/';
 
+/** @param {any[]} items @param {{ sceneId: string, selector: string, prop: string, route?: string, serviceId?: string | null, scopeMode?: string | null, ruleSelector?: string | null, fallbackSignature?: string | null }} opts */
 export function resolveStyleItemId(items, {
   sceneId,
   selector,
@@ -41,7 +43,7 @@ export function resolveStyleItemId(items, {
   return { id: legacy < 0 ? base : suffixed, index: -1 };
 }
 
-export function buildSharedStyleGuidance(item) {
+export function buildSharedStyleGuidance(/** @type {any} */ item) {
   if (!item || (item.scopeMode !== 'rule' && item.scopeMode !== 'fallback')) return null;
   const rule = item.ruleSelector || item.fallbackSignature || '同类降级匹配';
   const count = Number.isInteger(item.affectedCount) && item.affectedCount > 0 ? item.affectedCount : 1;
@@ -51,7 +53,7 @@ export function buildSharedStyleGuidance(item) {
   return `改共享源头（组件、样式类或设计变量，勿在元素上硬写）；命中规则：${rule}；受影响个数：${count}；涉及画板：${scenes}。若备注/说明要求只改这一个，以说明为准。`;
 }
 
-function withSharedStyleGuidance(item) {
+function withSharedStyleGuidance(/** @type {any} */ item) {
   if (!item || typeof item !== 'object') return item;
   const copy = structuredClone(item);
   const sharedGuidance = buildSharedStyleGuidance(copy);
@@ -63,10 +65,11 @@ function withSharedStyleGuidance(item) {
   return copy;
 }
 
-export function attachSharedStyleGuidance(items) {
+export function attachSharedStyleGuidance(/** @type {any[] | undefined | null} */ items) {
   return (items ?? []).map(withSharedStyleGuidance);
 }
 
+/** @param {any} doc @param {any} body @param {{ projectId: string, canvas?: any, now: string, reject: any }} ctx */
 export function applyDraftOperation(doc, body, { projectId, canvas, now, reject }) {
   const op = body.op;
   const items = [...(doc.items ?? [])];
@@ -141,7 +144,7 @@ export function applyDraftOperation(doc, body, { projectId, canvas, now, reject 
       if (existing) {
         const unpublished = existing.status === CHANGE_STATUS.PENDING && (existing.deliveredRevision ?? 0) === 0;
         if (reverted && unpublished) {
-          items.splice(existingIdx, 1);
+          items.splice(/** @type {number} */ (existingIdx), 1);
           continue;
         }
         const nextNote = note !== undefined ? String(note) : (existing.note ?? '');
@@ -153,7 +156,7 @@ export function applyDraftOperation(doc, body, { projectId, canvas, now, reject 
           ? CHANGE_STATUS.PENDING
           : existing.status;
 
-        items[existingIdx] = {
+        items[/** @type {number} */ (existingIdx)] = {
           ...existing,
           ...styleAnchorFields,
           sceneTitle: sceneTitle ?? scene?.title ?? existing.sceneTitle ?? sceneId,
@@ -249,7 +252,7 @@ export function applyDraftOperation(doc, body, { projectId, canvas, now, reject 
     if (target['x-miyoo-reopened'] && !target.legacyResolved && !body.note) return doc;
     const oldBatchId = target.activeBatchId ?? null;
     if (oldBatchId) {
-      const oldBatch = (doc.batches ?? []).find(b => b.batchId === oldBatchId);
+      const oldBatch = (doc.batches ?? []).find((/** @type {any} */ b) => b.batchId === oldBatchId);
       if (oldBatch && (oldBatch.status === BATCH_STATUS.PREPARING || oldBatch.status === BATCH_STATUS.SENDING)) {
         reject(409, 'IN_FLIGHT', '条目所属批次正在投递中，请等待结算后再重新打开');
       }
@@ -275,7 +278,7 @@ export function applyDraftOperation(doc, body, { projectId, canvas, now, reject 
     if (oldBatchId) {
       const stillReferenced = items.some(item => item.activeBatchId === oldBatchId);
       if (!stillReferenced) {
-        nextBatches = nextBatches.map(b => (
+        nextBatches = nextBatches.map((/** @type {any} */ b) => (
           b.batchId === oldBatchId && [BATCH_STATUS.NOTIFIED, BATCH_STATUS.ACKED].includes(b.status)
             ? {
                 ...b,
