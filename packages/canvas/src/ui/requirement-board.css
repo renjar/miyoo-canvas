@@ -496,16 +496,16 @@
 
 .req-empty-illu-back {
   position: absolute;
-  inset-block-start: 5px;
-  inset-inline-start: 10px;
+  inset-block-start: 2px;
+  inset-inline-start: 8px;
   display: flex;
   align-items: flex-start;
   padding: 9px 11px;
   box-sizing: border-box;
   inline-size: 106px;
   block-size: 68px;
-  background: var(--fill-hover);
-  transform: rotate(-4.5deg);
+  background: color-mix(in srgb, var(--colors-text) 12%, var(--workspace-canvas-background));
+  transform: rotate(-5.5deg);
 }
 
 .req-empty-illu-back-line {
@@ -525,7 +525,7 @@
   inline-size: 118px;
   block-size: 76px;
   padding: 10px 11px;
-  background: color-mix(in srgb, var(--colors-text) 5%, var(--workspace-canvas-background));
+  background: color-mix(in srgb, var(--colors-text) 4.5%, var(--workspace-canvas-background));
 }
 
 .req-empty-illu-top {
@@ -635,7 +635,7 @@
   align-items: center;
   gap: 5px;
   padding: 5px 8px;
-  background: color-mix(in srgb, var(--colors-text) 9%, var(--workspace-canvas-background));
+  background: color-mix(in srgb, var(--colors-text) 9.5%, var(--workspace-canvas-background));
   transform: rotate(2.5deg);
 }
 
