@@ -35,26 +35,40 @@ function checkTokens(text) {
     assert.equal(base.get('--' + name), size + 'px', name);
   }
   for (const [name, metrics] of Object.entries({
+    'panel-title': '600 15px/22px',
+    'section-title': '600 13px/18px',
     'title-lg': '600 15px/22px', title: '600 13px/20px', body: '400 13px/20px',
+    'field-label': '500 12px/16px',
     label: '500 12px/16px', 'label-strong': '600 12px/16px', 'body-sm': '400 12px/16px',
-    caption: '500 11px/14px', 'mono-sm': '400 11px/14px',
+    caption: '500 11px/14px',
+    micro: '500 10px/14px',
+    'mono-sm': '400 11px/14px',
   })) {
     const family = name === 'mono-sm' ? 'mono-family' : 'family';
     assert.ok(base.has('--typography-' + family));
     assert.equal(base.get('--typography-' + name), metrics + ' var(--typography-' + family + ')', name);
+  }
+  const large = declarations(text.split('@supports')[0], ':root[data-font-size="large"]');
+  const xlarge = declarations(text.split('@supports')[0], ':root[data-font-size="xlarge"]');
+  const fontSizeOf = (map, key) => Number(/(\d+(?:\.\d+)?)px\//.exec(map.get('--typography-' + key) ?? '')?.[1] ?? NaN);
+  for (const [scaleName, map] of [['base', base], ['large', large], ['xlarge', xlarge]]) {
+    const tiers = ['panel-title', 'section-title', 'field-label', 'caption', 'micro'].map(k => fontSizeOf(map, k));
+    assert.ok(tiers.every(Number.isFinite), `${scaleName} 语义字阶缺少字号`);
+    assert.ok(tiers[0] > tiers[1] && tiers[1] > tiers[2] && tiers[2] > tiers[3] && tiers[3] > tiers[4],
+      `${scaleName} 语义字阶必须严格单调递减: ${tiers.join(' > ')}`);
   }
   for (const theme of [base, dark]) {
     for (const key of ['canvas', 'surface', 'text', 'text-secondary', 'text-tertiary', 'text-disabled',
       'border', 'border-strong', 'review', 'inspect', 'success', 'warning', 'danger']) {
       assert.match(theme.get('--colors-' + key) ?? '', /^#[a-f0-9]{6}$/i, key);
     }
-    assert.match(theme.get('--glass-surface') ?? '', /\/\s*88%\)/);
-    assert.equal(theme.get('--glass-drawer-surface'), theme === base ? 'rgb(242 242 246 / 74%)' : 'rgb(24 24 28 / 74%)', 'glass-drawer-surface');
-    assert.equal(theme.get('--glass-card-surface'), theme === base ? 'rgb(255 255 255 / 88%)' : 'rgb(255 255 255 / 8.5%)', 'glass-card-surface');
+    const glassMatch = /\/\s*(\d+(?:\.\d+)?)%\)/.exec(theme.get('--glass-surface') ?? '');
+    assert.ok(glassMatch && Number(glassMatch[1]) >= 90, `--glass-surface 不透明度必须 ≥ 90%，实际：${theme.get('--glass-surface')}`);
+    assert.equal(theme.get('--glass-surface'), theme === base ? 'rgb(250 250 252 / 92%)' : 'rgb(24 24 28 / 92%)', 'glass-surface');
+    assert.equal(theme.get('--glass-drawer-surface'), 'var(--surface-floating-bg)', 'glass-drawer-surface');
+    assert.equal(theme.get('--glass-card-surface'), 'var(--surface-card-bg)', 'glass-card-surface');
     assert.equal(theme.get('--glass-card-border'), theme === base ? 'rgb(24 24 27 / 6%)' : 'rgb(255 255 255 / 9%)', 'glass-card-border');
-    if (theme === base) {
-      assert.equal(theme.get('--glass-drawer-filter'), 'blur(28px) saturate(1.65)', 'glass-drawer-filter');
-    }
+    assert.equal(theme.get('--glass-drawer-filter'), 'var(--surface-floating-filter)', 'glass-drawer-filter');
     for (const [key, light, night] of [['hover', 7, 14], ['selected', 14, 24], ['control', 18, 28]]) {
       assert.equal(theme.get('--fill-' + key), 'rgb(120 120 128 / ' + (theme === base ? light : night) + '%)', key);
     }
@@ -64,7 +78,7 @@ function checkTokens(text) {
 test('检查双主题、字阶、间距、动效和尺寸，拒绝实际样式中的数值漂移', () => {
   checkTokens(source);
   for (const value of ['--motion-base: 180ms', '--rounded-md: 8px', '--spacing-sm: 8px', '600 15px/22px',
-    '--tool-button-size: 32px', '--colors-text: #F4F4F5', '120 120 128 / 7%', '250 250 251 / 88%']) {
+    '--tool-button-size: 32px', '--colors-text: #F4F4F5', '120 120 128 / 7%', '250 250 252 / 92%', 'var(--surface-floating-bg)', 'var(--surface-card-bg)']) {
     assert.throws(() => checkTokens(source.replace(value, 'invalid')), assert.AssertionError, value);
   }
 });

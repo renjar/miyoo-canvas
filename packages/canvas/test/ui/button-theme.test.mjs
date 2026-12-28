@@ -50,9 +50,13 @@ test('全画布按钮四类 variant 在浅深色下状态收敛，不再出现�
     /:is\(\.ui-button,\s*\.ui-icon-button\):focus-visible\s*\{[^}]*outline:\s*2px solid var\(--focus-ring\)/,
     '按钮需具备统一 :focus-visible 聚焦环',
   );
+  const canvasThemeCss = readFileSync(
+    path.join(canvasRoot, '../../node_modules/@zhoujieh/miyoo-design/themes/canvas/canvas.css'),
+    'utf8',
+  );
   assert.match(
-    shellCss,
-    /:root\[data-theme="dark"\][^{]*\{[^}]*--color-on-error:\s*var\(--colors-on-primary\)/,
-    '深色模式下 destructive 按钮前景需映射为 --colors-on-primary 以保证对比度',
+    canvasThemeCss,
+    /:root\[data-theme='dark'\][^{]*\{[^}]*--color-on-error:\s*#18181B;/i,
+    '深色模式下 destructive 按钮前景须由 canvas.css 单一真源映射为深色 #18181B 以保证对比度',
   );
 });

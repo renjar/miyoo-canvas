@@ -483,11 +483,11 @@ test('填充与描边按元素动态显示，三段颜色组与移除/分别设�
 
 test('颜色输入组内嵌文本输入清除重复底色与内阴影，且覆盖通用控件底色规则', async () => {
   const shell = await readFile(path.join(canvasRoot, 'src/ui/shell.css'), 'utf8');
-  const genericRule = /:is\(\.workspace,\s*dialog\[open\],\s*\[popover\]:popover-open\)\s*:is\([^)]*\.astryx-text-input[^)]*\)\s*\{[^}]*background-color:\s*var\(--fill-control\)/;
+  const controls = await readFile(path.join(canvasRoot, 'src/ui/controls.jsx'), 'utf8');
+  const canvasThemeCss = await readFile(path.join(canvasRoot, '../../node_modules/@zhoujieh/miyoo-design/themes/canvas/canvas.css'), 'utf8');
+  const genericRule = /:is\(\[data-astryx-theme='canvas'\],\s*\.ui-anchored-panel\)\s*:is\([^)]*\.astryx-text-input[^)]*\)\s*\{\s*background-color:\s*var\(--surface-input-bg\);/;
   const colorFieldReset = /\.ui-panel-grid\s+\.canvas-inspector-color-field\s+\.astryx-text-input\s*\{[^}]*background-color:\s*transparent;\s*box-shadow:\s*none;/;
-  const genericMatch = genericRule.exec(shell);
-  const resetMatch = colorFieldReset.exec(shell);
-  assert.ok(genericMatch, '应存在通用控件底色规则');
-  assert.ok(resetMatch, '颜色输入组内 .astryx-text-input 应声明 background-color: transparent 与 box-shadow: none');
-  assert.ok(resetMatch.index > genericMatch.index, '颜色输入组透明重置规则必须位于通用控件底色规则之后，避免同优先级被覆盖');
+  assert.match(controls, /import '@zhoujieh\/miyoo-design\/themes\/canvas\.css';/, 'controls.jsx 须引入单源 canvas.css');
+  assert.match(canvasThemeCss, genericRule, '通用控件底色规则须已下沉至 canvas.css 原生皮肤');
+  assert.match(shell, colorFieldReset, '颜色输入组内 .astryx-text-input 应声明 background-color: transparent 与 box-shadow: none');
 });
