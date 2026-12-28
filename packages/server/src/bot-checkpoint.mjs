@@ -1,4 +1,6 @@
+// @ts-check
 import { execFile } from 'node:child_process';
+import { disposeQuietly, ignoreExpectedError, isExpectedErrorCode } from '@miyoo/schema/errors';
 import { lstat, realpath, unlink } from 'node:fs/promises';
 import path from 'node:path';
 import { promisify } from 'node:util';
@@ -18,7 +20,7 @@ const GIT_CONFLICT_PREFIX_RE = /\bCONFLICT\s*\([^)]*\)\s*:?\s*/gi;
 const COMMAND_FAILED_RE = /^Command failed(?::|\s+with\s+exit\s+code\b).*$/gim;
 const GIT_LINE_RE = /\bgit\s+(?:merge|rebase|cherry-pick|checkout|reset|restore|clean|stash|worktree|branch|update-ref)\b[^\n]*/gi;
 
-const CATEGORY_LABELS = Object.freeze({
+const CATEGORY_LABELS = /** @type {Readonly<Record<string, string>>} */ (Object.freeze({
   syntax: '语法编译异常',
   module: '依赖引用异常',
   type: '类型检查异常',
@@ -26,13 +28,14 @@ const CATEGORY_LABELS = Object.freeze({
   merge_conflict: '改动合并冲突',
   build: '预览构建异常',
   unknown: '预览暂时不可用',
-});
+}));
 
-function sanitizeRefSegment(raw) {
+function sanitizeRefSegment(/** @type {unknown} */ raw) {
   const cleaned = String(raw ?? '').trim().replace(SAFE_REF_SEGMENT_RE, '-').replace(/^-+|-+$/g, '').slice(0, 80);
   return cleaned || 'checkpoint';
 }
 
+/** @param {string[]} args @param {{ cwd?: string, timeout?: number }} [opts] */
 export async function defaultGitExec(args, { cwd, timeout = 10_000 } = {}) {
   return execFileAsync('git', args, {
     cwd,
@@ -42,12 +45,12 @@ export async function defaultGitExec(args, { cwd, timeout = 10_000 } = {}) {
   });
 }
 
-function isProtectedCanvasPath(relPath) {
+function isProtectedCanvasPath(/** @type {unknown} */ relPath) {
   const normalized = String(relPath ?? '').replace(/\\/g, '/').replace(/^\.\//, '');
   return normalized === 'canvas' || normalized.startsWith('canvas/');
 }
 
-function detectErrorCategory(rawText, phase) {
+function detectErrorCategory(/** @type {string} */ rawText, /** @type {string} */ phase) {
   if (phase === 'merge' || /merge conflict|conflict\b|CONFLICT\s*\(/i.test(rawText)) return 'merge_conflict';
   if (/SyntaxError|Unexpected token|Unterminated/i.test(rawText)) return 'syntax';
   if (/Cannot find module|Module not found|ERR_MODULE_NOT_FOUND|Failed to resolve import/i.test(rawText)) return 'module';
@@ -57,7 +60,7 @@ function detectErrorCategory(rawText, phase) {
   return 'unknown';
 }
 
-export function scrubRawErrorText(raw) {
+export function scrubRawErrorText(/** @type {unknown} */ raw) {
   if (typeof raw !== 'string') return '';
   return scrubBotTextPaths(
     raw
@@ -76,6 +79,7 @@ export function scrubRawErrorText(raw) {
 /**
  * 预览报错脱敏与防红屏保护元数据（画板保持改前快照或骨架屏，不透出原始堆栈与命令）。
  */
+/** @param {Record<string, any>} [opts] */
 export function sanitizePreviewError({
   rawError = '',
   phase = 'build',
@@ -115,6 +119,7 @@ export function sanitizePreviewError({
   };
 }
 
+/** @param {Record<string, any>} [opts] */
 export function buildAutoFixPrompt({
   previewId = null,
   boardId = null,
@@ -131,6 +136,7 @@ export function buildAutoFixPrompt({
 /**
  * 构建无法自动消解冲突时的 `miyoo_ask_user` 结构化拍板载荷（零底层 git 冲突文本）。
  */
+/** @param {Record<string, any>} [opts] */
 export function buildMergeConflictAskPayload({
   boardId = null,
   previewId = null,
@@ -162,6 +168,7 @@ export function buildMergeConflictAskPayload({
 /**
  * 创建轻量代码还原点记录（优先走宿主适配器钩子；默认使用不改工作区的 git 轻量 ref 快照）。
  */
+/** @param {Record<string, any>} [opts] */
 export async function captureCheckpointRecord({
   projectDir,
   projectId = null,
@@ -222,7 +229,8 @@ export async function captureCheckpointRecord({
 
     let snapshotCommit = headCommit;
     if (dirtyBefore) {
-      const stashCreate = await gitExec(['stash', 'create', `miyoo-checkpoint-${safeBatchId}`], { cwd: projectDir }).catch(() => null);
+      /** @type {any} */ let stashCreate = null;
+      await disposeQuietly(async () => { stashCreate = await gitExec(['stash', 'create', `miyoo-checkpoint-${safeBatchId}`], { cwd: projectDir }); });
       const stashSha = String(stashCreate?.stdout ?? '').trim();
       if (/^[0-9a-f]{7,64}$/i.test(stashSha)) snapshotCommit = stashSha;
     }
@@ -256,6 +264,7 @@ export async function captureCheckpointRecord({
 /**
  * 执行还原点回滚（保留 `canvas/` 与改动前已存在的未跟踪文件，屏蔽底层 git 命令与堆栈）。
  */
+/** @param {Record<string, any>} [opts] */
 export async function executeCheckpointRollback({
   projectDir,
   projectId = null,
@@ -326,13 +335,13 @@ export async function executeCheckpointRollback({
     for (const rel of untrackedAdded) {
       const candidate = path.resolve(projectReal, rel);
       if (!within(projectReal, candidate)) continue;
-      const st = await lstat(candidate).catch(() => null);
+      const st = await ignoreExpectedError(() => lstat(candidate), ['ENOENT', 'ENOTDIR'], null);
       if (st && (st.isFile() || st.isSymbolicLink())) {
-        await unlink(candidate).catch(() => {});
+        await disposeQuietly(() => unlink(candidate), err => { if (!isExpectedErrorCode(err, ['ENOENT'])) console.warn('[miyoo-checkpoint] 清理未跟踪文件失败:', err); });
       }
     }
     if (target.snapshotRef?.startsWith(CHECKPOINT_REF_PREFIX)) {
-      await gitExec(['update-ref', '-d', target.snapshotRef], { cwd: projectDir }).catch(() => {});
+      await disposeQuietly(() => gitExec(['update-ref', '-d', target.snapshotRef], { cwd: projectDir }));
     }
     return {
       ok: true,
@@ -358,6 +367,7 @@ export async function executeCheckpointRollback({
   }
 }
 
+/** @param {Record<string, any>} [opts] */
 export async function executeCheckpointCleanup({
   projectDir,
   projectId = null,
@@ -375,6 +385,6 @@ export async function executeCheckpointCleanup({
       metadata: target.metadata ?? null,
     });
   } else if (target.kind === 'git' && target.snapshotRef?.startsWith(CHECKPOINT_REF_PREFIX) && projectDir) {
-    await gitExec(['update-ref', '-d', target.snapshotRef], { cwd: projectDir }).catch(() => {});
+    await disposeQuietly(() => gitExec(['update-ref', '-d', target.snapshotRef], { cwd: projectDir }));
   }
 }

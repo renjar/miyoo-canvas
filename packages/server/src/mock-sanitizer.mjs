@@ -1,3 +1,4 @@
+// @ts-check
 import { isBasicAuthBase64 } from '@miyoo/schema';
 import { CORE_SENSITIVE_KEY_EXACT } from '@miyoo/schema/redaction';
 
@@ -29,12 +30,14 @@ const SENSITIVE_KEY_EXACT = new Set(CORE_SENSITIVE_KEY_EXACT);
 
 const SENSITIVE_KEY_PATTERN = /(?:password|passwd|passphrase|pwd|token|secret|apikey|accesskey|secretkey|privatekey|signingkey|encryptionkey|authorization|cookie|credential|sessionid|sessionkey|sessid|sesskey|jsessionid|phpsessid|connectsid|^session$|^jwt$|^sid$)/i;
 
+/** @param {unknown} name */
 export function isSensitiveHeaderName(name) {
   if (typeof name !== 'string' || !name) return false;
   const lower = name.toLowerCase();
   return SENSITIVE_HEADER_NAMES.has(lower) || SENSITIVE_HEADER_PATTERN.test(lower);
 }
 
+/** @param {unknown} key */
 export function isSensitiveFieldName(key) {
   if (typeof key !== 'string' || !key) return false;
   const lower = key.toLowerCase();
@@ -51,6 +54,7 @@ export function isSensitiveFieldName(key) {
   return false;
 }
 
+/** @param {unknown} headers */
 export function hasForbiddenMockHeaders(headers) {
   if (!headers || typeof headers !== 'object' || Array.isArray(headers)) return [];
   const bad = [];
@@ -60,6 +64,7 @@ export function hasForbiddenMockHeaders(headers) {
   return bad;
 }
 
+/** @param {string} value */
 function redactUrlString(value) {
   let changed = false;
   let result = value.replace(/\b(https?:\/\/)([^/\s@]+):([^/\s@]+)@/gi, (_, proto) => {
@@ -74,6 +79,11 @@ function redactUrlString(value) {
   return { value: result, changed };
 }
 
+/**
+ * @param {unknown} value
+ * @param {string} [pointer]
+ * @param {string[]} [redacted]
+ */
 export function sanitizeString(value, pointer = 'body', redacted = []) {
   if (typeof value !== 'string' || !value) return value;
   let next = value;
@@ -132,7 +142,13 @@ export function sanitizeString(value, pointer = 'body', redacted = []) {
   return next;
 }
 
+/**
+ * @param {unknown} rawHeaders
+ * @param {string[]} [redacted]
+ * @returns {Record<string, string>}
+ */
 export function sanitizeHeaders(rawHeaders, redacted = []) {
+  /** @type {Record<string, string>} */
   const safe = {};
   if (!rawHeaders || typeof rawHeaders !== 'object') return safe;
   for (const [name, rawValue] of Object.entries(rawHeaders)) {
@@ -143,11 +159,18 @@ export function sanitizeHeaders(rawHeaders, redacted = []) {
       continue;
     }
     const text = Array.isArray(rawValue) ? rawValue.join(', ') : String(rawValue ?? '');
-    safe[lower] = sanitizeString(text, `headers.${lower}`, redacted);
+    safe[lower] = String(sanitizeString(text, `headers.${lower}`, redacted));
   }
   return safe;
 }
 
+/**
+ * @param {any} value
+ * @param {string} [pointer]
+ * @param {string[]} [redacted]
+ * @param {number} [depth]
+ * @returns {any}
+ */
 export function sanitizeJsonValue(value, pointer = 'body', redacted = [], depth = 0) {
   if (depth > 32) return value;
   if (typeof value === 'string') return sanitizeString(value, pointer, redacted);
@@ -155,6 +178,7 @@ export function sanitizeJsonValue(value, pointer = 'body', redacted = [], depth 
     return value.map((item, idx) => sanitizeJsonValue(item, `${pointer}[${idx}]`, redacted, depth + 1));
   }
   if (!value || typeof value !== 'object') return value;
+  /** @type {Record<string, any>} */
   const out = {};
   for (const [key, child] of Object.entries(value)) {
     if (key === '__proto__' || key === 'constructor' || key === 'prototype') continue;
@@ -176,7 +200,9 @@ export function sanitizeJsonValue(value, pointer = 'body', redacted = [], depth 
 /**
  * 清洗一次真实接口响应（状态码、响应头、JSON 或文本体），返回可直接入仓的脱敏底稿与脱敏字段清单。
  */
+/** @param {{ status?: number, headers?: Record<string, any>, body?: any, contentType?: string }} params */
 export function sanitizeRecordedResponse({ status = 200, headers = {}, body, contentType }) {
+  /** @type {string[]} */
   const redactedFields = [];
   const safeHeaders = sanitizeHeaders(headers, redactedFields);
   const effectiveContentType = contentType ?? safeHeaders['content-type'] ?? '';

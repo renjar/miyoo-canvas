@@ -1,3 +1,4 @@
+// @ts-check
 import { createHash, createHmac } from 'node:crypto';
 import {
   FORBIDDEN_IDENTITY_HEADERS,
@@ -16,14 +17,14 @@ export const DEFAULT_IDENTITY_STORE_LIMITS = Object.freeze({
   sweepIntervalMs: 60_000,
 });
 
-export function isValidIdentityId(value) {
+export function isValidIdentityId(/** @type {unknown} */ value) {
   return typeof value === 'string' && IDENTITY_ID_PATTERN.test(value);
 }
 
 /**
  * 解析形如 `a=1; b=2` 的 Cookie 字符串为键值对 Map。
  */
-export function parseCookieString(raw) {
+export function parseCookieString(/** @type {unknown} */ raw) {
   const cookies = new Map();
   if (typeof raw !== 'string' || !raw.trim()) return cookies;
   for (const segment of raw.split(';')) {
@@ -41,7 +42,7 @@ export function parseCookieString(raw) {
   return cookies;
 }
 
-export function normalizeCredentialCookies(rawCookies) {
+export function normalizeCredentialCookies(/** @type {unknown} */ rawCookies) {
   if (typeof rawCookies === 'string') return parseCookieString(rawCookies);
   const cookies = new Map();
   if (!rawCookies || typeof rawCookies !== 'object' || Array.isArray(rawCookies)) return cookies;
@@ -55,7 +56,9 @@ export function normalizeCredentialCookies(rawCookies) {
   return cookies;
 }
 
-export function normalizeCredentialHeaders(rawHeaders) {
+/** @returns {Array<[string, string]>} */
+export function normalizeCredentialHeaders(/** @type {unknown} */ rawHeaders) {
+  /** @type {Array<[string, string]>} */
   const result = [];
   if (!rawHeaders || typeof rawHeaders !== 'object' || Array.isArray(rawHeaders)) return result;
   for (const [name, value] of Object.entries(rawHeaders)) {
@@ -74,7 +77,7 @@ export function normalizeCredentialHeaders(rawHeaders) {
   return result.sort(([a], [b]) => a.localeCompare(b));
 }
 
-export function formatCookieHeader(cookieMap) {
+export function formatCookieHeader(/** @type {Map<string, string> | null | undefined} */ cookieMap) {
   if (!cookieMap || !cookieMap.size) return null;
   return [...cookieMap.entries()].map(([k, v]) => `${k}=${v}`).join('; ');
 }
@@ -82,7 +85,7 @@ export function formatCookieHeader(cookieMap) {
 /**
  * 计算单份本机身份凭据的摘要（仅用于热更新与缓存失效，绝不泄露明文）。
  */
-export function credentialConfigHash(cred) {
+export function credentialConfigHash(/** @type {any} */ cred) {
   if (!cred || typeof cred !== 'object') return null;
   const cookies = [...normalizeCredentialCookies(cred.cookies).entries()].sort(([a], [b]) => a.localeCompare(b));
   const headers = normalizeCredentialHeaders(cred.headers);
@@ -99,9 +102,12 @@ export function credentialConfigHash(cred) {
  * 其中 `configHash` 用 `HMAC-SHA256(hmacKey, rawHash).slice(0, 16)` 派生，物理剥离
  * `cookies`、`headers`、`cookieNames`、`headerNames`、`updatedAt`、`note`。
  */
+/** @param {any[]} [canvasIdentities] @param {Record<string, any>} [profileIdentities] @param {{ publicSafe?: boolean, hmacKey?: string | Buffer | null }} [options] */
 export function summarizeIdentities(canvasIdentities = [], profileIdentities = {}, options = {}) {
   const { publicSafe = false, hmacKey = null } = options && typeof options === 'object' ? options : {};
+  /** @type {Map<string, any>} */
   const byId = new Map();
+  /** @type {string[]} */
   const order = [];
   for (const item of Array.isArray(canvasIdentities) ? canvasIdentities : []) {
     if (!item || !isValidIdentityId(item.id) || byId.has(item.id)) continue;
@@ -149,11 +155,11 @@ export function summarizeIdentities(canvasIdentities = [], profileIdentities = {
   });
 }
 
-function cookieEntryByteSize(name, value) {
+function cookieEntryByteSize(/** @type {string} */ name, /** @type {string} */ value) {
   return Buffer.byteLength(name, 'utf8') + Buffer.byteLength(value, 'utf8') + 2;
 }
 
-function measureCookieMapBytes(cookieMap) {
+function measureCookieMapBytes(/** @type {Map<string, string>} */ cookieMap) {
   let total = 0;
   for (const [name, value] of cookieMap) {
     total += cookieEntryByteSize(name, value);
@@ -164,6 +170,7 @@ function measureCookieMapBytes(cookieMap) {
 /**
  * 将上游响应的 Set-Cookie 同步到指定身份的隔离 Cookie Jar（支持 Max-Age=0 / Expires 过期删除与容量上限保护）。
  */
+/** @param {Map<string, string>} cookieMap @param {string | string[] | undefined} setCookieHeader @param {{ maxCookies?: number, maxBytes?: number, now?: () => number }} [options] */
 export function applySetCookieToJar(cookieMap, setCookieHeader, options = {}) {
   const {
     maxCookies = Infinity,
@@ -204,7 +211,7 @@ export function applySetCookieToJar(cookieMap, setCookieHeader, options = {}) {
     }
     if (expired) {
       if (cookieMap.has(name)) {
-        const prevVal = cookieMap.get(name);
+        const prevVal = cookieMap.get(name) ?? '';
         cookieMap.delete(name);
         if (enforceBytes) currentBytes = Math.max(0, currentBytes - cookieEntryByteSize(name, prevVal));
         changed = true;
@@ -217,7 +224,7 @@ export function applySetCookieToJar(cookieMap, setCookieHeader, options = {}) {
 
     if (!hasExisting && cookieMap.size >= maxCookies) continue;
     if (enforceBytes) {
-      const prevBytes = hasExisting ? cookieEntryByteSize(name, prevVal) : 0;
+      const prevBytes = hasExisting ? cookieEntryByteSize(name, prevVal ?? '') : 0;
       const nextBytes = cookieEntryByteSize(name, value);
       const candidateBytes = currentBytes - prevBytes + nextBytes;
       if (candidateBytes > maxBytes) continue;
@@ -229,7 +236,7 @@ export function applySetCookieToJar(cookieMap, setCookieHeader, options = {}) {
   return changed;
 }
 
-export function collectManagedHeaderNames(profileIdentities) {
+export function collectManagedHeaderNames(/** @type {Record<string, any> | null | undefined} */ profileIdentities) {
   const names = new Set(['authorization', 'proxy-authorization']);
   if (!profileIdentities || typeof profileIdentities !== 'object') return [...names];
   for (const cred of Object.values(profileIdentities)) {
@@ -240,15 +247,15 @@ export function collectManagedHeaderNames(profileIdentities) {
   return [...names];
 }
 
-function positiveIntOption(value, fallback) {
-  return Number.isInteger(value) && value > 0 ? value : fallback;
+function positiveIntOption(/** @type {unknown} */ value, /** @type {number} */ fallback) {
+  return typeof value === 'number' && Number.isInteger(value) && value > 0 ? value : fallback;
 }
 
-function positiveMsOption(value, fallback) {
+function positiveMsOption(/** @type {unknown} */ value, /** @type {number} */ fallback) {
   return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : fallback;
 }
 
-function resolveScope(scope) {
+function resolveScope(/** @type {any} */ scope) {
   if (typeof scope === 'string' && scope) {
     return { visitorKey: scope, sessionExp: null };
   }
@@ -270,6 +277,7 @@ function resolveScope(scope) {
  * 内置四重容量硬上限（maxVisitors / maxIdentitiesPerVisitor / maxCookiesPerJar / maxJarBytes）、
  * O(1) LRU 淘汰与闲置 TTL 惰性清扫，并按访客独立跟踪同画板身份切换清存储状态。
  */
+/** @param {Record<string, any>} [options] */
 export function createIdentityStore(options = {}) {
   const maxVisitors = positiveIntOption(options?.maxVisitors, DEFAULT_IDENTITY_STORE_LIMITS.maxVisitors);
   const maxIdentitiesPerVisitor = positiveIntOption(
@@ -286,6 +294,7 @@ export function createIdentityStore(options = {}) {
   const currentNow = typeof options?.now === 'function' ? options.now : Date.now;
 
   // Map<visitorKey, VisitorBucket>（按最近访问维护 Map 插入序实现 O(1) LRU）
+  /** @type {Map<string, any>} */
   const visitors = new Map();
 
   function sweepExpired(ts = currentNow()) {
@@ -299,6 +308,7 @@ export function createIdentityStore(options = {}) {
     return evicted;
   }
 
+  /** @type {ReturnType<typeof setInterval> | null} */
   let sweepTimer = null;
   if (sweepIntervalMs > 0) {
     sweepTimer = setInterval(() => {
@@ -307,11 +317,12 @@ export function createIdentityStore(options = {}) {
     sweepTimer.unref?.();
   }
 
-  function computeExpiresAt(ts, sessionExp) {
+  function computeExpiresAt(/** @type {number} */ ts, /** @type {number | null} */ sessionExp) {
     const idleDeadline = ts + idleTtlMs;
     return sessionExp !== null ? Math.min(idleDeadline, sessionExp) : idleDeadline;
   }
 
+  /** @param {string} visitorKey @param {{ touch?: boolean, sessionExp?: number | null }} [opts] */
   function getLiveBucket(visitorKey, { touch = false, sessionExp = null } = {}) {
     const bucket = visitors.get(visitorKey);
     if (!bucket) return null;
@@ -330,7 +341,7 @@ export function createIdentityStore(options = {}) {
     return bucket;
   }
 
-  function ensureBucket(visitorKey, sessionExp = null) {
+  function ensureBucket(/** @type {string} */ visitorKey, /** @type {number | null} */ sessionExp = null) {
     const existing = getLiveBucket(visitorKey, { touch: true, sessionExp });
     if (existing) return existing;
     const ts = currentNow();
@@ -355,7 +366,7 @@ export function createIdentityStore(options = {}) {
     return bucket;
   }
 
-  function seedCookiesWithLimits(rawCookies) {
+  function seedCookiesWithLimits(/** @type {unknown} */ rawCookies) {
     const normalized = normalizeCredentialCookies(rawCookies);
     const cookies = new Map();
     let byteSize = 0;
@@ -369,7 +380,7 @@ export function createIdentityStore(options = {}) {
     return { cookies, byteSize };
   }
 
-  function ensureJar(bucket, identityId, profileIdentities) {
+  function ensureJar(/** @type {any} */ bucket, /** @type {string} */ identityId, /** @type {Record<string, any> | null | undefined} */ profileIdentities) {
     const cred = profileIdentities && Object.hasOwn(profileIdentities, identityId)
       ? profileIdentities[identityId]
       : null;
@@ -392,7 +403,7 @@ export function createIdentityStore(options = {}) {
     return { entry, cred };
   }
 
-  function cookieNamesFor(bucket, identityId, profileIdentities) {
+  function cookieNamesFor(/** @type {any} */ bucket, /** @type {string | null} */ identityId, /** @type {Record<string, any> | null | undefined} */ profileIdentities) {
     const names = new Set();
     if (!identityId || !isValidIdentityId(identityId)) return names;
     const jar = bucket.jars.get(identityId);
@@ -408,7 +419,7 @@ export function createIdentityStore(options = {}) {
     return names;
   }
 
-  function clearBucketIdentity(bucket, identityId) {
+  function clearBucketIdentity(/** @type {any} */ bucket, /** @type {string | null | undefined} */ identityId) {
     if (identityId) {
       const jar = bucket.jars.get(identityId);
       for (const state of bucket.boardStates.values()) {
@@ -433,7 +444,7 @@ export function createIdentityStore(options = {}) {
   }
 
   return {
-    prepareUpstream(identityId, profileIdentities, scope) {
+    prepareUpstream(/** @type {string | null | undefined} */ identityId, /** @type {Record<string, any> | null | undefined} */ profileIdentities, /** @type {any} */ scope) {
       if (!identityId || !isValidIdentityId(identityId)) return null;
       const { visitorKey, sessionExp } = resolveScope(scope);
       const bucket = ensureBucket(visitorKey, sessionExp);
@@ -446,7 +457,7 @@ export function createIdentityStore(options = {}) {
         managedHeaderNames: collectManagedHeaderNames(profileIdentities),
       };
     },
-    recordSetCookies(identityId, setCookieHeaders, profileIdentities, scope) {
+    recordSetCookies(/** @type {string | null | undefined} */ identityId, /** @type {any} */ setCookieHeaders, /** @type {Record<string, any> | null | undefined} */ profileIdentities, /** @type {any} */ scope) {
       if (!identityId || !isValidIdentityId(identityId)) return false;
       const { visitorKey, sessionExp } = resolveScope(scope);
       const bucket = ensureBucket(visitorKey, sessionExp);
@@ -459,7 +470,7 @@ export function createIdentityStore(options = {}) {
       if (changed) entry.byteSize = measureCookieMapBytes(entry.cookies);
       return changed;
     },
-    observeBoardIdentity(boardId, nextIdentityId, profileIdentities, scope) {
+    observeBoardIdentity(/** @type {string} */ boardId, /** @type {string | null | undefined} */ nextIdentityId, /** @type {Record<string, any> | null | undefined} */ profileIdentities, /** @type {any} */ scope) {
       if (!boardId) return;
       const { visitorKey, sessionExp } = resolveScope(scope);
       const bucket = ensureBucket(visitorKey, sessionExp);
@@ -493,7 +504,7 @@ export function createIdentityStore(options = {}) {
         prev.pendingReset = true;
       }
     },
-    consumeBoardStorageReset(boardId, scope) {
+    consumeBoardStorageReset(/** @type {string} */ boardId, /** @type {any} */ scope) {
       if (!boardId) return null;
       const { visitorKey, sessionExp } = resolveScope(scope);
       const bucket = getLiveBucket(visitorKey, { touch: true, sessionExp });
@@ -505,15 +516,15 @@ export function createIdentityStore(options = {}) {
       state.staleCookies.clear();
       return { clearStorage: true, expireCookieNames };
     },
-    evictVisitor(visitorKey) {
+    evictVisitor(/** @type {unknown} */ visitorKey) {
       if (typeof visitorKey !== 'string' || !visitorKey) return false;
       return visitors.delete(visitorKey);
     },
-    hasVisitor(visitorKey) {
+    hasVisitor(/** @type {unknown} */ visitorKey) {
       if (typeof visitorKey !== 'string' || !visitorKey) return false;
       return Boolean(getLiveBucket(visitorKey, { touch: false }));
     },
-    clear(identityId, scope) {
+    clear(/** @type {string | null | undefined} */ identityId, /** @type {any} */ scope) {
       if (!identityId && scope === undefined) {
         visitors.clear();
         return;
@@ -528,13 +539,13 @@ export function createIdentityStore(options = {}) {
         clearBucketIdentity(bucket, identityId);
       }
     },
-    snapshotCookieNames(identityId, scope) {
+    snapshotCookieNames(/** @type {string} */ identityId, /** @type {any} */ scope) {
       const { visitorKey } = resolveScope(scope);
       const bucket = getLiveBucket(visitorKey, { touch: false });
       const entry = bucket?.jars.get(identityId);
       return entry ? [...entry.cookies.keys()].sort() : [];
     },
-    sweep(ts) {
+    sweep(/** @type {number} */ ts) {
       return sweepExpired(ts);
     },
     size() {

@@ -1,3 +1,4 @@
+// @ts-check
 import { lstat, readFile } from 'node:fs/promises';
 import { lookup } from 'node:dns';
 import { isIP } from 'node:net';
@@ -33,6 +34,7 @@ const BLOCKED_REMOTE_HOSTS = new Set([
 ]);
 const BLOCKED_REMOTE_SUFFIXES = ['.localhost', '.local', '.internal', '.home.arpa'];
 
+/** @param {unknown} id */
 function validServiceId(id) {
   return typeof id === 'string' &&
     id.length >= 2 &&
@@ -42,6 +44,7 @@ function validServiceId(id) {
     !RESERVED_SERVICE_IDS.has(id);
 }
 
+/** @param {string} hostname */
 function isBlockedRemoteHostname(hostname) {
   const normalized = hostname.toLowerCase().replace(/\.+$/, '');
   if (!normalized) return true;
@@ -52,6 +55,7 @@ function isBlockedRemoteHostname(hostname) {
 /**
  * 校验公网受控远程上游目标来源（纯 origin，无凭据，默认拦截私有/回环/元数据地址）。
  */
+/** @param {unknown} rawOrigin @param {{ allowPrivateTarget?: boolean }} [options] */
 export function parseControlledRemoteTarget(rawOrigin, { allowPrivateTarget = false } = {}) {
   if (typeof rawOrigin !== 'string' || !rawOrigin) return null;
   const parsed = URL.parse(rawOrigin);
@@ -74,18 +78,20 @@ export function parseControlledRemoteTarget(rawOrigin, { allowPrivateTarget = fa
 /**
  * 远程上游 DNS 防重绑定解析：拒绝任何私有、回环、链路本地或保留 IP 地址。
  */
+/** @param {string} hostname @param {any} options @param {any} [callback] */
 export function lookupPublicOnly(hostname, options, callback) {
   const opts = typeof options === 'function' ? {} : (options ?? {});
   const cb = typeof options === 'function' ? options : callback;
   lookup(hostname, { ...opts, all: true }, (error, addresses) => {
     if (error) return cb(error);
-    const allowed = (addresses ?? []).filter(({ address }) => !isBlockedIp(address));
+    const allowed = (Array.isArray(addresses) ? addresses : []).filter((/** @type {any} */ { address }) => !isBlockedIp(address));
     if (!allowed.length) return cb(new Error('远程上游主机解析到了受限内网或回环地址'));
     if (opts.all) cb(null, allowed);
     else cb(null, allowed[0].address, allowed[0].family);
   });
 }
 
+/** @param {any} value @param {string} label @param {Record<string, string | undefined> | undefined} env @returns {string} */
 function resolveEnvString(value, label, env) {
   if (typeof value !== 'string') return value;
   if (!value.startsWith('$ENV:')) return value;
@@ -103,12 +109,13 @@ function resolveEnvString(value, label, env) {
 /**
  * 以 G1 启动硬门禁读取机密 JSON 文件：禁止软链、必须为普通文件，且 POSIX 权限须为 0600/0400。
  */
+/** @param {string} resolvedPath @param {string} [label] @returns {Promise<any>} */
 export async function readSecureJsonFile(resolvedPath, label = 'MIYOO_CLOUD_CONFIG') {
   let info;
   try {
     info = await lstat(resolvedPath);
   } catch (error) {
-    throw new Error(`无法访问 ${label}: ${error.message}`);
+    throw new Error(`无法访问 ${label}: ${/** @type {Error} */ (error)?.message ?? error}`);
   }
   if (info.isSymbolicLink()) {
     throw new Error(`禁止通过符号链接加载 ${label}: ${resolvedPath}`);
@@ -123,14 +130,16 @@ export async function readSecureJsonFile(resolvedPath, label = 'MIYOO_CLOUD_CONF
   try {
     return JSON.parse(await readFile(resolvedPath, 'utf8'));
   } catch (error) {
-    throw new Error(`无法读取或解析 ${label}: ${error.message}`);
+    throw new Error(`无法读取或解析 ${label}: ${/** @type {Error} */ (error)?.message ?? error}`);
   }
 }
 
+/** @param {any} rawHeaders @param {string} label @param {Record<string, string | undefined> | undefined} env @returns {Array<[string, string]>} */
 function normalizeCheckedHeaders(rawHeaders, label, env) {
   if (!isPlainObject(rawHeaders)) {
     throw new Error(`云端配置 ${label} 必须是对象`);
   }
+  /** @type {Array<[string, string]>} */
   const pairs = [];
   for (const [name, rawVal] of Object.entries(rawHeaders)) {
     if (typeof rawVal !== 'string') {
@@ -151,7 +160,9 @@ function normalizeCheckedHeaders(rawHeaders, label, env) {
   return pairs.sort(([a], [b]) => a.localeCompare(b));
 }
 
+/** @param {any} rawCookies @param {string} label @param {Record<string, string | undefined> | undefined} env @returns {Record<string, string>} */
 function normalizeCheckedCookies(rawCookies, label, env) {
+  /** @type {Record<string, string>} */
   const cookies = {};
   if (typeof rawCookies === 'string') {
     const resolved = resolveEnvString(rawCookies, label, env);
@@ -196,10 +207,12 @@ function normalizeCheckedCookies(rawCookies, label, env) {
   return cookies;
 }
 
+/** @param {any} rawIdentities @param {string} label @param {Record<string, string | undefined> | undefined} env @returns {Record<string, { cookies: Record<string, string>, headers: Record<string, string> }>} */
 function normalizeIdentitiesMap(rawIdentities, label, env) {
   if (!isPlainObject(rawIdentities)) {
     throw new Error(`云端配置 ${label} 必须是对象`);
   }
+  /** @type {Record<string, { cookies: Record<string, string>, headers: Record<string, string> }>} */
   const result = {};
   for (const [identityId, rawCred] of Object.entries(rawIdentities)) {
     if (!isValidIdentityId(identityId)) {
@@ -222,6 +235,7 @@ function normalizeIdentitiesMap(rawIdentities, label, env) {
   return result;
 }
 
+/** @param {string} serviceId @param {any} raw @param {string | null} baseDir @param {Record<string, string | undefined> | undefined} env */
 function normalizeUpstream(serviceId, raw, baseDir, env) {
   if (!validServiceId(serviceId)) {
     throw new Error(`云端配置包含非法服务名: ${serviceId}`);
@@ -292,6 +306,7 @@ function normalizeUpstream(serviceId, raw, baseDir, env) {
   if (!VALID_WRITE_POLICIES.has(writePolicy)) {
     throw new Error(`远程上游服务 ${serviceId} 的 writePolicy 无效: ${writePolicy}`);
   }
+  /** @type {string[]} */
   const allowWritePaths = [];
   if (raw.allowWritePaths !== undefined) {
     if (!Array.isArray(raw.allowWritePaths)) {
@@ -322,6 +337,7 @@ function normalizeUpstream(serviceId, raw, baseDir, env) {
   if (!VALID_VIEWER_WRITE_POLICIES.has(viewerWritePolicy)) {
     throw new Error(`远程上游服务 ${serviceId} 的 viewerWritePolicy 无效: ${viewerWritePolicy}`);
   }
+  /** @type {string[]} */
   const denyWritePaths = [];
   if (raw.denyWritePaths !== undefined) {
     if (!Array.isArray(raw.denyWritePaths)) {
@@ -340,6 +356,7 @@ function normalizeUpstream(serviceId, raw, baseDir, env) {
       denyWritePaths.push(item);
     }
   }
+  /** @type {string[]} */
   const exposeCookieNames = [];
   if (raw.exposeCookieNames !== undefined) {
     if (!Array.isArray(raw.exposeCookieNames)) {
@@ -361,6 +378,7 @@ function normalizeUpstream(serviceId, raw, baseDir, env) {
   const upstreamHeaders = raw.headers !== undefined && raw.headers !== null
     ? normalizeCheckedHeaders(raw.headers, `upstreams.${serviceId}.headers`, env)
     : [];
+  /** @type {string[]} */
   const aliases = [];
   if (raw.aliases !== undefined) {
     if (!Array.isArray(raw.aliases)) {
@@ -390,6 +408,7 @@ function normalizeUpstream(serviceId, raw, baseDir, env) {
   };
 }
 
+/** @param {unknown} value @param {string} label @param {Record<string, string | undefined> | undefined} env */
 function normalizeToken(value, label, env) {
   if (value === undefined || value === null) return null;
   if (typeof value !== 'string') {
@@ -402,14 +421,16 @@ function normalizeToken(value, label, env) {
   return resolved.trim();
 }
 
+/** @param {unknown} value @param {string} label @returns {number | null} */
 function normalizePositiveBytes(value, label) {
   if (value === undefined || value === null) return null;
-  if (!Number.isSafeInteger(value) || value < MIN_MEDIA_BYTES) {
+  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < MIN_MEDIA_BYTES) {
     throw new Error(`云端配置 ${label} 必须是不少于 ${MIN_MEDIA_BYTES} 字节的正整数`);
   }
   return value;
 }
 
+/** @param {unknown} value @returns {boolean} */
 function isInvalidSecretValue(value) {
   return (
     typeof value !== 'string'
@@ -422,27 +443,30 @@ function isInvalidSecretValue(value) {
 /**
  * 校验公网评审模式下的 sessionSecret（fail-fast，严禁回退任何硬编码常量或占位符）。
  */
+/** @param {unknown} secret */
 export function assertValidPublicSessionSecret(secret) {
   if (isInvalidSecretValue(secret)) {
     throw new Error(
       `公网评审模式必须在 MIYOO_CLOUD_CONFIG.sessionSecret（或环境变量 MIYOO_SESSION_SECRET）中提供至少 ${MIN_SESSION_SECRET_LENGTH} 位有效高熵密钥，禁止回退默认值`,
     );
   }
-  return secret.trim();
+  return /** @type {string} */ (secret).trim();
 }
 
 /**
  * 校验公网评审台管理员口令 adminToken（fail-fast，拒绝占位符与过短弱口令）。
  */
+/** @param {unknown} token */
 export function assertValidPublicAdminToken(token) {
   if (isInvalidSecretValue(token)) {
     throw new Error(
       `公网评审台管理员口令 adminToken（或环境变量 MIYOO_PUBLIC_ADMIN_TOKEN）长度须不少于 ${MIN_SESSION_SECRET_LENGTH} 位，且禁止使用占位符`,
     );
   }
-  return token.trim();
+  return /** @type {string} */ (token).trim();
 }
 
+/** @param {unknown} rawFilePath @param {string | null} baseDir @param {string} label @param {Record<string, string | undefined> | undefined} env */
 async function loadExternalCredentialsFile(rawFilePath, baseDir, label, env) {
   if (typeof rawFilePath !== 'string' || !rawFilePath.trim()) {
     throw new Error(`云端配置 ${label} 必须是非空文件路径字符串`);
@@ -455,6 +479,7 @@ async function loadExternalCredentialsFile(rawFilePath, baseDir, label, env) {
   return { parsed, env };
 }
 
+/** @param {any} raw @param {string | null} [baseDir] @param {Record<string, string | undefined>} [env] @returns {Promise<{ configured: boolean, sessionSecret: string | null, syncToken: string | null, adminToken: string | null, maxMediaBytes: number | null, projects: Map<string, any>, configPath: string | null }>} */
 async function validateCloudConfigObject(raw, baseDir = null, env = process.env) {
   if (!isPlainObject(raw)) throw new Error('MIYOO_CLOUD_CONFIG 根节点必须是 JSON 对象');
   const sessionSecret = raw.sessionSecret !== undefined
@@ -470,6 +495,7 @@ async function validateCloudConfigObject(raw, baseDir = null, env = process.env)
     ? normalizePositiveBytes(raw.maxMediaBytes, 'maxMediaBytes')
     : null;
 
+  /** @type {Record<string, any> | null} */
   let topLevelCredentialsByProject = null;
   if (raw.credentialsFile !== undefined && raw.credentialsFile !== null) {
     const { parsed } = await loadExternalCredentialsFile(raw.credentialsFile, baseDir, 'credentialsFile', env);
@@ -485,6 +511,7 @@ async function validateCloudConfigObject(raw, baseDir = null, env = process.env)
     }
   }
 
+  /** @type {Map<string, any>} */
   const projects = new Map();
   if (raw.projects !== undefined) {
     if (!isPlainObject(raw.projects)) throw new Error('MIYOO_CLOUD_CONFIG.projects 必须是对象');
@@ -507,6 +534,7 @@ async function validateCloudConfigObject(raw, baseDir = null, env = process.env)
         ? (baseDir ? path.resolve(baseDir, entry.projectDir) : path.resolve(entry.projectDir))
         : null;
 
+      /** @type {Record<string, any>} */
       let identities = {};
       if (topLevelCredentialsByProject) {
         const sharedEntry = topLevelCredentialsByProject['*'];
@@ -536,6 +564,7 @@ async function validateCloudConfigObject(raw, baseDir = null, env = process.env)
         Object.assign(identities, normalizeIdentitiesMap(entry.identities, `projects.${slug}.identities`, env));
       }
 
+      /** @type {Map<string, any>} */
       const upstreams = new Map();
       if (entry.upstreams !== undefined) {
         if (!isPlainObject(entry.upstreams)) throw new Error(`云端配置 projects.${slug}.upstreams 必须是对象`);
@@ -561,6 +590,7 @@ async function validateCloudConfigObject(raw, baseDir = null, env = process.env)
 /**
  * 加载受控云端配置（支持选项直接传入对象、文件路径或环境变量 MIYOO_CLOUD_CONFIG）。
  */
+/** @param {{ cloudConfig?: any }} [options] @param {Record<string, string | undefined>} [env] */
 export async function loadCloudConfig(options = {}, env = process.env) {
   const envSessionSecret = env.MIYOO_SESSION_SECRET?.trim() || null;
   const envSyncToken = env.MIYOO_SYNC_TOKEN?.trim() || null;
@@ -601,6 +631,7 @@ export async function loadCloudConfig(options = {}, env = process.env) {
 /**
  * 计算项目生效的单文件 MP4 体积上限：公网模式默认 50 MiB 且支持云端配置覆盖，本机模式维持 25 MiB。
  */
+/** @param {{ isPublicReview: boolean, cloudProject?: any, cloudConfig?: any, overrideBytes?: number | null, localDefaultBytes: number, publicDefaultBytes: number }} params */
 export function resolveEffectiveMaxMediaBytes({
   isPublicReview,
   cloudProject = null,
@@ -618,6 +649,7 @@ export function resolveEffectiveMaxMediaBytes({
 /**
  * 为公网评审模式构造受控代理 profile（严格仅包含管理员白名单声明的上游服务与云端场景凭据）。
  */
+/** @param {any} projectConfig @param {string} slug */
 export function buildCloudProfile(projectConfig, slug) {
   const services = projectConfig ? [...projectConfig.upstreams.values()] : [];
   const identities = projectConfig?.identities && typeof projectConfig.identities === 'object'
@@ -635,6 +667,7 @@ export function buildCloudProfile(projectConfig, slug) {
 /**
  * 对 writePolicy 写白名单待匹配路径执行严格解码与防穿越校验；命中任何穿越变形一律返回 null。
  */
+/** @param {unknown} rawPath */
 export function normalizeWritePolicyPath(rawPath) {
   if (typeof rawPath !== 'string' || !rawPath.startsWith('/')) return null;
   if (/[\x00-\x1f\x7f\\?#]/.test(rawPath) || rawPath.includes('//')) return null;
@@ -658,6 +691,7 @@ export function normalizeWritePolicyPath(rawPath) {
 /**
  * 按受控上游 writePolicy 判断写请求是否允许转发至真实上游（须在 mock-engine 短路之后调用）。
  */
+/** @param {any} service @param {string} pathname */
 export function allowsUpstreamWrite(service, pathname) {
   if (!service?.writePolicy) return true;
   if (service.writePolicy === 'allow-all') return true;

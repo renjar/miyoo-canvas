@@ -1,11 +1,13 @@
+// @ts-check
 import { StoreError } from '@miyoo/schema';
 import { defaultOrcaDirectManager } from './orca-direct.mjs';
 import { isSameOriginUrl as isValidSameOriginReferer } from './security-gateway.mjs';
 
 const MiB = 1024 ** 2;
 
+/** @param {{ reject: any }} deps */
 export function createChangesHttpHelpers({ reject }) {
-  async function readChangesJsonBody(request, maxBytes = MiB) {
+  async function readChangesJsonBody(/** @type {any} */ request, maxBytes = MiB) {
     const contentType = request.headers['content-type'] ?? '';
     if (!/^application\/json(?:\s*;\s*charset\s*=\s*(?:utf-8|"utf-8"))?$/i.test(contentType)) {
       reject(415, 'CONTENT_TYPE_UNSUPPORTED', '请求体必须是 application/json');
@@ -28,12 +30,13 @@ export function createChangesHttpHelpers({ reject }) {
     }
   }
 
-  function parseChangesIfMatch(headerValue) {
+  function parseChangesIfMatch(/** @type {any} */ headerValue) {
     const match = /^(?:"([a-f0-9]{64}|missing)")$/.exec(headerValue ?? '');
-    if (!match) reject(428, 'ETAG_REQUIRED', 'If-Match 必须携带文件 ETag');
+    if (!match) return reject(428, 'ETAG_REQUIRED', 'If-Match 必须携带文件 ETag');
     return match[1] === 'missing' ? null : match[1];
   }
 
+  /** @param {any} request @param {string} origin @param {{ forbidAgentHeader?: boolean, verifyPageToken?: any, requirePageToken?: boolean }} [opts] */
   function assertBrowserWriteAuthorized(request, origin, {
     forbidAgentHeader = false,
     verifyPageToken,
@@ -72,6 +75,7 @@ export function createChangesHttpHelpers({ reject }) {
   return { readChangesJsonBody, parseChangesIfMatch, assertBrowserWriteAuthorized };
 }
 
+/** @param {any} deps */
 export function createChangesHttpHandler(deps) {
   const {
     ChangesError,
@@ -92,6 +96,7 @@ export function createChangesHttpHandler(deps) {
   /**
    * HTTP 修改单路由处理器。
    */
+  /** @param {any} request @param {Record<string, any>} opts */
   return async function handleChangesRequest(request, {
     pathname,
     origin,
@@ -216,29 +221,35 @@ export function createChangesHttpHandler(deps) {
       return { status: 404, body: { message: '修改单路径不存在' } };
     } catch (error) {
       if (error instanceof ChangesError) {
+        const ce = /** @type {any} */ (error);
         return {
-          status: error.status,
-          ...(error.status === 413 && { headers: { Connection: 'close' } }),
+          status: ce.status,
+          ...(ce.status === 413 && { headers: { Connection: 'close' } }),
           body: {
-            code: error.code,
-            message: error.message,
-            ...(error.reason !== undefined && { reason: error.reason }),
-            ...(error.deliveryState !== undefined && { deliveryState: error.deliveryState }),
-            ...(error.batchId !== undefined && { batchId: error.batchId }),
-            ...(error.payloadHash !== undefined && { payloadHash: error.payloadHash }),
-            ...(error.items !== undefined && { items: error.items }),
-            ...(error.diagnostics !== undefined && { diagnostics: error.diagnostics }),
+            code: ce.code,
+            message: ce.message,
+            ...(ce.reason !== undefined && { reason: ce.reason }),
+            ...(ce.deliveryState !== undefined && { deliveryState: ce.deliveryState }),
+            ...(ce.batchId !== undefined && { batchId: ce.batchId }),
+            ...(ce.payloadHash !== undefined && { payloadHash: ce.payloadHash }),
+            ...(ce.items !== undefined && { items: ce.items }),
+            ...(ce.diagnostics !== undefined && { diagnostics: ce.diagnostics }),
           },
         };
       }
       if (error instanceof StoreError && error.code === 'ETAG_CONFLICT') {
-        const latest = await loadChangeSheet({ projectDir, profileDir, serverInstanceId, connectedAgents, hostAdapter, presenceHub }).catch(() => null);
+        let latest = null;
+        try {
+          latest = await loadChangeSheet({ projectDir, profileDir, serverInstanceId, connectedAgents, hostAdapter, presenceHub });
+        } catch (reloadErr) {
+          console.warn('[miyoo-changes-http] 冲突后读取最新修改单失败:', /** @type {Error} */ (reloadErr)?.message ?? reloadErr);
+        }
         return {
           status: 409,
           body: {
             code: 'ETAG_CONFLICT',
             message: error.message,
-            etag: latest?.etag ?? error.currentEtag ?? null,
+            etag: latest?.etag ?? /** @type {any} */ (error).currentEtag ?? null,
             ...(latest && { data: latest.data, summary: latest.summary }),
           },
         };

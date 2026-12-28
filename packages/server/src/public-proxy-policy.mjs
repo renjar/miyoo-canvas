@@ -147,7 +147,7 @@ export function checkPublicProxyWriteGate({
       };
     }
   }
-  if (!allowsUpstreamWrite(service, pathname)) {
+  if (!allowsUpstreamWrite(service, /** @type {string} */ (pathname))) {
     return {
       status: 403,
       code: 'UPSTREAM_WRITE_BLOCKED',

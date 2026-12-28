@@ -407,7 +407,7 @@ function upstreamRequest(request, target, service, path = request.url, upgrade =
   const transport = target.protocol === 'https:' ? https : http;
   const lookupFn = service.upstreamType === 'remote' ? (service.allowPrivateTarget ? lookup : lookupPublicOnly) : lookupLoopback;
   return transport.request(target, {
-    path, method: request.method, lookup: lookupFn,
+    path, method: request.method, lookup: /** @type {import('node:net').LookupFunction} */ (lookupFn),
     headers: upstreamHeaders(request, service, target, upgrade, options, identitySession, cookieHooks),
   });
 }

@@ -1,4 +1,6 @@
+// @ts-check
 import path from 'node:path';
+import { disposeQuietly } from '@miyoo/schema/errors';
 import { patch, read, StoreError } from './schema-backup.mjs';
 import { getSessionGroupIds, resolveBoardGroupId } from './agent-sessions.mjs';
 import { expectedOrcaAgentId } from './host-wakeup.mjs';
@@ -17,19 +19,19 @@ const GENERIC_STOP_WORDS = new Set([
   'common', 'shared', 'utils', 'src', 'web', 'client', 'server', 'api', 'home',
 ]);
 
-function pickAgentColor(agentId) {
+function pickAgentColor(/** @type {unknown} */ agentId) {
   let hash = 2166136261;
   for (const ch of String(agentId ?? '')) {
-    hash = Math.imul(hash ^ ch.codePointAt(0), 16777619);
+    hash = Math.imul(hash ^ (ch.codePointAt(0) ?? 0), 16777619);
   }
   return AGENT_PALETTE[(hash >>> 0) % AGENT_PALETTE.length];
 }
 
-function escapeRegExp(value) {
+function escapeRegExp(/** @type {string} */ value) {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
-function isInformativeTerm(raw, minLen = 2) {
+function isInformativeTerm(/** @type {unknown} */ raw, minLen = 2) {
   if (typeof raw !== 'string') return false;
   const cleaned = raw.trim().toLowerCase();
   if ([...cleaned].length < minLen) return false;
@@ -37,16 +39,16 @@ function isInformativeTerm(raw, minLen = 2) {
   return true;
 }
 
-function matchesIdentifier(haystackLower, id) {
+function matchesIdentifier(/** @type {string} */ haystackLower, /** @type {unknown} */ id) {
   if (!isInformativeTerm(id, 3)) return false;
-  const needle = id.trim().toLowerCase();
+  const needle = /** @type {string} */ (id).trim().toLowerCase();
   const re = new RegExp(`(?:^|[^a-z0-9_-])${escapeRegExp(needle)}(?:$|[^a-z0-9_-])`, 'i');
   return re.test(haystackLower);
 }
 
-function matchesTitle(haystackLower, title) {
+function matchesTitle(/** @type {string} */ haystackLower, /** @type {unknown} */ title) {
   if (!isInformativeTerm(title, 2)) return false;
-  const needle = title.trim().toLowerCase();
+  const needle = /** @type {string} */ (title).trim().toLowerCase();
   if (/^[a-z0-9_-]+$/.test(needle)) {
     if (needle.length < 3) return false;
     return matchesIdentifier(haystackLower, needle);
@@ -54,7 +56,7 @@ function matchesTitle(haystackLower, title) {
   return haystackLower.includes(needle);
 }
 
-function isTopLevelNavScene(group) {
+function isTopLevelNavScene(/** @type {any} */ group) {
   if (!group || typeof group !== 'object' || !group.id) return false;
   const isSection = group.kind === 'section' || Boolean(group.parent);
   return !isSection && group.nav !== false;
@@ -63,6 +65,7 @@ function isTopLevelNavScene(group) {
 /**
  * 为零 MCP 活跃 Orca 会话推导精准目标列表（支持已有画板、0 画板空场景与已绑定分组，仅提泛词不乱猜）。
  */
+/** @param {{ session?: any, canvas?: any, boundGroupIds?: any[], ttlMs?: number }} [opts] */
 export function inferOrcaSessionTargets({
   session,
   canvas,
@@ -73,13 +76,14 @@ export function inferOrcaSessionTargets({
   const groups = Array.isArray(canvas.groups) ? canvas.groups : [];
   const scenes = Array.isArray(canvas.scenes) ? canvas.scenes : [];
   const navScenes = groups.filter(isTopLevelNavScene);
-  const validGroupIds = new Set(groups.map(g => g?.id).filter(Boolean));
+  const validGroupIds = new Set(groups.map((/** @type {any} */ g) => g?.id).filter(Boolean));
 
   const textParts = [session.title, session.lastAssistantMessage]
     .filter(v => typeof v === 'string' && v.trim())
     .map(v => v.trim());
   const haystack = textParts.join('\n').toLowerCase();
 
+  /** @type {any[]} */
   const targets = [];
   const coveredGroupIds = new Set();
   const seenBoardIds = new Set();
@@ -127,14 +131,14 @@ export function inferOrcaSessionTargets({
   if (targets.length === 0 && typeof session.relativePath === 'string' && session.relativePath && session.relativePath !== '.') {
     const segments = session.relativePath
       .split(/[\\/]+/)
-      .flatMap(seg => [seg, ...seg.split(/[-_]+/)])
-      .map(s => s.trim().toLowerCase())
-      .filter(s => isInformativeTerm(s, 3));
+      .flatMap((/** @type {any} */ seg) => [seg, ...seg.split(/[-_]+/)])
+      .map((/** @type {any} */ s) => s.trim().toLowerCase())
+      .filter((/** @type {any} */ s) => isInformativeTerm(s, 3));
     if (segments.length > 0) {
-      const matchedGroups = navScenes.filter(group => {
+      const matchedGroups = navScenes.filter((/** @type {any} */ group) => {
         const gId = String(group.id ?? '').toLowerCase();
         const gTitle = String(group.title ?? '').toLowerCase();
-        return segments.some(seg => (gId && gId.includes(seg)) || (gTitle && gTitle.includes(seg)));
+        return segments.some((/** @type {any} */ seg) => (gId && gId.includes(seg)) || (gTitle && gTitle.includes(seg)));
       });
       if (matchedGroups.length === 1) {
         targets.push({
@@ -152,6 +156,7 @@ export function inferOrcaSessionTargets({
 /**
  * 将当前项目（含子目录）活跃的零 MCP Orca 会话同步写入 presenceHub（显式 MCP 优先接管）。
  */
+/** @param {Record<string, any>} [opts] */
 export function syncInferredOrcaPresence({
   projectSessions = [],
   presenceHub,
@@ -228,6 +233,7 @@ export function syncInferredOrcaPresence({
  *   清理残留活跃光标并将其转为 `x-agent-status: 'interrupted'` + `x-agent-interrupted: { resumable: true, ... }`，不留永久转圈僵尸板；
  * - 同步 `layoutGuard.recordKnownPatch` 防误报外部修改。
  */
+/** @param {Record<string, any>} [opts] */
 export async function reconcileOrphanBuildingBoards({
   descDir,
   presenceHub = null,
@@ -248,7 +254,7 @@ export async function reconcileOrphanBuildingBoards({
         if (cur && cur.action !== 'done' && cur.action !== 'idle') {
           presenceHub.removeIfPresent(aid);
         }
-      } catch {}
+      } catch (err) { void disposeQuietly(() => { if (err) return undefined; }); }
     }
   }
 
@@ -257,7 +263,7 @@ export async function reconcileOrphanBuildingBoards({
   try {
     initial = await read(canvasFile);
   } catch (error) {
-    if (error?.code === 'ENOENT') return { cleanedBoardIds: [], interruptedBoardIds: [] };
+    if (/** @type {NodeJS.ErrnoException} */ (error)?.code === 'ENOENT') return { cleanedBoardIds: [], interruptedBoardIds: [] };
     return { cleanedBoardIds: [], interruptedBoardIds: [] };
   }
 
@@ -276,7 +282,7 @@ export async function reconcileOrphanBuildingBoards({
     }
   }
 
-  const shouldCleanUrlBoard = board => {
+  const shouldCleanUrlBoard = (/** @type {any} */ board) => {
     if (!board || board['x-agent-status'] !== 'building') return false;
     if (activeGeneratingBoardIds.has(board.id)) return false;
     const src = board.source;
@@ -286,7 +292,7 @@ export async function reconcileOrphanBuildingBoards({
     ));
   };
 
-  const shouldInterruptPlaceholder = board => {
+  const shouldInterruptPlaceholder = (/** @type {any} */ board) => {
     if (endedSet.size === 0) return false;
     if (!board || board['x-agent-status'] !== 'building') return false;
     if (activeGeneratingBoardIds.has(board.id)) return false;
@@ -300,11 +306,13 @@ export async function reconcileOrphanBuildingBoards({
   };
 
   const hasCandidates = (initial.data?.scenes ?? []).some(
-    board => shouldCleanUrlBoard(board) || shouldInterruptPlaceholder(board),
+    (/** @type {any} */ board) => shouldCleanUrlBoard(board) || shouldInterruptPlaceholder(board),
   );
   if (!hasCandidates) return { cleanedBoardIds: [], interruptedBoardIds: [] };
 
+  /** @type {string[]} */
   const cleanedBoardIds = [];
+  /** @type {string[]} */
   const interruptedBoardIds = [];
   for (let attempt = 0; attempt < 4; attempt += 1) {
     let current;
@@ -313,10 +321,12 @@ export async function reconcileOrphanBuildingBoards({
     } catch {
       return { cleanedBoardIds: [], interruptedBoardIds: [] };
     }
+    /** @type {string[]} */
     const batchCleaned = [];
+    /** @type {string[]} */
     const batchInterrupted = [];
     try {
-      const written = await patch(canvasFile, canvas => {
+      const written = await patch(canvasFile, (/** @type {any} */ canvas) => {
         if (!Array.isArray(canvas?.scenes)) return canvas;
         for (const board of canvas.scenes) {
           if (shouldCleanUrlBoard(board)) {

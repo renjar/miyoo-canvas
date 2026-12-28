@@ -1,3 +1,4 @@
+// @ts-check
 import http from 'node:http';
 import https from 'node:https';
 import { lookup } from 'node:dns';
@@ -7,6 +8,9 @@ export const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '[::1]']);
 
 /**
  * DNS 回调守卫：即使本机解析配置变化，也只允许连接到回环地址（127.0.0.1 / ::1）。
+ * @param {string} hostname
+ * @param {import('node:dns').LookupOptions} options
+ * @param {(err: NodeJS.ErrnoException | null, address?: string | import('node:dns').LookupAddress[], family?: number) => void} callback
  */
 export function lookupLoopback(hostname, options, callback) {
   lookup(hostname, { ...options, all: true }, (error, addresses) => {
@@ -21,6 +25,10 @@ export function lookupLoopback(hostname, options, callback) {
 /**
  * 根据 Content-Encoding 解压 HTTP 响应体，并严格限制最大解压输出字节数。
  * `onUnknown: 'null'` 用于代理改写路径，`onUnknown: 'passthrough'` 用于接口录制路径。
+ * @param {Buffer} buffer
+ * @param {string | string[] | undefined} encoding
+ * @param {{ maxOutputLength?: number, onUnknown?: 'null' | 'passthrough' }} [options]
+ * @returns {Buffer | null}
  */
 export function decompressResponseBody(buffer, encoding, { maxOutputLength, onUnknown = 'passthrough' } = {}) {
   const enc = String(encoding ?? '').trim().toLowerCase();
@@ -33,10 +41,36 @@ export function decompressResponseBody(buffer, encoding, { maxOutputLength, onUn
 }
 
 /**
+ * @param {string} message
+ * @param {number} status
+ * @param {boolean} statusOnError
+ */
+function makeLoopbackError(message, status, statusOnError) {
+  /** @type {Error & { status?: number }} */
+  const err = new Error(message);
+  if (statusOnError) err.status = status;
+  return err;
+}
+
+/**
  * 向本机回环服务发起录制请求，内置回环主机校验、响应体积上限、超时与解压。
+ * @param {{
+ *   origin?: string,
+ *   method?: string,
+ *   reqPath?: string,
+ *   headers?: Record<string, any>,
+ *   body?: string | Buffer | Uint8Array | null,
+ *   maxBytes?: number,
+ *   timeoutMs?: number,
+ *   hostErrorMessage?: string,
+ *   sizeErrorMessage?: string,
+ *   timeoutErrorMessage?: string,
+ *   statusOnError?: boolean,
+ * }} [options]
+ * @returns {Promise<{ status: number, headers: import('node:http').IncomingHttpHeaders, bodyBuffer: Buffer | null }>}
  */
 export async function requestLoopbackEndpoint({
-  origin,
+  origin = '',
   method = 'GET',
   reqPath = '/',
   headers = {},
@@ -50,9 +84,7 @@ export async function requestLoopbackEndpoint({
 } = {}) {
   const target = URL.parse(origin);
   if (!target || !['http:', 'https:'].includes(target.protocol) || target.origin !== origin || !LOOPBACK_HOSTS.has(target.hostname)) {
-    const err = new Error(hostErrorMessage);
-    if (statusOnError) err.status = 400;
-    throw err;
+    throw makeLoopbackError(hostErrorMessage, 400, statusOnError);
   }
 
   return new Promise((resolve, reject) => {
@@ -61,17 +93,16 @@ export async function requestLoopbackEndpoint({
       path: reqPath,
       method: method.toUpperCase(),
       headers,
-      lookup: lookupLoopback,
+      lookup: /** @type {any} */ (lookupLoopback),
       timeout: timeoutMs,
     }, res => {
+      /** @type {Buffer[]} */
       const chunks = [];
       let total = 0;
       res.on('data', chunk => {
         total += chunk.length;
         if (total > maxBytes) {
-          const err = new Error(sizeErrorMessage);
-          if (statusOnError) err.status = 413;
-          req.destroy(err);
+          req.destroy(makeLoopbackError(sizeErrorMessage, 413, statusOnError));
           return;
         }
         chunks.push(chunk);
@@ -90,9 +121,7 @@ export async function requestLoopbackEndpoint({
       });
     });
     req.on('timeout', () => {
-      const err = new Error(timeoutErrorMessage);
-      if (statusOnError) err.status = 504;
-      req.destroy(err);
+      req.destroy(makeLoopbackError(timeoutErrorMessage, 504, statusOnError));
     });
     req.on('error', reject);
     if (body) req.write(body);

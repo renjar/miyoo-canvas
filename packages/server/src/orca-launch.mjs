@@ -1,3 +1,5 @@
+// @ts-check
+import { disposeQuietly } from '@miyoo/schema/errors';
 import { isPlainObject as isObject } from './runtime-utils.mjs';
 import {
   bareOrcaSessionId,
@@ -18,11 +20,11 @@ export const VALID_ORCA_EFFORT_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,31}$/;
 export const VALID_ORCA_OPERATION_RE = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 export const EXCLUDED_LAUNCH_AGENT_IDS = new Set(['claude-agent-teams']);
 
-export function isLaunchAgentExcluded(agentId) {
+export function isLaunchAgentExcluded(/** @type {unknown} */ agentId) {
   return typeof agentId === 'string' && EXCLUDED_LAUNCH_AGENT_IDS.has(agentId.trim().toLowerCase());
 }
 
-function isCapabilityUnsupported(code, message) {
+function isCapabilityUnsupported(/** @type {unknown} */ code, /** @type {unknown} */ message) {
   if (typeof code === 'string' && code.trim().toLowerCase() === 'capability_unsupported') return true;
   return typeof message === 'string'
     && /does not support --model|not support discovery|capability_unsupported/i.test(message);
@@ -31,7 +33,7 @@ function isCapabilityUnsupported(code, message) {
 /**
  * 格式化绑定场景的新建会话标题：`MiYoo · <场景名>`。
  */
-export function formatSceneChatTitle(groupTitle, maxLen = 60) {
+export function formatSceneChatTitle(/** @type {unknown} */ groupTitle, maxLen = 60) {
   const cleaned = sanitizeDisplayName(groupTitle, Math.max(8, maxLen - 8));
   if (!cleaned) return null;
   const full = `MiYoo · ${cleaned}`;
@@ -41,7 +43,7 @@ export function formatSceneChatTitle(groupTitle, maxLen = 60) {
 /**
  * 解析 `orca agent installed --json` 输出，仅保留合法 Agent ID 与展示名。
  */
-export function parseInstalledAgentsPayload(parsed) {
+export function parseInstalledAgentsPayload(/** @type {any} */ parsed) {
   if (!isObject(parsed) || parsed.ok === false) return null;
   const root = isObject(parsed.result) ? parsed.result : parsed;
   const rawList = Array.isArray(root.agents)
@@ -66,7 +68,7 @@ export function parseInstalledAgentsPayload(parsed) {
   return agents;
 }
 
-function normalizeEfforts(rawEfforts) {
+function normalizeEfforts(/** @type {any} */ rawEfforts) {
   if (!Array.isArray(rawEfforts)) return [];
   const seen = new Set();
   const efforts = [];
@@ -94,7 +96,7 @@ function normalizeEfforts(rawEfforts) {
 /**
  * 解析 `orca agent models --agent <id> --json` 输出，绝不硬编码模型目录。
  */
-export function parseAgentModelsPayload(parsed, fallbackAgentId = null) {
+export function parseAgentModelsPayload(/** @type {any} */ parsed, /** @type {string | null} */ fallbackAgentId = null) {
   if (!isObject(parsed) || parsed.ok === false) return null;
   const root = isObject(parsed.result) ? parsed.result : parsed;
   const rawModels = Array.isArray(root.models)
@@ -137,7 +139,8 @@ export function parseAgentModelsPayload(parsed, fallbackAgentId = null) {
 /**
  * 从 `orca agent launch --json` 输出或错误载荷中提取 sessionId / operationId / requestId。
  */
-export function parseLaunchSessionPayload(parsed) {
+export /** @returns {any} */
+function parseLaunchSessionPayload(/** @type {any} */ parsed) {
   if (!isObject(parsed)) {
     return { ok: false, sessionId: null, requestId: null, operationId: null, message: '无法解析 Orca 启动返回结果' };
   }
@@ -237,11 +240,12 @@ export function parseLaunchSessionPayload(parsed) {
 }
 
 function createTtlDedupCache({ nowFn = Date.now } = {}) {
-  const entries = new Map();
-  const inflight = new Map();
+  /** @type {Map<string, any>} */ const entries = new Map();
+  /** @type {Map<string, Promise<any>>} */ const inflight = new Map();
 
   return {
-    get(key, loader, { ttlMs, errorTtlMs = ORCA_LAUNCH_ERROR_CACHE_TTL_MS, force = false } = {}) {
+    /** @param {string} key @param {() => Promise<any>} loader @param {{ ttlMs?: number, errorTtlMs?: number, force?: boolean }} [opts] */
+    get(key, loader, { ttlMs = 0, errorTtlMs = ORCA_LAUNCH_ERROR_CACHE_TTL_MS, force = false } = {}) {
       const now = nowFn();
       if (!force) {
         const hit = entries.get(key);
@@ -271,14 +275,15 @@ function createTtlDedupCache({ nowFn = Date.now } = {}) {
       entries.clear();
       inflight.clear();
     },
-    peek(key) {
+    peek(/** @type {string} */ key) {
       const hit = entries.get(key);
       return hit && hit.expiresAt > nowFn() ? hit.value : null;
     },
   };
 }
 
-function classifyCliError(error, fallbackMessage) {
+/** @returns {any} */
+function classifyCliError(/** @type {any} */ error, /** @type {string} */ fallbackMessage) {
   const stdoutParsed = tryParseOrcaJson(error?.stdout ?? '');
   if (stdoutParsed) {
     const parsed = parseLaunchSessionPayload(stdoutParsed);
@@ -300,12 +305,12 @@ function classifyCliError(error, fallbackMessage) {
     }
   }
   const code = error?.code;
-  const raw = `${error?.stderr || ''}\n${error?.message || ''}`;
+  const raw = `${error?.stderr || ''}\n${/** @type {Error} */ (error)?.message || ''}`;
   const isMissingBin = code === 'ENOENT';
   const isDaemonDown = /ECONNREFUSED|not running|no running orca|cannot connect|socket/i.test(raw);
   const opMatch = /--retry-launch\s+([A-Za-z0-9][A-Za-z0-9._:-]{0,127})/.exec(raw);
   const sanitizedErrorMsg = sanitizeOrcaCliErrorMessage(error?.stderr || '', 160)
-    || sanitizeOrcaCliErrorMessage(error?.message || '', 160);
+    || sanitizeOrcaCliErrorMessage(/** @type {Error} */ (error)?.message || '', 160);
   return {
     ok: false,
     unavailable: isMissingBin || isDaemonDown,
@@ -319,6 +324,7 @@ function classifyCliError(error, fallbackMessage) {
 /**
  * 构建 Orca 反向新建会话与动态目录查询操作集合，复用 orca-workspace.mjs 的并发限流（≤ 4）与 realpath 工作区解析。
  */
+/** @param {Record<string, any>} [opts] */
 export function createOrcaLaunchOps({
   cli,
   timeoutMs = 15_000,
@@ -334,6 +340,7 @@ export function createOrcaLaunchOps({
 
   const cache = createTtlDedupCache({ nowFn });
 
+  /** @param {{ worktreeSelector?: string | null, environment?: any, force?: boolean }} [opts] */
   async function listInstalledAgents({ worktreeSelector = null, environment = null, force = false } = {}) {
     const cacheKey = `installed:${worktreeSelector ?? 'host'}:${environment ?? 'default'}`;
     return cache.get(cacheKey, async () => {
@@ -355,6 +362,7 @@ export function createOrcaLaunchOps({
     }, { ttlMs: catalogCacheTtlMs, force });
   }
 
+  /** @param {Record<string, any>} [opts] */
   async function listAgentModels({
     agentId,
     projectDir = null,
@@ -369,7 +377,8 @@ export function createOrcaLaunchOps({
 
     let resolvedSelector = worktreeSelector;
     if (!resolvedSelector && projectDir) {
-      const wt = await cli.resolveWorktree({ projectDir, environment, force: false }).catch(() => null);
+      /** @type {any} */ let wt = null;
+      try { wt = await cli.resolveWorktree({ projectDir, environment, force: false }); } catch { wt = null; }
       if (!wt?.ok || !wt.selector) {
         return {
           ok: false,
@@ -425,11 +434,13 @@ export function createOrcaLaunchOps({
     }, { ttlMs: modelsCacheTtlMs, force });
   }
 
+  /** @param {{ agentId?: string, worktreeSelector?: string | null, environment?: any }} params */
   function prewarmModels({ agentId, worktreeSelector = null, environment = null }) {
     if (!agentId || !VALID_ORCA_AGENT_RE.test(agentId)) return;
-    void listAgentModels({ agentId, worktreeSelector, environment, force: false }).catch(() => {});
+    void disposeQuietly(() => listAgentModels({ agentId, worktreeSelector, environment, force: false }));
   }
 
+  /** @param {{ projectDir?: string, environment?: any, force?: boolean, prewarm?: boolean }} [opts] */
   async function getLaunchCapability({ projectDir, environment = null, force = false, prewarm = true } = {}) {
     if (!projectDir) {
       return {
@@ -443,7 +454,9 @@ export function createOrcaLaunchOps({
       };
     }
 
-    const wt = await cli.resolveWorktree({ projectDir, environment, force }).catch(() => null);
+    /** @type {any} */ let wt = null;
+    try { wt = await cli.resolveWorktree({ projectDir, environment, force }); }
+    catch { wt = null; }
     if (!wt?.ok || !wt.selector) {
       return {
         ok: true,
@@ -480,14 +493,14 @@ export function createOrcaLaunchOps({
       };
     }
 
-    const probeResults = await Promise.all(installed.agents.map(async agent => {
+    const probeResults = await Promise.all(installed.agents.map(async (/** @type {any} */ agent) => {
       if (isLaunchAgentExcluded(agent.id)) return null;
       const modelsRes = await listAgentModels({
         agentId: agent.id,
         worktreeSelector: wt.selector,
         environment,
         force,
-      }).catch(() => null);
+      }).then(v => v, () => null);
       // 正向实证准入：仅 ok===true 且返回非空模型的 Agent 允许展示
       if (modelsRes?.ok !== true || !Array.isArray(modelsRes.models) || modelsRes.models.length === 0) return null;
       return { agent, models: modelsRes.models };
@@ -523,6 +536,7 @@ export function createOrcaLaunchOps({
     };
   }
 
+  /** @param {Record<string, any>} [opts] */
   async function launchSession({
     projectDir,
     agent,
@@ -552,7 +566,8 @@ export function createOrcaLaunchOps({
       ? [...prompt.trim()].slice(0, MAX_LAUNCH_PROMPT_CHARS).join('')
       : null;
 
-    const wt = await cli.resolveWorktree({ projectDir, environment, force: false }).catch(() => null);
+    /** @type {any} */ let wt = null;
+    try { wt = await cli.resolveWorktree({ projectDir, environment, force: false }); } catch { wt = null; }
     if (!wt?.ok || !wt.selector) {
       return {
         ok: false,
@@ -609,6 +624,7 @@ export function createOrcaLaunchOps({
     }
   }
 
+  /** @param {{ sessionId?: any, name?: any, environment?: any }} [opts] */
   async function renameChatSession({ sessionId, name, environment = null } = {}) {
     const bareId = bareOrcaSessionId(sessionId);
     const cleanName = sanitizeDisplayName(name, 60);
@@ -623,7 +639,7 @@ export function createOrcaLaunchOps({
       }
       return { ok: true, name: cleanName };
     } catch (error) {
-      return { ok: false, message: sanitizeOrcaCliErrorMessage(error?.message || '', 120) || '重命名会话失败' };
+      return { ok: false, message: sanitizeOrcaCliErrorMessage(/** @type {Error} */ (error)?.message || '', 120) || '重命名会话失败' };
     }
   }
 

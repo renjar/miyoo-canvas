@@ -1,3 +1,4 @@
+// @ts-check
 import { createHash } from 'node:crypto';
 import { lstat, mkdir, realpath } from 'node:fs/promises';
 import path from 'node:path';
@@ -15,6 +16,12 @@ const MAX_JSON_BODY_BYTES = 16 * 1024;
 const ALLOWED_BODY_KEYS = new Set(['origin', 'url']);
 
 class ConnectProxyError extends Error {
+  /**
+   * @param {number} status
+   * @param {string} code
+   * @param {string} message
+   * @param {Record<string, any>} [extra]
+   */
   constructor(status, code, message, extra = {}) {
     super(message);
     this.status = status;
@@ -23,10 +30,21 @@ class ConnectProxyError extends Error {
   }
 }
 
+/**
+ * @param {number} status
+ * @param {string} code
+ * @param {string} message
+ * @param {Record<string, any>} [extra]
+ * @returns {never}
+ */
 function reject(status, code, message, extra) {
   throw new ConnectProxyError(status, code, message, extra);
 }
 
+/**
+ * @param {unknown} referer
+ * @param {string} origin
+ */
 function isValidSameOriginReferer(referer, origin) {
   if (referer === undefined) return true;
   if (typeof referer !== 'string') return false;
@@ -37,6 +55,11 @@ function isValidSameOriginReferer(referer, origin) {
   }
 }
 
+/**
+ * @param {import('node:http').IncomingMessage} request
+ * @param {string} origin
+ * @param {((token: string) => boolean) | null | undefined} verifyPageToken
+ */
 function assertConnectProxyAuthorized(request, origin, verifyPageToken) {
   if (request.headers.origin !== origin) {
     reject(403, 'ORIGIN_FORBIDDEN', 'Origin 不匹配，拒绝跨站接入请求');
@@ -67,6 +90,10 @@ function assertConnectProxyAuthorized(request, origin, verifyPageToken) {
 /**
  * Strictly validate an HTTP loopback URL with an explicit port and no userinfo.
  */
+/**
+ * @param {unknown} raw
+ * @returns {URL | null}
+ */
 export function parseLoopbackHttpUrl(raw) {
   if (typeof raw !== 'string' || !raw || UNSAFE_URL_CHARS.test(raw)) return null;
   if (!/^http:\/\//i.test(raw)) return null;
@@ -87,6 +114,10 @@ export function parseLoopbackHttpUrl(raw) {
   return parsed;
 }
 
+/**
+ * @param {import('node:http').IncomingMessage} request
+ * @returns {Promise<URL>}
+ */
 async function readStrictJsonBody(request) {
   const rawContentType = String(request.headers['content-type'] ?? '');
   const mediaType = rawContentType.split(';')[0].trim().toLowerCase();
@@ -120,6 +151,7 @@ async function readStrictJsonBody(request) {
   if (!hasOrigin && !hasUrl) {
     reject(422, 'MISSING_TARGET_ORIGIN', '必须提供待接入的本机回环地址 origin');
   }
+  /** @type {URL | null} */
   let targetUrl = null;
   if (hasOrigin) {
     const parsedOrigin = parseLoopbackHttpUrl(parsed.origin);
@@ -138,9 +170,13 @@ async function readStrictJsonBody(request) {
     }
     targetUrl ??= parsedUrl;
   }
+  if (!targetUrl) {
+    reject(422, 'MISSING_TARGET_ORIGIN', '必须提供待接入的本机回环地址 origin');
+  }
   return targetUrl;
 }
 
+/** @param {string} projectDir */
 async function assertSafeCanvasPaths(projectDir) {
   const projectReal = await realpath(projectDir);
   const descDir = path.join(projectReal, 'canvas');
@@ -165,8 +201,13 @@ async function assertSafeCanvasPaths(projectDir) {
   };
 }
 
+/**
+ * @param {string} targetPath
+ * @returns {Promise<string>}
+ */
 async function resolveNearestExistingAncestor(targetPath) {
   let probe = path.resolve(targetPath);
+  /** @type {string[]} */
   const segments = [];
   while (true) {
     const stat = await lstat(probe).catch(err => (err.code === 'ENOENT' ? null : Promise.reject(err)));
@@ -189,6 +230,7 @@ async function resolveNearestExistingAncestor(targetPath) {
   }
 }
 
+/** @param {{ projectReal: string, targetProfileDir: string }} params */
 async function assertSafeProfileTarget({ projectReal, targetProfileDir }) {
   const resolvedTarget = path.resolve(targetProfileDir);
   const parentDir = path.dirname(resolvedTarget);
@@ -217,6 +259,10 @@ async function assertSafeProfileTarget({ projectReal, targetProfileDir }) {
   return { profileReal, profileFile, existed: Boolean(fileStat) };
 }
 
+/**
+ * @param {any[] | undefined} services
+ * @param {string} targetOrigin
+ */
 function findMatchingService(services, targetOrigin) {
   for (const service of services ?? []) {
     if (!service || typeof service !== 'object') continue;
@@ -229,6 +275,10 @@ function findMatchingService(services, targetOrigin) {
   return null;
 }
 
+/**
+ * @param {any[] | undefined} existingServices
+ * @param {string} port
+ */
 function allocateServiceId(existingServices, port) {
   const used = new Set((existingServices ?? []).map(item => item?.id).filter(Boolean));
   const base = `local-${port}`;
@@ -240,11 +290,17 @@ function allocateServiceId(existingServices, port) {
   throw new ConnectProxyError(500, 'SERVICE_ID_EXHAUSTED', '无法生成唯一的本机服务 ID');
 }
 
+/** @param {URL} parsedUrl */
 function effectiveNumericPort(parsedUrl) {
   if (parsedUrl.port) return parsedUrl.port;
   return parsedUrl.protocol === 'https:' ? '443' : '80';
 }
 
+/**
+ * @template T
+ * @param {() => Promise<T>} run
+ * @returns {Promise<T>}
+ */
 async function retryConflict(run) {
   for (let attempt = 0; ; attempt++) {
     try {
@@ -257,11 +313,16 @@ async function retryConflict(run) {
   }
 }
 
+/** @param {string} subpath */
 export function matchConnectProxyRoute(subpath) {
   const match = CONNECT_PROXY_ROUTE_PATTERN.exec(subpath);
   return match ? match[1] : null;
 }
 
+/**
+ * @param {import('node:http').IncomingMessage} request
+ * @param {{ subpath: string, origin: string, meta: any, profileDir?: string | null, miyooHomeDir?: string, verifyPageToken?: ((token: string) => boolean) | null, loadRuntime?: (() => Promise<any>) | null, onMutated?: (() => void) | null }} options
+ */
 export async function handleConnectProxyRequest(request, {
   subpath,
   origin,
@@ -294,7 +355,7 @@ export async function handleConnectProxyRequest(request, {
     const { projectReal, projectId, descReal, canvasFile } = await assertSafeCanvasPaths(meta.projectDir);
 
     const initialCanvas = (await read(canvasFile)).data;
-    const initialBoard = (initialCanvas.scenes ?? []).find(item => item?.id === rawBoardId);
+    const initialBoard = (initialCanvas.scenes ?? []).find((/** @type {any} */ item) => item?.id === rawBoardId);
     if (!initialBoard) {
       reject(404, 'BOARD_NOT_FOUND', '未找到目标画板');
     }
@@ -319,11 +380,12 @@ export async function handleConnectProxyRequest(request, {
     const normalizedPath = `${boardUrl.pathname}${boardUrl.search}${boardUrl.hash}`;
 
     // 写 profile.json 前预检 profile 状态与模拟改写后的 canvas 全量校验，避免遗留孤立服务登记。
+    /** @type {any} */
     let preflightProfile = null;
     try {
       preflightProfile = await read(profileFile);
     } catch (error) {
-      if (error.code !== 'ENOENT') throw error;
+      if (/** @type {NodeJS.ErrnoException} */ (error)?.code !== 'ENOENT') throw error;
     }
     let projectedServiceId;
     let projectedProfile;
@@ -357,10 +419,14 @@ export async function handleConnectProxyRequest(request, {
     }
 
     const simulatedCanvas = structuredClone(initialCanvas);
-    const simulatedBoard = (simulatedCanvas.scenes ?? []).find(item => item?.id === rawBoardId);
+    const simulatedBoard = (simulatedCanvas.scenes ?? []).find((/** @type {any} */ item) => item?.id === rawBoardId);
     if (!simulatedBoard) {
       reject(404, 'BOARD_NOT_FOUND', '未找到目标画板');
     }
+    /**
+     * @param {any} source
+     * @param {string} serviceId
+     */
     const buildProxiedSource = (source, serviceId) => {
       if (source?.kind === 'miniapp') {
         const next = { ...source, service: serviceId, path: normalizedPath };
@@ -387,17 +453,21 @@ export async function handleConnectProxyRequest(request, {
       reject(422, 'CANVAS_INVALID', preflightCanvasErrors.map(item => item.message).join('；'));
     }
 
+    /** @type {string | null} */
     let serviceId = null;
     let reusedService = false;
+    /** @type {any} */
     let savedProfile = null;
+    /** @type {string | null} */
     let profileEtag = null;
 
     await retryConflict(async () => {
+      /** @type {any} */
       let existing = null;
       try {
         existing = await read(profileFile);
       } catch (error) {
-        if (error.code !== 'ENOENT') throw error;
+        if (/** @type {NodeJS.ErrnoException} */ (error)?.code !== 'ENOENT') throw error;
       }
 
       if (existing) {
@@ -460,14 +530,14 @@ export async function handleConnectProxyRequest(request, {
     const canvasResult = await retryConflict(async () => {
       const currentCanvas = await read(canvasFile);
       return await patch(canvasFile, async draft => {
-        const index = (draft.scenes ?? []).findIndex(item => item?.id === rawBoardId);
+        const index = (draft.scenes ?? []).findIndex((/** @type {any} */ item) => item?.id === rawBoardId);
         if (index < 0) reject(404, 'BOARD_NOT_FOUND', '未找到目标画板');
         const scene = draft.scenes[index];
         const liveUrl = parseLoopbackHttpUrl(scene.source?.url);
         if ((scene.source?.kind !== 'url' && scene.source?.kind !== 'miniapp') || !liveUrl || liveUrl.origin !== boardUrl.origin) {
           reject(409, 'BOARD_SOURCE_CHANGED', '画板来源在接入期间发生变化，请重试');
         }
-        scene.source = buildProxiedSource(scene.source, serviceId);
+        scene.source = buildProxiedSource(scene.source, /** @type {string} */ (serviceId));
         const issues = await validate(
           { canvas: draft, profile: savedProfile },
           { origin: 'local', profileDir: profileReal, descDir: descReal, realpath },
@@ -485,8 +555,8 @@ export async function handleConnectProxyRequest(request, {
 
     onMutated?.();
     const loaded = loadRuntime ? await loadRuntime() : null;
-    const serviceSummary = loaded?.routing?.summary?.services?.find(item => item.id === serviceId);
-    const updatedBoard = canvasResult.data.scenes.find(item => item?.id === rawBoardId);
+    const serviceSummary = loaded?.routing?.summary?.services?.find((/** @type {any} */ item) => item.id === serviceId);
+    const updatedBoard = canvasResult.data.scenes.find((/** @type {any} */ item) => item?.id === rawBoardId);
 
     return {
       status: 200,
@@ -519,13 +589,14 @@ export async function handleConnectProxyRequest(request, {
         body: { ok: false, code: error.code, message: error.message },
       };
     }
-    const status = error?.status ?? 500;
+    const err = /** @type {{ status?: number, message?: string }} */ (error);
+    const status = err?.status ?? 500;
     return {
       status,
       body: {
         ok: false,
         code: 'CONNECT_PROXY_FAILED',
-        message: error?.message ?? '接入代理失败',
+        message: err?.message ?? '接入代理失败',
         etagHint: createHash('sha256').update(String(rawBoardId ?? '')).digest('hex').slice(0, 8),
       },
     };

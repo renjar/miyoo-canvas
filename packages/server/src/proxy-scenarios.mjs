@@ -231,7 +231,7 @@ export function createMainCookieMirror({ maxServices = 32, maxCookies = 64, maxB
       const safe = filterUpstreamSetCookies(list);
       if (!safe.length) return false;
       const jar = getOrCreateJar(serviceId);
-      return applySetCookieToJar(jar, safe, { maxCookies, maxBytes });
+      return applySetCookieToJar(/** @type {Map<string, string>} */ (jar), safe, { maxCookies, maxBytes });
     },
     /** @param {string} serviceId @param {string | undefined | null} boardCookieHeader */
     mergeWithMirror(serviceId, boardCookieHeader) {

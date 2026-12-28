@@ -1,3 +1,4 @@
+// @ts-check
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import {
@@ -43,7 +44,7 @@ export {
 
 const execFileAsync = promisify(execFile);
 
-export function sanitizeOrcaErrorMessage(text, fallback = '') {
+export function sanitizeOrcaErrorMessage(/** @type {unknown} */ text, fallback = '') {
   if (typeof text !== 'string') return fallback;
   const cleaned = text
     .split(/\r?\n/)
@@ -54,7 +55,7 @@ export function sanitizeOrcaErrorMessage(text, fallback = '') {
   return cleaned || fallback;
 }
 
-function extractOrcaErrorInfo(error, payload = null) {
+function extractOrcaErrorInfo(/** @type {any} */ error, /** @type {any} */ payload = null) {
   const candidates = [payload, tryParseJson(error?.stdout), tryParseJson(error?.stderr), tryParseJson(error?.message)];
   const parsed = candidates.find(item => isObject(item) && (
     item.ok === false || isObject(item.error) || typeof item.message === 'string' || typeof item.code === 'string'
@@ -66,6 +67,7 @@ function extractOrcaErrorInfo(error, payload = null) {
   return { parsed, errorCode, jsonMessage };
 }
 
+/** @param {any} error @param {{ phase?: string, isReplay?: boolean, payload?: any }} [opts] */
 function classifyOrcaError(error, { phase = 'send', isReplay = false, payload = null } = {}) {
   const combined = `${error?.message ?? ''}\n${error?.stderr ?? ''}\n${error?.stdout ?? ''}`;
   const { errorCode, jsonMessage } = extractOrcaErrorInfo(error, payload);
@@ -77,7 +79,7 @@ function classifyOrcaError(error, { phase = 'send', isReplay = false, payload = 
   const isTerminal = errorCode === 'terminal_unsupported' || /terminal/i.test(errorCode ?? '') || /terminal/i.test(searchText);
   const isAgentUnknown = errorCode === 'agent_unknown' || /\bno\s+agent\b/i.test(searchText);
   const isOffline = isAgentUnknown
-    || ['agent_not_found', 'session_not_found', 'unknown_agent', 'offline'].includes(errorCode)
+    || ['agent_not_found', 'session_not_found', 'unknown_agent', 'offline'].includes(errorCode ?? '')
     || /not found|closed|offline|no session|unavailable/i.test(searchText);
   const offlineMessage = isAgentUnknown
     ? '会话不在或已关闭，请重新选择 Agent'
@@ -101,7 +103,7 @@ function classifyOrcaError(error, { phase = 'send', isReplay = false, payload = 
   if (isTerminal) return failResult('terminal_unsupported', 'Orca 拒绝向终端会话发送聊天唤醒，请绑定 chat 会话');
   if (isOffline) return failResult('offline', offlineMessage);
   if (
-    ['invalid_argument', 'invalid_option', 'usage_error', 'bad_request'].includes(errorCode)
+    ['invalid_argument', 'invalid_option', 'usage_error', 'bad_request'].includes(errorCode ?? '')
     || /usage:|unknown option|missing required|invalid.*(argument|option|id)|refused before any turn/i.test(searchText)
   ) {
     return failResult('delivery_rejected', jsonMessage || 'Orca 宿主参数校验拒绝了唤醒请求');
@@ -111,6 +113,7 @@ function classifyOrcaError(error, { phase = 'send', isReplay = false, payload = 
   });
 }
 
+/** @param {Record<string, any>} [opts] */
 export function createOrcaHostAdapter({
   execFileImpl = execFileAsync,
   orcaBin = 'orca',
@@ -125,6 +128,7 @@ export function createOrcaHostAdapter({
   const cli = createOrcaCliOps({ execFileImpl, orcaBin, timeoutMs, maxConcurrent, listCacheTtlMs, realpathImpl, nowFn });
   const launchOps = createOrcaLaunchOps({ cli, timeoutMs, nowFn });
   const botOps = createOrcaBotOps({ cli, timeoutMs, ...(botsRoot !== undefined ? { botsRoot } : {}), ...(maxAvatarBytes !== undefined ? { maxAvatarBytes } : {}) });
+  /** @type {any} */
   const adapter = {
     name: 'orca',
     ...ORCA_ADAPTER_CAPABILITIES,
@@ -138,7 +142,7 @@ export function createOrcaHostAdapter({
     listProjectSessions: cli.listProjectSessions,
     waitForRequest: cli.waitForRequest,
     readSession: cli.readSession,
-    async inspectSession({ sessionId, environment }) {
+    async inspectSession(/** @type {{ sessionId: string, environment?: any }} */ { sessionId, environment }) {
       const args = ['agent', 'show', sessionId, '--json'];
       if (environment) args.push('--environment', environment);
       try {
@@ -160,7 +164,7 @@ export function createOrcaHostAdapter({
         if (payload.open === false || payload.online === false) {
           return { ok: false, definiteNotSent: true, unconfirmed: false, reason: 'offline', message: '目标 Orca 会话当前未打开或已离线' };
         }
-        if (places && places.length > 0 && places.every(place => place?.kind === 'terminal' || place?.isTerminal === true)) {
+        if (places && places.length > 0 && places.every((/** @type {any} */ place) => place?.kind === 'terminal' || place?.isTerminal === true)) {
           return { ok: false, definiteNotSent: true, unconfirmed: false, reason: 'terminal_unsupported', message: '目标 Orca 会话当前活动窗格为终端会话，不支持聊天唤醒' };
         }
         const emptyPlaces = Boolean(places && places.length === 0);
@@ -180,6 +184,7 @@ export function createOrcaHostAdapter({
       }
     },
 
+    /** @param {{ environment?: any, force?: boolean }} [opts] */
     async listSessionTitles({ environment, force = false } = {}) {
       const res = await cli.listSessions({ environment, force });
       if (!res.ok) return { ok: false, titles: null };
@@ -195,6 +200,7 @@ export function createOrcaHostAdapter({
       return { ok: true, titles };
     },
 
+    /** @param {{ sessionId: string, text: string, environment?: any, now?: boolean, mode?: string, retryRequestId?: string | null }} opts */
     async send({ sessionId, text, environment, now = false, mode = 'enqueue', retryRequestId = null }) {
       const normalizedMode = mode === 'steer' ? 'steer' : 'enqueue';
       const useNow = Boolean(now || normalizedMode === 'steer');
@@ -265,7 +271,7 @@ export function createOrcaHostAdapter({
         return classifyOrcaError(error, { phase: 'send', isReplay: Boolean(retryRequestId) });
       }
     },
-    inspectTarget(routing) {
+    inspectTarget(/** @type {any} */ routing) {
       if (routing?.kind === 'bot') {
         return Promise.resolve({ ok: true, verified: false, kind: 'bot' });
       }
@@ -274,6 +280,7 @@ export function createOrcaHostAdapter({
         environment: routing?.environment,
       });
     },
+    /** @param {any} routing @param {{ text?: string, retryRequestId?: string | null, mode?: string, subject?: string, type?: string }} [opts] */
     sendToTarget(routing, { text, retryRequestId = null, mode = undefined, subject = undefined, type = undefined } = {}) {
       const explicitMode = mode !== undefined ? mode : routing?.mode;
       const effectiveMode = explicitMode === 'steer' ? 'steer' : 'enqueue';

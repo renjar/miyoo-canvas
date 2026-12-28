@@ -1,3 +1,4 @@
+// @ts-check
 import { createHash } from 'node:crypto';
 import { lstat, mkdir, realpath } from 'node:fs/promises';
 import path from 'node:path';
@@ -6,14 +7,15 @@ import { within } from './project-location.mjs';
 import { isPlainObject as isObject } from './runtime-utils.mjs';
 import { upsertLedgerDeliveryReceipt } from './sqlite-ledger.mjs';
 
-export function hashDeliveryPayload(payload) {
+export function hashDeliveryPayload(/** @type {any} */ payload) {
   return createHash('sha256').update(JSON.stringify(payload)).digest('hex');
 }
 
-export function hashDeliveryText(text) {
+export function hashDeliveryText(/** @type {any} */ text) {
   return createHash('sha256').update(String(text ?? ''), 'utf8').digest('hex');
 }
 
+/** @param {any} receipt @param {Record<string, any>} [opts] */
 export function canReplayHostDelivery(receipt, {
   caller,
   host,
@@ -38,7 +40,7 @@ export function canReplayHostDelivery(receipt, {
   );
 }
 
-async function ensureSafeProfileDeliveryFile(projectDir, profileDir) {
+async function ensureSafeProfileDeliveryFile(/** @type {string} */ projectDir, /** @type {string | null | undefined} */ profileDir) {
   if (!profileDir) return null;
   const projectReal = await realpath(projectDir);
   const parentDir = path.dirname(profileDir);
@@ -63,7 +65,8 @@ async function ensureSafeProfileDeliveryFile(projectDir, profileDir) {
   return file;
 }
 
-export async function readAllDeliveryReceipts({ projectDir, profileDir } = {}) {
+/** @param {{ projectDir?: string, profileDir?: string | null }} [opts] */
+export async function readAllDeliveryReceipts({ projectDir = '', profileDir } = {}) {
   if (!profileDir) return {};
   const profileStat = await lstat(profileDir).catch(err => (err.code === 'ENOENT' ? null : Promise.reject(err)));
   if (!profileStat) return {};
@@ -85,6 +88,7 @@ export async function readAllDeliveryReceipts({ projectDir, profileDir } = {}) {
   return isObject(data?.deliveries) ? data.deliveries : {};
 }
 
+/** @param {{ projectDir: string, profileDir?: string | null, batchId: string }} opts */
 export async function readDeliveryReceipt({ projectDir, profileDir, batchId }) {
   const file = await ensureSafeProfileDeliveryFile(projectDir, profileDir);
   if (!file) return null;
@@ -92,15 +96,16 @@ export async function readDeliveryReceipt({ projectDir, profileDir, batchId }) {
     const { data } = await read(file);
     return isObject(data?.deliveries) ? (data.deliveries[batchId] ?? null) : null;
   } catch (error) {
-    if (error.code === 'ENOENT') return null;
+    if (/** @type {NodeJS.ErrnoException} */ (error)?.code === 'ENOENT') return null;
     throw error;
   }
 }
 
+/** @param {{ projectDir: string, profileDir?: string | null, projectId: string, receipt: any }} opts */
 export async function saveDeliveryReceipt({ projectDir, profileDir, projectId, receipt }) {
   const file = await ensureSafeProfileDeliveryFile(projectDir, profileDir);
   if (!file) return null;
-  const mutate = doc => {
+  const mutate = (/** @type {any} */ doc) => {
     if (doc.projectId && doc.projectId !== projectId) {
       throw new Error('投递回执文件的 projectId 与当前项目不一致');
     }
@@ -110,18 +115,19 @@ export async function saveDeliveryReceipt({ projectDir, profileDir, projectId, r
     doc.deliveries[receipt.batchId] = receipt;
   };
   for (let attempt = 0; attempt < 8; attempt++) {
+    /** @type {any} */
     let existing = null;
     try {
       existing = await read(file);
     } catch (error) {
-      if (error.code !== 'ENOENT') throw error;
+      if (/** @type {NodeJS.ErrnoException} */ (error)?.code !== 'ENOENT') throw error;
     }
     try {
       const saved = !existing
         ? await write(file, { schema: SCHEMA_VERSION, projectId, deliveries: { [receipt.batchId]: receipt } }, { expectedEtag: null })
         : await patch(file, mutate, { expectedEtag: existing.etag });
       const committed = saved?.data?.deliveries?.[receipt.batchId] ?? receipt;
-      try { upsertLedgerDeliveryReceipt({ projectDir, profileDir, projectId, receipt: committed }); } catch { /* SQLite 镜像写入异常不影响主流程 */ }
+      try { upsertLedgerDeliveryReceipt(/** @type {any} */ ({ projectDir, profileDir, projectId, receipt: committed })); } catch { /* SQLite 镜像写入异常不影响主流程 */ }
       return saved;
     } catch (error) {
       if (error instanceof StoreError && error.code === 'ETAG_CONFLICT' && attempt < 7) continue;
@@ -131,6 +137,7 @@ export async function saveDeliveryReceipt({ projectDir, profileDir, projectId, r
   throw new Error('保存宿主投递回执冲突重试耗尽');
 }
 
+/** @param {{ projectDir: string, profileDir?: string | null, projectId: string, batches?: any[], readAt?: string }} opts */
 export async function markDeliveryBatchesRead({
   projectDir,
   profileDir,
@@ -143,7 +150,7 @@ export async function markDeliveryBatchesRead({
   const file = await ensureSafeProfileDeliveryFile(projectDir, profileDir);
   if (!file) return null;
 
-  const applyReadAt = doc => {
+  const applyReadAt = (/** @type {any} */ doc) => {
     if (doc.projectId && doc.projectId !== projectId) {
       throw new Error('投递回执文件的 projectId 与当前项目不一致');
     }
@@ -173,11 +180,12 @@ export async function markDeliveryBatchesRead({
   };
 
   for (let attempt = 0; attempt < 8; attempt++) {
+    /** @type {any} */
     let existing = null;
     try {
       existing = await read(file);
     } catch (error) {
-      if (error.code !== 'ENOENT') throw error;
+      if (/** @type {NodeJS.ErrnoException} */ (error)?.code !== 'ENOENT') throw error;
     }
     try {
       let saved;
@@ -195,7 +203,7 @@ export async function markDeliveryBatchesRead({
       for (const batch of targetBatches) {
         const rec = saved?.data?.deliveries?.[batch.batchId];
         if (rec) {
-          try { upsertLedgerDeliveryReceipt({ projectDir, profileDir, projectId, receipt: rec }); } catch { /* ignore */ }
+          try { upsertLedgerDeliveryReceipt(/** @type {any} */ ({ projectDir, profileDir, projectId, receipt: rec })); } catch { /* ignore */ }
         }
       }
       return saved;

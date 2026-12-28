@@ -1,3 +1,4 @@
+// @ts-check
 const NEW_SCENE_FIELDS = [
   'id', 'parent', 'title', 'source', 'device', 'radius', 'theme',
   'locale', 'data', 'status', 'context', 'embed', 'variantOf', 'notes', 'x-agent-status',
@@ -5,6 +6,7 @@ const NEW_SCENE_FIELDS = [
 const AGENT_STATUS_VALUES = new Set(['building', 'ready', 'interrupted']);
 const SCENE_DATA_FIELDS = ['identity', 'mock', 'note', 'mode'];
 
+/** @param {any} target @param {any} patchData @param {string} at @param {any} helpers */
 export function mergeSceneData(target, patchData, at, { object, requireObject, requireId, reject, assignFields }) {
   requireObject(patchData, SCENE_DATA_FIELDS, at, false);
   for (const key of ['identity', 'mock']) {
@@ -24,6 +26,7 @@ export function mergeSceneData(target, patchData, at, { object, requireObject, r
 const NEW_LINK_FIELDS = ['id', 'kind', 'from', 'to', 'label', 'labelPosition', 'anchor'];
 const ANCHOR_FIELDS = ['selector', 'text', 'route', 'side', 'point'];
 
+/** @param {any} source @param {string} at @param {any} helpers */
 function validateSceneSource(source, at, { object, requireObject, reject }) {
   if (!object(source)) reject(422, 'STRUCTURE_INVALID', at, '场景来源必须是对象');
   if (source.kind === 'placeholder') {
@@ -60,6 +63,7 @@ function validateSceneSource(source, at, { object, requireObject, reject }) {
   }
 }
 
+/** @param {any} anchor @param {string} at @param {any} helpers */
 function validateLinkAnchor(anchor, at, helpers) {
   const { object, requireObject, reject } = helpers;
   requireObject(anchor, ANCHOR_FIELDS, at, true);
@@ -79,6 +83,7 @@ function validateLinkAnchor(anchor, at, helpers) {
   }
 }
 
+/** @param {any} link @param {any} data @param {Set<string>} existingIds @param {string} at @param {any} helpers */
 function validateNewLink(link, data, existingIds, at, helpers) {
   const { requireObject, requireId, reject } = helpers;
   requireObject(link, NEW_LINK_FIELDS, at, true);
@@ -91,7 +96,7 @@ function validateNewLink(link, data, existingIds, at, helpers) {
   if (link.from === link.to) {
     reject(422, 'PATCH_INVALID', at, '连线起点与终点不能为同一画板');
   }
-  const sceneIds = new Set((data.scenes ?? []).map(item => item?.id).filter(Boolean));
+  const sceneIds = new Set((data.scenes ?? []).map((/** @type {any} */ item) => item?.id).filter(Boolean));
   if (!sceneIds.has(link.from) || !sceneIds.has(link.to)) {
     reject(422, 'PATCH_TARGET_MISSING', at, '连线端点对应的画板不存在');
   }
@@ -109,6 +114,7 @@ function validateNewLink(link, data, existingIds, at, helpers) {
   }
 }
 
+/** @param {any} scene @param {any} data @param {Set<string>} existingIds @param {string} at @param {any} helpers */
 function validateNewScene(scene, data, existingIds, at, helpers) {
   const { requireObject, requireId, requireDevice, requireRadius, reject } = helpers;
   requireObject(scene, NEW_SCENE_FIELDS, at, true);
@@ -129,13 +135,13 @@ function validateNewScene(scene, data, existingIds, at, helpers) {
   }
   if (Object.hasOwn(scene, 'parent')) {
     requireId(scene.parent, at + '/parent');
-    const parentExists = (data.groups ?? []).some(group => group?.id === scene.parent)
-      || (data.pages ?? []).some(page => page?.id === scene.parent);
+    const parentExists = (data.groups ?? []).some((/** @type {any} */ group) => group?.id === scene.parent)
+      || (data.pages ?? []).some((/** @type {any} */ page) => page?.id === scene.parent);
     if (!parentExists) reject(422, 'PATCH_TARGET_MISSING', at + '/parent', '所属分组或页面不存在');
   }
   if (Object.hasOwn(scene, 'variantOf')) {
     requireId(scene.variantOf, at + '/variantOf');
-    if (!(data.scenes ?? []).some(item => item?.id === scene.variantOf)) {
+    if (!(data.scenes ?? []).some((/** @type {any} */ item) => item?.id === scene.variantOf)) {
       reject(422, 'PATCH_TARGET_MISSING', at + '/variantOf', '主画板不存在');
     }
   }
@@ -144,6 +150,7 @@ function validateNewScene(scene, data, existingIds, at, helpers) {
   }
 }
 
+/** @param {any} data @param {any} body @param {any} helpers */
 export function applyAddLink(data, body, helpers) {
   const { requireObject, collectCanvasIds, reject } = helpers;
   requireObject(body, ['op', 'link'], '/canvas.json');
@@ -156,6 +163,7 @@ export function applyAddLink(data, body, helpers) {
   data.links.push(structuredClone(body.link));
 }
 
+/** @param {any} data @param {any} body @param {any} helpers */
 export function applyAddScene(data, body, helpers) {
   const { requireObject, collectCanvasIds, reject } = helpers;
   requireObject(body, ['op', 'scene', 'link'], '/canvas.json');
