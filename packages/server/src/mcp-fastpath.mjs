@@ -2,7 +2,7 @@ import { lstat, readFile, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { isDeepStrictEqual } from 'node:util';
-import { read, SCHEMA_VERSION, validate, validateDocument, write } from '@miyoo/schema';
+import { read, SCHEMA_VERSION, SERVICE_ID_PATTERN, validate, validateDocument, write } from '@miyoo/schema';
 import {
   boardLocalPosition,
   computeAutoPosition,
@@ -364,7 +364,13 @@ function buildBatchDraft({ priorCanvas, priorLayout, ops, profile, devices }) {
       const base = existing ?? { id, source: { kind: 'placeholder' } };
       const board = { ...base, ...eff };
       if (fields.radius === null) delete board.radius;
-      if (preview === null) delete board['x-preview']; else if (preview !== undefined) board['x-preview'] = preview;
+      if (preview === null) delete board['x-preview'];
+      else if (preview !== undefined) {
+        if (typeof preview !== 'string' || preview.length < 2 || preview.length > 30 || !SERVICE_ID_PATTERN.test(preview)) {
+          throw Object.assign(new Error('工具参数无效：preview（须为 2..30 位小写字母、数字和单连字符且不能以 xn- 开头）'), { status: 400 });
+        }
+        board['x-preview'] = preview;
+      }
       if (identity !== undefined || mock !== undefined) {
         const d = isPlainObject(board.data) ? { ...board.data } : {};
         if (identity === null) delete d.identity; else if (identity !== undefined) d.identity = identity;
