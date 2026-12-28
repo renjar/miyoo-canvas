@@ -30,6 +30,11 @@ export function WorkspaceRightPane({
 }) {
   const [resizing, setResizing] = useState(false);
   const dragRef = useRef(null);
+  const lastExpandedWidthRef = useRef(width > 0 ? width : 340);
+
+  if (!collapsed && !fullscreen && width > 0) {
+    lastExpandedWidthRef.current = width;
+  }
 
   useEffect(() => {
     if (!resizing) return undefined;
@@ -60,6 +65,9 @@ export function WorkspaceRightPane({
   const activeDef = registry?.get?.(activeTab?.kind) ?? null;
   const effectiveMinWidth = activeDef?.minWidth ?? RIGHT_MIN_WIDTH;
   const effectiveMaxWidth = Math.min(activeDef?.maxWidth ?? maxWidth, maxWidth);
+  const stableWidth = (!collapsed && width > 0)
+    ? width
+    : (lastExpandedWidthRef.current || activeDef?.defaultWidth || 340);
 
   const plusItems = (Array.isArray(addableItems) ? addableItems : []).map(item => ({
     id: `right-add:${item.kind ?? item.id}`,
@@ -81,7 +89,7 @@ export function WorkspaceRightPane({
       data-testid="workspace-right-pane"
       aria-hidden={collapsed || undefined}
       inert={collapsed || undefined}
-      style={fullscreen ? undefined : { '--workspace-right-width': `${width}px` }}
+      style={fullscreen ? undefined : { '--workspace-right-width': `${stableWidth}px` }}
     >
       {!fullscreen && (
         <div
@@ -91,11 +99,11 @@ export function WorkspaceRightPane({
           aria-label="调整右侧分屏宽度"
           data-testid="workspace-split-resizer"
           onPointerDown={event => {
-            if (event.button !== 0) return;
+            if (event.button !== 0 || collapsed) return;
             event.preventDefault();
             dragRef.current = {
               startX: event.clientX,
-              startWidth: width,
+              startWidth: stableWidth,
               minWidth: effectiveMinWidth,
               maxWidth: Math.max(200, effectiveMaxWidth),
             };
@@ -103,6 +111,7 @@ export function WorkspaceRightPane({
           }}
         />
       )}
+      <div className="workspace-right-clip">
       <div className="workspace-right-inner">
         <div className="workspace-right-header" data-testid="workspace-right-header">
         <div className="workspace-right-tabs-strip">
@@ -211,6 +220,7 @@ export function WorkspaceRightPane({
             </section>
           );
         })}
+      </div>
       </div>
       </div>
     </aside>

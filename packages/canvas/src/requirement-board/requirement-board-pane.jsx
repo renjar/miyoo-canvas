@@ -156,7 +156,8 @@ export function RequirementBoardPane({
     return res;
   };
 
-  const glowDuration = reduced ? MOTION_DURATION.reduced : MOTION_DURATION.slow;
+  const glowEnterDuration = reduced ? MOTION_DURATION.reduced : 0.34;
+  const glowExitDuration = reduced ? MOTION_DURATION.reduced : 0.22;
   const stageDuration = reduced ? MOTION_DURATION.reduced : MOTION_DURATION.base;
 
   const paneKey = (loading && !hasContent)
@@ -354,9 +355,8 @@ export function RequirementBoardPane({
             data-testid="req-board-ai-glow"
             aria-hidden="true"
             initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            transition={{ duration: glowDuration, ease: MOTION_EASE.out }}
+            animate={{ opacity: 1, transition: { duration: glowEnterDuration, ease: MOTION_EASE.out } }}
+            exit={{ opacity: 0, transition: { duration: glowExitDuration, ease: MOTION_EASE.in } }}
           />
         )}
       </AnimatePresence>

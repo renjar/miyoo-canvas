@@ -259,19 +259,21 @@ export function RequirementBoardEmpty({
     ? (GENERATING_COPY[generatingMeta.source] ?? GENERATING_COPY.custom)
     : null;
   const stageDuration = reduced ? MOTION_DURATION.reduced : MOTION_DURATION.base;
+  const exitDuration = reduced ? MOTION_DURATION.reduced : MOTION_DURATION.exit;
+  const enterTransition = { duration: stageDuration, ease: MOTION_EASE.out };
+  const exitTransition = { duration: exitDuration, ease: MOTION_EASE.in };
 
   return (
     <div className="req-board-empty" data-testid="req-board-empty">
-      <AnimatePresence mode="wait">
+      <AnimatePresence mode="wait" initial={false}>
         {generatingMeta && activeCopy ? (
           <motion.div
             key="req-empty-generating"
             className="req-board-generating"
             data-testid="req-board-generating"
-            initial={reduced ? { opacity: 0 } : { opacity: 0, y: 10 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={reduced ? { opacity: 0 } : { opacity: 0, y: -8 }}
-            transition={{ duration: stageDuration, ease: MOTION_EASE.out }}
+            initial={reduced ? { opacity: 0 } : { opacity: 0, y: 8 }}
+            animate={{ opacity: 1, y: 0, transition: enterTransition }}
+            exit={reduced ? { opacity: 0, transition: exitTransition } : { opacity: 0, y: -6, transition: exitTransition }}
           >
             <div className="req-board-generating-ring" aria-hidden="true">
               <MiyooStatusRing status="working" variant="pin" reduced={reduced} />
@@ -298,21 +300,34 @@ export function RequirementBoardEmpty({
           <motion.div
             key="req-empty-idle"
             className="req-board-empty-stage"
-            initial={false}
-            animate={{ opacity: 1, y: 0 }}
-            exit={reduced ? { opacity: 0 } : { opacity: 0, y: -8 }}
-            transition={{ duration: stageDuration, ease: MOTION_EASE.out }}
+            initial={reduced ? { opacity: 0 } : { opacity: 0, y: 8 }}
+            animate={{ opacity: 1, y: 0, transition: enterTransition }}
+            exit={reduced ? { opacity: 0, transition: exitTransition } : { opacity: 0, y: -6, transition: exitTransition }}
           >
             <div className="req-empty-illustration" data-testid="req-empty-illustration" aria-hidden="true">
+              <div className="req-empty-illu-back">
+                <span className="req-empty-illu-back-line" />
+              </div>
               <div className="req-empty-illu-card">
                 <div className="req-empty-illu-top">
                   <span className="req-empty-illu-dot" />
                   <span className="req-empty-illu-line req-empty-illu-line--title" />
+                  <span className="req-empty-illu-tag" />
                 </div>
                 <div className="req-empty-illu-body">
                   <div className="req-empty-illu-lines">
-                    <span className="req-empty-illu-line req-empty-illu-line--body" />
-                    <span className="req-empty-illu-line req-empty-illu-line--short" />
+                    <span className="req-empty-illu-row">
+                      <span className="req-empty-illu-bullet" />
+                      <span className="req-empty-illu-line req-empty-illu-line--body" />
+                    </span>
+                    <span className="req-empty-illu-row">
+                      <span className="req-empty-illu-bullet" />
+                      <span className="req-empty-illu-line req-empty-illu-line--mid" />
+                    </span>
+                    <span className="req-empty-illu-row">
+                      <span className="req-empty-illu-bullet req-empty-illu-bullet--muted" />
+                      <span className="req-empty-illu-line req-empty-illu-line--short" />
+                    </span>
                   </div>
                   <div className="req-empty-illu-bars">
                     <span className="req-empty-illu-bar" data-h="1" />
@@ -321,6 +336,10 @@ export function RequirementBoardEmpty({
                     <span className="req-empty-illu-bar" data-h="4" />
                   </div>
                 </div>
+              </div>
+              <div className="req-empty-illu-chip">
+                <span className="req-empty-illu-chip-dot" />
+                <span className="req-empty-illu-chip-bar" />
               </div>
             </div>
 
@@ -339,7 +358,7 @@ export function RequirementBoardEmpty({
                   <CompanionCapsule
                     text={text}
                     onChangeText={next => { setText(next); if (submitError) setSubmitError(null); }}
-                    placeholder="输入需求文档位置或一句话说明，/ 选工具"
+                    placeholder="输入需求文档或说明，/ 选工具"
                     submitting={submitting}
                     canSubmit={!submitting && Boolean(text.trim())}
                     selectedSkills={selectedSkills}

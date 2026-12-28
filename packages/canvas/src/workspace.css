@@ -292,6 +292,7 @@ html:not([data-input-modality="keyboard"]) .astryx-selector:focus-within { outli
   inline-size: var(--workspace-right-width, 340px);
   min-inline-size: 0;
   min-block-size: 0;
+  box-sizing: border-box;
   --colors-surface-opaque: var(--workspace-canvas-background);
   background: var(--workspace-canvas-background);
   background-image: none;
@@ -320,9 +321,23 @@ html:not([data-input-modality="keyboard"]) .astryx-selector:focus-within { outli
   inline-size: 0;
   min-inline-size: 0;
   opacity: 0;
+  border-inline-start-width: 0;
   border-inline-start-color: transparent;
   overflow: hidden;
   pointer-events: none;
+}
+.workspace-right-pane[data-collapsed="true"] .workspace-split-resizer {
+  pointer-events: none;
+  opacity: 0;
+}
+.workspace-right-clip {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 0;
+  inline-size: 100%;
+  min-inline-size: 0;
+  min-block-size: 0;
+  overflow: hidden;
 }
 .workspace-right-inner {
   display: flex;

@@ -27,57 +27,64 @@
   overflow: hidden;
 }
 
-/* 右侧内容四周柔和 AI 工作渐变光效（鸢尾紫 / 浅紫 / 冰蓝低饱和内发光，绝不遮挡阅读） */
+/* 右侧内容四周克制柔和 AI 工作渐变内光效（贴合容器圆角、低饱和微光，亮色不刺眼、暗色不发脏发灰） */
 .req-board-ai-glow {
   position: absolute;
   inset: 0;
   z-index: 6;
   pointer-events: none;
   overflow: hidden;
+  border-end-end-radius: var(--rounded-lg);
+  will-change: opacity;
   box-shadow:
-    inset 0 0 28px color-mix(in srgb, var(--colors-inspect) 14%, transparent),
-    inset 0 0 64px color-mix(in srgb, var(--colors-review) 10%, transparent),
-    inset 0 2px 18px color-mix(in srgb, var(--colors-inspect) 12%, transparent),
-    inset 0 -2px 22px color-mix(in srgb, var(--colors-review) 10%, transparent);
-  animation: req-board-glow-breathe 3.4s ease-in-out infinite;
+    inset 0 0 12px color-mix(in srgb, var(--colors-inspect) 7%, transparent),
+    inset 0 0 30px color-mix(in srgb, var(--colors-review) 5%, transparent),
+    inset 0 1px 10px color-mix(in srgb, var(--colors-inspect) 6%, transparent),
+    inset 0 -1px 12px color-mix(in srgb, var(--colors-review) 5%, transparent);
+  animation: req-board-glow-breathe 4.2s ease-in-out infinite;
+}
+
+.workspace-right-pane[data-fullscreen="true"] .req-board-ai-glow {
+  border-end-start-radius: var(--rounded-lg);
 }
 
 .req-board-ai-glow::before {
   content: '';
   position: absolute;
   inset: 0;
+  border-radius: inherit;
   background:
-    radial-gradient(ellipse 68% 22% at 50% 0%, color-mix(in srgb, var(--colors-inspect) 12%, transparent), transparent 72%),
-    radial-gradient(ellipse 68% 22% at 50% 100%, color-mix(in srgb, var(--colors-review) 11%, transparent), transparent 72%),
-    radial-gradient(ellipse 20% 60% at 0% 50%, color-mix(in srgb, var(--colors-review) 9%, transparent), transparent 72%),
-    radial-gradient(ellipse 20% 60% at 100% 50%, color-mix(in srgb, var(--colors-inspect) 10%, transparent), transparent 72%);
-  animation: req-board-glow-drift 5.6s ease-in-out infinite alternate;
+    radial-gradient(ellipse 64% 11% at 50% 0%, color-mix(in srgb, var(--colors-inspect) 6.5%, transparent) 0%, color-mix(in srgb, var(--colors-inspect) 2.5%, transparent) 42%, transparent 74%),
+    radial-gradient(ellipse 64% 11% at 50% 100%, color-mix(in srgb, var(--colors-review) 6%, transparent) 0%, color-mix(in srgb, var(--colors-review) 2%, transparent) 42%, transparent 74%),
+    radial-gradient(ellipse 8% 58% at 0% 50%, color-mix(in srgb, var(--colors-review) 5%, transparent) 0%, color-mix(in srgb, var(--colors-review) 1.5%, transparent) 42%, transparent 74%),
+    radial-gradient(ellipse 8% 58% at 100% 50%, color-mix(in srgb, var(--colors-inspect) 5.5%, transparent) 0%, color-mix(in srgb, var(--colors-inspect) 2%, transparent) 42%, transparent 74%);
+  animation: req-board-glow-drift 6.4s ease-in-out infinite alternate;
 }
 
 :root[data-theme="dark"] .req-board-ai-glow {
   box-shadow:
-    inset 0 0 32px color-mix(in srgb, var(--colors-inspect) 22%, transparent),
-    inset 0 0 72px color-mix(in srgb, var(--colors-review) 14%, transparent),
-    inset 0 2px 20px color-mix(in srgb, var(--colors-inspect) 16%, transparent),
-    inset 0 -2px 24px color-mix(in srgb, var(--colors-review) 14%, transparent);
+    inset 0 0 14px color-mix(in srgb, var(--colors-inspect) 10%, transparent),
+    inset 0 0 34px color-mix(in srgb, var(--colors-review) 6.5%, transparent),
+    inset 0 1px 10px color-mix(in srgb, var(--colors-inspect) 8%, transparent),
+    inset 0 -1px 14px color-mix(in srgb, var(--colors-review) 7%, transparent);
 }
 
 :root[data-theme="dark"] .req-board-ai-glow::before {
   background:
-    radial-gradient(ellipse 68% 24% at 50% 0%, color-mix(in srgb, var(--colors-inspect) 16%, transparent), transparent 72%),
-    radial-gradient(ellipse 68% 24% at 50% 100%, color-mix(in srgb, var(--colors-review) 14%, transparent), transparent 72%),
-    radial-gradient(ellipse 22% 62% at 0% 50%, color-mix(in srgb, var(--colors-review) 11%, transparent), transparent 72%),
-    radial-gradient(ellipse 22% 62% at 100% 50%, color-mix(in srgb, var(--colors-inspect) 13%, transparent), transparent 72%);
+    radial-gradient(ellipse 64% 12% at 50% 0%, color-mix(in srgb, var(--colors-inspect) 8.5%, transparent) 0%, color-mix(in srgb, var(--colors-inspect) 3%, transparent) 42%, transparent 74%),
+    radial-gradient(ellipse 64% 12% at 50% 100%, color-mix(in srgb, var(--colors-review) 7.5%, transparent) 0%, color-mix(in srgb, var(--colors-review) 2.5%, transparent) 42%, transparent 74%),
+    radial-gradient(ellipse 9% 58% at 0% 50%, color-mix(in srgb, var(--colors-review) 6%, transparent) 0%, color-mix(in srgb, var(--colors-review) 2%, transparent) 42%, transparent 74%),
+    radial-gradient(ellipse 9% 58% at 100% 50%, color-mix(in srgb, var(--colors-inspect) 7%, transparent) 0%, color-mix(in srgb, var(--colors-inspect) 2.5%, transparent) 42%, transparent 74%);
 }
 
 @keyframes req-board-glow-breathe {
-  0%, 100% { opacity: 0.72; }
+  0%, 100% { opacity: 0.68; }
   50% { opacity: 1; }
 }
 
 @keyframes req-board-glow-drift {
-  0% { opacity: 0.65; transform: scale(1); }
-  100% { opacity: 1; transform: scale(1.03); }
+  0% { opacity: 0.72; transform: scale(1); }
+  100% { opacity: 1; transform: scale(1.015); }
 }
 
 .req-board-ai-status {
@@ -519,7 +526,7 @@
   justify-content: center;
   gap: var(--spacing-lg);
   flex: 1 1 0;
-  padding: var(--spacing-xxl) var(--spacing-xl);
+  padding: var(--spacing-xl) var(--spacing-xl) calc(var(--spacing-xxl) + var(--spacing-md));
   text-align: center;
 }
 
@@ -527,42 +534,80 @@
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: var(--spacing-xs);
-  max-inline-size: 440px;
+  gap: var(--spacing-sm);
+  max-inline-size: 460px;
 }
 
 .req-board-empty-title {
   margin: 0;
-  font: var(--typography-title-lg);
+  font-family: var(--typography-family);
+  font-size: var(--text-heading-2-size);
+  font-weight: var(--text-heading-2-weight);
+  line-height: var(--text-heading-2-leading);
+  letter-spacing: -0.02em;
   color: var(--colors-text);
 }
 
 .req-empty-illustration {
+  position: relative;
   display: flex;
   align-items: center;
   justify-content: center;
-  inline-size: 132px;
-  block-size: 86px;
-  margin-block-end: var(--spacing-xs);
+  inline-size: 148px;
+  block-size: 94px;
+  margin-block-end: var(--spacing-xxs);
   user-select: none;
 }
 
+.req-empty-illu-back {
+  position: absolute;
+  inset-block-start: 5px;
+  inset-inline-start: 10px;
+  display: flex;
+  align-items: flex-start;
+  padding: 9px 11px;
+  box-sizing: border-box;
+  inline-size: 106px;
+  block-size: 68px;
+  border-radius: var(--rounded-lg);
+  background: color-mix(in srgb, var(--colors-text) 5.5%, var(--colors-surface));
+  transform: rotate(-4.5deg);
+}
+
+:root[data-theme="dark"] .req-empty-illu-back {
+  background: color-mix(in srgb, var(--colors-text) 4.5%, var(--colors-surface));
+}
+
+.req-empty-illu-back-line {
+  inline-size: 38px;
+  block-size: 3px;
+  border-radius: var(--rounded-full);
+  background: color-mix(in srgb, var(--colors-text) 14%, transparent);
+}
+
 .req-empty-illu-card {
+  position: relative;
+  z-index: 1;
   display: flex;
   flex-direction: column;
   justify-content: space-between;
   gap: 8px;
-  inline-size: 112px;
-  block-size: 74px;
-  padding: 10px 12px;
+  box-sizing: border-box;
+  inline-size: 118px;
+  block-size: 76px;
+  padding: 10px 11px;
   border-radius: var(--rounded-lg);
-  background: color-mix(in srgb, var(--colors-text) 4%, var(--colors-surface));
-  box-shadow: 0 8px 20px color-mix(in srgb, var(--colors-text) 6%, transparent);
+  background: color-mix(in srgb, var(--colors-text) 1.5%, var(--colors-surface));
+  box-shadow:
+    0 1px 2px color-mix(in srgb, var(--colors-text) 8%, transparent),
+    0 8px 20px color-mix(in srgb, var(--colors-text) 7%, transparent);
 }
 
 :root[data-theme="dark"] .req-empty-illu-card {
-  background: color-mix(in srgb, var(--colors-text) 6%, var(--colors-surface));
-  box-shadow: 0 8px 22px color-mix(in srgb, var(--colors-black) 26%, transparent);
+  background: color-mix(in srgb, var(--colors-text) 8.5%, var(--colors-surface));
+  box-shadow:
+    inset 0 1px 0 color-mix(in srgb, var(--colors-white) 7%, transparent),
+    0 10px 24px color-mix(in srgb, var(--colors-black) 38%, transparent);
 }
 
 .req-empty-illu-top {
@@ -575,31 +620,56 @@
   inline-size: 6px;
   block-size: 6px;
   border-radius: var(--rounded-full);
-  background: color-mix(in srgb, var(--colors-text) 24%, transparent);
+  background: color-mix(in srgb, var(--colors-text) 32%, transparent);
+  flex: none;
+}
+
+.req-empty-illu-tag {
+  margin-inline-start: auto;
+  inline-size: 16px;
+  block-size: 5px;
+  border-radius: var(--rounded-full);
+  background: color-mix(in srgb, var(--colors-text) 11%, transparent);
+  flex: none;
 }
 
 .req-empty-illu-line {
-  block-size: 4px;
+  display: block;
+  block-size: 3.5px;
   border-radius: var(--rounded-full);
-  background: color-mix(in srgb, var(--colors-text) 14%, transparent);
+  background: color-mix(in srgb, var(--colors-text) 15%, transparent);
+}
+
+:root[data-theme="dark"] .req-empty-illu-line {
+  background: color-mix(in srgb, var(--colors-text) 18%, transparent);
 }
 
 .req-empty-illu-line--title {
-  inline-size: 56%;
-  background: color-mix(in srgb, var(--colors-text) 22%, transparent);
+  inline-size: 46%;
+  block-size: 4px;
+  background: color-mix(in srgb, var(--colors-text) 28%, transparent);
+}
+
+:root[data-theme="dark"] .req-empty-illu-line--title {
+  background: color-mix(in srgb, var(--colors-text) 34%, transparent);
 }
 
 .req-empty-illu-line--body {
-  inline-size: 84%;
+  inline-size: 86%;
+}
+
+.req-empty-illu-line--mid {
+  inline-size: 68%;
 }
 
 .req-empty-illu-line--short {
-  inline-size: 58%;
+  inline-size: 50%;
+  background: color-mix(in srgb, var(--colors-text) 10%, transparent);
 }
 
 .req-empty-illu-body {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 34px;
+  grid-template-columns: minmax(0, 1fr) 38px;
   align-items: end;
   gap: 8px;
 }
@@ -611,30 +681,98 @@
   padding-block-end: 2px;
 }
 
+.req-empty-illu-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.req-empty-illu-bullet {
+  inline-size: 3px;
+  block-size: 3px;
+  border-radius: var(--rounded-full);
+  background: color-mix(in srgb, var(--colors-text) 28%, transparent);
+  flex: none;
+}
+
+.req-empty-illu-bullet--muted {
+  background: color-mix(in srgb, var(--colors-text) 15%, transparent);
+}
+
 .req-empty-illu-bars {
   display: flex;
   align-items: flex-end;
-  justify-content: flex-end;
+  justify-content: center;
   gap: 3px;
-  block-size: 26px;
-  padding-block-end: 2px;
+  block-size: 30px;
+  padding: 4px 5px;
+  box-sizing: border-box;
+  border-radius: var(--rounded-sm);
+  background: color-mix(in srgb, var(--colors-text) 4.5%, transparent);
+}
+
+:root[data-theme="dark"] .req-empty-illu-bars {
+  background: color-mix(in srgb, var(--colors-text) 6%, transparent);
 }
 
 .req-empty-illu-bar {
-  inline-size: 5px;
+  inline-size: 4.5px;
   border-radius: var(--rounded-full);
   background: color-mix(in srgb, var(--colors-text) 18%, transparent);
 }
 
-.req-empty-illu-bar[data-h="1"] { block-size: 10px; }
-.req-empty-illu-bar[data-h="2"] { block-size: 16px; background: color-mix(in srgb, var(--colors-text) 24%, transparent); }
-.req-empty-illu-bar[data-h="3"] { block-size: 13px; }
-.req-empty-illu-bar[data-h="4"] { block-size: 22px; background: color-mix(in srgb, var(--colors-text) 32%, transparent); }
+.req-empty-illu-bar[data-h="1"] { block-size: 8px; background: color-mix(in srgb, var(--colors-text) 16%, transparent); }
+.req-empty-illu-bar[data-h="2"] { block-size: 13px; background: color-mix(in srgb, var(--colors-text) 24%, transparent); }
+.req-empty-illu-bar[data-h="3"] { block-size: 11px; background: color-mix(in srgb, var(--colors-text) 20%, transparent); }
+.req-empty-illu-bar[data-h="4"] { block-size: 20px; background: color-mix(in srgb, var(--colors-text) 42%, transparent); }
+
+:root[data-theme="dark"] .req-empty-illu-bar[data-h="1"] { background: color-mix(in srgb, var(--colors-text) 20%, transparent); }
+:root[data-theme="dark"] .req-empty-illu-bar[data-h="2"] { background: color-mix(in srgb, var(--colors-text) 30%, transparent); }
+:root[data-theme="dark"] .req-empty-illu-bar[data-h="3"] { background: color-mix(in srgb, var(--colors-text) 24%, transparent); }
+:root[data-theme="dark"] .req-empty-illu-bar[data-h="4"] { background: color-mix(in srgb, var(--colors-text) 52%, transparent); }
+
+.req-empty-illu-chip {
+  position: absolute;
+  z-index: 2;
+  inset-block-end: 2px;
+  inset-inline-end: 6px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 8px;
+  border-radius: var(--rounded-full);
+  background: var(--colors-surface);
+  box-shadow:
+    0 1px 2px color-mix(in srgb, var(--colors-text) 9%, transparent),
+    0 5px 14px color-mix(in srgb, var(--colors-text) 8%, transparent);
+  transform: rotate(2.5deg);
+}
+
+:root[data-theme="dark"] .req-empty-illu-chip {
+  background: color-mix(in srgb, var(--colors-text) 13%, var(--colors-surface));
+  box-shadow:
+    inset 0 1px 0 color-mix(in srgb, var(--colors-white) 9%, transparent),
+    0 6px 16px color-mix(in srgb, var(--colors-black) 44%, transparent);
+}
+
+.req-empty-illu-chip-dot {
+  inline-size: 5px;
+  block-size: 5px;
+  border-radius: var(--rounded-full);
+  background: color-mix(in srgb, var(--colors-text) 46%, transparent);
+}
+
+.req-empty-illu-chip-bar {
+  inline-size: 20px;
+  block-size: 3.5px;
+  border-radius: var(--rounded-full);
+  background: color-mix(in srgb, var(--colors-text) 26%, transparent);
+}
 
 .req-board-empty-subtitle {
   margin: 0;
-  font: var(--typography-body);
-  color: var(--colors-text-tertiary);
+  font: var(--typography-body-sm);
+  color: var(--colors-text-secondary);
 }
 
 .req-board-empty-stage,
@@ -644,8 +782,8 @@
   align-items: center;
   justify-content: center;
   gap: var(--spacing-lg);
-  inline-size: 100%;
-  max-inline-size: 520px;
+  inline-size: min(560px, 100%);
+  max-inline-size: 560px;
 }
 
 .req-board-generating-ring {
@@ -653,24 +791,24 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  inline-size: 32px;
-  block-size: 32px;
+  inline-size: 36px;
+  block-size: 36px;
   border-radius: var(--rounded-full);
 }
 
 .req-board-generating-ring-core {
-  inline-size: 10px;
-  block-size: 10px;
+  inline-size: 8px;
+  block-size: 8px;
   border-radius: var(--rounded-full);
   background: linear-gradient(135deg, var(--colors-inspect), var(--colors-review));
-  opacity: 0.78;
-  animation: req-board-dot-pulse 1.8s ease-in-out infinite;
+  opacity: 0.72;
+  animation: req-board-dot-pulse 2s ease-in-out infinite;
 }
 
 .req-board-generating-subtitle {
   margin: 0;
-  font: var(--typography-body);
-  color: var(--colors-text-tertiary);
+  font: var(--typography-body-sm);
+  color: var(--colors-text-secondary);
 }
 
 .req-board-generating-skeleton {
@@ -679,22 +817,22 @@
   align-items: center;
   gap: var(--spacing-sm);
   inline-size: 100%;
-  max-inline-size: 340px;
+  max-inline-size: 320px;
   padding-block: var(--spacing-xs);
 }
 
 .req-board-skeleton-bar {
   display: block;
-  block-size: 10px;
+  block-size: 8px;
   border-radius: var(--rounded-full);
   background: linear-gradient(
     90deg,
     var(--fill-hover) 0%,
-    color-mix(in srgb, var(--colors-inspect) 10%, var(--fill-hover)) 50%,
+    color-mix(in srgb, var(--colors-inspect) 6%, var(--fill-selected)) 50%,
     var(--fill-hover) 100%
   );
   background-size: 200% 100%;
-  animation: req-board-skeleton-shimmer 2.1s ease-in-out infinite;
+  animation: req-board-skeleton-shimmer 2.2s ease-in-out infinite;
 }
 
 .req-board-skeleton-bar[data-width="full"] {
@@ -735,7 +873,8 @@
   flex-wrap: wrap;
   justify-content: center;
   gap: var(--spacing-sm);
-  max-inline-size: 520px;
+  max-inline-size: 560px;
+  margin-block-start: calc(var(--spacing-xs) * -1);
 }
 
 .req-board-editor {
@@ -798,6 +937,10 @@
 }
 
 @container req-board (max-width: 460px) {
+  .req-board-empty {
+    padding-inline: var(--spacing-lg);
+  }
+
   .req-board-header {
     padding: var(--spacing-md) var(--spacing-lg) var(--spacing-xs);
   }
