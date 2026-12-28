@@ -254,10 +254,15 @@ test('requirement-board ui: 概览、数据看板、埋点与空态/有数状态
   }));
   assert.ok(emptyPaneHtml.includes('data-testid="req-board-empty"'));
   assert.ok(emptyPaneHtml.includes('data-testid="req-empty-illustration"'));
-  assert.ok(emptyPaneHtml.includes('empty-canvas-chat-composer ui-glass'));
+  assert.ok(emptyPaneHtml.includes('empty-canvas-chat-composer req-board-empty-composer'));
+  assert.equal(emptyPaneHtml.includes('empty-canvas-chat-composer ui-glass'), false);
+  assert.equal(emptyPaneHtml.includes('直接描述需求文档位置或说明，回车即可开始'), false);
+  assert.equal(emptyPaneHtml.includes('从项目需求文档生成需求概览'), false);
+  assert.equal(emptyPaneHtml.includes('拉取迭代基线与数据对比'), false);
+  assert.ok(emptyPaneHtml.includes('data-testid="req-board-empty-guide"'));
+  assert.ok(emptyPaneHtml.includes('生成需求概览'));
+  assert.ok(emptyPaneHtml.includes('拉取迭代数据对比'));
   assert.ok(emptyPaneHtml.includes('data-testid="companion-voice-trigger"'));
-  assert.ok(emptyPaneHtml.includes('从项目需求文档生成需求概览'));
-  assert.ok(emptyPaneHtml.includes('拉取迭代基线与数据对比'));
   assert.equal(emptyPaneHtml.includes('req-empty-manual-create'), false);
   assert.equal(emptyPaneHtml.includes('手动新建概览'), false);
   assert.equal(emptyPaneHtml.includes('req-board-ai-glow'), false);

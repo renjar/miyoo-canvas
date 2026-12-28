@@ -41,7 +41,7 @@ function resolveGeneratingSource(text) {
 }
 
 /**
- * 需求看板空态引导：克制留白，复用 CompanionCapsule + 纯文字快捷芯片；提交后平滑切入「正在生成」状态。
+ * 需求看板空态引导：扁平无阴影大留白，标题下融合双快捷入口，远离下方输入框；提交后平滑切入「正在生成」状态。
  */
 export function RequirementBoardEmpty({
   isPublicReview = false,
@@ -349,13 +349,33 @@ export function RequirementBoardEmpty({
                 {isPublicReview ? '暂未发布需求看板' : '暂无需求看板'}
               </h3>
               {!isPublicReview && canCollaborateAgent && (
-                <p className="req-board-empty-subtitle">直接描述需求文档位置或说明，回车即可开始</p>
+                <p className="req-board-empty-guide" data-testid="req-board-empty-guide">
+                  <span>可直接</span>
+                  <button
+                    type="button"
+                    className="req-board-empty-action"
+                    disabled={submitting}
+                    data-testid="req-empty-chip-overview"
+                    onClick={() => void handleSubmit(REQUIREMENT_BOARD_PROMPTS.generateOverview, { source: 'overview' })}
+                  >
+                    生成需求概览
+                  </button>
+                  <span>或</span>
+                  <button
+                    type="button"
+                    className="req-board-empty-action"
+                    disabled={submitting}
+                    data-testid="req-empty-chip-metrics"
+                    onClick={() => void handleSubmit(REQUIREMENT_BOARD_PROMPTS.fetchMetrics, { source: 'metrics' })}
+                  >
+                    拉取迭代数据对比
+                  </button>
+                </p>
               )}
             </div>
 
             {!isPublicReview && canCollaborateAgent && (
-              <>
-                <div className="empty-canvas-chat-composer ui-glass req-board-empty-composer" data-testid="req-board-empty-composer">
+              <div className="empty-canvas-chat-composer req-board-empty-composer" data-testid="req-board-empty-composer">
                   <CompanionCapsule
                     text={text}
                     onChangeText={next => { setText(next); if (submitError) setSubmitError(null); }}
@@ -434,28 +454,7 @@ export function RequirementBoardEmpty({
                     }}
                     onClearSubmitError={() => { lastFailedSubmitRef.current = null; setSubmitError(null); }}
                   />
-                </div>
-                <div className="req-board-empty-chips">
-                  <Button
-                    size="sm"
-                    variant="secondary"
-                    className="req-board-empty-chip"
-                    isDisabled={submitting}
-                    data-testid="req-empty-chip-overview"
-                    label="从项目需求文档生成需求概览"
-                    onClick={() => void handleSubmit(REQUIREMENT_BOARD_PROMPTS.generateOverview, { source: 'overview' })}
-                  />
-                  <Button
-                    size="sm"
-                    variant="secondary"
-                    className="req-board-empty-chip"
-                    isDisabled={submitting}
-                    data-testid="req-empty-chip-metrics"
-                    label="拉取迭代基线与数据对比"
-                    onClick={() => void handleSubmit(REQUIREMENT_BOARD_PROMPTS.fetchMetrics, { source: 'metrics' })}
-                  />
-                </div>
-              </>
+              </div>
             )}
           </motion.div>
         )}

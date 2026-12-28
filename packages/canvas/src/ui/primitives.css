@@ -427,7 +427,10 @@ button.ui-section-header { cursor: pointer; }
 .req-empty-illu-bars {
   border-radius: var(--rounded-sm);
 }
-.req-empty-illu-card,
-.req-empty-illu-chip {
-  box-shadow: var(--surface-elevation-float);
+.req-board-empty-composer {
+  border-radius: var(--rounded-panel);
+  box-shadow: none;
+}
+.req-board-empty-action {
+  border-radius: var(--rounded-full);
 }
