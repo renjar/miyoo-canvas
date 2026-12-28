@@ -1,3 +1,4 @@
+// @ts-check
 import { existsSync } from 'node:fs';
 import { readFile, realpath } from 'node:fs/promises';
 import path from 'node:path';
@@ -24,6 +25,7 @@ export const NO_LOGIN_SETUP_FILENAME = 'no-login-setup.mjs';
 const RUNTIME_DIR_NAME = 'miniapp-runtime';
 const UNSAFE_CHARS_RE = /[\s\p{Cc}\\]/u;
 
+/** @param {unknown} raw */
 function normalizeEntryPage(raw) {
   const cleaned = String(raw ?? '').trim().replaceAll('\\', '/').replace(/^\/+/, '')
     .replace(/\.(?:html|wxml|json|js|ts|axml|swan|ttml)$/i, '');
@@ -36,6 +38,10 @@ function normalizeEntryPage(raw) {
 
 /**
  * 构造 `@open-wxa/wxa-runner-core@0.12.3` 页面直达路径（实测 `host.js` 读取 `location.search` 的 `path` 参数）。
+ */
+/**
+ * @param {string} [entryPath]
+ * @param {Record<string, any> | null} [query]
  */
 export function buildMiniappBoardPath(entryPath, query = null) {
   const page = normalizeEntryPage(entryPath || 'pages/index/index') || 'pages/index/index';
@@ -52,6 +58,7 @@ export function buildMiniappBoardPath(entryPath, query = null) {
 /**
  * 解析独立缓存目录 `<miyooHome>/miniapp-runtime/<version>`。
  */
+/** @param {{ miyooHomeDir?: string, runtimeDir?: string, version?: string }} [options] */
 export function resolveMiniappRuntimePaths({ miyooHomeDir, runtimeDir, version = MINIAPP_RUNTIME_VERSION } = {}) {
   const safeVersion = String(version || MINIAPP_RUNTIME_VERSION).trim();
   if (!/^[0-9A-Za-z._-]+$/.test(safeVersion) || safeVersion.includes('..')) {
@@ -83,6 +90,10 @@ export function isMiniappRuntimeInstalled(options = {}) {
   }
 }
 
+/**
+ * @param {string} baseDir
+ * @param {string} [miniappDir]
+ */
 export async function resolveSafeMiniappProjectRoot(baseDir, miniappDir) {
   if (!baseDir || typeof baseDir !== 'string') throw new Error('缺少项目目录 projectDir');
   const baseReal = await realpath(baseDir);
@@ -95,9 +106,10 @@ export async function resolveSafeMiniappProjectRoot(baseDir, miniappDir) {
   return { projectPath: candReal, relDir: path.relative(baseReal, candReal).replaceAll('\\', '/') };
 }
 
+/** @param {string} filePath */
 async function readJsonOptional(filePath) {
   try { return JSON.parse(await readFile(filePath, 'utf8')); } catch (error) {
-    if (error?.code === 'ENOENT') return null;
+    if (/** @type {NodeJS.ErrnoException} */ (error)?.code === 'ENOENT') return null;
     throw error;
   }
 }
@@ -105,7 +117,8 @@ async function readJsonOptional(filePath) {
 /**
  * 只读识别小程序工程结构（`project.config.json`、`miniprogramRoot`、`app.json` 主包与分包页面）。
  */
-export async function inspectMiniappProject({ projectDir, codeRoot, miniappDir } = {}) {
+/** @param {{ projectDir?: string, codeRoot?: string, miniappDir?: string }} [options] */
+export async function inspectMiniappProject({ projectDir = '', codeRoot, miniappDir } = {}) {
   const { projectPath, relDir } = await resolveSafeMiniappProjectRoot(codeRoot || projectDir, miniappDir);
   const projectConfig = await readJsonOptional(path.join(projectPath, 'project.config.json'));
   const rawRoot = typeof projectConfig?.miniprogramRoot === 'string' ? projectConfig.miniprogramRoot.trim().replace(/^\/+/, '') : '';
@@ -117,8 +130,8 @@ export async function inspectMiniappProject({ projectDir, codeRoot, miniappDir }
     .filter(sub => sub && typeof sub === 'object')
     .map(sub => {
       const root = typeof sub.root === 'string' ? sub.root.replace(/^\/+|\/+$/g, '') : '';
-      const pages = (Array.isArray(sub.pages) ? sub.pages : []).filter(p => typeof p === 'string' && p.trim())
-        .map(p => (root ? `${root}/${String(p).replace(/^\/+/, '')}` : String(p).replace(/^\/+/, '')));
+      const pages = (Array.isArray(sub.pages) ? sub.pages : []).filter((/** @type {unknown} */ p) => typeof p === 'string' && p.trim())
+        .map((/** @type {string} */ p) => (root ? `${root}/${String(p).replace(/^\/+/, '')}` : String(p).replace(/^\/+/, '')));
       return { root, ...(typeof sub.name === 'string' && sub.name ? { name: sub.name } : {}), ...(sub.independent === true ? { independent: true } : {}), pages };
     });
   return {
@@ -139,11 +152,19 @@ export async function inspectMiniappProject({ projectDir, codeRoot, miniappDir }
   };
 }
 
+/**
+ * @param {unknown} value
+ * @param {number} fallback
+ */ 
 function positiveOr(value, fallback) {
   const num = Number(value);
   return Number.isFinite(num) && num > 0 ? num : fallback;
 }
 
+/**
+ * @param {any} board
+ * @param {Record<string, any>} [options]
+ */
 function buildMiniAppViewport(board, options = {}) {
   const rawViewport = options.viewport ?? {};
   const boardDev = board?.device;
@@ -173,6 +194,10 @@ function buildMiniAppViewport(board, options = {}) {
 /**
  * 构建小程序画板的 `750rpx`（或自定义设计稿宽度）双向换算配置。
  */
+/**
+ * @param {any} [board]
+ * @param {Record<string, any>} [options]
+ */
 export function buildMiniAppUnitConfig(board = {}, options = {}) {
   const { width, height, designWidth, dpr } = buildMiniAppViewport(board, options);
   const viewport = { w: width, h: height, designWidth, dpr };
@@ -184,13 +209,17 @@ export function buildMiniAppUnitConfig(board = {}, options = {}) {
     dpr,
     rpxToPxRatio: width / designWidth,
     pxToRpxRatio: designWidth / width,
-    rpxToPx: value => convertSurfaceUnit(value, 'rpx', 'px', viewport),
-    pxToRpx: value => convertSurfaceUnit(value, 'px', 'rpx', viewport),
+    rpxToPx: (/** @type {number} */ value) => convertSurfaceUnit(value, 'rpx', 'px', viewport),
+    pxToRpx: (/** @type {number} */ value) => convertSurfaceUnit(value, 'px', 'rpx', viewport),
   };
 }
 
 /**
  * 构建小程序右上角 `87x32` 胶囊按钮安全区注入元数据（矩形坐标与 CSS 变量）。
+ */
+/**
+ * @param {any} [board]
+ * @param {Record<string, any>} [options]
  */
 export function buildMiniAppCapsuleMeta(board = {}, options = {}) {
   const { runtimeCtx, width, height, designWidth } = buildMiniAppViewport(board, options);
@@ -256,6 +285,10 @@ export function buildMiniAppCapsuleMeta(board = {}, options = {}) {
 /**
  * 生成小程序沙箱容器运行所需环境变量与注入摘要（不包含任何宿主机凭据或绝对路径）。
  */
+/**
+ * @param {any} [board]
+ * @param {Record<string, any>} [options]
+ */
 export function buildMiniAppSandboxEnv(board = {}, options = {}) {
   const { runtimeCtx, surface, width, height, designWidth, dpr } = buildMiniAppViewport(board, options);
   const capsule = buildMiniAppCapsuleMeta(board, options);
@@ -293,6 +326,11 @@ export function buildMiniAppSandboxEnv(board = {}, options = {}) {
 
 /**
  * 基于 `UiNodeTree` 检测小程序页面控件与右上角胶囊禁区的几何碰撞，输出结构化报告。
+ */
+/**
+ * @param {any} [board]
+ * @param {any} [uiTree]
+ * @param {Record<string, any>} [options]
  */
 export function analyzeMiniAppCapsuleCollisions(board = {}, uiTree = null, options = {}) {
   const capsule = buildMiniAppCapsuleMeta(board, options);

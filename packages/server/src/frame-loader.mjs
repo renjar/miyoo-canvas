@@ -1,12 +1,17 @@
+// @ts-check
 // 代理在原文档最前面运行此函数，不依赖编辑器、load 或父页 init。
+// 该函数会被序列化注入浏览器执行，仅引用浏览器全局对象。
 export function startFrameLoader() {
+  const win = /** @type {any} */ (globalThis);
+  const { document, parent, top, location, MutationObserver, addEventListener } = win;
   const script = document.currentScript;
   const { miyooCanvasOrigin: canvas, miyooFrame: nonce } = script.dataset;
   const channel = 'miyoo-bridge/1';
-  const origin = window.origin;
-  if (!nonce || origin === 'null' || parent === window) return;
+  const origin = win.origin;
+  if (!nonce || origin === 'null' || parent === win) return;
 
   // 逐段验证真实的同源窗口链。中间文档可以没有任何脚本，但不能跨过异源、沙箱或已移除的帧。
+  /** @param {any} source */
   function boardWindow(source) {
     try {
       while (source && source !== top && source.origin === origin) {
@@ -19,6 +24,11 @@ export function startFrameLoader() {
     } catch { /* 跨源或导航中失去访问权限。 */ }
     return null;
   }
+  /**
+   * @param {any} marker
+   * @param {any} target
+   * @param {any} targetOrigin
+   */
   function releaseOnce(marker, target, targetOrigin) {
     const key = marker.dataset.miyooRelease;
     if (typeof key !== 'string' || !/^[a-f0-9]{36}$/.test(key)) return;
@@ -27,8 +37,8 @@ export function startFrameLoader() {
   }
 
   document.documentElement.setAttribute('data-miyoo-loader', '');
-  const direct = parent === top;
-  const board = direct ? window : boardWindow(window);
+  const direct = parent === win;
+  const board = direct ? win : boardWindow(win);
   const target = direct ? parent : board;
   const targetOrigin = direct ? canvas : origin;
   if (!direct) {
@@ -40,19 +50,22 @@ export function startFrameLoader() {
     releaseOnce(script, target, targetOrigin);
   } else if (location.ancestorOrigins?.length && location.ancestorOrigins[0] !== canvas) return;
 
-  if (direct) addEventListener('message', event => {
+  if (direct) addEventListener('message', (/** @type {any} */ event) => {
     const data = event.data;
     if (event.origin !== origin || data?.channel !== channel || data.type !== 'nested-release' ||
         typeof data.nonce !== 'string' || !/^[a-f0-9]{36}$/.test(data.nonce) ||
-        event.source === window || boardWindow(event.source) !== window) return;
+        event.source === win || boardWindow(event.source) !== win) return;
     parent.postMessage({ channel, type: 'nested-release', nonce: data.nonce }, canvas);
   });
 
   // 外部引导脚本也可能在等连接。画板在子页执行引导前即可读取放行标记。
   // 只跨过没有加载器的同源文档。已带加载器的文档自行观察，避免跨窗口遍历其业务节点。
   const observed = new WeakSet();
+  /** @type {Map<any, number>} */
   const pending = new Map();
-  let timer;
+  /** @type {ReturnType<typeof setTimeout> | null} */
+  let timer = null;
+  /** @param {any} frame */
   function inspect(frame) {
     try {
       const doc = frame.contentDocument;
@@ -74,15 +87,17 @@ export function startFrameLoader() {
     }
     if (pending.size) timer = setTimeout(check, 16);
   }
+  /** @param {any} frame */
   function watch(frame) {
     if (!frame.isConnected) return;
     pending.set(frame, Date.now() + 2000);
     if (timer == null) timer = setTimeout(check, 0);
   }
+  /** @param {any} doc */
   function observe(doc) {
     if (observed.has(doc)) return;
     observed.add(doc);
-    const observer = new MutationObserver(records => {
+    const observer = new MutationObserver((/** @type {any[]} */ records) => {
       for (const record of records) {
         if (record.type === 'attributes') {
           if (record.target.localName === 'iframe') watch(record.target);
@@ -96,7 +111,7 @@ export function startFrameLoader() {
     });
     observer.observe(doc, { childList: true, subtree: true, attributes: true, attributeFilter: ['src', 'srcdoc'] });
     doc.querySelectorAll('iframe').forEach(watch);
-    doc.addEventListener('load', event => {
+    doc.addEventListener('load', (/** @type {any} */ event) => {
       if (event.target.localName !== 'iframe') return;
       inspect(event.target);
       pending.delete(event.target);
@@ -106,6 +121,7 @@ export function startFrameLoader() {
       doc.defaultView.addEventListener('pagehide', () => { if (owner) watch(owner); });
     }
   }
+  /** @type {ReturnType<typeof setTimeout> | null} */
   let retryTimer = null;
   let retryCount = 0;
   let retryStopped = false;
@@ -119,7 +135,7 @@ export function startFrameLoader() {
   observe(document);
   addEventListener('pagehide', () => {
     pending.clear();
-    if (typeof clearTimeout === 'function') clearTimeout(timer);
+    if (typeof clearTimeout === 'function' && timer != null) clearTimeout(timer);
     timer = null;
     stopBoardRetry();
   });

@@ -1,19 +1,40 @@
+// @ts-check
 import { randomBytes, randomUUID } from 'node:crypto';
 
 // 每个代理 HTML 只登记一次握手，不保留文档或业务数据。宿主确认和浏览器预加载桥脚本可能以任意顺序到达。
 export const DEFAULT_FRAME_CONTEXT_TIMEOUT = 9000;
 export const DEFAULT_FRAME_CONTEXT_LIFETIME = 20000;
 
+/**
+ * @typedef {{
+ *   nonce: string,
+ *   release: string,
+ *   origin: string,
+ *   promise: Promise<string | null>,
+ *   resolve: (value: string | null) => void,
+ *   claimed: boolean,
+ *   bound: boolean,
+ *   timer?: NodeJS.Timeout,
+ * }} FrameContextEntry
+ */
+
+/**
+ * @param {{ timeout?: number, lifetime?: number, limit?: number }} [options]
+ */
 export function createFrameContexts({
   timeout = DEFAULT_FRAME_CONTEXT_TIMEOUT,
   lifetime = DEFAULT_FRAME_CONTEXT_LIFETIME,
   limit = 512,
 } = {}) {
+  /** @type {Map<string, FrameContextEntry>} */
   const pending = new Map();
+  /** @type {Map<string, FrameContextEntry>} */
   const releases = new Map();
   let timeoutDegradations = 0;
+  /** @type {number | null} */
   let lastTimeoutAt = null;
 
+  /** @param {FrameContextEntry} entry */
   function discard(entry) {
     clearTimeout(entry.timer);
     pending.delete(entry.nonce);
@@ -21,13 +42,17 @@ export function createFrameContexts({
     entry.resolve(null);
   }
 
+  /** @param {string} origin */
   function issue(origin) {
     if (pending.size >= limit) return null;
     const nonce = randomUUID();
     // 沿用宿主的 36 字符通道。放行凭据只含十六进制字符，与带连字符的身份 UUID 不重叠。
     const release = randomBytes(18).toString('hex');
-    let resolve;
+    /** @type {(value: string | null) => void} */
+    let resolve = () => {};
+    /** @type {Promise<string | null>} */
     const promise = new Promise(done => { resolve = done; });
+    /** @type {FrameContextEntry} */
     const entry = { nonce, release, origin, promise, resolve, claimed: false, bound: false };
     entry.timer = setTimeout(() => discard(entry), lifetime).unref();
     pending.set(nonce, entry);
@@ -35,11 +60,15 @@ export function createFrameContexts({
     return { nonce, release };
   }
 
+  /**
+   * @param {import('node:http').IncomingMessage} request
+   * @param {string} canvasOrigin
+   */
   function bind(request, canvasOrigin) {
     if (request.method !== 'POST') return 405;
     const headers = request.headers;
     if (headers.origin !== canvasOrigin || headers['sec-fetch-site'] !== 'same-origin') return 403;
-    const key = headers['x-miyoo-frame'];
+    const key = typeof headers['x-miyoo-frame'] === 'string' ? headers['x-miyoo-frame'] : '';
     const release = releases.get(key);
     const entry = release ?? pending.get(key);
     if (!entry || entry.bound || entry.origin !== headers['x-miyoo-origin']) return 404;
@@ -49,12 +78,18 @@ export function createFrameContexts({
       return 204;
     }
     let boardId;
-    try { boardId = decodeURIComponent(headers['x-miyoo-board'] ?? ''); } catch { return 400; }
+    const rawBoard = typeof headers['x-miyoo-board'] === 'string' ? headers['x-miyoo-board'] : '';
+    try { boardId = decodeURIComponent(rawBoard); } catch { return 400; }
     entry.bound = true;
     entry.resolve(boardId || null);
     return 204;
   }
 
+  /**
+   * @param {string} nonce
+   * @param {string} origin
+   * @param {import('node:http').ServerResponse} response
+   */
   async function take(nonce, origin, response) {
     const entry = pending.get(nonce);
     if (!entry || entry.origin !== origin || entry.claimed || response.destroyed) return null;

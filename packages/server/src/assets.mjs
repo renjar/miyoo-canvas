@@ -1,3 +1,4 @@
+// @ts-check
 import { randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
 import { lstat, mkdir, open, readdir, realpath, unlink, writeFile } from 'node:fs/promises';
@@ -15,6 +16,10 @@ const imageTypes = new Map([
   ['image/webp', '.webp'],
 ]);
 
+/**
+ * @param {Buffer} bytes
+ * @param {string} mime
+ */
 function matchesImageSignature(bytes, mime) {
   if (mime === 'image/png') {
     return bytes.length >= 8 &&
@@ -38,12 +43,19 @@ function matchesImageSignature(bytes, mime) {
 }
 
 class AssetUploadError extends Error {
+  /**
+   * @param {number} status
+   * @param {string} message
+   */
   constructor(status, message) {
     super(message);
     this.status = status;
   }
 }
 
+/**
+ * @param {import('node:http').IncomingMessage} request
+ */
 async function readAssetBytes(request) {
   const tooLarge = () => new AssetUploadError(413, '图片不能超过 10 MiB');
   if (Number(request.headers['content-length']) > maxAssetBytes) throw tooLarge();
@@ -59,6 +71,10 @@ async function readAssetBytes(request) {
 
 /**
  * 接收画布粘贴的图片二进制并安全写入项目 canvas/assets/ 目录。
+ */
+/**
+ * @param {import('node:http').IncomingMessage} request
+ * @param {{ projectDir: string, descDir: string, origin: string }} context
  */
 export async function uploadCanvasAsset(request, { projectDir, descDir, origin }) {
   if (request.method !== 'POST') {
@@ -114,6 +130,7 @@ export async function uploadCanvasAsset(request, { projectDir, descDir, origin }
   };
 }
 
+/** @param {unknown} src */
 function normalizeAssetFileName(src) {
   if (typeof src !== 'string' || !src.startsWith('assets/')) return null;
   const name = src.slice('assets/'.length);
@@ -123,6 +140,9 @@ function normalizeAssetFileName(src) {
 
 /**
  * 清理 canvas/assets/ 下不再被画布元素引用且不在待恢复撤销栈中的孤儿图片文件。
+ */
+/**
+ * @param {{ projectDir: string, descDir: string, elements?: any[], protectedSrcs?: string[], targetSrcs?: string[] | null, minAgeMs?: number }} options
  */
 export async function cleanupOrphanAssets({
   projectDir,
@@ -142,7 +162,7 @@ export async function cleanupOrphanAssets({
   try {
     dirStat = await lstat(assetsDir);
   } catch (error) {
-    if (error?.code === 'ENOENT') return { status: 200, body: { removed: [] } };
+    if (/** @type {NodeJS.ErrnoException} */ (error)?.code === 'ENOENT') return { status: 200, body: { removed: [] } };
     throw error;
   }
   if (dirStat.isSymbolicLink() || !dirStat.isDirectory() || await realpath(assetsDir) !== assetsDir) {
@@ -162,18 +182,16 @@ export async function cleanupOrphanAssets({
     if (name) protectedNames.add(name);
   }
 
-  let candidates;
   const targeted = Array.isArray(targetSrcs);
-  if (targeted) {
-    candidates = [...new Set(targetSrcs.map(normalizeAssetFileName).filter(Boolean))];
-  } else {
-    const entries = await readdir(assetsDir, { withFileTypes: true });
-    candidates = entries
+  /** @type {string[]} */
+  const candidates = targeted
+    ? [...new Set(targetSrcs.map(normalizeAssetFileName).filter(/** @type {(v: string | null) => v is string} */ (v => v !== null)))]
+    : (await readdir(assetsDir, { withFileTypes: true }))
       .filter(entry => entry.isFile() && entry.name.startsWith('pasted-'))
       .map(entry => entry.name);
-  }
 
   const now = Date.now();
+  /** @type {string[]} */
   const removed = [];
   for (const fileName of candidates) {
     if (referenced.has(fileName) || protectedNames.has(fileName)) continue;
@@ -182,7 +200,7 @@ export async function cleanupOrphanAssets({
     try {
       stat = await lstat(target);
     } catch (error) {
-      if (error?.code === 'ENOENT') continue;
+      if (/** @type {NodeJS.ErrnoException} */ (error)?.code === 'ENOENT') continue;
       throw error;
     }
     if (stat.isSymbolicLink() || !stat.isFile()) continue;
@@ -196,6 +214,10 @@ export async function cleanupOrphanAssets({
 /**
  * 处理 POST /api/assets/cleanup 请求：校验同源并清理无引用且不在撤销栈中的孤儿图片。
  */
+/**
+ * @param {import('node:http').IncomingMessage} request
+ * @param {{ projectDir: string, descDir: string, origin: string, load: () => Promise<any>, readJson: (req: import('node:http').IncomingMessage) => Promise<any> }} context
+ */
 export async function handleAssetCleanup(request, { projectDir, descDir, origin, load, readJson }) {
   if (request.method !== 'POST') {
     return { status: 405, headers: { Allow: 'POST' }, body: { message: '请求方法不受支持' } };
@@ -207,7 +229,17 @@ export async function handleAssetCleanup(request, { projectDir, descDir, origin,
   if (fetchSite !== undefined && fetchSite !== 'same-origin' && fetchSite !== 'none') {
     return { status: 403, body: { message: '跨站请求被拒绝' } };
   }
-  const payload = await readJson(request).catch(() => ({}));
+  /** @type {any} */
+  let payload = {};
+  try {
+    payload = await readJson(request);
+  } catch (error) {
+    const status = /** @type {{ status?: unknown }} */ (error)?.status;
+    if (!(error instanceof SyntaxError) && status !== 400 && status !== 422) {
+      throw error;
+    }
+    payload = {};
+  }
   const loaded = await load();
   return cleanupOrphanAssets({
     projectDir,
@@ -221,11 +253,20 @@ export async function handleAssetCleanup(request, { projectDir, descDir, origin,
 /**
  * 统一分发 /api/assets 与 /api/assets/cleanup 请求。
  */
+/**
+ * @param {import('node:http').IncomingMessage} request
+ * @param {string} subpath
+ * @param {{ projectDir: string, descDir: string, origin: string, load: () => Promise<any>, readJson: (req: import('node:http').IncomingMessage) => Promise<any> }} context
+ */
 export function handleAssetsRoute(request, subpath, context) {
   if (subpath === '/api/assets/cleanup') return handleAssetCleanup(request, context);
   return uploadCanvasAsset(request, context);
 }
 
+/**
+ * @param {string} descDir
+ * @param {string[]} parts
+ */
 async function checkedAsset(descDir, parts) {
   const project = await realpath(path.dirname(descDir));
   const expectedBase = path.join(project, 'canvas', 'assets');
@@ -251,6 +292,12 @@ async function checkedAsset(descDir, parts) {
   await handle.close();
 }
 
+/**
+ * @param {import('node:http').ServerResponse} response
+ * @param {string} descDir
+ * @param {string[]} parts
+ * @param {{ send: (res: import('node:http').ServerResponse, status: number, message: string) => any, types: Record<string, string> }} helpers
+ */
 export async function serveAsset(response, descDir, parts, { send, types }) {
   if (!parts.length || parts.some(part => !part || part === '.' || part === '..' || /[\\\p{Cc}]/u.test(part))) {
     return send(response, 403, '素材路径无效');
@@ -259,11 +306,12 @@ export async function serveAsset(response, descDir, parts, { send, types }) {
   try {
     handle = await checkedAsset(descDir, parts);
   } catch (error) {
-    if (['ENOENT', 'ENOTDIR', 'ELOOP'].includes(error.code)) return send(response, 404, '素材不存在');
+    const code = /** @type {NodeJS.ErrnoException} */ (error)?.code ?? '';
+    if (['ENOENT', 'ENOTDIR', 'ELOOP'].includes(code)) return send(response, 404, '素材不存在');
     throw error;
   }
   if (!handle) return send(response, 403, '素材路径无效');
-  const type = types[path.extname(parts.at(-1)).toLowerCase()];
+  const type = types[path.extname(parts.at(-1) ?? '').toLowerCase()];
   const isImage = type?.startsWith('image/');
   response.writeHead(200, {
     'Content-Type': isImage ? type : 'application/octet-stream',

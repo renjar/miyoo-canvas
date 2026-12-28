@@ -1,3 +1,4 @@
+// @ts-check
 import { randomBytes } from 'node:crypto';
 import { accessSync, constants } from 'node:fs';
 import { link, lstat, mkdir, readFile, readlink, realpath, rename, stat, unlink, writeFile } from 'node:fs/promises';
@@ -26,18 +27,32 @@ const MAX_RECENT_PROJECTS = 20;
 const REGISTRY_LOCK_TIMEOUT_MS = 6000;
 const REGISTRY_LOCK_STALE_MS = 4000;
 const FS_MISSING_CODES = ['ENOENT', 'ENOTDIR'];
+/** @type {Promise<any>} */
 let recentWriteQueue = Promise.resolve();
 
+/**
+ * @param {string} label
+ * @param {unknown} error
+ */
 function logUnexpected(label, error) {
   console.error(`[miyoo-control-registry] ${label}: ${redactHeadersAndSecrets(formatErrorMessage(error))}`);
 }
 
+/**
+ * @param {string} filePath
+ * @param {string} label
+ */
 async function unlinkQuietly(filePath, label) {
   await disposeQuietly(() => unlink(filePath), error => {
     if (!isExpectedErrorCode(error, ['ENOENT'])) logUnexpected(label, error);
   });
 }
 
+/**
+ * @param {string} filePath
+ * @param {string} label
+ * @returns {Promise<any>}
+ */
 async function readJsonFileOptional(filePath, label) {
   try {
     const raw = await ignoreExpectedError(() => readFile(filePath, 'utf8'), FS_MISSING_CODES, null);
@@ -77,6 +92,10 @@ function resolveRepoExampleDirs() {
   return existing.length ? existing : candidates;
 }
 
+/**
+ * @param {string | null | undefined} a
+ * @param {string | null | undefined} b
+ */
 export async function samePath(a, b) {
   if (!a && !b) return true;
   if (!a || !b) return false;
@@ -93,6 +112,7 @@ const miyooPluginIds = new Set(['miyoo-canvas', 'miyoo-ux-canvas']);
 const BUNDLED_EXAMPLE_SUBDIR = 'schema-v0';
 const BUNDLED_STARTER_SUBDIR = 'starter-project';
 
+/** @type {string | null | undefined} */
 let cachedInstalledPluginRoot;
 async function readInstalledPluginRoot() {
   if (cachedInstalledPluginRoot !== undefined) return cachedInstalledPluginRoot;
@@ -111,6 +131,7 @@ async function readInstalledPluginRoot() {
   return null;
 }
 
+/** @param {string} targetPath */
 async function hasBundledPluginExampleMarker(targetPath) {
   const resolvedTarget = path.resolve(targetPath);
   const baseName = path.basename(resolvedTarget);
@@ -142,17 +163,23 @@ async function hasBundledPluginExampleMarker(targetPath) {
   }
 }
 
+/** @param {unknown} dirPath */
 export async function directoryExists(dirPath) {
   if (!dirPath || typeof dirPath !== 'string' || !dirPath.trim()) return false;
   try {
     const info = await stat(dirPath);
     return info.isDirectory();
   } catch (error) {
-    if (error?.code === 'ENOENT' || error?.code === 'ENOTDIR') return false;
+    const code = /** @type {NodeJS.ErrnoException} */ (error)?.code;
+    if (code === 'ENOENT' || code === 'ENOTDIR') return false;
     return true;
   }
 }
 
+/**
+ * @param {unknown} projectDir
+ * @param {{ pluginRoot?: string }} [options]
+ */
 export async function isBuiltinExampleProject(projectDir, { pluginRoot } = {}) {
   if (!projectDir || typeof projectDir !== 'string' || !projectDir.trim()) return false;
   const rawResolved = path.resolve(projectDir);
@@ -193,6 +220,7 @@ export async function isBuiltinExampleProject(projectDir, { pluginRoot } = {}) {
   return false;
 }
 
+/** @param {string | null | undefined} profileDir */
 async function readProfileSlug(profileDir) {
   if (!profileDir) return null;
   try {
@@ -204,6 +232,7 @@ async function readProfileSlug(profileDir) {
   }
 }
 
+/** @param {string | null | undefined} projectDir */
 async function readCanvasTitle(projectDir) {
   if (!projectDir) return null;
   try {
@@ -215,6 +244,10 @@ async function readCanvasTitle(projectDir) {
   }
 }
 
+/**
+ * @param {string} lockFile
+ * @param {{ pid: number, createdAt: number, token: string }} owner
+ */
 async function tryAcquireLockFile(lockFile, owner) {
   const candidate = `${lockFile}.${owner.token}.tmp`;
   await writeFile(candidate, JSON.stringify(owner), { flag: 'wx', mode: 0o600 });
@@ -222,13 +255,14 @@ async function tryAcquireLockFile(lockFile, owner) {
     await link(candidate, lockFile);
     return true;
   } catch (error) {
-    if (error.code !== 'EEXIST') throw error;
+    if (/** @type {NodeJS.ErrnoException} */ (error)?.code !== 'EEXIST') throw error;
     return false;
   } finally {
     await unlinkQuietly(candidate, '清理临时锁文件失败');
   }
 }
 
+/** @param {string} lockFile */
 async function readLockSnapshot(lockFile) {
   const info = await ignoreExpectedError(() => lstat(lockFile), FS_MISSING_CODES, null);
   if (!info) return null;
@@ -252,6 +286,7 @@ async function readLockSnapshot(lockFile) {
   };
 }
 
+/** @param {string} lockFile */
 async function reclaimStaleLock(lockFile) {
   const snap = await readLockSnapshot(lockFile);
   if (!snap || !snap.stale) return false;
@@ -274,6 +309,12 @@ async function reclaimStaleLock(lockFile) {
   }
 }
 
+/**
+ * @template T
+ * @param {string | undefined} miyooHomeDir
+ * @param {(ctx: { verifyLock: () => Promise<boolean> }) => Promise<T>} fn
+ * @returns {Promise<T>}
+ */
 export async function withRegistryLock(miyooHomeDir, fn) {
   const file = recentProjectsFilePath(miyooHomeDir);
   const dir = path.dirname(file);
@@ -318,12 +359,18 @@ export async function withRegistryLock(miyooHomeDir, fn) {
   }
 }
 
+/**
+ * @param {string} projectDir
+ * @param {Array<{ slug?: string | null, projectDir?: string }>} existingEntries
+ * @param {{ explicitSlug?: string, profileSlug?: string | null, matchedSlug?: string | null }} [options]
+ */
 export function allocateSlugInList(projectDir, existingEntries, { explicitSlug, profileSlug, matchedSlug } = {}) {
   const taken = new Set(existingEntries.map(item => item.slug).filter(Boolean));
   if (explicitSlug !== undefined) {
     const valid = deriveBaseSlug(projectDir, explicitSlug);
     if (taken.has(valid)) {
       const owner = existingEntries.find(item => item.slug === valid);
+      /** @type {Error & { code?: string }} */
       const err = new Error(`项目短名「${valid}」已被其他项目（${owner?.projectDir ?? '未知路径'}）占用，请换一个 slug`);
       err.code = 'SLUG_CONFLICT';
       throw err;
@@ -352,6 +399,7 @@ export function allocateSlugInList(projectDir, existingEntries, { explicitSlug, 
   throw new Error('无法为项目分配不冲突的短名：' + projectDir);
 }
 
+/** @param {{ miyooHomeDir?: string }} [options] */
 export async function readRecentProjects({ miyooHomeDir } = {}) {
   const file = recentProjectsFilePath(miyooHomeDir);
   try {
@@ -403,6 +451,11 @@ export async function readRecentProjects({ miyooHomeDir } = {}) {
   }
 }
 
+/**
+ * @param {string} file
+ * @param {any} payload
+ * @param {() => Promise<boolean>} verifyLock
+ */
 async function writeRecentProjectsAtomically(file, payload, verifyLock) {
   const dir = path.dirname(file);
   await mkdir(dir, { recursive: true });
@@ -417,6 +470,7 @@ async function writeRecentProjectsAtomically(file, payload, verifyLock) {
   }
 }
 
+/** @param {{ miyooHomeDir?: string, pluginRoot?: string }} [options] */
 export async function cleanRecentProjects({ miyooHomeDir, pluginRoot } = {}) {
   const file = recentProjectsFilePath(miyooHomeDir);
   const preInfo = await ignoreExpectedError(() => lstat(file), FS_MISSING_CODES, null);
@@ -462,6 +516,7 @@ export async function cleanRecentProjects({ miyooHomeDir, pluginRoot } = {}) {
   return task;
 }
 
+/** @param {{ projectDir?: string, profileDir?: string | null, projectId?: string, slug?: string, title?: string, miyooHomeDir?: string, pluginRoot?: string }} [options] */
 export function recordRecentProject({ projectDir, profileDir = null, projectId, slug, title, miyooHomeDir, pluginRoot } = {}) {
   const run = () => withRegistryLock(miyooHomeDir, async ({ verifyLock }) => {
     if (!projectDir || typeof projectDir !== 'string' || !projectDir.trim()) return null;
@@ -478,7 +533,9 @@ export function recordRecentProject({ projectDir, profileDir = null, projectId, 
       : projectIdFor(resolvedProjectDir);
 
     const existing = await readRecentProjects({ miyooHomeDir });
+    /** @type {any} */
     let matched = null;
+    /** @type {any[]} */
     const restRaw = [];
     for (const item of existing.projects) {
       if (!matched && await samePath(item.projectDir, resolvedProjectDir)) {
@@ -488,6 +545,7 @@ export function recordRecentProject({ projectDir, profileDir = null, projectId, 
       }
     }
 
+    /** @type {any[]} */
     const rest = [];
     const allocatedOthers = restRaw.filter(item => item.slug);
     for (const item of restRaw) {
