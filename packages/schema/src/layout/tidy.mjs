@@ -32,8 +32,13 @@ import {
   unionRects,
 } from './section.mjs';
 
+/** @param {number} value */
 const alignGrid = value => Math.round(value / BOARD_GRID) * BOARD_GRID;
 
+/**
+ * @param {any} a
+ * @param {any} b
+ */
 function sameNodeRect(a, b) {
   if (!a && !b) return true;
   if (!a || !b) return false;
@@ -42,11 +47,14 @@ function sameNodeRect(a, b) {
 
 /**
  * 将一组无连线画板按视觉阅读顺序（行带 y 优先，同行按 x）整理为整齐网格。
+ * @param {any[]} boards
+ * @param {{ startX: number, startY: number, maxWidth?: number | null, colGap?: number, rowGap?: number }} options
  */
 function arrangeBoardsGrid(boards, { startX, startY, maxWidth = null, colGap = STANDARD_COL_GAP, rowGap = STANDARD_ROW_GAP }) {
   if (!boards.length) return new Map();
   // 按视觉行聚类：y 差在行高阈值以内归为同一行，保持用户原有大致阅读顺序。
   const sorted = [...boards].sort((a, b) => (a.y - b.y) || (a.x - b.x));
+  /** @type {Array<{ anchorY: number, minH: number, items: any[] }>} */
   const visualRows = [];
   for (const board of sorted) {
     const currentRow = visualRows.at(-1);
@@ -88,6 +96,9 @@ function arrangeBoardsGrid(boards, { startX, startY, maxWidth = null, colGap = S
 
 /**
  * 为一组画板计算整理后的坐标（有内部连线走正向拓扑 flowLayout，无内部连线走整齐网格）。
+ * @param {any[]} boards
+ * @param {any[]} links
+ * @param {{ startX: number, startY: number, maxWidth?: number | null, colGap?: number, rowGap?: number }} options
  */
 function arrangeBoardSet(boards, links, { startX, startY, maxWidth = null, colGap = STANDARD_COL_GAP, rowGap = STANDARD_ROW_GAP }) {
   if (!boards.length) return new Map();
@@ -106,6 +117,11 @@ function arrangeBoardSet(boards, links, { startX, startY, maxWidth = null, colGa
   return arrangeBoardsGrid(boards, { startX: alignGrid(startX), startY: alignGrid(startY), maxWidth, colGap, rowGap });
 }
 
+/**
+ * @param {string} id
+ * @param {{ x: number, y: number }} nextPos
+ * @param {Record<string, any>} existingNodes
+ */
 function buildNodeItem(id, nextPos, existingNodes) {
   const before = nodeRectOf(existingNodes[id]);
   const after = before?.w || before?.h
@@ -117,6 +133,7 @@ function buildNodeItem(id, nextPos, existingNodes) {
 
 /**
  * 整理单个 Section 内的全部直接子画板，并在显式 Section 时同步对齐/扩展其容器边界。
+ * @param {{ sectionId: string, model: any, links: any[], existingNodes: Record<string, any>, colGap: number, rowGap: number }} params
  */
 function planSectionArrange({ sectionId, model, links, existingNodes, colGap, rowGap }) {
   const section = model.sections?.get(sectionId);
@@ -197,11 +214,13 @@ function planSectionArrange({ sectionId, model, links, existingNodes, colGap, ro
  * 规划用户主动触发的「自动整理」布局补丁。
  *
  * @param {object} params
- * @param {object} params.model - createSceneModel 生成的场景模型
- * @param {Array} [params.links] - canvas.links 连线数组
- * @param {object} [params.existingNodes] - layout.nodes 现有显式坐标
- * @param {{ kind: 'section', sectionId: string } | { kind: 'selection', boardIds: string[] } | { kind: 'scene', sceneId: string }} params.scope
- * @returns {{ items: Array<{ id: string, before: object|null, after: object }>, movedBoardIds: string[] }}
+ * @param {any} params.model - createSceneModel 生成的场景模型
+ * @param {any[]} [params.links] - canvas.links 连线数组
+ * @param {Record<string, any>} [params.existingNodes] - layout.nodes 现有显式坐标
+ * @param {{ kind: 'section', sectionId: string } | { kind: 'sections', sectionIds: string[] } | { kind: 'selection', boardIds: string[] } | { kind: 'scene', sceneId: string }} params.scope
+ * @param {number} [params.colGap]
+ * @param {number} [params.rowGap]
+ * @returns {{ items: Array<{ id: string, before: any, after: any }>, movedBoardIds: string[] }}
  */
 export function planAutoArrange({
   model,
@@ -247,6 +266,7 @@ export function planAutoArrange({
       const explicit = hasExplicitSectionSize(existingNodes[section.id]);
       if (explicit) {
         const parentOrigin = sectionParentOrigin(model, section);
+        /** @type {any} */
         const beforeSec = nodeRectOf(existingNodes[section.id]);
         const afterSec = {
           x: Math.round(targetWorldX - parentOrigin.x),
@@ -387,6 +407,7 @@ export function planAutoArrange({
         const frame = section.frame;
         if (explicit && frame) {
           const targetY = alignGrid(nextSectionY);
+          /** @type {any} */
           const beforeSec = nodeRectOf(existingNodes[section.id]);
           const afterSec = { x: 0, y: targetY, w: Math.round(beforeSec.w), h: Math.round(beforeSec.h) };
           if (!sameNodeRect(beforeSec, afterSec)) {
@@ -425,6 +446,7 @@ export function planAutoArrange({
   return { items: [], movedBoardIds: [] };
 }
 
+/** @param {any} frame */
 function roundFrame(frame) {
   if (!frame) return null;
   return {
@@ -435,6 +457,10 @@ function roundFrame(frame) {
   };
 }
 
+/**
+ * @param {any[]} items
+ * @param {{ workingNodes: Record<string, any>, beforeNodes: Record<string, any>, afterNodes: Record<string, any>, originalNodes: Record<string, any> }} state
+ */
 function applyPlannedItems(items, { workingNodes, beforeNodes, afterNodes, originalNodes }) {
   for (const item of items) {
     if (!Object.hasOwn(beforeNodes, item.id)) {
@@ -451,6 +477,7 @@ function applyPlannedItems(items, { workingNodes, beforeNodes, afterNodes, origi
  * - `fitOnly: false`（默认）：复用 `planAutoArrange({ scope: { kind: 'section', sectionId } })` 重排内部画板并收紧外框；
  * - `fitOnly: true`：不动内部画板相对坐标与世界位置，仅按内容包围盒 + 100px 四周内边距收紧外框。
  * - 不破坏其他未指定 Section 的内部相对排布。
+ * @param {{ canvas?: any, layout?: any, devices?: Record<string, any>, sectionIds?: string[], fitOnly?: boolean, colGap?: number, rowGap?: number }} [params]
  */
 export function planArrangeSections({
   canvas = {},
@@ -468,10 +495,10 @@ export function planArrangeSections({
 
   const originalNodes = layout?.nodes ?? {};
   const initialModel = createSceneModel(canvas, layout, devices);
-  const groupById = new Map((canvas?.groups ?? []).map(group => [group.id, group]));
-  const pageIds = new Set((canvas?.pages ?? []).map(page => page.id));
-  const boardIds = new Set((canvas?.scenes ?? []).map(scene => scene.id));
-  const linkIds = new Set((canvas?.links ?? []).map(link => link.id));
+  const groupById = new Map((canvas?.groups ?? []).map(/** @param {any} group */ group => [group.id, group]));
+  const pageIds = new Set((canvas?.pages ?? []).map(/** @param {any} page */ page => page.id));
+  const boardIds = new Set((canvas?.scenes ?? []).map(/** @param {any} scene */ scene => scene.id));
+  const linkIds = new Set((canvas?.links ?? []).map(/** @param {any} link */ link => link.id));
 
   for (const id of uniqueIds) {
     if (!initialModel.sections?.has(id)) {
@@ -492,7 +519,9 @@ export function planArrangeSections({
   const workingNodes = Object.fromEntries(
     Object.entries(originalNodes).map(([id, value]) => [id, value ? { ...value } : value]),
   );
+  /** @type {Record<string, any>} */
   const beforeNodes = {};
+  /** @type {Record<string, any>} */
   const afterNodes = {};
   const sectionMeta = [];
 

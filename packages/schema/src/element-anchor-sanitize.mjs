@@ -40,6 +40,7 @@ const TAILWIND_ARBITRARY_RE = /\[[^\]]+\]/;
 const TAILWIND_VARIANT_PREFIX_RE = /^(?:hover|focus|focus-visible|focus-within|active|disabled|checked|selected|open|closed|group-hover|peer-hover|dark|light|sm|md|lg|xl|2xl|first|last|odd|even|before|after|placeholder|aria-[a-z0-9-]+|data-\[[^\]]+\]):/;
 const TAILWIND_UTILITY_RE = /^-?!?(?:(?:p|px|py|pt|pr|pb|pl|ps|pe|m|mx|my|mt|mr|mb|ml|ms|me|w|h|min-w|max-w|min-h|max-h|size|gap|gap-x|gap-y|space-x|space-y|inset|inset-x|inset-y|top|right|bottom|left|z|basis|scale|rotate|translate-x|translate-y|skew-x|skew-y|duration|delay|opacity|leading|tracking|columns|col-span|row-span|col-start|col-end|row-start|row-end)-(?:\d+(?:\.\d+)?|px|auto|full|screen|svh|dvh|lvh|min|max|fit|none|\d+\/\d+)|order-(?:\d+|first|last|none)|(?:flex|inline-flex|grid|inline-grid|block|inline-block|inline|hidden|contents|relative|absolute|fixed|sticky|static|truncate|underline|no-underline|uppercase|lowercase|capitalize|sr-only|not-sr-only|isolate|visible|invisible|collapse|grow|shrink)(?:-(?:0|1|row|col|wrap|nowrap|none|auto|initial))?|(?:items|justify|content|self|place-items|place-content|place-self)-(?:start|end|center|between|around|evenly|stretch|baseline|auto)|overflow(?:-[xy])?-(?:auto|hidden|clip|visible|scroll)|whitespace-(?:normal|nowrap|pre|pre-line|pre-wrap|break-spaces)|text-(?:xs|sm|base|lg|xl|[2-9]xl|left|center|right|justify|start|end|wrap|nowrap|balance|pretty|transparent|current|black|white|(?:slate|gray|zinc|neutral|stone|red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose)-\d{2,3})|font-(?:thin|extralight|light|normal|medium|semibold|bold|extrabold|black|sans|serif|mono)|(?:bg|border|ring|outline|from|via|to|fill|stroke)-(?:transparent|current|black|white|none|solid|dashed|dotted|double|hidden|(?:slate|gray|zinc|neutral|stone|red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose)-\d{2,3}(?:\/\d+)?)|border(?:-[trblxy])?(?:-\d+)?|rounded(?:-[trblse]{1,2})?(?:-(?:none|sm|md|lg|xl|2xl|3xl|full))?|shadow(?:-(?:sm|md|lg|xl|2xl|inner|none))?|transition(?:-(?:none|all|colors|opacity|shadow|transform))?|cursor-(?:auto|default|pointer|wait|text|move|help|not-allowed|none|grab|grabbing)|pointer-events-(?:none|auto)|select-(?:none|text|all|auto))$/i;
 
+/** @param {unknown} id */
 export function isEphemeralId(id) {
   if (typeof id !== 'string') return true;
   const trimmed = id.trim();
@@ -47,6 +48,7 @@ export function isEphemeralId(id) {
   return EPHEMERAL_ID_PATTERNS.some(re => re.test(trimmed));
 }
 
+/** @param {unknown} className */
 export function isDynamicOrAtomicClass(className) {
   if (typeof className !== 'string') return true;
   const trimmed = className.trim();
@@ -64,8 +66,14 @@ export function isDynamicOrAtomicClass(className) {
   return false;
 }
 
+/**
+ * @param {Iterable<unknown> | null | undefined} classList
+ * @param {{ maxSemantic?: number, maxUtilityHints?: number }} [options]
+ */
 export function classifyClasses(classList, { maxSemantic = 4, maxUtilityHints = 6 } = {}) {
+  /** @type {string[]} */
   const semanticClasses = [];
+  /** @type {string[]} */
   const utilityHints = [];
   if (!classList) return { semanticClasses, utilityHints };
   const seenSemantic = new Set();
@@ -91,12 +99,14 @@ const SENSITIVE_KEY_EXACT_SET = new Set(CORE_SENSITIVE_KEY_EXACT);
 const HOST_ABS_PATH_PREFIX_RE = /^(?:file:\/\/\/?|webpack-internal:\/\/\/|webpack:\/\/[^/]*\/|vite:\/\/\/|\/@fs\/)?(?:(?:\/(?:Users|home|srv|var|tmp|private|etc|opt|root|Volumes)\/[^/\s"'`<>)]+(?:\/[^/\s"'`<>)]+)*)|(?:[A-Za-z]:\\[^\s"'`<>)]+))/;
 const HOST_ABS_PATH_GLOBAL_RE = /(?:\/(?:Users|home|srv|var|tmp|private|etc|opt|root|Volumes)\/[^\s"'`<>)]+|[A-Za-z]:\\[^\s"'`<>)]+)/g;
 
+/** @param {unknown} key */
 export function isSensitiveParamKey(key) {
   const normalized = String(key ?? '').toLowerCase().replace(/[^a-z0-9]/g, '');
   if (!normalized) return false;
   return SENSITIVE_KEY_EXACT_SET.has(normalized) || CORE_SENSITIVE_KEY_SUFFIX_RE.test(normalized);
 }
 
+/** @param {unknown} value */
 export function redactSensitiveText(value) {
   if (typeof value !== 'string') return '';
   if (CORE_JWT_RE.test(value) || CORE_KNOWN_TOKEN_RE.test(value) || CORE_URL_USERINFO_RE.test(value)) {
@@ -105,6 +115,7 @@ export function redactSensitiveText(value) {
   return value;
 }
 
+/** @param {unknown} rawRoute */
 export function sanitizeAnchorRoute(rawRoute) {
   if (typeof rawRoute !== 'string') return '/';
   let trimmed = rawRoute.trim();
@@ -124,6 +135,7 @@ export function sanitizeAnchorRoute(rawRoute) {
   const pathname = (queryIdx >= 0 ? beforeHash.slice(0, queryIdx) : beforeHash) || '/';
   const rawQuery = queryIdx >= 0 ? beforeHash.slice(queryIdx + 1) : '';
 
+  /** @param {string} qs */
   const redactQueryString = qs => {
     if (!qs) return '';
     return qs
@@ -161,6 +173,7 @@ export function sanitizeAnchorRoute(rawRoute) {
 /**
  * 将跨端提取的文件路径（`.tsx/.jsx/.vue/.wxml/.wxss/.swift/.kt/.ets` 等）清洗为相对源码路径，
  * 严禁泄露本机绝对路径或内网域名。
+ * @param {unknown} rawFile
  */
 export function sanitizeRelativeSourceFile(rawFile) {
   if (typeof rawFile !== 'string') return null;
@@ -196,14 +209,15 @@ export function sanitizeRelativeSourceFile(rawFile) {
   return cleaned;
 }
 
+/** @param {any} raw */
 export function sanitizeSourceHint(raw) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
   const validFw = new Set(['react', 'vue', 'miniapp', 'swiftui', 'uikit', 'compose', 'android-view', 'arkui']);
   const framework = typeof raw.framework === 'string' && validFw.has(raw.framework) ? raw.framework : null;
   const components = Array.isArray(raw.components)
     ? raw.components
-      .filter(name => typeof name === 'string')
-      .map(name => name.replace(/[\x00-\x1f\x7f<>]/g, '').trim().slice(0, 64))
+      .filter(/** @param {unknown} name */ name => typeof name === 'string')
+      .map(/** @param {string} name */ name => name.replace(/[\x00-\x1f\x7f<>]/g, '').trim().slice(0, 64))
       .filter(Boolean)
       .slice(0, MAX_SOURCE_COMPONENTS)
     : [];
@@ -221,6 +235,7 @@ export function sanitizeSourceHint(raw) {
 /**
  * 归一化跨端源码定位引用 `sourceRef: { file, line, column, component }`
  * （支持 `.tsx/.jsx/.vue/.wxml/.wxss/.swift/.kt/.ets` 等多端源码）。
+ * @param {any} raw
  */
 export function sanitizeSourceRef(raw) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
@@ -241,10 +256,13 @@ export function sanitizeSourceRef(raw) {
 
 /**
  * 归一化跨端原生控件定位描述符（iOS / Android / HarmonyOS / 小程序 WXML）。
+ * @param {any} raw
  */
 export function normalizeNativeLocator(raw) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  /** @type {Record<string, any>} */
   const out = {};
+  /** @type {Array<[string, number]>} */
   const strFields = [
     ['platform', 24],
     ['className', 128],
@@ -268,6 +286,7 @@ export function normalizeNativeLocator(raw) {
     out.index = raw.index;
   }
   if (raw.attributes && typeof raw.attributes === 'object' && !Array.isArray(raw.attributes)) {
+    /** @type {Record<string, string>} */
     const attrs = {};
     let count = 0;
     for (const [k, v] of Object.entries(raw.attributes)) {
@@ -283,10 +302,12 @@ export function normalizeNativeLocator(raw) {
   return Object.keys(out).length > 0 ? out : null;
 }
 
+/** @param {unknown} selector */
 export function parseLegacyNestedSelector(selector) {
   if (typeof selector !== 'string') return { frames: [], selector: null };
   const trimmed = selector.trim();
   if (!trimmed) return { frames: [], selector: null };
+  /** @type {Array<{ selector: string, route: string }>} */
   const frames = [];
   let current = trimmed;
   let guard = 0;
@@ -317,6 +338,10 @@ const PUBLIC_STRIPPED_KEYS = new Set([
   '_debugSource',
 ]);
 
+/**
+ * @param {string} value
+ * @param {string[]} [knownDirs]
+ */
 function scrubHostPathsInString(value, knownDirs = []) {
   if (typeof value !== 'string' || !value) return value;
   let out = value;
@@ -330,6 +355,9 @@ function scrubHostPathsInString(value, knownDirs = []) {
 
 /**
  * 公网评审出站递归剥离：`sourceHint`、`sourceRef`、错误堆栈与内部本机目录。
+ * @param {any} value
+ * @param {{ knownDirs?: string[] }} [options]
+ * @returns {any}
  */
 export function stripPublicAnchorFields(value, { knownDirs = [] } = {}) {
   if (value === null || value === undefined) return value;
@@ -338,6 +366,7 @@ export function stripPublicAnchorFields(value, { knownDirs = [] } = {}) {
   if (Array.isArray(value)) {
     return value.map(item => stripPublicAnchorFields(item, { knownDirs }));
   }
+  /** @type {Record<string, any>} */
   const out = {};
   for (const [key, val] of Object.entries(value)) {
     if (PUBLIC_STRIPPED_KEYS.has(key)) continue;
@@ -346,11 +375,12 @@ export function stripPublicAnchorFields(value, { knownDirs = [] } = {}) {
   return out;
 }
 
+/** @param {any} anchor */
 function disableTrailReplay(anchor) {
   if (!anchor || typeof anchor !== 'object' || Array.isArray(anchor)) return anchor;
   const cleaned = stripPublicAnchorFields(anchor);
   if (Array.isArray(cleaned.trail)) {
-    cleaned.trail = cleaned.trail.map(step => (
+    cleaned.trail = cleaned.trail.map(/** @param {any} step */ step => (
       step && typeof step === 'object' ? { ...step, replayable: false } : step
     ));
   }
@@ -360,6 +390,7 @@ function disableTrailReplay(anchor) {
 
 /**
  * 对公网写入/同步的标注强制标记 `'x-trust-domain': 'public'`、剥离 `sourceHint` / `sourceRef` 并物理禁用 `trail[].replayable`。
+ * @param {any} item
  */
 export function forcePublicAnnotationTrust(item) {
   if (!item || typeof item !== 'object' || Array.isArray(item)) return item;

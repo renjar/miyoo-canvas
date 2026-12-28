@@ -95,6 +95,7 @@ test('拦截 包名不合规、非 kebab-case 文件名、本机路径泄漏、�
       },
     },
     'packages/canvas/src/my-widget.jsx': 'export const ok = true;\n',
+    'packages/schema/src/schema-types.d.mts': 'export interface CanvasDoc {}\n',
     'packages/mcp/guide.md': '# synced guide\n',
     'packages/mcp/dist/guide.md': '# synced guide\n',
   }, dir => repoConventionViolations(dir, { checkDist: true }));

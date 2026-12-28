@@ -10,6 +10,11 @@ export const DEFAULT_SPATIAL_CELL_SIZE = 512;
 const MAX_SMI_COORD = 16383;
 const MAX_CELLS_PER_ITEM = 4096;
 
+/**
+ * @param {number} cx
+ * @param {number} cy
+ * @returns {number | string}
+ */
 function packCellKey(cx, cy) {
   if (cx >= -MAX_SMI_COORD && cx <= MAX_SMI_COORD && cy >= -MAX_SMI_COORD && cy <= MAX_SMI_COORD) {
     return ((cx + 16384) << 15) | (cy + 16384);
@@ -17,6 +22,10 @@ function packCellKey(cx, cy) {
   return `${cx}:${cy}`;
 }
 
+/**
+ * @param {any} target
+ * @param {((item: any) => any) | null} [getBounds]
+ */
 function extractBounds(target, getBounds = null) {
   const raw = typeof getBounds === 'function' ? getBounds(target) : target;
   if (!raw || typeof raw !== 'object') return null;
@@ -49,6 +58,7 @@ function extractBounds(target, getBounds = null) {
   };
 }
 
+/** @param {any} index */
 function nextQueryStamp(index) {
   let next = (index._stamp + 1) | 0;
   if (next <= 0 || next >= 0x7ffffffe) {
@@ -61,6 +71,10 @@ function nextQueryStamp(index) {
   return next;
 }
 
+/**
+ * @param {any} index
+ * @param {any} entry
+ */
 function detachEntryFromGrid(index, entry) {
   if (entry.oversized) {
     index.oversized.delete(entry);
@@ -76,6 +90,10 @@ function detachEntryFromGrid(index, entry) {
   entry.cellKeys.length = 0;
 }
 
+/**
+ * @param {any} index
+ * @param {any} entry
+ */
 function attachEntryToGrid(index, entry) {
   const cs = index.cellSize;
   const cMinX = Math.floor(entry.minX / cs);
@@ -103,6 +121,7 @@ function attachEntryToGrid(index, entry) {
   }
 }
 
+/** @param {any} excludeIds */
 function normalizeExcludeSet(excludeIds) {
   if (!excludeIds) return null;
   if (excludeIds instanceof Set) return excludeIds.size ? excludeIds : null;
@@ -110,6 +129,17 @@ function normalizeExcludeSet(excludeIds) {
   return null;
 }
 
+/**
+ * @param {number} ax
+ * @param {number} ay
+ * @param {number} bx
+ * @param {number} by
+ * @param {number} minX
+ * @param {number} minY
+ * @param {number} maxX
+ * @param {number} maxY
+ * @param {boolean} [strict]
+ */
 function segmentIntersectsBox(ax, ay, bx, by, minX, minY, maxX, maxY, strict = false) {
   let enter = 0;
   let exit = 1;
@@ -142,6 +172,8 @@ function segmentIntersectsBox(ax, ay, bx, by, minX, minY, maxX, maxY, strict = f
 
 /**
  * 构建 2D 均匀空间网格索引。
+ * @param {any} [items]
+ * @param {{ cellSize?: number, getBounds?: ((item: any) => any) | null }} [options]
  */
 export function createSpatialGridIndex(items = [], { cellSize = DEFAULT_SPATIAL_CELL_SIZE, getBounds = null } = {}) {
   const resolvedCellSize = Number.isFinite(cellSize) && cellSize > 0
@@ -172,6 +204,8 @@ export function createSpatialGridIndex(items = [], { cellSize = DEFAULT_SPATIAL_
 
 /**
  * 增量插入或更新单个空间实体（仅重挂该实体跨越的网格单元，O(1) 均摊）。
+ * @param {any} index
+ * @param {any} item
  */
 export function updateSpatialItem(index, item) {
   if (!index || !item || typeof item !== 'object') return index;
@@ -199,6 +233,7 @@ export function updateSpatialItem(index, item) {
     minY: bounds.minY,
     maxX: bounds.maxX,
     maxY: bounds.maxY,
+    /** @type {Array<number | string>} */
     cellKeys: [],
     oversized: false,
     seq: ++index._seq,
@@ -211,6 +246,8 @@ export function updateSpatialItem(index, item) {
 
 /**
  * 从空间网格索引中移除指定 ID（或实体对象）的条目，返回是否成功移除。
+ * @param {any} index
+ * @param {any} idOrItem
  */
 export function removeSpatialItem(index, idOrItem) {
   if (!index?.entries) return false;
@@ -224,6 +261,9 @@ export function removeSpatialItem(index, idOrItem) {
 
 /**
  * 查询与给定 AABB 矩形相交的所有实体（保持插入顺序确定性返回）。
+ * @param {any} index
+ * @param {any} rect
+ * @param {{ padding?: number, strict?: boolean, excludeIds?: any }} [options]
  */
 export function queryAabb(index, rect, options = {}) {
   if (!index?.cells || !rect) return [];
@@ -245,8 +285,10 @@ export function queryAabb(index, rect, options = {}) {
   const cMinY = Math.floor(minY / cs);
   const cMaxY = Math.floor(maxY / cs);
   const stamp = nextQueryStamp(index);
+  /** @type {any[]} */
   const hits = [];
 
+  /** @param {any} entry */
   const tryCollect = entry => {
     if (entry.seenStamp === stamp) return;
     entry.seenStamp = stamp;
@@ -279,6 +321,10 @@ export function queryAabb(index, rect, options = {}) {
 /**
  * 查询与线段走廊 `[p1, p2]`（半宽膨胀 `padding`）相交的所有实体。
  * 对斜向长跨距线段采用按网格行精确收窄 X 走廊带扫描，避免遍历整个对角包围盒。
+ * @param {any} index
+ * @param {any} p1
+ * @param {any} p2
+ * @param {number | { padding?: number, strict?: boolean, excludeIds?: any }} [padding]
  */
 export function querySegmentCorridor(index, p1, p2, padding = 0) {
   if (!index?.cells || !p1 || !p2) return [];
@@ -304,8 +350,10 @@ export function querySegmentCorridor(index, p1, p2, padding = 0) {
   const cMinY = Math.floor(minY / cs);
   const cMaxY = Math.floor(maxY / cs);
   const stamp = nextQueryStamp(index);
+  /** @type {any[]} */
   const hits = [];
 
+  /** @param {any} entry */
   const tryCollect = entry => {
     if (entry.seenStamp === stamp) return;
     entry.seenStamp = stamp;

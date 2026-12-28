@@ -1,0 +1,22 @@
+{
+  "extends": "../../tsconfig.node.json",
+  "compilerOptions": {
+    "composite": true,
+    "checkJs": false,
+    "rootDir": "src",
+    "outDir": "../../.artifacts/types/mcp",
+    "tsBuildInfoFile": "../../.artifacts/types/mcp/tsconfig.tsbuildinfo"
+  },
+  "include": [
+    "src/**/*.mjs",
+    "src/**/*.js",
+    "src/**/*.ts",
+    "src/**/*.mts",
+    "src/**/*.d.ts",
+    "src/**/*.d.mts"
+  ],
+  "references": [
+    { "path": "../schema" },
+    { "path": "../server" }
+  ]
+}

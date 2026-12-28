@@ -1,13 +1,28 @@
 import { isDeepStrictEqual } from 'node:util';
 
+/**
+ * @typedef {{ text: string, start: number, end: number }} JsonToken
+ * @typedef {{ start: number, end: number, text?: string, object?: boolean, entries?: Array<{ key: string | number, start: number, node: JsonNode }> }} JsonNode
+ */
+
+/**
+ * @param {string | number} key
+ * @returns {string}
+ */
 export function pointerPart(key) {
   return String(key).replaceAll('~', '~0').replaceAll('/', '~1');
 }
 
+/**
+ * @param {string} raw
+ * @returns {{ data: any, root: JsonNode, duplicates: string[] }}
+ */
 export function parseJson(raw) {
   const pattern = /\s*("(?:[^"\\\u0000-\u001f]|\\(?:["\\/bfnrt]|u[\da-fA-F]{4}))*"|-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?|true|false|null|[{}\[\]:,])/y;
+  /** @type {string[]} */
   const duplicates = [];
   let offset = 0;
+  /** @type {JsonToken | null | undefined} */
   let token;
 
   function next() {
@@ -21,6 +36,10 @@ export function parseJson(raw) {
     if (token) offset = token.end;
   }
 
+  /**
+   * @param {string} [expected]
+   * @returns {JsonToken}
+   */
   function take(expected) {
     if (!token || (expected !== undefined && token.text !== expected)) {
       throw new SyntaxError('JSON 语法错误');
@@ -30,6 +49,10 @@ export function parseJson(raw) {
     return value;
   }
 
+  /**
+   * @param {string} at
+   * @returns {JsonNode}
+   */
   function scan(at) {
     const first = take();
     if (first.text !== '{' && first.text !== '[') {
@@ -39,10 +62,12 @@ export function parseJson(raw) {
     const object = first.text === '{';
     const closing = object ? '}' : ']';
     const seen = new Set();
+    /** @type {Array<{ key: string | number, start: number, node: JsonNode }>} */
     const entries = [];
     if (token?.text !== closing) {
       do {
-        const start = token?.start;
+        const start = /** @type {number} */ (token?.start);
+        /** @type {string | number} */
         let key = entries.length;
         if (object) {
           const name = take();
@@ -67,7 +92,12 @@ export function parseJson(raw) {
   return { data, root, duplicates };
 }
 
+/**
+ * @param {any[]} items
+ * @returns {Map<string, number> | null}
+ */
 function positionsById(items) {
+  /** @type {Map<string, number>} */
   const positions = new Map();
   for (const [index, item] of items.entries()) {
     if (!item || typeof item !== 'object' || Array.isArray(item) ||
@@ -77,7 +107,15 @@ function positionsById(items) {
   return positions;
 }
 
+/**
+ * @param {string} raw
+ * @param {{ data: any, root: JsonNode }} parsed
+ * @param {any} next
+ * @param {any} [intended]
+ * @returns {string}
+ */
 export function updateJson(raw, { data, root }, next, intended) {
+  /** @param {number} start */
   function lineIndent(start) {
     const lineBreak = raw.lastIndexOf('\n', start - 1);
     const indent = raw.slice(lineBreak + 1, start);
@@ -87,11 +125,20 @@ export function updateJson(raw, { data, root }, next, intended) {
   const fileIndent = root.entries?.map(entry => lineIndent(entry.start)).find(Boolean) ?? '  ';
   const lineBreak = raw.includes('\r\n') ? '\r\n' : '\n';
 
+  /**
+   * @param {JsonNode} node
+   * @param {any} before
+   * @param {any} after
+   * @param {any} input
+   * @param {number} depth
+   * @returns {string}
+   */
   function render(node, before, after, input, depth) {
     // 原始 JSON 数字可超出 JS 数值范围，序列化会把无穷值变为 null、把 -0 变为 0。
     if (isDeepStrictEqual(before, after) || (typeof before === 'number' && Object.is(before, input))) {
       return raw.slice(node.start, node.end);
     }
+    /** @param {any} value */
     const indented = value => JSON.stringify(value, null, 2).replaceAll('\n', '\n' + '  '.repeat(depth));
     const afterObject = after !== null && typeof after === 'object' && !Array.isArray(after);
     if (!node.entries || (node.object ? !afterObject : !Array.isArray(after))) return indented(after);
@@ -106,15 +153,17 @@ export function updateJson(raw, { data, root }, next, intended) {
       return node.object ? '{}' : '[]';
     }
 
-    const arrayParentIndent = node.object ? undefined : lineIndent(node.end - 1) ?? fileIndent.repeat(depth);
+    const arrayParentIndent = node.object ? /** @type {any} */ (undefined) : lineIndent(node.end - 1) ?? fileIndent.repeat(depth);
     const arrayChildIndent = node.object ? undefined : entries.map(entry => lineIndent(entry.start)).find(indent => indent !== undefined);
     const arrayIndentUnit = arrayChildIndent?.startsWith(arrayParentIndent)
       ? arrayChildIndent.slice(arrayParentIndent.length) || fileIndent : fileIndent;
     const childIndent = node.object ? '\n' + '  '.repeat(depth + 1)
       : lineBreak + (arrayChildIndent ?? arrayParentIndent + arrayIndentUnit);
     let result = raw[node.start];
+    /** @type {any} */
     let previous = -1;
     for (const [index, key] of keys.entries()) {
+      /** @type {any} */
       const position = identities ? identities.get(after[key].id) : addresses.get(key);
       const entry = entries[position];
       if (identities && entry) {

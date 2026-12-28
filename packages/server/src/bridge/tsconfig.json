@@ -1,0 +1,20 @@
+{
+  "extends": "../../../../tsconfig.browser.json",
+  "compilerOptions": {
+    "composite": true,
+    "checkJs": false,
+    "alwaysStrict": false,
+    "rootDir": ".",
+    "outDir": "../../../../.artifacts/types/server-bridge",
+    "tsBuildInfoFile": "../../../../.artifacts/types/server-bridge/tsconfig.tsbuildinfo"
+  },
+  "include": [
+    "./**/*.js",
+    "./**/*.mjs",
+    "./**/*.ts",
+    "./**/*.d.ts"
+  ],
+  "references": [
+    { "path": "../../../schema" }
+  ]
+}

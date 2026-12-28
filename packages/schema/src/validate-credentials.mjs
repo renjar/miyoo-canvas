@@ -35,6 +35,10 @@ const repoCredentialValuePatterns = [
 const basicAuthTokenPattern = /(?:^|[\s;,"'])basic\s+([A-Za-z0-9+/]{4,}={0,2})(?=$|[\s;,"'])/gi;
 const sensitiveQueryParamPattern = /[?&#]([A-Za-z0-9_.-]{1,64})=(?!\[REDACTED\](?:$|[&#\s,"']))/g;
 
+/**
+ * @param {unknown} token
+ * @returns {boolean}
+ */
 export function isBasicAuthBase64(token) {
   if (typeof token !== 'string' || token.length < 4 || token.length % 4 !== 0) return false;
   if (!/^[A-Za-z0-9+/]+={0,2}$/.test(token)) return false;
@@ -43,6 +47,11 @@ export function isBasicAuthBase64(token) {
   return /^[^\x00-\x1f\x7f:]+:[^\x00-\x1f\x7f]*$/.test(decoded);
 }
 
+/**
+ * @param {unknown} key
+ * @param {{ allowHeadersKey?: boolean }} [options]
+ * @returns {boolean}
+ */
 export function isRepoCredentialKey(key, { allowHeadersKey = false } = {}) {
   if (typeof key !== 'string' || !key) return false;
   const lower = key.toLowerCase();
@@ -61,6 +70,10 @@ export function isRepoCredentialKey(key, { allowHeadersKey = false } = {}) {
   return false;
 }
 
+/**
+ * @param {unknown} value
+ * @returns {boolean}
+ */
 export function hasRepoCredentialValue(value) {
   if (typeof value !== 'string' || !value) return false;
   if (repoCredentialValuePatterns.some(pattern => pattern.test(value))) return true;
@@ -76,14 +89,23 @@ export function hasRepoCredentialValue(value) {
   return false;
 }
 
+/** @param {unknown} value */
 function isRedactedOrEmptyValue(value) {
   if (value === null || value === undefined || value === '') return true;
   if (typeof value === 'string') return value.trim() === '[REDACTED]';
   return false;
 }
 
+/**
+ * @param {unknown} value
+ * @param {string} [at]
+ * @param {{ allowRedactedValue?: boolean, allowHeadersKey?: boolean }} [options]
+ * @returns {Array<{ path: string, code: string, message: string }>}
+ */
 export function findRepoCredentials(value, at = '', { allowRedactedValue = false, allowHeadersKey = false } = {}) {
+  /** @type {Array<{ path: string, code: string, message: string }>} */
   const hits = [];
+  /** @param {unknown} node @param {string} pointer */
   const walk = (node, pointer) => {
     if (typeof node === 'string') {
       if (hasRepoCredentialValue(node)) {
@@ -119,12 +141,22 @@ export function findRepoCredentials(value, at = '', { allowRedactedValue = false
   return hits;
 }
 
+/**
+ * @param {unknown} value
+ * @param {string} at
+ * @param {(path: string, code: string, message: string) => void} error
+ */
 export function checkRepoCredentials(value, at, error) {
   for (const hit of findRepoCredentials(value, at)) {
     error(hit.path, hit.code, hit.message);
   }
 }
 
+/**
+ * @param {unknown} value
+ * @param {string} at
+ * @param {(path: string, code: string, message: string) => void} error
+ */
 export function checkBindingSecurity(value, at, error) {
   if (Array.isArray(value)) {
     value.forEach((item, index) => checkBindingSecurity(item, at + '/' + index, error));
@@ -140,6 +172,10 @@ export function checkBindingSecurity(value, at, error) {
   }
 }
 
+/**
+ * @param {Record<string, any> | undefined} identities
+ * @param {(path: string, code: string, message: string) => void} error
+ */
 export function checkProfileIdentities(identities, error) {
   if (!identities || typeof identities !== 'object') return;
   for (const [identityId, cred] of Object.entries(identities)) {

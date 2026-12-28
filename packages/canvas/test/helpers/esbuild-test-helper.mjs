@@ -38,7 +38,7 @@ export function createNodeBundlePlugin({ shimReactDom = false } = {}) {
  */
 export async function buildAndStop(options) {
   try {
-    return await build(options);
+    return await build({ tsconfigRaw: '{}', ...options });
   } finally {
     await stop();
   }

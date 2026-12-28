@@ -18,6 +18,10 @@ export const SERVICE_ID_PATTERN = /^(?!xn-)[a-z0-9]+(?:-[a-z0-9]+)*$/;
 export const RESERVED_SERVICE_IDS = Object.freeze(new Set(['canvas', 'www', 'api', 'miyoo']));
 export const SLUG_PATTERN = /^(?!xn-)(?!.*--)[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
+/**
+ * @param {string} input
+ * @param {number} seed
+ */
 function fnv1a32(input, seed) {
   let hash = seed >>> 0;
   for (let i = 0; i < input.length; i++) {
@@ -27,18 +31,21 @@ function fnv1a32(input, seed) {
   return hash;
 }
 
+/** @param {string} input */
 function stableHash10(input) {
   const hi = fnv1a32(input, 0x811c9dc5).toString(16).padStart(8, '0');
   const lo = fnv1a32('miyoo:' + input, 0x9e3779b1).toString(16).padStart(8, '0');
   return (hi + lo).slice(0, 10);
 }
 
+/** @param {string} input */
 function stableHash12(input) {
   const hi = fnv1a32('miyoo-flat:' + input, 0x811c9dc5).toString(16).padStart(8, '0');
   const lo = fnv1a32('miyoo-board:' + input, 0x9e3779b1).toString(16).padStart(8, '0');
   return (hi + lo).slice(0, 12);
 }
 
+/** @param {unknown} value */
 export function validServiceId(value) {
   return typeof value === 'string' &&
     value.length >= 2 &&
@@ -48,6 +55,7 @@ export function validServiceId(value) {
     !RESERVED_SERVICE_IDS.has(value);
 }
 
+/** @param {unknown} value */
 export function validFlatSlug(value) {
   return typeof value === 'string' &&
     value.length >= 2 &&
@@ -57,6 +65,8 @@ export function validFlatSlug(value) {
 
 /**
  * 构造公网单层服务代理子域标签：`p--<service>--<slug>`（长度 <= 59 <= 63，双向可逆）。
+ * @param {unknown} serviceId
+ * @param {unknown} slug
  */
 export function flatServiceSubdomainLabel(serviceId, slug) {
   if (!validServiceId(serviceId) || !validFlatSlug(slug)) return null;
@@ -66,6 +76,7 @@ export function flatServiceSubdomainLabel(serviceId, slug) {
 
 /**
  * 反向解析 `p--<service>--<slug>` 单层服务子域标签，非法返回 null。
+ * @param {unknown} label
  */
 export function parseFlatServiceSubdomainLabel(label) {
   if (typeof label !== 'string' || label.length > 63 || !label.startsWith(FLAT_SERVICE_SUBDOMAIN_PREFIX)) {
@@ -81,6 +92,9 @@ export function parseFlatServiceSubdomainLabel(label) {
 
 /**
  * 构造公网单层画板隔离代理子域标签：`b--<hash12>`（15 字符，确定性映射）。
+ * @param {unknown} serviceId
+ * @param {unknown} slug
+ * @param {unknown} boardId
  */
 export function flatBoardSubdomainLabel(serviceId, slug, boardId) {
   const serviceLabel = flatServiceSubdomainLabel(serviceId, slug);
@@ -88,6 +102,7 @@ export function flatBoardSubdomainLabel(serviceId, slug, boardId) {
   return `${BOARD_SUBDOMAIN_PREFIX}${stableHash12(`${serviceLabel}\0${boardId}`)}`;
 }
 
+/** @param {unknown} label */
 export function isFlatBoardSubdomainLabel(label) {
   return typeof label === 'string' && FLAT_BOARD_LABEL_PATTERN.test(label);
 }
@@ -96,6 +111,7 @@ export function isFlatBoardSubdomainLabel(label) {
  * 将画板 ID 映射为确定、无碰撞且符合 DNS 标签规范的 `b--` 前缀子域标签（<= 63 字符）。
  * - 常规单连字符 ID（无 `_` / `--`，长度 <= 59）直出 `b--<id>`；
  * - 含 `_` / `--` 或超长 ID 输出 `b--<normalizedPrefix>--<hash10>`，与常规分支互不碰撞。
+ * @param {unknown} boardId
  */
 export function boardSubdomainLabel(boardId) {
   if (typeof boardId !== 'string' || !BOARD_ID_PATTERN.test(boardId)) {
@@ -115,6 +131,7 @@ export function boardSubdomainLabel(boardId) {
   return `${BOARD_SUBDOMAIN_PREFIX}${prefix}--${hash}`;
 }
 
+/** @param {unknown} label */
 export function isBoardSubdomainLabel(label) {
   return typeof label === 'string' &&
     label.length >= 5 &&
@@ -128,6 +145,8 @@ export function isBoardSubdomainLabel(label) {
  * - 若基础代理 origin 为单层扁平服务子域（`p--<service>--<slug>.<baseDomain>`），
  *   则替换为单层画板隔离标签 `b--<hash12>.<baseDomain>`，确保仅需单层通配符证书 `*.<baseDomain>`。
  * - 否则沿用本机多级子域格式 `b--<boardKey>.<baseHost>`。
+ * @param {unknown} baseProxyOrigin
+ * @param {unknown} boardId
  */
 export function buildBoardProxyOrigin(baseProxyOrigin, boardId) {
   if (typeof boardId !== 'string' || !BOARD_ID_PATTERN.test(boardId)) return null;
@@ -152,11 +171,13 @@ export function buildBoardProxyOrigin(baseProxyOrigin, boardId) {
   return `${parsed.protocol}//${label}.${parsed.hostname}${portPart}`;
 }
 
+/** @param {any} board */
 export function effectiveBoardIdentityId(board) {
   const raw = board?.data?.identity;
   return typeof raw === 'string' && raw.trim() ? raw.trim() : null;
 }
 
+/** @param {any} board */
 export function effectiveBoardMockId(board) {
   const raw = board?.data?.mock;
   return typeof raw === 'string' && raw.trim() ? raw.trim() : null;
@@ -164,6 +185,7 @@ export function effectiveBoardMockId(board) {
 
 /**
  * 未配置身份与模拟方案的画板保持既有服务级代理域名，确保零回归。
+ * @param {any} board
  */
 export function boardNeedsIsolatedSubdomain(board) {
   return Boolean(effectiveBoardIdentityId(board) || effectiveBoardMockId(board));

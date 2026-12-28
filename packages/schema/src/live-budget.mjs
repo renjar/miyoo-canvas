@@ -11,6 +11,7 @@ export const ISOLATED_SUBDOMAIN_BUDGET_WEIGHT = 1.8;
 
 /**
  * 判断画板来源是否使用独立隔离 `b--` 子域（用于 OOPIF 内存预算 1.8x 折算）。
+ * @param {any} source
  */
 export function isIsolatedSubdomainSource(source) {
   if (!source || typeof source !== 'object') return false;
@@ -25,6 +26,12 @@ export function isIsolatedSubdomainSource(source) {
   }
 }
 
+/**
+ * @param {any} board
+ * @param {Map<string, any>} services
+ * @param {any} [previews]
+ * @param {any} [scenarios]
+ */
 export function liveSource(board, services, previews = [], scenarios = null) {
   const source = board?.source;
   if (!source || (source.kind !== 'url' && source.kind !== 'miniapp')) return null;
@@ -38,7 +45,7 @@ export function liveSource(board, services, previews = [], scenarios = null) {
     if (!service.proxy) return { offline: true, previewId };
     const previewList = Array.isArray(previews) ? previews : [...(previews?.values?.() ?? [])];
     const now = Date.now();
-    const preview = previewList.find(item =>
+    const preview = previewList.find(/** @param {any} item */ item =>
       item.previewId === previewId && item.serviceId === source.service && (!item.expiresAt || item.expiresAt > now));
     if (!preview) return { offline: true, previewId };
     origin = preview.proxyOrigin;
@@ -58,10 +65,10 @@ export function liveSource(board, services, previews = [], scenarios = null) {
   let configHash = service.configHash;
   if (service.proxy && (identityId || mockId)) {
     const identityHash = identityId
-      ? (scenarios?.identities?.find(item => item.id === identityId)?.configHash ?? '')
+      ? (scenarios?.identities?.find(/** @param {any} item */ item => item.id === identityId)?.configHash ?? '')
       : '';
     const mockHash = mockId
-      ? (scenarios?.mocks?.find(item => item.id === mockId)?.configHash ?? '')
+      ? (scenarios?.mocks?.find(/** @param {any} item */ item => item.id === mockId)?.configHash ?? '')
       : '';
     configHash = [service.configHash ?? '', identityId ?? '', identityHash, mockId ?? '', mockHash].join('|');
   }
@@ -87,27 +94,43 @@ export const snapshotLiveZoom = 0.40;
 export const snapshotLiveZoomExit = 0.38;
 export const snapshotLiveZoomEnter = 0.42;
 
+/**
+ * @param {boolean | null | undefined} wasOverview
+ * @param {number} zoom
+ */
 export function nextOverviewState(wasOverview, zoom) {
   if (wasOverview === undefined || wasOverview === null) return zoom < liveZoom;
   return wasOverview ? zoom < liveZoomEnter : zoom < liveZoomExit;
 }
 
+/**
+ * @param {boolean | null | undefined} wasOverview
+ * @param {number} zoom
+ */
 export function nextSnapshotOverviewState(wasOverview, zoom) {
   if (wasOverview === undefined || wasOverview === null) return zoom < snapshotLiveZoom;
   return wasOverview ? zoom < snapshotLiveZoomEnter : zoom < snapshotLiveZoomExit;
 }
 
+/**
+ * @param {{ deviceMemory?: number }} [env]
+ * @param {any} [policy]
+ */
 export function capacity({ deviceMemory } = {}, policy) {
   let tier = 22;
-  if (Number.isFinite(deviceMemory) && deviceMemory > 0) {
-    if (deviceMemory <= 4) tier = 10;
-    else if (deviceMemory <= 8) tier = 16;
+  if (Number.isFinite(deviceMemory) && /** @type {number} */ (deviceMemory) > 0) {
+    if (/** @type {number} */ (deviceMemory) <= 4) tier = 10;
+    else if (/** @type {number} */ (deviceMemory) <= 8) tier = 16;
     else tier = 22;
   }
   const maxPolicy = Number.isFinite(policy?.maxFrames) ? Math.max(0, policy.maxFrames) : Infinity;
   return Math.min(tier, maxPolicy);
 }
 
+/**
+ * @param {any} source
+ * @param {any} [board]
+ */
 export function boardSourceSignature(source, board = null) {
   if (!source) return '';
   const device = board?.device;
@@ -128,12 +151,24 @@ export function boardSourceSignature(source, board = null) {
   ].join('\0');
 }
 
+/** @param {any} input */
 function toIdPredicate(input) {
-  if (typeof input === 'function') return id => Boolean(input(id));
-  if (input instanceof Set) return id => input.has(id);
+  if (typeof input === 'function') return /** @param {string} id */ id => Boolean(input(id));
+  if (input instanceof Set) return /** @param {string} id */ id => input.has(id);
   return null;
 }
 
+/**
+ * @param {any[]} boards
+ * @param {any} sources
+ * @param {any} viewport
+ * @param {any} camera
+ * @param {string | null | undefined} selected
+ * @param {any} budget
+ * @param {any} previous
+ * @param {any} [priority]
+ * @param {any} [plan]
+ */
 export function liveFrames(boards, sources, viewport, camera, selected, budget, previous, priority = viewport, plan) {
   const { areaRatio, maxFrames } = budget;
   const displays = new Map();
@@ -232,6 +267,7 @@ export function liveFrames(boards, sources, viewport, camera, selected, budget, 
   if (plan) {
     // 当前激活场景视口画板优先于后台停泊；超限淘汰时优先休眠已有持久化快照的最老后台画板。
     const center = candidates.filter(item => item.live).sort((a, b) => a.distance - b.distance)[0];
+    /** @param {any} item */
     const tierOf = item => {
       if (item.selected) return 4;
       if (item === center) return 3;

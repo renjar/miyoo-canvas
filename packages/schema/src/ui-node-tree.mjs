@@ -26,6 +26,7 @@ export { SUPPORTED_SOURCE_REF_EXTENSIONS };
 export const UI_NODE_TREE_VERSION = 1;
 export const DEFAULT_UI_TREE_CELL_SIZE = 64;
 
+/** @type {Set<string>} */
 const SURFACE_UNIT_SET = new Set(SURFACE_UNITS);
 const MAX_SMI_COORD = 16383;
 const MAX_CELLS_PER_NODE = 64;
@@ -37,6 +38,11 @@ const FULL_WIDTH_WRAPPER_ROLES = new Set([
   'container', 'view', 'div', 'section', 'header', 'nav', 'navbar', 'navigation-bar',
 ]);
 
+/**
+ * @param {number} cx
+ * @param {number} cy
+ * @returns {number | string}
+ */
 function packCellKey(cx, cy) {
   if (cx >= -MAX_SMI_COORD && cx <= MAX_SMI_COORD && cy >= -MAX_SMI_COORD && cy <= MAX_SMI_COORD) {
     return ((cx + 16384) << 15) | (cy + 16384);
@@ -44,6 +50,7 @@ function packCellKey(cx, cy) {
   return `${cx}:${cy}`;
 }
 
+/** @param {any} raw */
 function normalizeStyleTokens(raw) {
   if (!raw) return {};
   if (Array.isArray(raw)) {
@@ -53,6 +60,7 @@ function normalizeStyleTokens(raw) {
       .slice(0, 64);
   }
   if (typeof raw !== 'object') return {};
+  /** @type {Record<string, string | number | boolean>} */
   const out = {};
   let count = 0;
   for (const [k, v] of Object.entries(raw)) {
@@ -66,6 +74,7 @@ function normalizeStyleTokens(raw) {
   return out;
 }
 
+/** @param {any} raw */
 function normalizeBounds(raw) {
   const box = raw && typeof raw === 'object' ? raw : null;
   if (!box) return { x: 0, y: 0, w: 0, h: 0, valid: false };
@@ -87,6 +96,8 @@ function normalizeBounds(raw) {
 
 /**
  * 归一化单个 `UiNode` 控件节点。
+ * @param {any} raw
+ * @param {{ defaultUnit?: string, parentId?: string | null, depth?: number, order?: number }} [options]
  */
 export function normalizeUiNode(raw, { defaultUnit = 'px', parentId = null, depth = 0, order = 0 } = {}) {
   const src = raw && typeof raw === 'object' ? raw : {};
@@ -132,6 +143,12 @@ export function normalizeUiNode(raw, { defaultUnit = 'px', parentId = null, dept
   };
 }
 
+/**
+ * @param {any} rawTree
+ * @param {any} wrapper
+ * @param {boolean} isArrayInput
+ * @param {boolean} isDirectRootNode
+ */
 function inferFirstNodeUnit(rawTree, wrapper, isArrayInput, isDirectRootNode) {
   const sample = isArrayInput
     ? rawTree[0]
@@ -144,6 +161,8 @@ function inferFirstNodeUnit(rawTree, wrapper, isArrayInput, isDirectRootNode) {
 
 /**
  * 归一化跨端 `UiNodeTree`（兼容 `{ nodes: [...] }` 平铺数组、`{ root: { children } }` 嵌套树、直接根节点或节点数组）。
+ * @param {any} rawTree
+ * @param {any} [options]
  */
 export function normalizeUiNodeTree(rawTree, options = {}) {
   const isArrayInput = Array.isArray(rawTree);
@@ -181,10 +200,16 @@ export function normalizeUiNodeTree(rawTree, options = {}) {
       }
     : (designWidth ? { w: DEFAULT_LOGICAL_VIEWPORT_WIDTH, h: 812, designWidth } : null);
 
+  /** @type {any[]} */
   const nodes = [];
   const childCountById = new Map();
   let orderSeq = 0;
 
+  /**
+   * @param {any} rawNode
+   * @param {string | null} parentId
+   * @param {number} depth
+   */
   const walkNested = (rawNode, parentId, depth) => {
     if (!rawNode || typeof rawNode !== 'object') return;
     const normalized = normalizeUiNode(rawNode, { defaultUnit: unit, parentId, depth, order: orderSeq++ });
@@ -218,6 +243,10 @@ export function normalizeUiNodeTree(rawTree, options = {}) {
       }
     }
     const depthCache = new Map();
+    /**
+     * @param {any} node
+     * @returns {number}
+     */
     const computeDepth = node => {
       if (depthCache.has(node.nodeId)) return depthCache.get(node.nodeId);
       depthCache.set(node.nodeId, 0); // 防环守卫
@@ -246,6 +275,8 @@ export function normalizeUiNodeTree(rawTree, options = {}) {
 
 /**
  * 校验跨端 `UiNodeTree` 结构合法性（ID 唯一性、父子引用环检测、几何尺寸非负与单位有效性）。
+ * @param {any} rawTree
+ * @param {any} [options]
  */
 export function validateUiNodeTree(rawTree, options = {}) {
   const errors = [];
@@ -264,7 +295,7 @@ export function validateUiNodeTree(rawTree, options = {}) {
     ? rawTree
     : (Array.isArray(rawTree.nodes) ? rawTree.nodes : []);
   const seenIds = new Set();
-  rawList.forEach((item, idx) => {
+  rawList.forEach(/** @param {any} item @param {number} idx */ (item, idx) => {
     const at = `/nodes/${idx}`;
     if (!item || typeof item !== 'object') {
       errors.push({ path: at, code: 'UI_NODE_INVALID', message: '控件节点必须是对象' });
@@ -289,7 +320,7 @@ export function validateUiNodeTree(rawTree, options = {}) {
 
   if (rawList.length > 0 && seenIds.size > 0) {
     const parentMap = new Map();
-    rawList.forEach((item, idx) => {
+    rawList.forEach(/** @param {any} item @param {number} idx */ (item, idx) => {
       const id = typeof (item?.nodeId ?? item?.id) === 'string' ? String(item.nodeId ?? item.id).trim() : '';
       const pid = typeof item?.parentId === 'string' ? item.parentId.trim() : '';
       if (!pid) return;
@@ -317,10 +348,20 @@ export function validateUiNodeTree(rawTree, options = {}) {
   return { valid: errors.length === 0, errors, tree };
 }
 
+/**
+ * @param {{ area: number, depth: number, order: number }} a
+ * @param {{ area: number, depth: number, order: number }} b
+ */
 function compareHitCandidates(a, b) {
   return (a.area - b.area) || (b.depth - a.depth) || (b.order - a.order);
 }
 
+/**
+ * @param {{ x: number, y: number, w: number, h: number }} bounds
+ * @param {string} fromUnit
+ * @param {string} toUnit
+ * @param {any} viewport
+ */
 function convertNodeBounds(bounds, fromUnit, toUnit, viewport) {
   if (fromUnit === toUnit) return bounds;
   return {
@@ -333,6 +374,8 @@ function convertNodeBounds(bounds, fromUnit, toUnit, viewport) {
 
 /**
  * 为 `UiNodeTree` 构建均匀空间网格加速索引（每个网格桶按 `最小面积 -> 最深层级 -> 后绘制顺序` 预排序）。
+ * @param {any} tree
+ * @param {{ cellSize?: number, unit?: string | null, viewport?: any, includeHidden?: boolean }} [options]
  */
 export function createUiTreeSpatialIndex(tree, { cellSize = DEFAULT_UI_TREE_CELL_SIZE, unit = null, viewport = null, includeHidden = false } = {}) {
   const normalized = tree?.__isNormalizedUiNodeTree ? tree : normalizeUiNodeTree(tree, { viewport });
@@ -402,6 +445,10 @@ export function createUiTreeSpatialIndex(tree, { cellSize = DEFAULT_UI_TREE_CELL
 
 /**
  * 在 `UiNodeTree` 空间网格索引上执行点命中检测（零分配查找，返回最小面积 / 最深命中节点）。
+ * @param {any} indexOrTree
+ * @param {number} x
+ * @param {number} y
+ * @param {any} [options]
  */
 export function hitTestUiNodeTree(indexOrTree, x, y, options = undefined) {
   const qxRaw = Number(x);
@@ -450,6 +497,8 @@ export function hitTestUiNodeTree(indexOrTree, x, y, options = undefined) {
 
 /**
  * 解析小程序右上角胶囊禁区在逻辑 `px` 空间下的矩形 `{ x, y, w, h }`。
+ * @param {any} capsuleRect
+ * @param {any} [viewport]
  */
 export function resolveCapsuleRect(capsuleRect, viewport = null) {
   const vw = Number.isFinite(viewport?.w ?? viewport?.width) && (viewport?.w ?? viewport?.width) > 0
@@ -474,6 +523,7 @@ export function resolveCapsuleRect(capsuleRect, viewport = null) {
 
   if (capsuleRect.enabled === false) return null;
   const cUnit = typeof capsuleRect.unit === 'string' && SURFACE_UNIT_SET.has(capsuleRect.unit) ? capsuleRect.unit : 'px';
+  /** @param {any} val */
   const toPx = val => convertSurfaceUnit(val, cUnit, 'px', vp);
 
   const w = toPx(capsuleRect.w ?? capsuleRect.width ?? DEFAULT_MINIAPP_CAPSULE.width);
@@ -487,6 +537,9 @@ export function resolveCapsuleRect(capsuleRect, viewport = null) {
 
 /**
  * 检测小程序右上角胶囊安全区（默认 `87x32`）与控件树中可交互元素或局部节点的几何碰撞。
+ * @param {any} tree
+ * @param {any} [capsuleRect]
+ * @param {{ viewport?: any, includeContainers?: boolean }} [options]
  */
 export function detectCapsuleCollisions(tree, capsuleRect = null, { viewport = null, includeContainers = false } = {}) {
   const normalized = tree?.__isNormalizedUiNodeTree ? tree : normalizeUiNodeTree(tree, { surfaceKind: 'miniapp', viewport });

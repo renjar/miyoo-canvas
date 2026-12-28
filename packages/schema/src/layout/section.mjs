@@ -73,10 +73,13 @@ export {
   unionRects,
 };
 
+/** @param {unknown} value */
 const finite = value => typeof value === 'number' && Number.isFinite(value);
 
 /**
  * 获取 Section 所属父场景的世界坐标原点；顶层 Section 返回 `{ x: 0, y: 0 }`。
+ * @param {any} model
+ * @param {any} section
  */
 export function sectionParentOrigin(model, section) {
   if (!section?.parent) return { x: 0, y: 0 };
@@ -89,6 +92,7 @@ export function sectionParentOrigin(model, section) {
 
 /**
  * 判断 layout.nodes 条目是否已具备显式 `{ x, y, w, h }` 尺寸。
+ * @param {any} placed
  */
 export function hasExplicitSectionSize(placed) {
   return Boolean(placed && finite(placed.x) && finite(placed.y) && finite(placed.w) && placed.w > 0 && finite(placed.h) && placed.h > 0);
@@ -96,6 +100,7 @@ export function hasExplicitSectionSize(placed) {
 
 /**
  * 提取 layout 节点完整矩形 `{ x, y, w?, h? }`；无效返回 null。
+ * @param {any} node
  */
 export function nodeRectOf(node) {
   if (!node || !finite(node.x) || !finite(node.y)) return null;
@@ -111,6 +116,9 @@ export function nodeRectOf(node) {
  * 计算 Section 的世界坐标渲染矩形 `frame`。
  * - 显式 Section：以 `placed` 为基底，若子画板超出则向外并集扩展。
  * - 旧版 Section（缺节点或缺 `w/h`）：有子画板时按子画板包围盒加内边距；空分组按默认最小尺寸兜底。
+ * @param {any} group
+ * @param {any[]} boards
+ * @param {any} placed
  */
 export function computeSectionFrame(group, boards, placed) {
   const explicit = hasExplicitSectionSize(placed);
@@ -118,7 +126,7 @@ export function computeSectionFrame(group, boards, placed) {
   const empty = !content;
   if (explicit) {
     const base = { x: placed.x, y: placed.y, w: placed.w, h: placed.h };
-    const merged = content ? unionRects(base, content) : base;
+    const merged = /** @type {{ x: number, y: number, w: number, h: number }} */ (content ? unionRects(base, content) : base);
     return { ...merged, empty, explicit: true };
   }
   if (content) {
@@ -136,6 +144,9 @@ export function computeSectionFrame(group, boards, placed) {
 
 /**
  * 解析容器在自身局部坐标系下的内容区边界（供落位与换行共享）。
+ * @param {any} placed
+ * @param {any} [frame]
+ * @param {{ origin?: any, siblings?: any }} [options]
  */
 export function resolveContainerPlacementBox(placed, frame = null, { origin = null, siblings = null } = {}) {
   if (hasExplicitSectionSize(placed)) {
@@ -193,6 +204,8 @@ export function resolveContainerPlacementBox(placed, frame = null, { origin = nu
 
 /**
  * 判断两个矩形几何是否完全一致。
+ * @param {any} a
+ * @param {any} b
  */
 export function sameRect(a, b) {
   return Boolean(a && b && a.x === b.x && a.y === b.y && a.w === b.w && a.h === b.h);
@@ -201,6 +214,7 @@ export function sameRect(a, b) {
 /**
  * 计算将一个 Section 更新到目标世界矩形 `nextFrame`（且直接子节点保持各自目标世界坐标）所需的
  * `layout.nodes` 变更条目列表 `[{ id, before, after }]`。
+ * @param {{ section: any, nextFrame: any, directChildren?: any[], existingNodes?: Record<string, any>, shiftChildrenBy?: { x: number, y: number }, alwaysIncludeIds?: any, parentOrigin?: { x: number, y: number } }} params
  */
 export function planSectionLayoutNodes({
   section,
@@ -211,6 +225,7 @@ export function planSectionLayoutNodes({
   alwaysIncludeIds = null,
   parentOrigin = { x: 0, y: 0 },
 }) {
+  /** @type {Array<{ id: string, before: any, after: any }>} */
   const items = [];
   const oldNode = existingNodes[section.id];
   const beforeSection = nodeRectOf(oldNode);
@@ -266,10 +281,15 @@ export function planSectionLayoutNodes({
 
 /**
  * 批量将旧版 layout.json（缺少 Section 节点或缺少 `w / h`）平滑迁移为显式 Section 节点与相对子坐标。
+ * @param {any} canvas
+ * @param {any} layout
+ * @param {any} model
  */
 export function migrateLegacySections(canvas, layout, model) {
   const existingNodes = layout?.nodes ?? {};
+  /** @type {Record<string, any>} */
   const nodesPatch = {};
+  /** @type {Record<string, any>} */
   const beforePatch = {};
   const migratedIds = [];
 
@@ -296,6 +316,8 @@ export function migrateLegacySections(canvas, layout, model) {
 
 /**
  * 收集归属指定 Section（`parent === sectionId`）的直接子节点（画板与页面），含世界坐标。
+ * @param {any} model
+ * @param {string} sectionId
  */
 export function collectDirectChildren(model, sectionId) {
   const list = [];
@@ -310,6 +332,9 @@ export function collectDirectChildren(model, sectionId) {
 
 /**
  * 收集指定 Section 内全部后代画板（含经 page 间接归属的画板），支持按 `overrides` 替换移动/缩放后的画板几何。
+ * @param {any} model
+ * @param {string} sectionId
+ * @param {any} [overrides]
  */
 export function collectSectionBoards(model, sectionId, overrides = null) {
   const list = [];
@@ -324,6 +349,7 @@ export function collectSectionBoards(model, sectionId, overrides = null) {
 
 /**
  * 根据子画板的新位置计算显式 Section 是否需要自动外扩。
+ * @param {{ section: any, model: any, existingNodes?: Record<string, any>, boardOverrides?: any }} params
  */
 export function computeSectionExpandItems({ section, model, existingNodes = {}, boardOverrides = null }) {
   if (!section || !hasExplicitSectionSize(existingNodes[section.id])) return null;
@@ -358,6 +384,10 @@ export function computeSectionExpandItems({ section, model, existingNodes = {}, 
 
 /**
  * 通用 8 向（n/s/e/w 四边 + nw/ne/sw/se 四角）矩形缩放计算。
+ * @param {{ x: number, y: number, w: number, h: number }} origin
+ * @param {string} handle
+ * @param {{ x: number, y: number }} delta
+ * @param {{ minW?: number, minH?: number, maxW?: number, maxH?: number, minBounds?: any, grid?: number, snap?: boolean }} [options]
  */
 export function resizeRect(
   origin,
@@ -365,6 +395,7 @@ export function resizeRect(
   delta,
   { minW = 24, minH = 24, maxW = Infinity, maxH = Infinity, minBounds = null, grid = 4, snap = true } = {},
 ) {
+  /** @param {number} value */
   const align = value => (snap ? Math.round(value / grid) * grid : Math.round(value));
   const dx = align(delta.x);
   const dy = align(delta.y);
@@ -410,6 +441,11 @@ export function resizeRect(
 
 /**
  * 根据拖拽边角手柄与世界坐标位移计算 Section 缩放后的矩形。
+ * @param {{ x: number, y: number, w: number, h: number }} origin
+ * @param {string} handle
+ * @param {{ x: number, y: number }} delta
+ * @param {any} [minBounds]
+ * @param {{ grid?: number, snap?: boolean }} [options]
  */
 export function resizeSectionRect(origin, handle, delta, minBounds = null, { grid = 4, snap = true } = {}) {
   return resizeRect(origin, handle, delta, {
