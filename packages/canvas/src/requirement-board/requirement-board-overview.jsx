@@ -42,7 +42,11 @@ function ScopeItemCard({ item, onLocateBoard }) {
   const canLocate = Boolean(item.linkedSceneId || item.linkedBoardId) && typeof onLocateBoard === 'function';
 
   return (
-    <article className="req-board-item-card" data-testid={`req-scope-item-${item.id}`}>
+    <article
+      className="req-board-item-card"
+      data-status={item.status ?? 'none'}
+      data-testid={`req-scope-item-${item.id}`}
+    >
       <div className="req-board-item-head">
         <div className="req-board-item-title-wrap">
           <span className="req-board-item-title">{item.title}</span>
@@ -93,20 +97,53 @@ function ScopeItemCard({ item, onLocateBoard }) {
 }
 
 /**
- * 需求看板「概览」视图：先核心后明细，模块间留白克制，明细与备注按需平滑展开。
+ * 需求看板「概览」视图：先核心导语与量化目标，再带状态主次的交付范围，背景与备注退为次级阅读区。
  */
 export function RequirementBoardOverview({ board, onLocateBoard }) {
   const [notesExpanded, setNotesExpanded] = useState(false);
   const overview = board?.overview ?? {};
   const goals = Array.isArray(overview.goals) ? overview.goals : [];
   const scopeItems = Array.isArray(overview.scopeItems) ? overview.scopeItems : [];
+  const doneCount = scopeItems.filter(item => item.status === 'done').length;
+  const inProgressCount = scopeItems.filter(item => item.status === 'in-progress').length;
+  const scopeProgressText = `已完成 ${doneCount} / ${scopeItems.length}${inProgressCount > 0 ? ` · 进行中 ${inProgressCount}` : ''}`;
 
   return (
     <div className="req-board-body" data-testid="req-board-overview">
       <div className="req-board-content-inner">
         {overview.summary && (
-          <section className="req-board-summary-card" aria-label="核心摘要">
-            <p className="req-board-summary-text">{overview.summary}</p>
+          <section className="req-board-lead" aria-label="核心摘要">
+            <p className="req-board-lead-text">{overview.summary}</p>
+          </section>
+        )}
+
+        {goals.length > 0 && (
+          <section className="req-board-section req-board-goals-panel">
+            <h3 className="req-board-section-title">目标</h3>
+            <ol className="req-board-goal-list">
+              {goals.map((goal, idx) => (
+                <li key={`${idx}-${goal.slice(0, 12)}`} className="req-board-goal-item">
+                  <span className="req-board-goal-index" aria-hidden="true">
+                    {String(idx + 1).padStart(2, '0')}
+                  </span>
+                  <span className="req-board-goal-text">{goal}</span>
+                </li>
+              ))}
+            </ol>
+          </section>
+        )}
+
+        {scopeItems.length > 0 && (
+          <section className="req-board-section">
+            <div className="req-board-section-head">
+              <h3 className="req-board-section-title">范围</h3>
+              <span className="req-board-section-meta" data-testid="req-scope-progress">{scopeProgressText}</span>
+            </div>
+            <div className="req-board-scope-list">
+              {scopeItems.map(item => (
+                <ScopeItemCard key={item.id} item={item} onLocateBoard={onLocateBoard} />
+              ))}
+            </div>
           </section>
         )}
 
@@ -114,28 +151,6 @@ export function RequirementBoardOverview({ board, onLocateBoard }) {
           <section className="req-board-section">
             <h3 className="req-board-section-title">背景</h3>
             <p className="req-board-prose">{overview.background}</p>
-          </section>
-        )}
-
-        {goals.length > 0 && (
-          <section className="req-board-section">
-            <h3 className="req-board-section-title">目标</h3>
-            <ul className="req-board-goal-list">
-              {goals.map((goal, idx) => (
-                <li key={`${idx}-${goal.slice(0, 12)}`}>{goal}</li>
-              ))}
-            </ul>
-          </section>
-        )}
-
-        {scopeItems.length > 0 && (
-          <section className="req-board-section">
-            <h3 className="req-board-section-title">范围</h3>
-            <div className="req-board-scope-list">
-              {scopeItems.map(item => (
-                <ScopeItemCard key={item.id} item={item} onLocateBoard={onLocateBoard} />
-              ))}
-            </div>
           </section>
         )}
 

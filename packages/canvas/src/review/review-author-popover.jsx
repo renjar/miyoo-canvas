@@ -71,16 +71,6 @@ export function ReviewAuthorEditor({
 
   const portraitGrid = (
     <div id={avatarGroupId} className="review-portrait-grid" role="group" aria-label="预设头像">
-      {PRESET_PORTRAITS.map(preset => {
-        const selected = avatar?.kind === 'preset' && avatar.id === preset.id;
-        return <button key={preset.id} type="button" className="ui-icon-button review-portrait-option"
-          data-portrait-id={preset.id} data-selected={selected ? 'true' : undefined}
-          aria-label={preset.label} aria-pressed={selected}
-          disabled={disabled || uploading}
-          onClick={() => { setError(''); onSelectPreset?.(preset.id); }}>
-          <ReviewAvatar name={name} src={preset.src} size={32} />
-        </button>;
-      })}
       <IconButton
         size="sm"
         variant="ghost"
@@ -94,6 +84,16 @@ export function ReviewAuthorEditor({
         onClick={() => fileInputRef.current?.click()}
         icon={<Glyph name="Plus" size={16} />}
       />
+      {PRESET_PORTRAITS.map(preset => {
+        const selected = avatar?.kind === 'preset' && avatar.id === preset.id;
+        return <button key={preset.id} type="button" className="ui-icon-button review-portrait-option"
+          data-portrait-id={preset.id} data-selected={selected ? 'true' : undefined}
+          aria-label={preset.label} aria-pressed={selected}
+          disabled={disabled || uploading}
+          onClick={() => { setError(''); onSelectPreset?.(preset.id); }}>
+          <ReviewAvatar name={name} src={preset.src} size={32} />
+        </button>;
+      })}
     </div>
   );
 
@@ -115,7 +115,7 @@ export function ReviewAuthorEditor({
             value={nameValue} placeholder={defaultName} isDisabled={disabled}
             onChange={value => onChangeName?.(value)} />
         </div>
-        <div className="global-settings-row">
+        <div className="global-settings-row global-settings-row--avatar">
           <span className="global-settings-field-label">头像</span>
           <VStack gap={0.5}>
             {portraitGrid}

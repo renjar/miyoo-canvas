@@ -330,19 +330,29 @@ html:not([data-input-modality="keyboard"]) :where(button, a, input, textarea, se
   background-image: none;
   z-index: 4;
 }
+.workspace-right-pane::before {
+  content: "";
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: 0;
+  inline-size: 1px;
+  background: var(--workspace-card-border);
+  pointer-events: none;
+  z-index: 7;
+}
+.workspace-right-pane:is([data-fullscreen="true"], [data-collapsed="true"])::before {
+  content: none;
+  display: none;
+}
 .workspace-right-pane[data-fullscreen="true"] {
   flex: 0 0 100%;
   inline-size: 100%;
-  border-inline-start-width: 0;
-  border-inline-start-color: transparent;
 }
 .workspace-right-pane[data-collapsed="true"] {
   flex-basis: 0;
   inline-size: 0;
   min-inline-size: 0;
   opacity: 0;
-  border-inline-start-width: 0;
-  border-inline-start-color: transparent;
   overflow: hidden;
   pointer-events: none;
 }

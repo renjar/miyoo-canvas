@@ -378,7 +378,7 @@ test('右上角全局设置入口仅保留头像，点击直接打开统一右�
   const editorMarkup = renderToStaticMarkup(React.createElement(ReviewAuthorEditor, {
     profile: { name: '阿杰', avatar: { kind: 'preset', id: 'p1' } },
   }));
-  assert.match(editorMarkup, /class="review-portrait-grid"[\s\S]*data-portrait-id="miyoo-6"[\s\S]*data-testid="review-avatar-upload"/);
+  assert.match(editorMarkup, /class="review-portrait-grid"[\s\S]*data-testid="review-avatar-upload"[\s\S]*data-portrait-id="miyoo-1"/);
   assert.match(editorMarkup, /<button(?=[^>]*data-testid="review-avatar-upload")(?=[^>]*aria-label="上传头像")[^>]*>/);
   assert.doesNotMatch(editorMarkup, />上传头像</);
 });

@@ -197,6 +197,11 @@ test('requirement-board ui: 概览、数据看板、埋点与空态/有数状态
   }));
   assert.ok(overviewHtml.includes('一句话核心目标说明'));
   assert.ok(overviewHtml.includes('定位画板'));
+  assert.ok(overviewHtml.includes('data-testid="req-scope-progress"'));
+  assert.ok(overviewHtml.includes('已完成 1 / 1'));
+  assert.ok(overviewHtml.includes('data-status="done"'));
+  assert.match(overviewHtml, /req-board-lead[\s\S]*req-board-goals-panel[\s\S]*01[\s\S]*首屏加载 &lt; 1s[\s\S]*req-scope-item-home-card[\s\S]*旧版路径长、跳出率高/);
+  assert.equal(overviewHtml.includes('req-board-summary-card'), false);
   // 默认先核心后明细：detail 默认收起
   assert.equal(overviewHtml.includes('展开后的详细说明内容'), false);
   assert.ok(overviewHtml.includes('data-testid="req-scope-expand-home-card"'));
@@ -221,6 +226,7 @@ test('requirement-board ui: 概览、数据看板、埋点与空态/有数状态
           phase: 'post-launch',
           capturedAt: '2026-12-27T09:00:00.000Z',
           windowLabel: '近 7 天',
+          summaryNote: '核心指标稳步提升',
           kpis: [{ id: 'cvr', label: '转化率', unit: '%', baselineValue: 10, targetValue: 12, currentValue: 12.6, deltaLabel: '+26%', status: 'achieved', detail: '排除灰度异常流量' }],
           charts: [{ id: 'c1', title: '转化趋势', kind: 'trend-line', launchMarker: '上线日', categories: ['D-1', '上线日', 'D+1'], series: [{ name: '转化', tone: 'current', values: [10, 11, 12.6] }] }],
         },
@@ -232,6 +238,9 @@ test('requirement-board ui: 概览、数据看板、埋点与空态/有数状态
   assert.ok(metricsHtml.includes('+26%'));
   assert.ok(metricsHtml.includes('基线 10%'));
   assert.ok(metricsHtml.includes('目标 12%'));
+  assert.ok(metricsHtml.includes('req-board-callout-note'));
+  assert.equal(metricsHtml.includes('req-board-summary-card'), false);
+  assert.ok(metricsHtml.includes('data-status="achieved"'));
   assert.equal(metricsHtml.includes('排除灰度异常流量'), false);
   assert.ok(metricsHtml.includes('data-testid="req-snapshot-switcher"'));
 

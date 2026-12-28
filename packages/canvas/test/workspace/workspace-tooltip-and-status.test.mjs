@@ -54,8 +54,15 @@ test('右列底部状态栏收窄至 22px、垂直居中、已连接移至右侧
   assert.equal(cardAfterBlock.get('z-index'), '9', '内边框位于画布与右栏顶层');
   assert.equal(cardAfterShellBlock.get('border-radius'), 'inherit', '内边框贴合卡片圆角');
   assert.match(workspaceCss, /\.workspace\[data-canvas-fullscreen="true"\]\s*\.workspace-unified-card::after,\s*\.workspace\[data-drawer="true"\]\s*\.workspace-unified-card::after\s*\{[^}]*content:\s*none;[^}]*display:\s*none;/s, '全屏与抽屉态隐藏内边框');
-  const rightPaneShellBlock = blockFor(shellCss, '.workspace-right-pane');
-  assert.equal(rightPaneShellBlock.get('box-shadow'), 'inset 1px 0 0 var(--workspace-card-border)', '右侧分屏线与主工作区内边框保持一致');
+  const rightPaneBeforeBlock = blockFor(workspaceCss, '.workspace-right-pane::before');
+  assert.equal(rightPaneBeforeBlock.get('background'), 'var(--workspace-card-border)', '右侧分屏线在 ::before 顶层绘制且与主工作区内边框同色');
+  assert.equal(rightPaneBeforeBlock.get('inline-size'), '1px', '右侧分屏线宽度为 1px');
+  assert.equal(rightPaneBeforeBlock.get('pointer-events'), 'none', '右侧分屏线不拦截点击事件');
+  assert.equal(rightPaneBeforeBlock.get('z-index'), '7', '右侧分屏线绘制在内容与光效上方、拖拽热区下方');
+  assert.match(workspaceCss, /\.workspace-right-pane:is\(\[data-fullscreen="true"\],\s*\[data-collapsed="true"\]\)::before\s*\{[^}]*content:\s*none;[^}]*display:\s*none;/s, '全屏与折叠态隐藏右侧分屏线');
+  assert.equal(blockFor(shellCss, '.workspace-right-pane').get('box-shadow'), undefined, 'shell.css 不再使用会被子层遮挡的 inset box-shadow');
+  assert.equal(blockFor(workspaceCss, '.workspace-right-pane[data-fullscreen="true"]').get('border-inline-start-width'), undefined, '全屏态不再保留失效 border-inline-start 规则');
+  assert.equal(blockFor(workspaceCss, '.workspace-right-pane[data-collapsed="true"]').get('border-inline-start-width'), undefined, '折叠态不再保留失效 border-inline-start 规则');
   assert.equal(cardBlock.get('margin'), 'var(--spacing-xs) var(--spacing-xs) 0 0', '画布上右收紧至 4px 且底部 0 间距紧挨状态栏');
   const cardShellBlock = blockFor(shellCss, '.workspace-unified-card');
   assert.equal(cardShellBlock.get('box-shadow'), 'none', '去掉画布四周外阴影');

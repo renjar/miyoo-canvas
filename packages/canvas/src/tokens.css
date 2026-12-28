@@ -146,6 +146,7 @@
   --typography-font-sample-large: 600 20px/1 var(--typography-family);
   --typography-font-sample-xlarge: 600 28px/1 var(--typography-family);
   --typography-page-title: 600 20px/28px var(--typography-family);
+  --typography-kpi-value: 600 26px/32px var(--typography-family);
   --free-text-small-size: 0.85em;
   --free-text-h1-size: 1.6em;
   --free-text-h2-size: 1.35em;
@@ -254,6 +255,7 @@
   --typography-micro: 500 11.5px/16.1px var(--typography-family);
   --typography-mono-sm: 400 12.65px/16.1px var(--typography-mono-family);
   --typography-page-title: 600 23px/32.2px var(--typography-family);
+  --typography-kpi-value: 600 29.9px/36.8px var(--typography-family);
 }
 
 :root[data-font-size="xlarge"] {
@@ -272,6 +274,7 @@
   --typography-micro: 500 13px/18.2px var(--typography-family);
   --typography-mono-sm: 400 14.3px/18.2px var(--typography-mono-family);
   --typography-page-title: 600 26px/36.4px var(--typography-family);
+  --typography-kpi-value: 600 33.8px/41.6px var(--typography-family);
 }
 
 :root[data-theme="dark"] {

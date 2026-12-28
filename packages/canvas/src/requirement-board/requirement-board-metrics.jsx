@@ -23,7 +23,11 @@ function KpiCard({ kpi }) {
     : { duration: expanded ? MOTION_DURATION.base : MOTION_DURATION.exit, ease: expanded ? MOTION_EASE.inOut : MOTION_EASE.in };
 
   return (
-    <article className="req-board-kpi-card" data-testid={`req-kpi-${kpi.id}`}>
+    <article
+      className="req-board-kpi-card"
+      data-status={kpi.status ?? 'none'}
+      data-testid={`req-kpi-${kpi.id}`}
+    >
       <div className="req-board-item-head">
         <span className="req-board-kpi-label">{kpi.label}</span>
         {statusInfo && (
@@ -142,8 +146,8 @@ export function RequirementBoardMetrics({ metrics }) {
         </div>
 
         {active.summaryNote && (
-          <section className="req-board-summary-card">
-            <p className="req-board-summary-text">{active.summaryNote}</p>
+          <section className="req-board-callout-note">
+            <p className="req-board-callout-text">{active.summaryNote}</p>
           </section>
         )}
 

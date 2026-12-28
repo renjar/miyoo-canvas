@@ -1186,12 +1186,6 @@ html[data-input-modality="keyboard"] .scene-icon-picker-item:focus-visible {
   border-radius: inherit;
   box-shadow: inset 0 0 0 1px var(--workspace-card-border);
 }
-.workspace-right-pane {
-  box-shadow: inset 1px 0 0 var(--workspace-card-border);
-}
-.workspace-right-pane[data-fullscreen="true"] {
-  box-shadow: none;
-}
 .workspace[data-canvas-fullscreen="true"] .workspace-unified-card,
 .workspace[data-drawer="true"] .workspace-unified-card {
   border-radius: 0;

@@ -400,6 +400,7 @@ button.ui-section-header { cursor: pointer; }
 }
 .req-board-ai-status,
 .req-board-ai-status-dot,
+.req-board-kpi-delta,
 .req-empty-illu-back-line,
 .req-empty-illu-dot,
 .req-empty-illu-tag,
@@ -414,7 +415,8 @@ button.ui-section-header { cursor: pointer; }
 .req-board-skeleton-bar {
   border-radius: var(--rounded-full);
 }
-.req-board-summary-card,
+.req-board-callout-note,
+.req-board-goals-panel,
 .req-board-item-card,
 .req-board-kpi-card,
 .req-board-ref-row,
@@ -448,7 +450,7 @@ button.ui-section-header { cursor: pointer; }
   border-radius: var(--rounded-full);
 }
 .global-settings-panel.ui-settings-sheet {
-  block-size: min(calc(460px * var(--ui-font-scale, 1)), calc(100dvh - 32px));
+  block-size: min(calc(540px * var(--ui-font-scale, 1)), calc(100dvh - 32px));
 }
 .global-settings-panel.ui-settings-sheet .ui-settings-sheet-title {
   padding-inline-start: 10px;
@@ -510,6 +512,14 @@ button.ui-section-header { cursor: pointer; }
   align-items: center;
   gap: var(--spacing-md);
   min-inline-size: 0;
+}
+.global-settings-row--avatar {
+  align-items: start;
+}
+.global-settings-row--avatar > .global-settings-field-label {
+  display: inline-flex;
+  align-items: center;
+  min-block-size: 40px;
 }
 .global-settings-field-label {
   font: var(--typography-body);
@@ -842,6 +852,9 @@ button.ui-section-header { cursor: pointer; }
   .global-settings-row {
     grid-template-columns: minmax(0, 1fr);
     gap: var(--spacing-xs);
+  }
+  .global-settings-row--avatar > .global-settings-field-label {
+    min-block-size: 0;
   }
   .global-settings-graphic-grid {
     grid-template-columns: repeat(3, minmax(0, 1fr));
