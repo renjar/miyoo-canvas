@@ -7,8 +7,8 @@ import {
 } from './edge-geometry.mjs';
 
 const LEAD_CORNER_RADIUS = 14;
-const ANCHOR_SIDES = ['top', 'right', 'bottom', 'left'];
-const OPPOSITE_SIDE = { top: 'bottom', bottom: 'top', left: 'right', right: 'left' };
+export const ANCHOR_SIDES = ['top', 'right', 'bottom', 'left'];
+export const OPPOSITE_SIDE = { top: 'bottom', bottom: 'top', left: 'right', right: 'left' };
 export const anchorSideThreshold = 100;
 
 export function boardElementRect(board, measurement) {
@@ -199,4 +199,159 @@ export function chooseAnchorSide({ elemRect, board, target, preferredSide, back,
   }
   void threshold;
   return { side: chosen.side, lead: chosen.lead, towardSide, candidates };
+}
+
+const PORT_SPACING = 24;
+const MIN_PORT_SPACING = 16;
+
+export function edgeSafeSpan(board, verticalEdge) {
+  const pad = verticalEdge ? Math.min(20, board.h * 0.1) : Math.min(24, board.w * 0.12);
+  return {
+    minPos: (verticalEdge ? board.y : board.x) + pad,
+    maxPos: (verticalEdge ? board.y + board.h : board.x + board.w) - pad,
+  };
+}
+
+export function lookupAnchorFrom(resolvedAnchors, id) {
+  if (!resolvedAnchors) return undefined;
+  return resolvedAnchors instanceof Map ? resolvedAnchors.get(id) : resolvedAnchors[id];
+}
+
+export function buildPairDirections(edges) {
+  const pairDirections = new Map();
+  for (let i = 0; i < edges.length; i++) {
+    const edge = edges[i];
+    if (edge.from === edge.to) continue;
+    const key = edge.from < edge.to ? `${edge.from}|${edge.to}` : `${edge.to}|${edge.from}`;
+    let set = pairDirections.get(key);
+    if (!set) {
+      set = new Set();
+      pairDirections.set(key, set);
+    }
+    set.add(`${edge.from}->${edge.to}`);
+  }
+  return pairDirections;
+}
+
+function spreadPortsAlongSpan(entries, minPos, maxPos, spacing = PORT_SPACING) {
+  if (entries.length <= 1) return;
+  const span = Math.max(0, maxPos - minPos);
+  const gap = Math.min(spacing, Math.max(MIN_PORT_SPACING, span / Math.max(1, entries.length)));
+  entries.sort((a, b) => (a.desired - b.desired) || (a.sortKey - b.sortKey) || a.id.localeCompare(b.id));
+
+  let conflict = false;
+  for (let i = 1; i < entries.length; i++) {
+    if (entries[i].desired - entries[i - 1].desired < gap - 0.5) {
+      conflict = true;
+      break;
+    }
+  }
+  if (!conflict) {
+    for (const entry of entries) entry.assigned = clampValue(entry.desired, minPos, maxPos);
+    return;
+  }
+
+  const pinnedEntries = entries.filter(e => e.pinned);
+  if (pinnedEntries.length > 0 && pinnedEntries.length < entries.length) {
+    const pinnedCoords = pinnedEntries.map(e => clampValue(e.desired, minPos, maxPos));
+    const pinnedWellSpaced = pinnedCoords.every((c, i) => i === 0 || c - pinnedCoords[i - 1] >= gap - 0.5);
+    if (pinnedWellSpaced) {
+      const taken = [...pinnedCoords];
+      for (const entry of entries) {
+        if (entry.pinned) {
+          entry.assigned = roundCoord(clampValue(entry.desired, minPos, maxPos));
+          continue;
+        }
+        const base = clampValue(entry.desired, minPos, maxPos);
+        const preferDown = entry.sortKey >= entry.desired;
+        let chosen = null;
+        const dirs = preferDown ? [1, -1] : [-1, 1];
+        for (const dir of dirs) {
+          for (let step = 0; step <= taken.length + 1; step++) {
+            const cand = roundCoord(base + dir * step * gap);
+            if (cand < minPos || cand > maxPos) break;
+            if (taken.every(t => Math.abs(cand - t) >= gap - 0.5)) {
+              chosen = cand;
+              break;
+            }
+          }
+          if (chosen !== null) break;
+        }
+        entry.assigned = chosen ?? roundCoord(base);
+        taken.push(entry.assigned);
+      }
+      return;
+    }
+  }
+
+  const mean = entries.reduce((sum, item) => sum + item.desired, 0) / entries.length;
+  const totalSpan = gap * (entries.length - 1);
+  const start = clampValue(mean - totalSpan / 2, minPos, Math.max(minPos, maxPos - totalSpan));
+  for (let i = 0; i < entries.length; i++) {
+    entries[i].assigned = roundCoord(clampValue(start + i * gap, minPos, maxPos));
+  }
+}
+
+export function finalizeBucket(bucket) {
+  const { board, verticalEdge } = bucket[0];
+  const { minPos, maxPos } = edgeSafeSpan(board, verticalEdge);
+  if (bucket.length === 1) {
+    const only = bucket[0];
+    const pt = only.isSource ? only.item.start : only.item.end;
+    only.assigned = verticalEdge ? pt.y : pt.x;
+  } else {
+    spreadPortsAlongSpan(bucket, minPos, maxPos, PORT_SPACING);
+  }
+  for (let i = 0; i < bucket.length; i++) {
+    const entry = bucket[i];
+    const pt = entry.isSource ? entry.item.start : entry.item.end;
+    if (entry.verticalEdge) pt.y = entry.assigned;
+    else pt.x = entry.assigned;
+  }
+}
+
+export function spreadSideBuckets(endpoints, rebuildAnchorLead) {
+  const sideBuckets = new Map();
+  const pushPort = (board, side, item, isSource) => {
+    const key = `${board.id}:${side}`;
+    let list = sideBuckets.get(key);
+    if (!list) {
+      list = [];
+      sideBuckets.set(key, list);
+    }
+    const verticalEdge = side === 'left' || side === 'right';
+    const pt = isSource ? item.start : item.end;
+    const otherPt = isSource ? item.end : item.start;
+    const raw = verticalEdge ? pt.y : pt.x;
+    const hasCustomAnchor = (isSource || item.alignedParallel) && (Boolean(item.elemRect) || Boolean(item.edge.anchor?.point));
+    list.push({
+      id: `${item.edge.id ?? item.index}:${isSource ? 's' : 't'}`,
+      item,
+      isSource,
+      verticalEdge,
+      board,
+      desired: hasCustomAnchor ? raw : raw + item.biBias,
+      sortKey: verticalEdge ? otherPt.y : otherPt.x,
+      assigned: raw,
+    });
+  };
+  for (let i = 0; i < endpoints.length; i++) {
+    const item = endpoints[i];
+    pushPort(item.source, item.sourceSide, item, true);
+    pushPort(item.target, item.targetSide, item, false);
+  }
+  for (const bucket of sideBuckets.values()) {
+    for (const entry of bucket) {
+      const { item, isSource, verticalEdge } = entry;
+      if (!item.alignedParallel || item.corridor || item.source.id === item.target.id) continue;
+      const otherKey = isSource ? `${item.target.id}:${item.targetSide}` : `${item.source.id}:${item.sourceSide}`;
+      const otherBucket = sideBuckets.get(otherKey);
+      const axisAligned = verticalEdge
+        ? Math.abs(item.start.y - item.end.y) < 1
+        : Math.abs(item.start.x - item.end.x) < 1;
+      if (axisAligned && otherBucket?.length === 1) entry.pinned = true;
+    }
+  }
+  for (const bucket of sideBuckets.values()) finalizeBucket(bucket);
+  for (let i = 0; i < endpoints.length; i++) rebuildAnchorLead(endpoints[i]);
 }
