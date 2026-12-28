@@ -43,6 +43,11 @@ test('[业务] 左栏遵循 Astryx SideNav 原生 railMotion（motion.css 无左
   const reqBoardCssPath = path.resolve(import.meta.dirname, '../../src/ui/requirement-board.css');
   const reqBoardCss = fs.readFileSync(reqBoardCssPath, 'utf8');
   assert.match(reqBoardCss, /\.req-board-entry-wrap--rail\s*\{[^}]*inline-size\s*:\s*100%[^}]*justify-content\s*:\s*center/);
+
+  const iconsCssPath = path.resolve(import.meta.dirname, '../../src/ui/icons.css');
+  const iconsCss = fs.readFileSync(iconsCssPath, 'utf8');
+  assert.match(iconsCss, /\[data-glyph-size="14"\]\s*\{\s*width:\s*14px;\s*height:\s*14px;\s*min-width:\s*14px;\s*min-height:\s*14px;\s*\}/);
+  assert.match(iconsCss, /\[data-glyph-size="15"\]\s*\{\s*width:\s*15px;\s*height:\s*15px;\s*min-width:\s*15px;\s*min-height:\s*15px;\s*\}/);
 });
 
 test('[业务] 工作台左右侧边栏渲染 ChevronsLeft/ChevronsRight 极简图标，恢复按钮挂载 .ui-glass 且左栏展开收起复用同一头像节点', async () => {
