@@ -1,3 +1,4 @@
+// @ts-check
 import { accessSync, constants as fsConstants, lstatSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { miyooHome } from './project-location.mjs';
@@ -33,6 +34,7 @@ export const DEFAULT_VOICE_TEXT_SYSTEM_PROMPT = [
 ].join('\n');
 
 export class VoiceSummarizeError extends Error {
+  /** @param {number} status @param {string} code @param {string} message */
   constructor(status, code, message) {
     super(message);
     this.status = status;
@@ -45,6 +47,7 @@ const STT_MODEL_RE = /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$/;
 const STT_LANGUAGE_RE = /^[a-zA-Z]{2,8}(?:-[a-zA-Z0-9]{2,8})?$/;
 export const STT_MODEL_FILE_EXT_RE = /\.(?:bin|gguf)$/i;
 
+/** @param {unknown} candidate @returns {candidate is string} */
 export function isSafeAbsolutePath(candidate) {
   return typeof candidate === 'string'
     && candidate.length > 0
@@ -52,16 +55,19 @@ export function isSafeAbsolutePath(candidate) {
     && path.isAbsolute(candidate);
 }
 
+/** @param {unknown} model */
 export function isSafeSttModelName(model) {
   const normalized = trimVoiceString(model);
   return Boolean(normalized) && STT_MODEL_RE.test(normalized) && !normalized.includes('..');
 }
 
+/** @param {unknown} language */
 export function isSafeSttLanguage(language) {
   const normalized = trimVoiceString(language);
   return Boolean(normalized) && STT_LANGUAGE_RE.test(normalized);
 }
 
+/** @param {unknown} cliPath */
 export function inferCliKind(cliPath) {
   if (!isSafeAbsolutePath(cliPath)) return null;
   const base = path.basename(cliPath);
@@ -85,16 +91,19 @@ const localCliCache = new Map();
 export const LOCAL_INFERENCE_HOSTS = new Set(['127.0.0.1', 'localhost']);
 const OFFICIAL_VOICE_HOSTS = new Set(['generativelanguage.googleapis.com', 'api.openai.com']);
 
+/** @param {unknown} value @returns {string} */
 export function trimVoiceString(value) {
   return typeof value === 'string' ? value.trim() : '';
 }
 
+/** @param {unknown} value */
 function isTruthyFlag(value) {
   if (value === true) return true;
   const normalized = trimVoiceString(value).toLowerCase();
   return normalized === '1' || normalized === 'true' || normalized === 'yes' || normalized === 'on';
 }
 
+/** @param {Record<string, any>} [env] */
 export function isVoicePreferStt(env = process.env) {
   return isTruthyFlag(env?.MIYOO_VOICE_PREFER_STT);
 }
@@ -103,6 +112,7 @@ export function clearLocalSttCache() {
   localCliCache.clear();
 }
 
+/** @param {unknown} rawUrl */
 function parseVoiceUrlHostname(rawUrl) {
   const trimmed = trimVoiceString(rawUrl);
   if (!trimmed) return '';
@@ -115,15 +125,18 @@ function parseVoiceUrlHostname(rawUrl) {
   }
 }
 
+/** @param {unknown} rawUrl */
 export function isLocalInferenceUrl(rawUrl) {
   return LOCAL_INFERENCE_HOSTS.has(parseVoiceUrlHostname(rawUrl));
 }
 
+/** @param {unknown} rawUrl */
 export function isOfficialVoiceHost(rawUrl) {
   const host = parseVoiceUrlHostname(rawUrl);
   return !host || OFFICIAL_VOICE_HOSTS.has(host);
 }
 
+/** @param {unknown} apiBaseUrl @param {string} [model] */
 export function isOpenAiCompatibleEndpoint(apiBaseUrl, model = '') {
   const raw = String(apiBaseUrl || '').trim().toLowerCase();
   if (!raw) return false;
@@ -136,6 +149,7 @@ export function isOpenAiCompatibleEndpoint(apiBaseUrl, model = '') {
   return true;
 }
 
+/** @param {string} apiBaseUrl @param {string} model */
 export function buildGeminiTargetUrl(apiBaseUrl, model) {
   const base = String(apiBaseUrl || '').trim().replace(/\/+$/, '');
   if (base.includes(':generateContent')) return base;
@@ -152,6 +166,7 @@ export function buildGeminiTargetUrl(apiBaseUrl, model) {
   return `${base}/v1beta/models/${encodeURIComponent(model)}:generateContent`;
 }
 
+/** @param {{ env?: Record<string, any>, miyooHomeDir?: string | null }} [opts] */
 function resolveVoiceHomeDir({ env = process.env, miyooHomeDir } = {}) {
   if (typeof miyooHomeDir === 'string' && miyooHomeDir.trim()) {
     return path.resolve(miyooHomeDir.trim());
@@ -165,6 +180,7 @@ function resolveVoiceHomeDir({ env = process.env, miyooHomeDir } = {}) {
   return null;
 }
 
+/** @param {{ env?: Record<string, any>, miyooHomeDir?: string | null }} [opts] */
 function readLocalVoiceConfig({ env = process.env, miyooHomeDir } = {}) {
   const homeDir = resolveVoiceHomeDir({ env, miyooHomeDir });
   if (!homeDir) return null;
@@ -200,6 +216,7 @@ function readLocalVoiceConfig({ env = process.env, miyooHomeDir } = {}) {
   }
 }
 
+/** @param {unknown} candidate */
 function resolveExecutableFile(candidate) {
   const filePath = trimVoiceString(candidate);
   if (!isSafeAbsolutePath(filePath) || !inferCliKind(filePath)) return '';
@@ -217,6 +234,7 @@ function resolveExecutableFile(candidate) {
   }
 }
 
+/** @param {unknown} candidate @param {{ rejectSymlink?: boolean }} [opts] */
 function resolveModelFile(candidate, { rejectSymlink = true } = {}) {
   const filePath = trimVoiceString(candidate);
   if (!isSafeAbsolutePath(filePath) || !STT_MODEL_FILE_EXT_RE.test(filePath)) return '';
@@ -236,6 +254,7 @@ function resolveModelFile(candidate, { rejectSymlink = true } = {}) {
   }
 }
 
+/** @param {string} binName @param {Record<string, any>} [env] */
 function findExecutableInPath(binName, env = process.env) {
   const pathDirs = trimVoiceString(env?.PATH)
     .split(path.delimiter)
@@ -250,6 +269,7 @@ function findExecutableInPath(binName, env = process.env) {
   return '';
 }
 
+/** @param {unknown} dirPath @param {{ rejectSymlink?: boolean }} [opts] */
 function findGgmlModelInDir(dirPath, { rejectSymlink = true } = {}) {
   const dir = trimVoiceString(dirPath);
   if (!dir) return '';
@@ -268,6 +288,7 @@ function findGgmlModelInDir(dirPath, { rejectSymlink = true } = {}) {
   return '';
 }
 
+/** @param {{ env?: Record<string, any>, homeDir?: string | null, localStt?: any, cliPath?: string }} params */
 function findWhisperCppModelPath({ env, homeDir, localStt, cliPath }) {
   const envModelPath = trimVoiceString(env?.MIYOO_STT_MODEL_PATH);
   if (envModelPath) {
@@ -305,6 +326,7 @@ function findWhisperCppModelPath({ env, homeDir, localStt, cliPath }) {
   return '';
 }
 
+/** @param {{ env?: Record<string, any>, homeDir?: string | null, localStt?: any }} [params] */
 function detectLocalWhisperCli({ env = process.env, homeDir = null, localStt = null } = {}) {
   const cacheKey = JSON.stringify([
     trimVoiceString(env?.PATH),
@@ -382,6 +404,7 @@ function detectLocalWhisperCli({ env = process.env, homeDir = null, localStt = n
  * 3. <MIYOO_HOME>/voice.json（仅 local 模式，拒绝符号链接）；
  * 4. 均未配置 -> source: 'none'。
  */
+/** @param {{ env?: Record<string, any>, miyooHomeDir?: string | null, serverMode?: string }} [params] */
 export function resolveServerVoiceConfig({
   env = process.env,
   miyooHomeDir,
@@ -487,6 +510,7 @@ export function resolveServerVoiceConfig({
  * 3. 本机离线 Whisper CLI 自动发现（whisper-cli -> mlx_whisper -> whisper，仅 local 模式，公网模式物理禁用）；
  * 4. 均未配置 -> source: 'none'。
  */
+/** @param {{ env?: Record<string, any>, miyooHomeDir?: string | null, serverMode?: string, detectLocalCli?: any }} [params] */
 export function resolveServerSttConfig({
   env = process.env,
   miyooHomeDir,
@@ -587,6 +611,7 @@ export function resolveServerSttConfig({
 /**
  * 脱敏下发给前端 `/api/canvas` runtime 的语音能力状态（绝不下发任何 URL/IP/Key/模型名/路径）。
  */
+/** @param {{ env?: Record<string, any>, miyooHomeDir?: string | null, serverMode?: string, detectLocalCli?: any }} [params] */
 export function getServerVoiceRuntimeInfo({
   env = process.env,
   miyooHomeDir,
@@ -604,6 +629,7 @@ export function getServerVoiceRuntimeInfo({
   };
 }
 
+/** @param {Record<string, any>} [env] @param {Record<string, any>} [options] */
 export function isServerVoiceSummarizeConfigured(env = process.env, options = {}) {
   return resolveServerVoiceConfig({ env, ...options }).configured;
 }

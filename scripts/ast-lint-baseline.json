@@ -2,10 +2,10 @@
   "version": 1,
   "description": "Oxlint AST 与静默吞错单向棘轮基线：只降不增，新文件上限为 0",
   "totals": {
-    "silent-promise-catch": 241,
-    "no-unused-vars": 60,
+    "silent-promise-catch": 192,
+    "no-unused-vars": 58,
     "react/exhaustive-deps": 45,
-    "no-empty": 13
+    "no-empty": 10
   },
   "files": {
     "packages/canvas/src/agents/agent-catalog-adapter.mjs": {
@@ -353,67 +353,6 @@
     },
     "packages/server/src/orca-presence-observer.mjs": {
       "no-empty": 1
-    },
-    "packages/server/src/orca-workspace.mjs": {
-      "silent-promise-catch": 1
-    },
-    "packages/server/src/presence.mjs": {
-      "no-empty": 3
-    },
-    "packages/server/src/project-icon.mjs": {
-      "silent-promise-catch": 1
-    },
-    "packages/server/src/project-location.mjs": {
-      "silent-promise-catch": 4
-    },
-    "packages/server/src/project.mjs": {
-      "silent-promise-catch": 1
-    },
-    "packages/server/src/proxy-html-inject.mjs": {
-      "silent-promise-catch": 1
-    },
-    "packages/server/src/public-admin.mjs": {
-      "silent-promise-catch": 2
-    },
-    "packages/server/src/public-host.mjs": {
-      "silent-promise-catch": 1
-    },
-    "packages/server/src/requirement-board-api.mjs": {
-      "silent-promise-catch": 1
-    },
-    "packages/server/src/review-media.mjs": {
-      "silent-promise-catch": 2
-    },
-    "packages/server/src/runtime-state-engine.mjs": {
-      "silent-promise-catch": 4
-    },
-    "packages/server/src/runtime-utils.mjs": {
-      "silent-promise-catch": 1
-    },
-    "packages/server/src/scenarios-api.mjs": {
-      "no-unused-vars": 1
-    },
-    "packages/server/src/server-events.mjs": {
-      "silent-promise-catch": 2
-    },
-    "packages/server/src/server-surfaces-routes.mjs": {
-      "no-unused-vars": 1,
-      "silent-promise-catch": 7
-    },
-    "packages/server/src/server.mjs": {
-      "silent-promise-catch": 7
-    },
-    "packages/server/src/surface-doctor-plans.mjs": {
-      "silent-promise-catch": 6
-    },
-    "packages/server/src/thread-store.mjs": {
-      "silent-promise-catch": 4
-    },
-    "packages/server/src/voice-browser-stt.mjs": {
-      "silent-promise-catch": 1
-    },
-    "packages/server/src/voice-runtime-manager.mjs": {
-      "silent-promise-catch": 3
     }
   }
 }
