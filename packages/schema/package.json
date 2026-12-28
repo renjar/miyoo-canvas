@@ -14,6 +14,7 @@
     "./bridge-messages": "./src/bridge-messages.mjs",
     "./container": "./src/container.mjs",
     "./element-anchor": "./src/element-anchor.mjs",
+    "./errors": "./src/errors.mjs",
     "./layout": "./src/layout/index.mjs",
     "./layout/spatial-index": "./src/layout/spatial-index.mjs",
     "./live-budget": "./src/live-budget.mjs",

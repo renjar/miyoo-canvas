@@ -68,15 +68,7 @@
       ],
       "ignoreUnresolved": [
         "./server.mjs"
-      ],
-      "ignoreIssues": {
-        "src/tools/common.mjs": [
-          "exports"
-        ],
-        "src/layout-helper.mjs": [
-          "exports"
-        ]
-      }
+      ]
     },
     "packages/plugin": {
       "entry": [

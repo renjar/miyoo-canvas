@@ -547,7 +547,7 @@ test('全局设置头像入口位于左栏底部第一位（展开态与 48px �
 
 test('右侧工具栏首分组包含顶部 Agent 槽位与正下方按需独立修改单入口', async () => {
   const { CanvasToolbar } = await loadComponent('src/canvas/canvas-toolbar.jsx');
-  const { ChangeSheetToolbarButton } = await loadComponent('src/inspector/unified-change-sheet.jsx');
+  const { ChangeSheetToolbarButton, ChangeSheetTriggerPill } = await loadComponent('src/inspector/unified-change-sheet.jsx');
   const agentEntry = React.createElement('button', {
     type: 'button',
     className: 'ui-tool-button agent-toolbar-trigger',

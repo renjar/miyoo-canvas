@@ -2,7 +2,7 @@
   "extends": "../../tsconfig.node.json",
   "compilerOptions": {
     "composite": true,
-    "checkJs": false,
+    "checkJs": true,
     "rootDir": "src",
     "outDir": "../../.artifacts/types/plugin",
     "tsBuildInfoFile": "../../.artifacts/types/plugin/tsconfig.tsbuildinfo"

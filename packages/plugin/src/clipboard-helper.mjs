@@ -1,8 +1,23 @@
+// @ts-check
 import { spawn } from 'node:child_process';
+import { formatErrorMessage } from '@miyoo/schema/errors';
 
+/**
+ * @typedef {{ ok: true } | { ok: false, error: string }} ClipboardWriteResult
+ */
+
+/**
+ * @param {string} cmd
+ * @param {string[]} args
+ * @param {string} text
+ * @param {typeof spawn} [spawnImpl]
+ * @param {NodeJS.ProcessEnv} [baseEnv]
+ * @returns {Promise<ClipboardWriteResult>}
+ */
 function pipeToCommand(cmd, args, text, spawnImpl = spawn, baseEnv = process.env) {
   return new Promise((resolve) => {
     let settled = false;
+    /** @param {ClipboardWriteResult} result */
     const finish = (result) => {
       if (settled) return;
       settled = true;
@@ -15,11 +30,12 @@ function pipeToCommand(cmd, args, text, spawnImpl = spawn, baseEnv = process.env
       LC_CTYPE: 'UTF-8',
     };
 
+    /** @type {ReturnType<typeof spawn>} */
     let child;
     try {
       child = spawnImpl(cmd, args, { stdio: ['pipe', 'ignore', 'pipe'], env });
     } catch (error) {
-      finish({ ok: false, error: error?.message ?? String(error) });
+      finish({ ok: false, error: formatErrorMessage(error) });
       return;
     }
 
@@ -28,7 +44,7 @@ function pipeToCommand(cmd, args, text, spawnImpl = spawn, baseEnv = process.env
       if (stderr.length < 1000) stderr += String(chunk);
     });
     child.on('error', (error) => {
-      finish({ ok: false, error: error?.message ?? String(error) });
+      finish({ ok: false, error: formatErrorMessage(error) });
     });
     child.on('close', (code) => {
       if (code === 0) {
@@ -41,11 +57,15 @@ function pipeToCommand(cmd, args, text, spawnImpl = spawn, baseEnv = process.env
     try {
       child.stdin?.end(Buffer.from(text, 'utf8'));
     } catch (error) {
-      finish({ ok: false, error: error?.message ?? String(error) });
+      finish({ ok: false, error: formatErrorMessage(error) });
     }
   });
 }
 
+/**
+ * @param {NodeJS.Platform | string} platform
+ * @returns {Array<[string, string[]]>}
+ */
 function getClipboardCommands(platform) {
   if (platform === 'darwin') return [['pbcopy', []]];
   if (platform === 'win32') {
@@ -69,6 +89,11 @@ function getClipboardCommands(platform) {
   ];
 }
 
+/**
+ * @param {unknown} text
+ * @param {{ platform?: NodeJS.Platform | string, spawn?: typeof spawn, env?: NodeJS.ProcessEnv }} [deps]
+ * @returns {Promise<ClipboardWriteResult>}
+ */
 export async function writeClipboardText(text, deps = {}) {
   if (typeof text !== 'string' || text.length === 0) {
     return { ok: false, error: '复制内容为空。' };

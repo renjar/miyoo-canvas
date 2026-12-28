@@ -1,5 +1,14 @@
+// @ts-check
 /**
  * stdio JSON-RPC 行帧传输层与双向请求挂起表。
+ * @param {{
+ *   input: NodeJS.ReadableStream & { off?: Function, on: Function },
+ *   output: { write: (chunk: string) => unknown },
+ *   maxLineBytes: number,
+ *   defaultTimeoutMs?: number,
+ *   onMessage: (line: string) => unknown,
+ *   onClose?: () => unknown,
+ * }} options
  */
 export function createStdioTransport({
   input,
@@ -11,11 +20,23 @@ export function createStdioTransport({
 }) {
   let closed = false;
   let nextServerRequestId = 0;
+  /** @type {Map<string, { resolve: (value: any) => void, reject: (reason?: any) => void, timer: ReturnType<typeof setTimeout> }>} */
   const pendingServerRequests = new Map();
 
+  /** @param {Record<string, any>} message */
   const send = message => output.write(JSON.stringify({ jsonrpc: '2.0', ...message }) + '\n');
+  /**
+   * @param {string | number | null} id
+   * @param {number} code
+   * @param {string} message
+   */
   const error = (id, code, message) => send({ id, error: { code, message } });
 
+  /**
+   * @param {string} method
+   * @param {unknown} [params]
+   * @param {number} [timeoutMs]
+   */
   function sendServerRequest(method, params, timeoutMs = defaultTimeoutMs) {
     if (closed) return Promise.reject(new Error('MCP server closed'));
     const reqId = `miyoo-srv-${++nextServerRequestId}`;
@@ -30,6 +51,7 @@ export function createStdioTransport({
     });
   }
 
+  /** @param {Record<string, any>} message */
   function resolveServerResponse(message) {
     const pending = pendingServerRequests.get(message.id);
     if (!pending) return false;
@@ -51,6 +73,7 @@ export function createStdioTransport({
     }
   }
 
+  /** @type {Buffer[]} */
   let chunks = [];
   let lineBytes = 0;
   let dropping = false;
@@ -66,6 +89,7 @@ export function createStdioTransport({
       .catch(failure => error(null, -32603, failure?.message ?? 'Internal error'));
   };
 
+  /** @param {unknown} raw */
   const onData = raw => {
     const buf = Buffer.isBuffer(raw) ? raw : Buffer.from(String(raw), 'utf8');
     let offset = 0;

@@ -1,3 +1,4 @@
+// @ts-check
 import { realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { localRequest } from '@miyoo/server/control';
@@ -20,6 +21,7 @@ import {
 } from '@miyoo/schema/requirement-board';
 import { enumeration, resolveBoundSlug, tool } from './common.mjs';
 
+/** @param {number} maxLength */
 const stringSchema = maxLength => ({ type: 'string', maxLength });
 const metricValueSchema = { anyOf: [{ type: 'number' }, { type: 'string', maxLength: 64 }] };
 
@@ -193,12 +195,18 @@ export const requirementBoardTools = [
   ),
 ];
 
+/** @param {string} project */
 async function resolveProjectDescDir(project) {
-  const location = await resolveProjectLocation(project);
+  const location = await /** @type {any} */ (resolveProjectLocation)(project);
   const projectRoot = await realpath(location.root);
   return path.join(projectRoot, 'canvas');
 }
 
+/**
+ * @param {import('../mcp-types.mjs').McpToolContext} ctx
+ * @param {string} subpath
+ * @param {unknown} body
+ */
 async function callServerWrite(ctx, subpath, body) {
   if (!ctx?.origin || !ctx?.project) return { hit: false };
   try {
@@ -214,7 +222,7 @@ async function callServerWrite(ctx, subpath, body) {
       leaseToken: ctx.getLeaseToken?.() ?? null,
       baseHeaders: { 'Content-Type': 'application/json' },
     });
-    const res = await localRequest(ctx.origin.href, '/' + encodeURIComponent(slug) + subpath, {
+    const res = await /** @type {any} */ (localRequest)(ctx.origin.href, '/' + encodeURIComponent(slug) + subpath, {
       method: 'PUT',
       headers,
       body: JSON.stringify(body),
@@ -230,20 +238,26 @@ async function callServerWrite(ctx, subpath, body) {
     }
     return { hit: false };
   } catch (error) {
-    if (/HTTP 4\d\d|校验|不能为空|仅支持|必须是/.test(String(error?.message ?? ''))) {
+    const message = error instanceof Error ? error.message : String(error ?? '');
+    if (/HTTP 4\d\d|校验|不能为空|仅支持|必须是/.test(message)) {
       throw error;
     }
     return { hit: false };
   }
 }
 
+/**
+ * @param {string} toolName
+ * @param {Record<string, any>} args
+ * @param {import('../mcp-types.mjs').McpToolContext} ctx
+ */
 export async function handleRequirementBoardTool(toolName, args, ctx) {
   if (toolName === 'miyoo_get_requirement_board') {
     await ctx.waitForPendingWrite?.();
     const descDir = await resolveProjectDescDir(ctx.project);
     const { board, metrics } = await readRequirementBoardState(descDir);
     if (args.snapshotId) {
-      const snapshot = metrics.snapshots.find(item => item.id === args.snapshotId) ?? null;
+      const snapshot = metrics.snapshots.find((/** @type {any} */ item) => item.id === args.snapshotId) ?? null;
       return {
         ok: true,
         board,
@@ -258,7 +272,7 @@ export async function handleRequirementBoardTool(toolName, args, ctx) {
         schemaVersion: metrics.schemaVersion,
         updatedAt: metrics.updatedAt,
         snapshotCount: metrics.snapshots.length,
-        snapshots: metrics.snapshots.map(item => ({
+        snapshots: metrics.snapshots.map((/** @type {any} */ item) => ({
           id: item.id,
           label: item.label,
           phase: item.phase,

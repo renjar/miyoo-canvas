@@ -1,8 +1,10 @@
+// @ts-check
 import path from 'node:path';
 import { read } from '@miyoo/schema';
 import { fetchServerStatus, localRequest, samePath } from '@miyoo/server/control';
 import { projectIdFor, resolveProjectLocation } from '@miyoo/server/project-location';
 import { RUNTIME_VERSION } from '@miyoo/server/version';
+import { logMcpStderr } from '../stderr-log.mjs';
 import { boolean, enumeration, isSensitiveKey, resolveEffectiveProfileDir, tool } from './common.mjs';
 
 export const FEEDBACK_REPO = 'zhoujieh/miyoo-canvas';
@@ -67,6 +69,7 @@ export const feedbackTools = [
 
 const ALREADY_REDACTED_RE = /^["']?\[REDACTED_[A-Z_]+\]["']?$/;
 
+/** @param {string} match */
 function trimTrailingUnbalancedClosers(match) {
   let end = match.length;
   while (end > 0) {
@@ -88,27 +91,35 @@ function trimTrailingUnbalancedClosers(match) {
   return [match.slice(0, end), match.slice(end)];
 }
 
+/** @param {any} tracker
+ * @param {string} category */
 function recordRedaction(tracker, category) {
   if (!tracker) return;
   tracker.count += 1;
   tracker.categories.add(category);
 }
 
+/** @param {string} key */
 function isCookieKey(key) {
   return /(?:cookie)/i.test(key);
 }
 
+/** @param {string} key */
 function isAuthHeaderKey(key) {
   return /^authorization$|^x-api-key$|^api-key$/i.test(key);
 }
 
+/** @param {any} value
+ * @param {any} tracker
+ * @param {number} depth
+ * @returns {any} */
 function redactJsonValue(value, tracker, depth) {
   if (typeof value === 'string') {
     return redactSensitiveText(value, tracker, depth + 1);
   }
   if (Array.isArray(value)) {
     let changed = false;
-    const next = value.map(item => {
+    const next = value.map((/** @type {any} */ item) => {
       const updated = redactJsonValue(item, tracker, depth);
       if (updated !== item) changed = true;
       return updated;
@@ -117,6 +128,7 @@ function redactJsonValue(value, tracker, depth) {
   }
   if (value && typeof value === 'object') {
     let changed = false;
+    /** @type {Record<string, any>} */
     const next = {};
     for (const [key, entry] of Object.entries(value)) {
       if (isSensitiveKey(key)) {
@@ -142,6 +154,8 @@ function redactJsonValue(value, tracker, depth) {
   return value;
 }
 
+/** @param {string} text
+ * @param {number} start */
 function findBalancedJsonEnd(text, start) {
   const stack = [];
   let inString = false;
@@ -171,6 +185,9 @@ function findBalancedJsonEnd(text, start) {
   return -1;
 }
 
+/** @param {string} text
+ * @param {any} tracker
+ * @param {number} depth */
 function redactEmbeddedJson(text, tracker, depth) {
   let result = '';
   let cursor = 0;
@@ -223,22 +240,22 @@ const REDACTION_RULES = [
   {
     category: 'auth-header',
     re: /((?:["']?)\bauthorization["']?\s*[:=]\s*)(?:"[^"\r\n]*"|'[^'\r\n]*'|(?:(?:bearer|basic|token|digest)\s+)?[^\s,;"'\r\n]+)/gi,
-    replace: (match, prefix) => (ALREADY_REDACTED_RE.test(match.slice(prefix.length).trim()) ? match : `${prefix}[REDACTED_AUTH]`),
+    replace: (/** @type {string} */ match, /** @type {string} */ prefix) => (ALREADY_REDACTED_RE.test(match.slice(prefix.length).trim()) ? match : `${prefix}[REDACTED_AUTH]`),
   },
   {
     category: 'auth-header',
     re: /((?:["']?)\b(?:x-api-key|api-key|x-auth-token|x-access-token|x-csrf-token|x-session-token)["']?\s*[:=]\s*)(?:"[^"\r\n]*"|'[^'\r\n]*'|[^\s,;"'\r\n]+)/gi,
-    replace: (match, prefix) => (ALREADY_REDACTED_RE.test(match.slice(prefix.length).trim()) ? match : `${prefix}[REDACTED_AUTH]`),
+    replace: (/** @type {string} */ match, /** @type {string} */ prefix) => (ALREADY_REDACTED_RE.test(match.slice(prefix.length).trim()) ? match : `${prefix}[REDACTED_AUTH]`),
   },
   {
     category: 'bearer-token',
     re: /\b(bearer|basic)\s+[A-Za-z0-9._~+/=-]{6,}/gi,
-    replace: (_, scheme) => `${scheme} [REDACTED_AUTH]`,
+    replace: (/** @type {string} */ _, /** @type {string} */ scheme) => `${scheme} [REDACTED_AUTH]`,
   },
   {
     category: 'cookie',
     re: /((?:["']?)\b(?:set-cookie|cookie)["']?\s*[:=]\s*)(?:\[[^\]\[]{0,2000}\]|"[^"\r\n]*"|'[^'\r\n]*'|[^\r\n]+)/gi,
-    replace: (match, prefix) => (ALREADY_REDACTED_RE.test(match.slice(prefix.length).trim()) ? match : `${prefix}[REDACTED_COOKIE]`),
+    replace: (/** @type {string} */ match, /** @type {string} */ prefix) => (ALREADY_REDACTED_RE.test(match.slice(prefix.length).trim()) ? match : `${prefix}[REDACTED_COOKIE]`),
   },
   {
     category: 'token-prefix',
@@ -248,12 +265,12 @@ const REDACTION_RULES = [
   {
     category: 'url-credentials',
     re: /(https?:\/\/)([^/\s@:]+):([^/\s@]+)@/gi,
-    replace: (_, scheme) => `${scheme}[REDACTED_CREDENTIALS]@`,
+    replace: (/** @type {string} */ _, /** @type {string} */ scheme) => `${scheme}[REDACTED_CREDENTIALS]@`,
   },
   {
     category: 'url-secret-param',
     re: /([?&])([A-Za-z0-9_.-]{1,64})=([^&\s#"'`]+)/g,
-    replace: (match, sep, key, val) => {
+    replace: (/** @type {string} */ match, /** @type {string} */ sep, /** @type {string} */ key, /** @type {string} */ val) => {
       if (!isSensitiveKey(key) || ALREADY_REDACTED_RE.test(val)) return match;
       return `${sep}${key}=[REDACTED_SECRET]`;
     },
@@ -261,7 +278,7 @@ const REDACTION_RULES = [
   {
     category: 'kv-secret',
     re: /((?:["']?)([A-Za-z][A-Za-z0-9_.-]{1,63})["']?\s*[:=]\s*)(\[[^\]\[]{0,2000}\]|"[^"\r\n]*"|'[^'\r\n]*'|[^\s,;&"'\r\n]+)/g,
-    replace: (match, prefix, key, val) => {
+    replace: (/** @type {string} */ match, /** @type {string} */ prefix, /** @type {string} */ key, /** @type {string} */ val) => {
       if (!isSensitiveKey(key) || ALREADY_REDACTED_RE.test(val.trim())) return match;
       const placeholder = isCookieKey(key) ? '[REDACTED_COOKIE]' : '[REDACTED_SECRET]';
       return `${prefix}${placeholder}`;
@@ -270,7 +287,7 @@ const REDACTION_RULES = [
   {
     category: 'file-url-path',
     re: /file:\/\/\/(?:Users|home|root|private\/var\/folders|var\/folders|[A-Za-z]:)(?:\/[^\s"'`<>|{};,\r\n/]+(?: [^\s"'`<>|{};,\r\n/]+){0,3}(?=\/)|\/[^\s"'`<>|{};,\r\n/]+)*/gi,
-    replace: match => {
+    replace: (/** @type {string} */ match) => {
       const [, trailing] = trimTrailingUnbalancedClosers(match);
       return `file://<LOCAL_PATH>${trailing}`;
     },
@@ -278,12 +295,12 @@ const REDACTION_RULES = [
   {
     category: 'unix-path',
     re: /(["'`])(\/(?:Users|home|root|private\/var\/folders|var\/folders)\/[^"'`\r\n]+)\1/g,
-    replace: (_, quote) => `${quote}<LOCAL_PATH>${quote}`,
+    replace: (/** @type {string} */ _, /** @type {string} */ quote) => `${quote}<LOCAL_PATH>${quote}`,
   },
   {
     category: 'unix-path',
     re: /\/(?:Users|home|root|private\/var\/folders|var\/folders)(?:\/[^\s"'`<>|{};,\r\n/]+(?: [^\s"'`<>|{};,\r\n/]+){0,3}(?=\/)|\/[^\s"'`<>|{};,\r\n/]+)+/g,
-    replace: match => {
+    replace: (/** @type {string} */ match) => {
       const [, trailing] = trimTrailingUnbalancedClosers(match);
       return `<LOCAL_PATH>${trailing}`;
     },
@@ -291,12 +308,12 @@ const REDACTION_RULES = [
   {
     category: 'windows-path',
     re: /(["'`])([A-Za-z]:\\(?:Users|Documents and Settings|ProgramData|AppData|[^\\"'`\r\n]+)\\[^"'`\r\n]+)\1/gi,
-    replace: (_, quote) => `${quote}<LOCAL_PATH>${quote}`,
+    replace: (/** @type {string} */ _, /** @type {string} */ quote) => `${quote}<LOCAL_PATH>${quote}`,
   },
   {
     category: 'windows-path',
     re: /\b[A-Za-z]:\\(?:Users|Documents and Settings|ProgramData|AppData|[^\s"'`<>|{};,\r\n\\]+)(?:\\[^\s"'`<>|{};,\r\n\\]+(?: [^\s"'`<>|{};,\r\n\\]+){0,3}(?=\\)|\\[^\s"'`<>|{};,\r\n\\]+)*/gi,
-    replace: match => {
+    replace: (/** @type {string} */ match) => {
       const [, trailing] = trimTrailingUnbalancedClosers(match);
       return `<LOCAL_PATH>${trailing}`;
     },
@@ -304,7 +321,7 @@ const REDACTION_RULES = [
   {
     category: 'windows-slash-path',
     re: /\b[A-Za-z]:\/(?:Users|AppData|ProgramData)(?:\/[^\s"'`<>|{};,\r\n/]+(?: [^\s"'`<>|{};,\r\n/]+){0,3}(?=\/)|\/[^\s"'`<>|{};,\r\n/]+)+/gi,
-    replace: match => {
+    replace: (/** @type {string} */ match) => {
       const [, trailing] = trimTrailingUnbalancedClosers(match);
       return `<LOCAL_PATH>${trailing}`;
     },
@@ -317,7 +334,7 @@ const REDACTION_RULES = [
   {
     category: 'intranet-domain',
     re: /\b(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+(?:internal|local|lan|corp|intranet|intra|office|home\.arpa)\b(?::\d{1,5})?/gi,
-    replace: match => (/(?:^|\.)miyoo\.localhost(?::\d+)?$/i.test(match) ? match : '<PRIVATE_HOST>'),
+    replace: (/** @type {string} */ match) => (/(?:^|\.)miyoo\.localhost(?::\d+)?$/i.test(match) ? match : '<PRIVATE_HOST>'),
   },
   {
     category: 'email',
@@ -334,6 +351,10 @@ const REDACTION_RULES = [
 /**
  * Strictly redact credentials, tokens, cookies, local user paths, private domains/IPs, and business payloads.
  */
+/** @param {unknown} input
+ * @param {any} [tracker]
+ * @param {number} [depth]
+ * @returns {string} */
 export function redactSensitiveText(input, tracker = null, depth = 0) {
   if (typeof input !== 'string' || !input) return '';
   if (depth > 4) return input;
@@ -341,7 +362,7 @@ export function redactSensitiveText(input, tracker = null, depth = 0) {
   for (const rule of REDACTION_RULES) {
     text = text.replace(rule.re, (...args) => {
       const original = args[0];
-      const replaced = rule.replace(...args);
+      const replaced = /** @type {(...a: any[]) => string} */ (rule.replace)(...args);
       if (tracker && replaced !== original) {
         tracker.count += 1;
         tracker.categories.add(rule.category);
@@ -352,6 +373,7 @@ export function redactSensitiveText(input, tracker = null, depth = 0) {
   return text;
 }
 
+/** @param {any} container */
 function summarizeContainer(container) {
   if (!container || typeof container !== 'object') return null;
   return {
@@ -361,19 +383,20 @@ function summarizeContainer(container) {
   };
 }
 
+/** @param {{ project: string, origin: URL, profile?: string, miyooHomeDir?: string, tracker: any }} params */
 async function collectSanitizedDiagnostics({ project, origin, profile, miyooHomeDir, tracker }) {
   const port = Number(origin?.port || 47631);
-  const rootStatus = origin?.href ? await fetchServerStatus(origin.href).catch(() => null) : null;
+  const rootStatus = origin?.href ? await fetchServerStatus(origin.href).catch((/** @type {unknown} */ err) => { logMcpStderr('诊断读取根服务状态失败', err); return null; }) : null;
 
   let projectReal = null;
   let projectId = null;
   let localProfile = null;
   if (project) {
     try {
-      const location = await resolveProjectLocation(project);
+      const location = await /** @type {any} */ (resolveProjectLocation)(project);
       projectReal = location.root;
       projectId = projectIdFor(projectReal);
-      const profileDir = resolveEffectiveProfileDir(projectReal, profile, miyooHomeDir);
+      const profileDir = resolveEffectiveProfileDir(/** @type {string} */ (projectReal), profile, miyooHomeDir);
       localProfile = (await read(path.join(profileDir, 'profile.json'))).data;
     } catch { /* 本机 profile 可能尚未创建。 */ }
   }
@@ -396,7 +419,7 @@ async function collectSanitizedDiagnostics({ project, origin, profile, miyooHome
       }
     }
     if (matchedSlug) {
-      const res = await localRequest(origin.href, `/${matchedSlug}/api/status`, { timeoutMs: 1500 }).catch(() => null);
+      const res = await localRequest(origin.href, `/${matchedSlug}/api/status`, { timeoutMs: 1500 }).catch((/** @type {unknown} */ err) => { logMcpStderr('诊断读取项目状态失败', err); return null; });
       const payload = res?.status === 200 && res.json?.ok ? res.json : null;
       if (payload && (payload.projectId === projectId || (payload.projectDir && await samePath(payload.projectDir, projectReal)))) {
         projectStatus = payload;
@@ -408,7 +431,7 @@ async function collectSanitizedDiagnostics({ project, origin, profile, miyooHome
     ? projectStatus.services
     : (Array.isArray(localProfile?.services) ? localProfile.services : []);
 
-  const services = rawServices.slice(0, 12).map(svc => ({
+  const services = rawServices.slice(0, 12).map((/** @type {any} */ svc) => ({
     id: typeof svc?.id === 'string' ? svc.id : 'unknown',
     proxy: svc?.proxy !== false,
     container: summarizeContainer(svc?.container),
@@ -417,9 +440,9 @@ async function collectSanitizedDiagnostics({ project, origin, profile, miyooHome
 
   const rawDiagnostics = Array.isArray(projectStatus?.diagnostics) ? projectStatus.diagnostics : [];
   const recentErrors = rawDiagnostics
-    .filter(item => item && (item.level === 'error' || item.level === 'warning'))
+    .filter((/** @type {any} */ item) => item && (item.level === 'error' || item.level === 'warning'))
     .slice(0, 10)
-    .map(item => ({
+    .map((/** @type {any} */ item) => ({
       level: item.level,
       code: typeof item.code === 'string' ? item.code : 'UNKNOWN',
       path: redactSensitiveText(String(item.path ?? '/'), tracker),
@@ -439,6 +462,7 @@ async function collectSanitizedDiagnostics({ project, origin, profile, miyooHome
   };
 }
 
+/** @param {any} diag */
 function formatDiagnosticsMarkdown(diag) {
   const lines = [
     `- MiYoo 版本：\`${diag.canvasVersion}\``,
@@ -463,7 +487,9 @@ function formatDiagnosticsMarkdown(diag) {
   return lines.join('\n');
 }
 
+/** @param {{ issueTitle: string, markdown: string, labels: string[] }} params */
 function buildIssueUrl({ issueTitle, markdown, labels }) {
+  /** @param {string} bodyText */
   const build = bodyText => {
     const params = new URLSearchParams();
     params.set('title', issueTitle);
@@ -494,8 +520,9 @@ function buildIssueUrl({ issueTitle, markdown, labels }) {
   return { issueUrl: best, urlBodyTruncated: true };
 }
 
+/** @param {{ project: string, origin: URL, profile?: string, miyooHomeDir?: string, args: Record<string, any> }} params */
 export async function reportFeedback({ project, origin, profile, miyooHomeDir, args }) {
-  const meta = CATEGORY_META[args.category];
+  const meta = /** @type {Record<string, { prefix: string, label: string, display: string }>} */ (CATEGORY_META)[args.category];
   if (!meta) {
     throw new Error(`不支持的问题类型：${String(args.category ?? '')}`);
   }
@@ -562,6 +589,9 @@ export async function reportFeedback({ project, origin, profile, miyooHomeDir, a
 }
 
 /** Dispatch general feedback reporting MCP tools. */
+/** @param {string} toolName
+ * @param {Record<string, any>} args
+ * @param {import('../mcp-types.mjs').McpToolContext} ctx */
 export async function handleFeedbackTool(toolName, args, ctx) {
   if (toolName === 'miyoo_report_feedback') {
     return reportFeedback({
