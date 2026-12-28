@@ -1,9 +1,15 @@
+// @ts-check
 import { object } from './common.mjs';
 
 const contextWhitelist = ['host', 'safeArea', 'safeAreaMode', 'clientType', 'version', 'orientation', 'statusBarColor', 'navigation', 'tabBar'];
 const safeAreaFields = ['top', 'right', 'bottom', 'left'];
 const statusBarColorPattern = /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/;
 
+/**
+ * @param {any} existing
+ * @param {any} patchContext
+ * @returns {Record<string, any> | null}
+ */
 export function normalizeContextPatch(existing, patchContext) {
   if (patchContext === null) return null;
   if (!object(patchContext)) throw new Error('工具参数无效：context');

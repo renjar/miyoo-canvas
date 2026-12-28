@@ -1,3 +1,4 @@
+// @ts-check
 import { realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { patch, read, validate, validateDocument, write } from '@miyoo/schema';
@@ -6,6 +7,7 @@ import { autoBindSessionGroup, resolveBoardGroupId } from '@miyoo/server/agent-s
 import { recordLayoutWriteJournal } from '@miyoo/server/layout-guard';
 import { BUILDING_LEASE_TTL_MS, sanitizeDisplayName } from '@miyoo/server/presence';
 import { projectIdFor, resolveSafeLocalProfileDir } from '@miyoo/server/project-location';
+import { logMcpStderr } from '../stderr-log.mjs';
 import {
   computeAutoPosition,
   mergeSectionAutoExpand,
@@ -15,38 +17,26 @@ import {
 } from '../layout-helper.mjs';
 import { normalizeContextPatch } from './board-context.mjs';
 import {
-  agentId,
-  boardId,
-  checkDiagnostics,
-  enumeration,
-  label,
-  name,
-  number,
-  object,
-  projectFiles,
-  readLayout,
-  readOptionalProfile,
-  resolveEffectiveProfileDir,
-  retryConflict,
-  title,
-  tool,
-  updatePosition,
+  agentId, boardId, checkDiagnostics, enumeration, label, name, number, object,
+  projectFiles, readLayout, readOptionalProfile, resolveEffectiveProfileDir,
+  retryConflict, title, tool, updatePosition,
 } from './common.mjs';
 
 const PLAN_MAX_BOARDS = 20;
 export const themeSchema = { type: 'string', minLength: 1, maxLength: 40 };
 
+/** @param {any} canvas @param {any} layoutData @param {Record<string, any>} [devices] @param {Set<string> | null} [excludeIds] */
 export function computePinnedUnplacedNodes(canvas, layoutData, devices = {}, excludeIds = null) {
   const scenes = canvas?.scenes ?? [];
   const nodes = layoutData?.nodes ?? {};
-  const unplacedScenes = scenes.filter(scene => {
+  const unplacedScenes = scenes.filter((/** @type {any} */ scene) => {
     if (!scene?.id || excludeIds?.has(scene.id)) return false;
     const existing = Object.hasOwn(nodes, scene.id) ? nodes[scene.id] : null;
     return !existing || !Number.isFinite(existing.x) || !Number.isFinite(existing.y);
   });
   if (!unplacedScenes.length) return null;
   const model = createSceneModel(canvas, layoutData ?? { nodes: {} }, devices);
-  const pinned = {};
+  const pinned = /** @type {Record<string, any>} */ ({});
   for (const scene of unplacedScenes) {
     const board = model.boards.get(scene.id);
     if (!board) continue;
@@ -58,6 +48,7 @@ export function computePinnedUnplacedNodes(canvas, layoutData, devices = {}, exc
   return Object.keys(pinned).length ? pinned : null;
 }
 
+/** @param {string} projectRoot @param {string | undefined} profileOpt @param {string | undefined} miyooHomeDir */
 export async function resolveSafeJournalDir(projectRoot, profileOpt, miyooHomeDir) {
   const rawJournalDir = resolveEffectiveProfileDir(projectRoot, profileOpt, miyooHomeDir);
   try {
@@ -68,6 +59,7 @@ export async function resolveSafeJournalDir(projectRoot, profileOpt, miyooHomeDi
   }
 }
 
+/** @param {{ canvas: any, layoutFile: string, profile: any, journalDir: string | null, excludeIds?: Set<string> | null }} params */
 export async function pinUnplacedBoardsInLayout({ canvas, layoutFile, profile, journalDir, excludeIds = null }) {
   if (!canvas?.scenes?.length) return false;
   return retryConflict(async () => {
@@ -77,11 +69,12 @@ export async function pinUnplacedBoardsInLayout({ canvas, layoutFile, profile, j
     const nextLayout = { ...data, nodes: { ...(data.nodes ?? {}), ...pinned } };
     checkDiagnostics(validateDocument('layout', nextLayout));
     const written = await write(layoutFile, nextLayout, { expectedEtag: etag });
-    if (journalDir) await recordLayoutWriteJournal(journalDir, written.etag, 'mcp');
+    if (journalDir) await /** @type {any} */ (recordLayoutWriteJournal)(journalDir, written.etag, 'mcp');
     return true;
   });
 }
 
+/** @param {{ deviceSchema: any, radiusSchema: any, contextSchema: any }} params */
 export function createPlanBoardsTool({ deviceSchema, radiusSchema, contextSchema }) {
   const boardItemSchema = {
     type: 'object',
@@ -128,6 +121,7 @@ export function createPlanBoardsTool({ deviceSchema, radiusSchema, contextSchema
   );
 }
 
+/** @param {any} ctx */
 export function ensurePlanState(ctx) {
   if (!ctx.plannedQueues) ctx.plannedQueues = new Map();
   if (!ctx.activeGeneratingTargets) ctx.activeGeneratingTargets = new Map();
@@ -139,6 +133,7 @@ export function ensurePlanState(ctx) {
   };
 }
 
+/** @param {any} ctx @param {string} effectiveAgentId @param {string[]} boardIds */
 export function recordPlannedQueue(ctx, effectiveAgentId, boardIds) {
   if (!effectiveAgentId || !boardIds.length) return;
   const { plannedQueues, noAutoRelay } = ensurePlanState(ctx);
@@ -153,11 +148,13 @@ export function recordPlannedQueue(ctx, effectiveAgentId, boardIds) {
   plannedQueues.set(effectiveAgentId, merged);
 }
 
+/** @param {any} ctx @param {string} effectiveAgentId */
 export function clearPlannedQueue(ctx, effectiveAgentId) {
   if (!effectiveAgentId) return;
   ensurePlanState(ctx).plannedQueues.delete(effectiveAgentId);
 }
 
+/** @param {any} ctx @param {string} effectiveAgentId @param {string[]} boardIds */
 export function markNoAutoRelay(ctx, effectiveAgentId, boardIds) {
   if (!effectiveAgentId || !boardIds.length) return;
   const { noAutoRelay } = ensurePlanState(ctx);
@@ -169,6 +166,7 @@ export function markNoAutoRelay(ctx, effectiveAgentId, boardIds) {
   for (const id of boardIds) set.add(id);
 }
 
+/** @param {any} ctx @param {string} effectiveAgentId @param {string[]} boardIds */
 export function markActiveGenerating(ctx, effectiveAgentId, boardIds) {
   if (!effectiveAgentId || !boardIds.length) return;
   const { activeGenerating } = ensurePlanState(ctx);
@@ -180,11 +178,13 @@ export function markActiveGenerating(ctx, effectiveAgentId, boardIds) {
   for (const id of boardIds) set.add(id);
 }
 
+/** @param {any} ctx @param {string} effectiveAgentId @param {string} boardIdValue */
 export function isActiveGenerating(ctx, effectiveAgentId, boardIdValue) {
   if (!effectiveAgentId || !boardIdValue) return false;
   return Boolean(ensurePlanState(ctx).activeGenerating.get(effectiveAgentId)?.has(boardIdValue));
 }
 
+/** @param {any} ctx @param {string} effectiveAgentId @param {string[]} boardIds */
 export function clearActiveGenerating(ctx, effectiveAgentId, boardIds) {
   if (!effectiveAgentId || !boardIds.length) return;
   const { activeGenerating } = ensurePlanState(ctx);
@@ -194,12 +194,13 @@ export function clearActiveGenerating(ctx, effectiveAgentId, boardIds) {
   if (set.size === 0) activeGenerating.delete(effectiveAgentId);
 }
 
+/** @param {any} ctx @param {Iterable<string>} removedIds */
 export function removeBoardsFromPlanState(ctx, removedIds) {
-  if (!removedIds?.length) return;
   const removedSet = new Set(removedIds);
+  if (!removedSet.size) return;
   const { plannedQueues, activeGenerating, noAutoRelay } = ensurePlanState(ctx);
   for (const [aid, queue] of plannedQueues.entries()) {
-    const next = queue.filter(id => !removedSet.has(id));
+    const next = queue.filter((/** @type {any} */ id) => !removedSet.has(id));
     if (next.length) plannedQueues.set(aid, next);
     else plannedQueues.delete(aid);
   }
@@ -213,19 +214,21 @@ export function removeBoardsFromPlanState(ctx, removedIds) {
   }
 }
 
+/** @param {any} ctx @param {string} effectiveAgentId @param {any} writtenCanvas */
 export function pickNextPlannedBoard(ctx, effectiveAgentId, writtenCanvas) {
   if (!effectiveAgentId || !writtenCanvas) return null;
   const { plannedQueues, activeGenerating } = ensurePlanState(ctx);
   if (!plannedQueues.has(effectiveAgentId)) return null;
   const activeSet = activeGenerating.get(effectiveAgentId);
-  const sceneById = new Map((writtenCanvas.scenes ?? []).map(scene => [scene.id, scene]));
+  const sceneById = new Map((writtenCanvas.scenes ?? []).map((/** @type {any} */ scene) => [scene.id, scene]));
+  /** @param {any} board */
   const isBuildingPlaceholder = board => Boolean(
     board
     && board['x-agent-status'] === 'building'
     && (!board.source || board.source.kind === 'placeholder'),
   );
   const rawQueue = plannedQueues.get(effectiveAgentId) ?? [];
-  const prunedQueue = rawQueue.filter(id => isBuildingPlaceholder(sceneById.get(id)));
+  const prunedQueue = rawQueue.filter((/** @type {any} */ id) => isBuildingPlaceholder(sceneById.get(id)));
   if (prunedQueue.length) plannedQueues.set(effectiveAgentId, prunedQueue);
   else plannedQueues.delete(effectiveAgentId);
 
@@ -238,24 +241,27 @@ export function pickNextPlannedBoard(ctx, effectiveAgentId, writtenCanvas) {
   return null;
 }
 
+/** @param {any} ctx @param {string} effectiveAgentId @param {any} writtenCanvas @param {string} finishedBoardId @param {string | null} finishedGroupId */
 export function pickNextRelayBoard(ctx, effectiveAgentId, writtenCanvas, finishedBoardId, finishedGroupId) {
   if (!writtenCanvas) return null;
   const { plannedQueues, activeGenerating, noAutoRelay } = ensurePlanState(ctx);
   const activeSet = effectiveAgentId ? activeGenerating.get(effectiveAgentId) : null;
   activeSet?.delete(finishedBoardId);
 
-  const sceneById = new Map((writtenCanvas.scenes ?? []).map(scene => [scene.id, scene]));
+  const sceneById = new Map((writtenCanvas.scenes ?? []).map((/** @type {any} */ scene) => [scene.id, scene]));
+  /** @param {any} board */
   const isBuildingPlaceholder = board => Boolean(
     board
     && board.id !== finishedBoardId
     && board['x-agent-status'] === 'building'
     && (!board.source || board.source.kind === 'placeholder'),
   );
+  /** @param {any} board */
   const isEligible = board => isBuildingPlaceholder(board) && !activeSet?.has(board.id);
 
   if (effectiveAgentId && plannedQueues.has(effectiveAgentId)) {
     const rawQueue = plannedQueues.get(effectiveAgentId) ?? [];
-    const prunedQueue = rawQueue.filter(id => id !== finishedBoardId && isBuildingPlaceholder(sceneById.get(id)));
+    const prunedQueue = rawQueue.filter((/** @type {any} */ id) => id !== finishedBoardId && isBuildingPlaceholder(sceneById.get(id)));
     if (prunedQueue.length) plannedQueues.set(effectiveAgentId, prunedQueue);
     else plannedQueues.delete(effectiveAgentId);
 
@@ -291,6 +297,7 @@ export function pickNextRelayBoard(ctx, effectiveAgentId, writtenCanvas, finishe
   return null;
 }
 
+/** @param {string} mode @param {string[]} buildingBoardIds */
 export function buildPlanNextStepHint(mode, buildingBoardIds) {
   if (!buildingBoardIds.length) {
     return '本次规划的画板均已存在真实页面，未覆盖原内容与坐标。';
@@ -301,6 +308,7 @@ export function buildPlanNextStepHint(mode, buildingBoardIds) {
   return `已按串行模式摆好 ${buildingBoardIds.length} 块空画板并点亮第 1 块「${buildingBoardIds[0]}」。请写完第 1 页代码后立刻调用 miyoo_upsert_board 传入真实 url 与 x-agent-status: "ready" 点亮该板，光标会自动接力到下一块空画板；复用已运行开发服热更新，切勿全部写完再一起点亮。`;
 }
 
+/** @param {any[]} items */
 function validatePlanItems(items) {
   const seen = new Set();
   for (const item of items) {
@@ -327,14 +335,15 @@ function validatePlanItems(items) {
   }
 }
 
+/** @param {{ draftLayout: any, priorCanvas: any, finalCanvas: any, placementSteps: any[], profile: any }} params */
 function applySequentialLayoutPlan({ draftLayout, priorCanvas, finalCanvas, placementSteps, profile }) {
-  const placedIds = new Set(priorCanvas.scenes?.map(s => s.id) ?? []);
+  const placedIds = new Set(priorCanvas.scenes?.map((/** @type {any} */ s) => s.id) ?? []);
   const progressiveScenes = [...(priorCanvas.scenes ?? [])];
   const devices = profile?.devices ?? {};
   const containerRowStates = new Map();
 
   for (const step of placementSteps) {
-    const board = finalCanvas.scenes.find(s => s.id === step.boardId);
+    const board = finalCanvas.scenes.find((/** @type {any} */ s) => s.id === step.boardId);
     if (!board) continue;
     if (!placedIds.has(board.id)) {
       progressiveScenes.push(board);
@@ -393,6 +402,7 @@ function applySequentialLayoutPlan({ draftLayout, priorCanvas, finalCanvas, plac
   }
 }
 
+/** @param {any} file @param {Record<string, any>} args @param {string | undefined} profileOpt @param {string | undefined} miyooHomeDir @param {((canvasDoc: any, rootDir: string, meta: any) => void) | null} [onBoardsWritten] @param {string | null} [ownerAgentId] */
 export async function planBoards(file, args, profileOpt, miyooHomeDir, onBoardsWritten = null, ownerAgentId = null) {
   const { parent, parentTitle, parentKind, mode = 'sequential', boards: items } = args;
   validatePlanItems(items);
@@ -402,12 +412,12 @@ export async function planBoards(file, args, profileOpt, miyooHomeDir, onBoardsW
   const { profileDir, profile } = await readOptionalProfile(file.projectRoot, profileOpt, miyooHomeDir);
   const journalDir = await resolveSafeJournalDir(file.projectRoot, profileOpt, miyooHomeDir);
 
-  let warnings = [];
-  let placementSteps = [];
-  let priorCanvasSnapshot = null;
-  let buildingBoardIds = [];
-  let placedGroupIds = [];
-  let initialLayoutNodes = {};
+  let warnings = /** @type {any[]} */ ([]);
+  let placementSteps = /** @type {any[]} */ ([]);
+  let priorCanvasSnapshot = /** @type {any} */ (null);
+  let buildingBoardIds = /** @type {string[]} */ ([]);
+  let placedGroupIds = /** @type {string[]} */ ([]);
+  let initialLayoutNodes = /** @type {Record<string, any>} */ ({});
 
   const result = await retryConflict(async () => {
     const { data: priorCanvas, etag } = await read(canvasFile);
@@ -418,17 +428,17 @@ export async function planBoards(file, args, profileOpt, miyooHomeDir, onBoardsW
       : rawLayout;
     initialLayoutNodes = currentLayout.data.nodes ?? {};
 
-    let attemptWarnings = [];
-    let attemptSteps = [];
-    let attemptBuildingIds = [];
+    let attemptWarnings = /** @type {any[]} */ ([]);
+    let attemptSteps = /** @type {any[]} */ ([]);
+    let attemptBuildingIds = /** @type {string[]} */ ([]);
     let attemptPlacedGroups = new Set();
 
     const written = await patch(canvasFile, async canvas => {
       checkDiagnostics(validateDocument('canvas', canvas));
       canvas.scenes ??= [];
       if (parent && (parentTitle !== undefined || parentKind !== undefined)) {
-        const hasGroup = (canvas.groups ?? []).some(item => item.id === parent);
-        const hasPage = (canvas.pages ?? []).some(item => item.id === parent);
+        const hasGroup = (canvas.groups ?? []).some((/** @type {any} */ item) => item.id === parent);
+        const hasPage = (canvas.pages ?? []).some((/** @type {any} */ item) => item.id === parent);
         if (!hasGroup && !hasPage) {
           canvas.groups ??= [];
           const resolvedKind = parentKind ?? 'free';
@@ -453,16 +463,16 @@ export async function planBoards(file, args, profileOpt, miyooHomeDir, onBoardsW
         const hasRow = item.row !== undefined;
         const hasBranchOf = item.branchOf !== undefined;
         const hasPlacementHint = explicitPosition || hasAfter || hasRow || hasBranchOf;
-        const existingIndex = canvas.scenes.findIndex(b => b.id === id);
+        const existingIndex = canvas.scenes.findIndex((/** @type {any} */ b) => b.id === id);
         const existingScene = existingIndex >= 0 ? canvas.scenes[existingIndex] : null;
         const existingPos = Object.hasOwn(currentLayout.data.nodes ?? {}, id) ? currentLayout.data.nodes[id] : null;
         const hasValidPos = Boolean(existingPos && Number.isFinite(existingPos.x) && Number.isFinite(existingPos.y));
 
-        const afterBoard = hasAfter ? canvas.scenes.find(b => b.id === item.after) : null;
+        const afterBoard = hasAfter ? canvas.scenes.find((/** @type {any} */ b) => b.id === item.after) : null;
         if (hasAfter && !afterBoard) {
           throw new Error('after 指定的参考画板不存在：' + item.after);
         }
-        const branchOfBoard = hasBranchOf ? canvas.scenes.find(b => b.id === item.branchOf) : null;
+        const branchOfBoard = hasBranchOf ? canvas.scenes.find((/** @type {any} */ b) => b.id === item.branchOf) : null;
         if (hasBranchOf && !branchOfBoard) {
           throw new Error('branchOf 指定的分叉源画板不存在：' + item.branchOf);
         }
@@ -565,7 +575,7 @@ export async function planBoards(file, args, profileOpt, miyooHomeDir, onBoardsW
           throw new Error(`branchOf 指定的分叉源画板「${item.branchOf}」与目标画板不在同一父容器内`);
         }
 
-        const board = {
+        const board = /** @type {Record<string, any>} */ ({
           id,
           ...(targetParent !== undefined ? { parent: targetParent } : {}),
           ...(item.title !== undefined ? { title: item.title } : {}),
@@ -575,7 +585,7 @@ export async function planBoards(file, args, profileOpt, miyooHomeDir, onBoardsW
           ...(item.theme !== undefined ? { theme: item.theme } : {}),
           'x-agent-status': 'building',
           ...(ownerAgentId ? { 'x-agent-owner': ownerAgentId } : {}),
-        };
+        });
         if (item.context !== undefined) {
           const mergedContext = normalizeContextPatch(undefined, item.context);
           if (mergedContext !== null) board.context = mergedContext;
@@ -654,18 +664,18 @@ export async function planBoards(file, args, profileOpt, miyooHomeDir, onBoardsW
           profile,
         });
         const written = await write(layoutFile, data, { expectedEtag: etag });
-        if (journalDir) await recordLayoutWriteJournal(journalDir, written.etag, 'mcp');
+        if (journalDir) await /** @type {any} */ (recordLayoutWriteJournal)(journalDir, written.etag, 'mcp');
         return written;
       });
       layoutNodes = writtenLayout.data.nodes ?? {};
     } catch (error) {
-      throw new Error('批量画板已写入，布局写入失败。可重试同一调用。' + error.message);
+      throw new Error('批量画板已写入，布局写入失败。可重试同一调用。' + (error instanceof Error ? error.message : String(error)));
     }
   }
 
-  const finalBoardById = new Map(result.data.scenes.map(b => [b.id, b]));
-  const plannedBoards = items.map(item => finalBoardById.get(item.boardId)).filter(Boolean);
-  const positions = {};
+  const finalBoardById = new Map(result.data.scenes.map((/** @type {any} */ b) => [b.id, b]));
+  const plannedBoards = items.map((/** @type {any} */ item) => finalBoardById.get(item.boardId)).filter(Boolean);
+  const positions = /** @type {Record<string, any>} */ ({});
   for (const item of items) {
     if (Object.hasOwn(layoutNodes, item.boardId)) {
       positions[item.boardId] = layoutNodes[item.boardId];
@@ -687,14 +697,15 @@ export async function planBoards(file, args, profileOpt, miyooHomeDir, onBoardsW
   };
 }
 
+/** @param {Record<string, any>} args @param {import('../mcp-types.mjs').McpToolContext} ctx */
 export async function handlePlanBoards(args, ctx) {
-  let writtenCanvas = null;
-  let writtenProjectRoot = null;
-  let planMeta = null;
+  let writtenCanvas = /** @type {any} */ (null);
+  let writtenProjectRoot = /** @type {string | null} */ (null);
+  let planMeta = /** @type {any} */ (null);
   const effectiveAgentId = ctx.registeredAgentId ?? args.agentId ?? null;
   const result = await ctx.runSerializedWrite(async () => {
     const file = await projectFiles(ctx.project);
-    return planBoards(file, args, ctx.profile, ctx.miyooHomeDir, (canvasDoc, rootDir, meta) => {
+    return planBoards(file, args, ctx.profile, ctx.miyooHomeDir, (/** @type {any} */ canvasDoc, /** @type {any} */ rootDir, /** @type {any} */ meta) => {
       writtenCanvas = canvasDoc;
       writtenProjectRoot = rootDir;
       planMeta = meta;
@@ -706,7 +717,7 @@ export async function handlePlanBoards(args, ctx) {
     const profileDir = resolveEffectiveProfileDir(writtenProjectRoot, ctx.profile, ctx.miyooHomeDir);
     const displayLabel = sanitizeDisplayName(args.agentName, 40) ?? ctx.getClientDisplayName?.() ?? null;
     for (const groupId of groupIds) {
-      await autoBindSessionGroup({
+      await /** @type {any} */ (autoBindSessionGroup)({
         projectDir: writtenProjectRoot,
         profileDir,
         projectId: projectIdFor(writtenProjectRoot),
@@ -716,7 +727,7 @@ export async function handlePlanBoards(args, ctx) {
         origin: 'mcp',
         provider: ctx.getClientType?.() ?? null,
         label: displayLabel,
-      }).catch(() => {});
+      }).catch((/** @type {unknown} */ err) => { logMcpStderr('自动绑定规划画板分组失败', err); });
     }
   }
 
@@ -728,7 +739,7 @@ export async function handlePlanBoards(args, ctx) {
       clearPlannedQueue(ctx, effectiveAgentId);
       markNoAutoRelay(ctx, effectiveAgentId, buildingIds);
       markActiveGenerating(ctx, effectiveAgentId, buildingIds);
-      const targets = buildingIds.map(id => {
+      const targets = buildingIds.map((/** @type {any} */ id) => {
         const gid = resolveBoardGroupId(writtenCanvas, id);
         return {
           boardId: id,
@@ -749,7 +760,7 @@ export async function handlePlanBoards(args, ctx) {
         action: 'generating',
         ttlMs: BUILDING_LEASE_TTL_MS,
         targets,
-      })).catch(() => {});
+      })).catch((/** @type {unknown} */ err) => { logMcpStderr('上报并行规划光标失败', err); });
     } else {
       recordPlannedQueue(ctx, effectiveAgentId, buildingIds);
       const firstId = buildingIds[0];
@@ -773,7 +784,7 @@ export async function handlePlanBoards(args, ctx) {
         action: 'generating',
         ttlMs: BUILDING_LEASE_TTL_MS,
         targets: [firstTarget],
-      })).catch(() => {});
+      })).catch((/** @type {unknown} */ err) => { logMcpStderr('上报串行规划光标失败', err); });
     }
   }
   return result;

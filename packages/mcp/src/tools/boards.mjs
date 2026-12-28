@@ -1,3 +1,4 @@
+// @ts-check
 import { realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { patch, read, validate, validateDocument, write } from '@miyoo/schema';
@@ -6,6 +7,7 @@ import { isProxiedServiceSource } from '@miyoo/schema/surface-model';
 import { autoBindSessionGroup, resolveBoardGroupId } from '@miyoo/server/agent-sessions';
 import { recordLayoutWriteJournal } from '@miyoo/server/layout-guard';
 import { BUILDING_LEASE_TTL_MS, DONE_LINGER_TTL_MS, sanitizeDisplayName } from '@miyoo/server/presence';
+import { logMcpStderr } from '../stderr-log.mjs';
 import { projectIdFor } from '@miyoo/server/project-location';
 import {
   computeAutoPosition,
@@ -56,12 +58,19 @@ const devicePresetNames = Object.keys(DEVICE_PRESETS).join('/');
 const tabIconSummary = iconNames.join(', ');
 const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);
 
+/** @param {unknown} value */
 function parseHttpUrl(value) {
   if (typeof value !== 'string' || !/^https?:\/\//i.test(value) || /[\s\p{Cc}\\]/u.test(value)) return null;
   const parsed = URL.parse(value);
   return parsed && !parsed.username && !parsed.password ? parsed : null;
 }
 
+/** @param {any} draftLayout
+ * @param {any} baseLayout
+ * @param {any} canvas
+ * @param {any} afterNodes
+ * @param {any} beforeNodes
+ * @param {any} devices */
 function applySectionExpand(draftLayout, baseLayout, canvas, afterNodes, beforeNodes, devices) {
   const expanded = mergeSectionAutoExpand({ beforeLayout: baseLayout, afterCanvas: canvas, afterNodes, beforeNodes, devices });
   for (const [nodeId, nodeVal] of Object.entries(expanded.after)) {
@@ -70,6 +79,8 @@ function applySectionExpand(draftLayout, baseLayout, canvas, afterNodes, beforeN
   return expanded;
 }
 
+/** @param {any} profile
+ * @param {string} urlOrigin */
 function findMatchingProxiedService(profile, urlOrigin) {
   if (!profile || !Array.isArray(profile.services)) return null;
   for (const service of profile.services) {
@@ -83,6 +94,12 @@ function findMatchingProxiedService(profile, urlOrigin) {
   return null;
 }
 
+/** @param {any} file
+ * @param {Record<string, any>} args
+ * @param {string | undefined} profileOpt
+ * @param {string | undefined} miyooHomeDir
+ * @param {((canvasDoc: any, rootDir: string, meta: any) => void) | null} [onBoardWritten]
+ * @param {string | null} [ownerAgentId] */
 async function upsertBoard(file, args, profileOpt, miyooHomeDir, onBoardWritten = null, ownerAgentId = null) {
   const { boardId: id, after, x, y, parentTitle, parentKind, agentId: _agentId, agentName: _agentName, label: _label, preview, identity, mock, context: contextPatch, ...fields } = args;
   const explicitPosition = x !== undefined || y !== undefined;
@@ -102,9 +119,12 @@ async function upsertBoard(file, args, profileOpt, miyooHomeDir, onBoardWritten 
   const journalDir = await resolveSafeJournalDir(file.projectRoot, profileOpt, miyooHomeDir);
   let shouldAutoPlace = false;
   let applyExplicitPosition = false;
+  /** @type {string | null} */
   let applyAfter = null;
   let hasAvoidance = false;
+  /** @type {any} */
   let priorCanvasSnapshot = null;
+  /** @type {any[]} */
   let warnings = [];
   let boardPlacedIntoGroup = false;
   let wasBuilding = false;
@@ -122,10 +142,10 @@ async function upsertBoard(file, args, profileOpt, miyooHomeDir, onBoardWritten 
           },
         }
       : rawLayout;
-    const existingScene = (priorCanvas.scenes ?? []).find(board => board.id === id);
+    const existingScene = (priorCanvas.scenes ?? []).find((/** @type {any} */ board) => board.id === id);
     wasBuilding = existingScene?.['x-agent-status'] === 'building';
     const existingPos = Object.hasOwn(currentLayout.data.nodes ?? {}, id) ? currentLayout.data.nodes[id] : null;
-    const afterBoard = hasAfter ? (priorCanvas.scenes ?? []).find(board => board.id === after) : null;
+    const afterBoard = hasAfter ? (priorCanvas.scenes ?? []).find((/** @type {any} */ board) => board.id === after) : null;
     if (hasAfter && !afterBoard) {
       throw new Error('after 指定的参考画板不存在：' + after);
     }
@@ -145,6 +165,7 @@ async function upsertBoard(file, args, profileOpt, miyooHomeDir, onBoardWritten 
     shouldAutoPlace = !applyExplicitPosition && (!existingPos || parentChanged || Boolean(applyAfter));
     const shouldRunAvoidance = Boolean(existingScene && !parentChanged && !shouldAutoPlace);
     priorCanvasSnapshot = shouldRunAvoidance ? structuredClone(priorCanvas) : null;
+    /** @type {any[]} */
     let attemptWarnings = [];
     let attemptAvoidance = false;
 
@@ -152,8 +173,8 @@ async function upsertBoard(file, args, profileOpt, miyooHomeDir, onBoardWritten 
       checkDiagnostics(validateDocument('canvas', canvas));
       canvas.scenes ??= [];
       if (effectiveFields.parent && (parentTitle !== undefined || parentKind !== undefined)) {
-        const hasGroup = (canvas.groups ?? []).some(item => item.id === effectiveFields.parent);
-        const hasPage = (canvas.pages ?? []).some(item => item.id === effectiveFields.parent);
+        const hasGroup = (canvas.groups ?? []).some((/** @type {any} */ item) => item.id === effectiveFields.parent);
+        const hasPage = (canvas.pages ?? []).some((/** @type {any} */ item) => item.id === effectiveFields.parent);
         if (!hasGroup && !hasPage) {
           canvas.groups ??= [];
           const resolvedKind = parentKind ?? 'free';
@@ -166,7 +187,7 @@ async function upsertBoard(file, args, profileOpt, miyooHomeDir, onBoardWritten 
           boardPlacedIntoGroup = true;
         }
       }
-      const index = canvas.scenes.findIndex(board => board.id === id);
+      const index = canvas.scenes.findIndex((/** @type {any} */ board) => board.id === id);
       const baseBoard = canvas.scenes[index] ?? { id, source: { kind: 'placeholder' } };
       const board = { ...baseBoard, ...effectiveFields };
       const isLiveSurface = effectiveFields.source?.kind === 'url'
@@ -210,7 +231,7 @@ async function upsertBoard(file, args, profileOpt, miyooHomeDir, onBoardWritten 
           fields.source.path === undefined) {
         const parsedSourceUrl = parseHttpUrl(fields.source.url);
         const matchedService = parsedSourceUrl ? findMatchingProxiedService(profile, parsedSourceUrl.origin) : null;
-        if (matchedService) {
+        if (matchedService && parsedSourceUrl) {
           const normalizedPath = `${parsedSourceUrl.pathname}${parsedSourceUrl.search}${parsedSourceUrl.hash}`;
           if (fields.source.kind === 'miniapp') {
             const nextSource = { ...board.source, service: matchedService.id, path: normalizedPath };
@@ -243,7 +264,7 @@ async function upsertBoard(file, args, profileOpt, miyooHomeDir, onBoardWritten 
       attemptAvoidance = false;
       if (applyExplicitPosition) {
         const draft = structuredClone(currentLayout.data);
-        updatePosition(draft, args);
+        updatePosition(draft, /** @type {any} */ (args));
         applySectionExpand(draft, currentLayout.data, canvas, { [id]: draft.nodes[id] }, {}, profile?.devices ?? {});
         layoutPreview = draft;
       } else if (shouldAutoPlace) {
@@ -276,7 +297,7 @@ async function upsertBoard(file, args, profileOpt, miyooHomeDir, onBoardWritten 
           realpath,
         },
       );
-      checkDiagnostics(diagnostics.filter(item => !item.path.startsWith('/profile.json')));
+      checkDiagnostics(diagnostics.filter((/** @type {any} */ item) => !item.path.startsWith('/profile.json')));
 
       const collected = [];
       if (ignorePositionHint) {
@@ -307,7 +328,7 @@ async function upsertBoard(file, args, profileOpt, miyooHomeDir, onBoardWritten 
         const svcIndex = profile.services.findIndex(item => item?.id === board.source.service && item.proxy === false);
         if (svcIndex >= 0) {
           const proxyPath = `/profile.json/services/${svcIndex}/proxy`;
-          const proxyWarning = diagnostics.find(item => item.level === 'warning' && item.path === proxyPath && item.code === 'DIRECT_LOSES_LAX_COOKIES');
+          const proxyWarning = diagnostics.find((/** @type {any} */ item) => item.level === 'warning' && item.path === proxyPath && item.code === 'DIRECT_LOSES_LAX_COOKIES');
           if (proxyWarning) collected.push(proxyWarning);
         }
       }
@@ -335,10 +356,10 @@ async function upsertBoard(file, args, profileOpt, miyooHomeDir, onBoardWritten 
         checkDiagnostics(validateDocument('layout', data));
         const beforeSnapshot = structuredClone(data);
         if (applyExplicitPosition) {
-          updatePosition(data, args);
+          updatePosition(data, /** @type {any} */ (args));
           applySectionExpand(data, beforeSnapshot, latestCanvas.data, { [id]: data.nodes[id] }, {}, profile?.devices ?? {});
         } else if (shouldAutoPlace) {
-          const board = latestCanvas.data.scenes.find(item => item.id === id);
+          const board = latestCanvas.data.scenes.find((/** @type {any} */ item) => item.id === id);
           const size = resolveBoardSize(board, latestCanvas.data, profile);
           const autoPos = computeAutoPosition({ boardId: id, parent: board.parent, after: applyAfter, w: size.w, h: size.h, canvas: latestCanvas.data, layout: data, profile });
           updatePosition(data, { boardId: id, ...autoPos });
@@ -348,14 +369,14 @@ async function upsertBoard(file, args, profileOpt, miyooHomeDir, onBoardWritten 
           applySectionExpand(data, beforeSnapshot, latestCanvas.data, avoidance.after, avoidance.before, profile?.devices ?? {});
         }
         const written = await write(layoutFile, data, { expectedEtag: etag });
-        if (journalDir) await recordLayoutWriteJournal(journalDir, written.etag, 'mcp');
+        if (journalDir) await /** @type {any} */ (recordLayoutWriteJournal)(journalDir, written.etag, 'mcp');
         return written;
       });
     } catch (error) {
-      throw new Error('画板已写入，布局写入失败。可重试同一调用。' + error.message);
+      throw new Error('画板已写入，布局写入失败。可重试同一调用。' + (error instanceof Error ? error.message : String(error)));
     }
   }
-  const finalBoard = result.data.scenes.find(board => board.id === id);
+  const finalBoard = result.data.scenes.find((/** @type {any} */ board) => board.id === id);
   const transitionedToReady = Boolean(wasBuilding && finalBoard && finalBoard['x-agent-status'] === 'ready' && args['x-agent-status'] !== 'building');
   onBoardWritten?.(result.data, file.projectRoot, { placedIntoGroup: boardPlacedIntoGroup, transitionedToReady });
   return {
@@ -432,6 +453,9 @@ export const boardTools = [
 ];
 
 /** Dispatch board-related MCP tools (`miyoo_get_state`, `miyoo_upsert_board`, `miyoo_plan_boards`, `miyoo_remove`). */
+/** @param {string} toolName
+ * @param {Record<string, any>} args
+ * @param {import('../mcp-types.mjs').McpToolContext} ctx */
 export async function handleBoardTool(toolName, args, ctx) {
   if (toolName === 'miyoo_get_state') {
     return handleGetState(args, ctx);
@@ -447,7 +471,7 @@ export async function handleBoardTool(toolName, args, ctx) {
     const file = await projectFiles(ctx.project);
     if (toolName === 'miyoo_upsert_board') {
       const effectiveOwner = ctx.registeredAgentId ?? args.agentId ?? null;
-      return upsertBoard(file, args, ctx.profile, ctx.miyooHomeDir, (canvasDoc, rootDir, meta) => {
+      return upsertBoard(file, args, ctx.profile, ctx.miyooHomeDir, (/** @type {any} */ canvasDoc, /** @type {any} */ rootDir, /** @type {any} */ meta) => {
         writtenCanvas = canvasDoc; writtenProjectRoot = rootDir; placedIntoGroup = Boolean(meta?.placedIntoGroup); transitionedToReady = Boolean(meta?.transitionedToReady);
       }, effectiveOwner);
     }
@@ -462,18 +486,18 @@ export async function handleBoardTool(toolName, args, ctx) {
   const resolvedGroupId = toolName === 'miyoo_upsert_board' && writtenCanvas ? resolveBoardGroupId(writtenCanvas, args.boardId) : null;
   if (toolName === 'miyoo_upsert_board' && placedIntoGroup && resolvedGroupId && writtenProjectRoot && ctx.trustedCaller?.sessionId) {
     const profileDir = resolveEffectiveProfileDir(writtenProjectRoot, ctx.profile, ctx.miyooHomeDir);
-    await autoBindSessionGroup({
+    await /** @type {any} */ (autoBindSessionGroup)({
       projectDir: writtenProjectRoot, profileDir, projectId: projectIdFor(writtenProjectRoot), sessionId: ctx.trustedCaller.sessionId,
       agentId: ctx.registeredAgentId ?? null, groupId: resolvedGroupId, origin: 'mcp',
       provider: ctx.getClientType?.() ?? null, label: sanitizeDisplayName(args.agentName, 40) ?? ctx.getClientDisplayName?.() ?? null,
-    }).catch(() => {});
+    }).catch((/** @type {unknown} */ err) => { logMcpStderr('自动绑定画板分组失败', err); });
   }
   const effectiveAgentId = ctx.registeredAgentId ?? ((toolName === 'miyoo_upsert_board' || toolName === 'miyoo_remove') ? args.agentId : null);
-  const removedIds = toolName === 'miyoo_remove' && Array.isArray(result?.removed?.removedIds) ? result.removed.removedIds.slice(0, 200) : [];
+  const removedIds = toolName === 'miyoo_remove' && Array.isArray(/** @type {any} */ (result)?.removed?.removedIds) ? /** @type {any} */ (result).removed.removedIds.slice(0, 200) : [];
   const removedActive = Boolean(
     toolName === 'miyoo_remove'
     && effectiveAgentId
-    && removedIds.some(removedId => isActiveGenerating(ctx, effectiveAgentId, removedId)),
+    && removedIds.some((/** @type {string} */ removedId) => isActiveGenerating(ctx, effectiveAgentId, removedId)),
   );
   if (toolName === 'miyoo_remove' && removedIds.length > 0) {
     removeBoardsFromPlanState(ctx, removedIds);
@@ -535,7 +559,7 @@ export async function handleBoardTool(toolName, args, ctx) {
         };
     void ctx.enqueuePresence(() => ctx.report({
       agentId: effectiveAgentId, name: sanitizeDisplayName(args.agentName, 40) ?? ctx.getClientDisplayName?.() ?? effectiveAgentId.slice(0, 40), mergeTargets: true, ...payload,
-    })).catch(() => {});
+    })).catch((/** @type {unknown} */ err) => { logMcpStderr('上报画板光标失败', err); });
   }
   return result;
 }

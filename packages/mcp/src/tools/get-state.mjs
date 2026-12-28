@@ -1,3 +1,4 @@
+// @ts-check
 import path from 'node:path';
 import { read, validateDocument } from '@miyoo/schema';
 import { SURFACE_KINDS, normalizeBoardSurface } from '@miyoo/schema/surface-model';
@@ -16,11 +17,13 @@ import {
 } from './common.mjs';
 
 function createEmptySurfaceCounts() {
+  /** @type {Record<string, number>} */
   const counts = {};
   for (const kind of SURFACE_KINDS) counts[kind] = 0;
   return counts;
 }
 
+/** @param {string[]} emptySceneIds */
 function buildWorkflowHint(emptySceneIds) {
   const autoSurfaceNote = '（小程序与 iOS/Android/Harmony 原生页写完/跑起后自动调 miyoo_capture_surface 点亮或刷新，无需用户提醒上墙）';
   return emptySceneIds.length
@@ -38,6 +41,12 @@ export const getStateTool = tool(
   },
 );
 
+/**
+ * @param {any} file
+ * @param {Record<string, any>} args
+ * @param {string | undefined} profileOpt
+ * @param {string | undefined} miyooHomeDir
+ */
 async function readStateFromFiles(file, args, profileOpt, miyooHomeDir) {
   const { scope, sceneId, boardId: targetBoardId } = args ?? {};
   const canvasFile = await file('canvas');
@@ -50,6 +59,7 @@ async function readStateFromFiles(file, args, profileOpt, miyooHomeDir) {
   checkDiagnostics(validateDocument('canvas', canvas.data));
   checkDiagnostics(validateDocument('layout', layout.data));
 
+  /** @param {Record<string, any>} node */
   const positionOf = ({ id, parent, title: itemTitle }) => ({
     id,
     parent,
@@ -60,7 +70,7 @@ async function readStateFromFiles(file, args, profileOpt, miyooHomeDir) {
   const { groups = [], pages = [], scenes = [], links = [], identities = [] } = canvas.data;
   const surfaceCounts = createEmptySurfaceCounts();
   const boardCountByGroup = new Map();
-  const groupById = new Map(groups.map(g => [g.id, g]));
+  const groupById = new Map(groups.map((/** @type {any} */ g) => [g.id, g]));
   const sectionCountByScene = new Map();
 
   for (const group of groups) {
@@ -77,7 +87,7 @@ async function readStateFromFiles(file, args, profileOpt, miyooHomeDir) {
     if (gid) boardCountByGroup.set(gid, (boardCountByGroup.get(gid) ?? 0) + 1);
   }
 
-  const groupEntries = groups.map(group => {
+  const groupEntries = groups.map((/** @type {any} */ group) => {
     const isSection = group.kind === 'section' || Boolean(group.parent);
     const isNavScene = !isSection && group.nav !== false;
     const boardCount = boardCountByGroup.get(group.id) ?? 0;
@@ -90,8 +100,8 @@ async function readStateFromFiles(file, args, profileOpt, miyooHomeDir) {
     };
   });
 
-  const sceneEntries = groupEntries.filter(group => group.role === 'scene');
-  const emptySceneIds = sceneEntries.filter(group => group.empty).map(group => group.id);
+  const sceneEntries = groupEntries.filter((/** @type {any} */ group) => group.role === 'scene');
+  const emptySceneIds = sceneEntries.filter((/** @type {any} */ group) => group.empty).map((/** @type {any} */ group) => group.id);
   const workflowHint = buildWorkflowHint(emptySceneIds);
 
   if (scope === 'summary') {
@@ -103,7 +113,7 @@ async function readStateFromFiles(file, args, profileOpt, miyooHomeDir) {
         }))
       : [];
     const mockIds = loadedMocks.summaries.map(m => m?.id).filter(Boolean);
-    const identityIds = identities.map(i => i?.id).filter(Boolean);
+    const identityIds = identities.map((/** @type {any} */ i) => i?.id).filter(Boolean);
     return {
       scope: 'summary',
       title: canvas.data.title ?? '',
@@ -113,7 +123,7 @@ async function readStateFromFiles(file, args, profileOpt, miyooHomeDir) {
       boardCount: scenes.length,
       linkCount: links.length,
       surfaceCounts,
-      scenes: sceneEntries.map(s => ({
+      scenes: sceneEntries.map((/** @type {any} */ s) => ({
         id: s.id,
         title: s.title,
         kind: s.kind,
@@ -130,6 +140,8 @@ async function readStateFromFiles(file, args, profileOpt, miyooHomeDir) {
     };
   }
 
+  /** @param {any} board
+   * @param {boolean} [includeSurfaceKind] */
   const formatBoard = (board, includeSurfaceKind = false) => ({
     ...positionOf(board),
     source: board.source,
@@ -144,6 +156,7 @@ async function readStateFromFiles(file, args, profileOpt, miyooHomeDir) {
     ...(board.status !== undefined && { status: board.status }),
   });
 
+  /** @param {any} link */
   const formatLink = link => ({
     id: link.id,
     from: link.from,
@@ -163,17 +176,17 @@ async function readStateFromFiles(file, args, profileOpt, miyooHomeDir) {
     for (const g of groups) {
       if (g.parent && sceneGroupIds.has(g.parent)) sceneGroupIds.add(g.id);
     }
-    const matchedGroups = resolvedSceneId ? groupEntries.filter(g => sceneGroupIds.has(g.id)) : [];
-    const matchedPages = pages.filter(p => p.parent && sceneGroupIds.has(p.parent));
-    const pageIds = new Set(matchedPages.map(p => p.id));
-    const matchedBoards = scenes.filter(board => {
+    const matchedGroups = resolvedSceneId ? groupEntries.filter((/** @type {any} */ g) => sceneGroupIds.has(g.id)) : [];
+    const matchedPages = pages.filter((/** @type {any} */ p) => p.parent && sceneGroupIds.has(p.parent));
+    const pageIds = new Set(matchedPages.map((/** @type {any} */ p) => p.id));
+    const matchedBoards = scenes.filter((/** @type {any} */ board) => {
       if (targetBoardId && board.id === targetBoardId) return true;
       if (!resolvedSceneId) return false;
       if (board.parent && (sceneGroupIds.has(board.parent) || pageIds.has(board.parent))) return true;
       return resolveBoardGroupId(canvas.data, board.id) === resolvedSceneId;
     });
-    const boardIdSet = new Set(matchedBoards.map(b => b.id));
-    const matchedLinks = links.filter(l => boardIdSet.has(l.from) || boardIdSet.has(l.to));
+    const boardIdSet = new Set(matchedBoards.map((/** @type {any} */ b) => b.id));
+    const matchedLinks = links.filter((/** @type {any} */ l) => boardIdSet.has(l.from) || boardIdSet.has(l.to));
     const scopedSurfaceCounts = createEmptySurfaceCounts();
     for (const b of matchedBoards) {
       const k = normalizeBoardSurface(b).kind;
@@ -185,7 +198,7 @@ async function readStateFromFiles(file, args, profileOpt, miyooHomeDir) {
       ...(targetBoardId ? { boardId: targetBoardId } : {}),
       groups: matchedGroups,
       pages: matchedPages.map(positionOf),
-      boards: matchedBoards.map(b => formatBoard(b, true)),
+      boards: matchedBoards.map((/** @type {any} */ b) => formatBoard(b, true)),
       links: matchedLinks.map(formatLink),
       surfaceCounts: scopedSurfaceCounts,
       fastpath: false,
@@ -195,17 +208,17 @@ async function readStateFromFiles(file, args, profileOpt, miyooHomeDir) {
 
   const identitySummaries = summarizeIdentities(identities, profile?.identities ?? {});
   const filteredBoards = targetBoardId
-    ? scenes.filter(b => b.id === targetBoardId)
-    : (sceneId ? scenes.filter(b => resolveBoardGroupId(canvas.data, b.id) === sceneId || b.parent === sceneId) : scenes);
-  const filteredBoardIds = (targetBoardId || sceneId) ? new Set(filteredBoards.map(b => b.id)) : null;
+    ? scenes.filter((/** @type {any} */ b) => b.id === targetBoardId)
+    : (sceneId ? scenes.filter((/** @type {any} */ b) => resolveBoardGroupId(canvas.data, b.id) === sceneId || b.parent === sceneId) : scenes);
+  const filteredBoardIds = (targetBoardId || sceneId) ? new Set(filteredBoards.map((/** @type {any} */ b) => b.id)) : null;
   const filteredLinks = filteredBoardIds
-    ? links.filter(l => filteredBoardIds.has(l.from) || filteredBoardIds.has(l.to))
+    ? links.filter((/** @type {any} */ l) => filteredBoardIds.has(l.from) || filteredBoardIds.has(l.to))
     : links;
 
   return {
     groups: groupEntries,
     pages: pages.map(positionOf),
-    boards: filteredBoards.map(b => formatBoard(b, false)),
+    boards: filteredBoards.map((/** @type {any} */ b) => formatBoard(b, false)),
     links: filteredLinks.map(formatLink),
     surfaceCounts,
     summary: {
@@ -224,6 +237,10 @@ async function readStateFromFiles(file, args, profileOpt, miyooHomeDir) {
 
 /**
  * 执行 `miyoo_get_state`：在线优先走内存直通 `/api/mcp-fastpath`，离线自动回退文件读取。
+ */
+/**
+ * @param {Record<string, any>} args
+ * @param {import('../mcp-types.mjs').McpToolContext} ctx
  */
 export async function handleGetState(args, ctx) {
   await ctx.waitForPendingWrite();

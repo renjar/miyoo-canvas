@@ -1,6 +1,8 @@
+// @ts-check
 import { lstat, mkdir, readdir, readFile, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { patch, read, SCHEMA_VERSION, validate, write } from '@miyoo/schema';
+import { ignoreExpectedError, isExpectedErrorCode } from '@miyoo/schema/errors';
 import {
   allocateSlugInList,
   canvasOriginFor,
@@ -14,13 +16,15 @@ import {
   assertSafeExistingTarget,
   assertSafeRelativeSubpath,
   DEFAULT_SERVER_PORT,
-  deriveBaseSlug,
   isValidSlug,
   profileDirFor,
   projectIdFor,
   resolveProjectLocation,
   within,
 } from '@miyoo/server/project-location';
+import { logMcpStderr } from './stderr-log.mjs';
+
+const MISSING_PATH_CODES = /** @type {const} */ (['ENOENT', 'ENOTDIR']);
 
 const frameworkPorts = [
   [/\bvite\b/i, 5173, 'vite'],
@@ -46,23 +50,29 @@ const SURFACE_SKIP_DIRS = new Set([
 ]);
 const MINIAPP_SCRIPT_RE = /\b(?:taro|uni|mp-weixin|weapp)\b/i;
 
+/** @param {string} target */
 async function pathStatIfSafe(target) {
-  const entry = await lstat(target).catch(() => null);
+  const entry = await ignoreExpectedError(() => lstat(target), MISSING_PATH_CODES, null);
   if (!entry || entry.isSymbolicLink()) return null;
   return entry;
 }
 
+/** @param {string} filePath */
 async function hasJsonWithPagesArray(filePath) {
   const entry = await pathStatIfSafe(filePath);
   if (!entry || !entry.isFile()) return false;
   try {
     const parsed = JSON.parse(await readFile(filePath, 'utf8'));
     return Array.isArray(parsed?.pages);
-  } catch {
+  } catch (error) {
+    if (!isExpectedErrorCode(error, MISSING_PATH_CODES) && !(error instanceof SyntaxError)) {
+      logMcpStderr('读取 pages 配置 JSON 失败', error);
+    }
     return false;
   }
 }
 
+/** @param {string} dir */
 async function hasMiniappScript(dir) {
   const pkgPath = path.join(dir, 'package.json');
   const entry = await pathStatIfSafe(pkgPath);
@@ -72,15 +82,24 @@ async function hasMiniappScript(dir) {
     const scripts = pkg?.scripts;
     if (!scripts || typeof scripts !== 'object') return false;
     return Object.values(scripts).some(cmd => typeof cmd === 'string' && MINIAPP_SCRIPT_RE.test(cmd));
-  } catch {
+  } catch (error) {
+    if (!isExpectedErrorCode(error, MISSING_PATH_CODES) && !(error instanceof SyntaxError)) {
+      logMcpStderr('读取小程序脚本配置失败', error);
+    }
     return false;
   }
 }
 
+/**
+ * @param {string} projectRoot
+ * @param {string} dir
+ * @param {(surface: string, hit: string) => void} record
+ */
 async function scanDirForSurfaces(projectRoot, dir, record) {
   const rel = path.relative(projectRoot, dir).replaceAll('\\', '/');
+  /** @param {string} name */
   const labelOf = name => (rel ? `${rel}/${name}` : name);
-  const entries = await readdir(dir, { withFileTypes: true }).catch(() => []);
+  const entries = await ignoreExpectedError(() => readdir(dir, { withFileTypes: true }), MISSING_PATH_CODES, /** @type {import('node:fs').Dirent[]} */ ([]));
   const entryNames = new Set();
   for (const item of entries) {
     if (item.isSymbolicLink()) continue;
@@ -133,8 +152,12 @@ async function scanDirForSurfaces(projectRoot, dir, record) {
 /**
  * 扫描项目根目录及一层非隐藏子目录，自动识别包含的端类型（web / miniapp / ios / android / harmony）。
  */
+/** @param {string} projectRoot */
 export async function detectProjectSurfaces(projectRoot) {
+  /** @type {Record<string, string[]>} */
   const evidence = {};
+  /** @param {string} surface
+   * @param {string} hit */
   const record = (surface, hit) => {
     evidence[surface] ??= [];
     if (!evidence[surface].includes(hit)) evidence[surface].push(hit);
@@ -142,7 +165,7 @@ export async function detectProjectSurfaces(projectRoot) {
 
   await scanDirForSurfaces(projectRoot, projectRoot, record);
 
-  const rootEntries = await readdir(projectRoot, { withFileTypes: true }).catch(() => []);
+  const rootEntries = await ignoreExpectedError(() => readdir(projectRoot, { withFileTypes: true }), MISSING_PATH_CODES, /** @type {import('node:fs').Dirent[]} */ ([]));
   for (const item of rootEntries) {
     if (!item.isDirectory() || item.isSymbolicLink() || item.name.startsWith('.') || SURFACE_SKIP_DIRS.has(item.name)) {
       continue;
@@ -155,9 +178,10 @@ export async function detectProjectSurfaces(projectRoot) {
   return { surfaces, evidence };
 }
 
+/** @param {string} projectRoot */
 export async function inferServiceFromPackageJson(projectRoot) {
   const pkgPath = path.join(projectRoot, 'package.json');
-  const entry = await lstat(pkgPath).catch(() => null);
+  const entry = await ignoreExpectedError(() => lstat(pkgPath), MISSING_PATH_CODES, null);
   if (!entry || !entry.isFile() || entry.isSymbolicLink()) return null;
   let pkg;
   try {
@@ -186,7 +210,7 @@ export async function inferServiceFromPackageJson(projectRoot) {
         };
       }
     }
-    for (const [pattern, port, framework] of frameworkPorts) {
+    for (const [pattern, port, framework] of /** @type {Array<[RegExp, number, string]>} */ (frameworkPorts)) {
       if (pattern.test(cmd)) {
         return {
           id: 'web',
@@ -202,6 +226,8 @@ export async function inferServiceFromPackageJson(projectRoot) {
 
 const MINIAPP_PREVIEW_SCRIPT_RE = /(?:dev:h5|dev:weapp|dev:mp|wxa-runner|wxa.*preview|taro|uni)/i;
 
+/** @param {string} dir
+ * @param {string} projectRoot */
 async function inferMiniappServiceFromDir(dir, projectRoot) {
   const pkgPath = path.join(dir, 'package.json');
   const entry = await pathStatIfSafe(pkgPath);
@@ -238,10 +264,11 @@ async function inferMiniappServiceFromDir(dir, projectRoot) {
 /**
  * 扫描项目根目录及一层非隐藏子目录，探测可多画板并发预览的小程序本地开发服。
  */
+/** @param {string} projectRoot */
 export async function inferMiniappServiceFromProject(projectRoot) {
   const rootHit = await inferMiniappServiceFromDir(projectRoot, projectRoot);
   if (rootHit) return rootHit;
-  const entries = await readdir(projectRoot, { withFileTypes: true }).catch(() => []);
+  const entries = await ignoreExpectedError(() => readdir(projectRoot, { withFileTypes: true }), MISSING_PATH_CODES, /** @type {import('node:fs').Dirent[]} */ ([]));
   for (const item of entries) {
     if (!item.isDirectory() || item.isSymbolicLink() || item.name.startsWith('.') || SURFACE_SKIP_DIRS.has(item.name)) continue;
     const hit = await inferMiniappServiceFromDir(path.join(projectRoot, item.name), projectRoot);
@@ -250,9 +277,10 @@ export async function inferMiniappServiceFromProject(projectRoot) {
   return null;
 }
 
+/** @param {Record<string, any>} args */
 function normalizeServices(args) {
   if (Array.isArray(args.services) && args.services.length) {
-    return args.services.map((svc, index) => ({
+    return args.services.map((/** @type {any} */ svc, /** @type {number} */ index) => ({
       id: svc.id ?? (index === 0 ? 'web' : `svc-${index + 1}`),
       origin: svc.origin,
       ...(svc.label !== undefined && { label: svc.label }),
@@ -271,6 +299,7 @@ function normalizeServices(args) {
   return null;
 }
 
+/** @param {string} file */
 async function fileExists(file) {
   const entry = await lstat(file).catch(error => {
     if (error.code === 'ENOENT') return null;
@@ -295,10 +324,11 @@ const repoPackageNames = new Set(['miyoo-canvas', 'miyoo-ux-canvas']);
 /**
  * 判断目标目录是否为 MiYoo 自身源码仓库根目录（通过包名与工作区结构判定，不写死任何本机路径）。
  */
+/** @param {string} dir */
 export async function isMiyooSourceRepoRoot(dir) {
   if (!dir) return false;
   const pkgPath = path.join(dir, 'package.json');
-  const pkgStat = await lstat(pkgPath).catch(() => null);
+  const pkgStat = await ignoreExpectedError(() => lstat(pkgPath), MISSING_PATH_CODES, null);
   if (!pkgStat || !pkgStat.isFile() || pkgStat.isSymbolicLink()) return false;
   let pkg;
   try {
@@ -310,12 +340,23 @@ export async function isMiyooSourceRepoRoot(dir) {
   if (!Array.isArray(pkg.workspaces)) return false;
   for (const ws of workspacePackages) {
     if (!pkg.workspaces.includes(ws)) return false;
-    const wsPkgStat = await lstat(path.join(dir, ws, 'package.json')).catch(() => null);
+    const wsPkgStat = await ignoreExpectedError(() => lstat(path.join(dir, ws, 'package.json')), MISSING_PATH_CODES, null);
     if (!wsPkgStat || !wsPkgStat.isFile() || wsPkgStat.isSymbolicLink()) return false;
   }
   return true;
 }
 
+/**
+ * @param {{
+ *   workspaceRoot: string,
+ *   serverOrigin: string,
+ *   serverScript?: string,
+ *   canvasDist?: string,
+ *   args?: Record<string, any>,
+ *   miyooHomeDir?: string,
+ *   ensureServer?: any,
+ * }} params
+ */
 export async function initProject({
   workspaceRoot,
   serverOrigin,
@@ -333,7 +374,7 @@ export async function initProject({
     await assertSafeRelativeSubpath(targetBase, args.canvasDir, { exactName: 'canvas' });
   }
 
-  const location = await resolveProjectLocation(targetBase, { preferNearestCanvas: false });
+  const location = await /** @type {any} */ (resolveProjectLocation)(targetBase, { preferNearestCanvas: false });
   const mainRoot = location.root;
   if (await isMiyooSourceRepoRoot(mainRoot) || await isMiyooSourceRepoRoot(targetBase)) {
     throw new Error(
@@ -404,7 +445,7 @@ export async function initProject({
       otherRecent.push(item);
     }
   }
-  const existingProfileSlug = isValidSlug(profileRead?.data?.slug) ? profileRead.data.slug : null;
+  const existingProfileSlug = profileRead && isValidSlug(profileRead.data?.slug) ? profileRead.data.slug : null;
   const initialSlug = args.slug !== undefined
     ? allocateSlugInList(mainRoot, otherRecent, { explicitSlug: args.slug })
     : allocateSlugInList(mainRoot, otherRecent, {
@@ -412,7 +453,7 @@ export async function initProject({
         matchedSlug: matchedRecent?.slug,
       });
 
-  let profileData = hasProfile
+  let profileData = hasProfile && profileRead
     ? { ...profileRead.data, slug: initialSlug }
     : {
         schema: SCHEMA_VERSION,
@@ -456,8 +497,8 @@ export async function initProject({
   if (!hasProfile) {
     await write(profileFile, profileData, { expectedEtag: null });
     created.profile = true;
-  } else if (profileRead.data.slug !== initialSlug) {
-    await patch(profileFile, draft => { draft.slug = initialSlug; }, { expectedEtag: profileRead.etag });
+  } else if (profileRead && profileRead.data.slug !== initialSlug) {
+    await patch(profileFile, (/** @type {any} */ draft) => { draft.slug = initialSlug; }, { expectedEtag: profileRead.etag });
   }
   if (!hasCanvas) {
     await write(canvasFile, canvasData, { expectedEtag: null });

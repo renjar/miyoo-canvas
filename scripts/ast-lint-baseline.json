@@ -2,8 +2,8 @@
   "version": 1,
   "description": "Oxlint AST 与静默吞错单向棘轮基线：只降不增，新文件上限为 0",
   "totals": {
-    "silent-promise-catch": 448,
-    "no-unused-vars": 65,
+    "silent-promise-catch": 395,
+    "no-unused-vars": 62,
     "react/exhaustive-deps": 45,
     "no-empty": 27
   },
@@ -247,59 +247,6 @@
     },
     "packages/canvas/src/workspace/workspace-inspector.jsx": {
       "no-unused-vars": 9
-    },
-    "packages/mcp/src/fastpath-client.mjs": {
-      "silent-promise-catch": 2
-    },
-    "packages/mcp/src/init-project.mjs": {
-      "no-unused-vars": 1,
-      "silent-promise-catch": 7
-    },
-    "packages/mcp/src/project-routing.mjs": {
-      "silent-promise-catch": 8
-    },
-    "packages/mcp/src/server.mjs": {
-      "silent-promise-catch": 10
-    },
-    "packages/mcp/src/tools/batch.mjs": {
-      "silent-promise-catch": 1
-    },
-    "packages/mcp/src/tools/board-plan.mjs": {
-      "silent-promise-catch": 3
-    },
-    "packages/mcp/src/tools/boards.mjs": {
-      "silent-promise-catch": 2
-    },
-    "packages/mcp/src/tools/changes.mjs": {
-      "silent-promise-catch": 3
-    },
-    "packages/mcp/src/tools/common.mjs": {
-      "no-unused-vars": 1
-    },
-    "packages/mcp/src/tools/feedback.mjs": {
-      "silent-promise-catch": 2
-    },
-    "packages/mcp/src/tools/links.mjs": {
-      "silent-promise-catch": 1
-    },
-    "packages/mcp/src/tools/remove-target.mjs": {
-      "silent-promise-catch": 1
-    },
-    "packages/mcp/src/tools/scenarios.mjs": {
-      "no-unused-vars": 1,
-      "silent-promise-catch": 2
-    },
-    "packages/mcp/src/tools/services.mjs": {
-      "silent-promise-catch": 2
-    },
-    "packages/mcp/src/tools/status.mjs": {
-      "silent-promise-catch": 4
-    },
-    "packages/mcp/src/tools/surface-capture-tool.mjs": {
-      "silent-promise-catch": 4
-    },
-    "packages/mcp/src/tools/surface-doctor-tool.mjs": {
-      "silent-promise-catch": 1
     },
     "packages/schema/src/layout/avoidance.mjs": {
       "no-unused-vars": 1

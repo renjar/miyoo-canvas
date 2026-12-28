@@ -1,3 +1,4 @@
+// @ts-check
 import { createHash } from 'node:crypto';
 import { lstat, mkdir, realpath } from 'node:fs/promises';
 import path from 'node:path';
@@ -5,7 +6,9 @@ import { isDeepStrictEqual } from 'node:util';
 import { patch, read, SCHEMA_VERSION, validate, validateDocument, write } from '@miyoo/schema';
 import { RESERVED_SERVICE_IDS, SERVICE_ID_PATTERN as SERVICE_ID_RE } from '@miyoo/schema/board-subdomain';
 import { CORE_JWT_RE, CORE_KNOWN_TOKEN_RE, CORE_URL_USERINFO_RE } from '@miyoo/schema/redaction';
+import { ignoreExpectedError } from '@miyoo/schema/errors';
 import { fetchServerStatus, localRequest, samePath } from '@miyoo/server/control';
+import { logMcpStderr } from '../stderr-log.mjs';
 import { projectIdFor, resolveProjectLocation, within } from '@miyoo/server/project-location';
 import {
   boolean,
@@ -57,6 +60,7 @@ const SENSITIVE_VALUE_PATTERNS = [
   { label: 'URL 内嵌账密', re: CORE_URL_USERINFO_RE },
 ];
 
+/** @param {string} value */
 function hasSensitiveUrlQueryParam(value) {
   const re = /[?&]([A-Za-z0-9_.-]{1,64})=/g;
   let match;
@@ -128,6 +132,9 @@ export const serviceTools = [
   ),
 ];
 
+/** @param {Record<string, any>} target
+ * @param {Set<string>} allowed
+ * @param {string} pointer */
 function checkAllowedKeys(target, allowed, pointer) {
   for (const key of Object.keys(target)) {
     if (PROTOTYPE_KEYS.has(key)) {
@@ -139,6 +146,8 @@ function checkAllowedKeys(target, allowed, pointer) {
   }
 }
 
+/** @param {unknown} value
+ * @param {string} pointer */
 function scanForSensitiveData(value, pointer) {
   if (typeof value === 'string') {
     for (const rule of SENSITIVE_VALUE_PATTERNS) {
@@ -170,6 +179,8 @@ function scanForSensitiveData(value, pointer) {
   }
 }
 
+/** @param {unknown} raw
+ * @param {string} pointer */
 function validatePureOrigin(raw, pointer) {
   if (typeof raw !== 'string' || !raw.trim() || /[\s\p{Cc}\\]/u.test(raw)) {
     throw new Error(`${pointer} 必须是规范的 HTTP(S) origin`);
@@ -187,6 +198,7 @@ function validatePureOrigin(raw, pointer) {
   return parsed.origin;
 }
 
+/** @param {any} container */
 function validateContainerStructure(container) {
   if (container === null || container === undefined) return;
   if (!object(container)) {
@@ -246,6 +258,7 @@ function validateContainerStructure(container) {
   scanForSensitiveData(container, 'container');
 }
 
+/** @param {Record<string, any>} args */
 function validateServiceArgs(args) {
   if (!object(args)) {
     throw new Error('参数必须是对象');
@@ -285,11 +298,12 @@ function validateServiceArgs(args) {
   }
 }
 
+/** @param {string} targetPath */
 async function resolveNearestExistingAncestor(targetPath) {
   let probe = path.resolve(targetPath);
   const segments = [];
   for (;;) {
-    const entry = await lstat(probe).catch(err => (err.code === 'ENOENT' ? null : Promise.reject(err)));
+    const entry = await ignoreExpectedError(() => lstat(probe), 'ENOENT', null);
     if (entry) {
       if (entry.isSymbolicLink()) throw new Error('本机配置目录及其祖先路径禁止符号链接');
       if (!entry.isDirectory()) throw new Error('本机配置目录必须是普通目录');
@@ -303,12 +317,14 @@ async function resolveNearestExistingAncestor(targetPath) {
   }
 }
 
+/** @param {{ project: string, profile?: string, miyooHomeDir?: string }} params */
+/** @param {{ project: string, profile?: string, miyooHomeDir?: string }} params */
 async function resolveSafeProfileTarget({ project, profile, miyooHomeDir }) {
-  const location = await resolveProjectLocation(project);
+  const location = await /** @type {any} */ (resolveProjectLocation)(project);
   const projectReal = await realpath(location.root);
   const projectId = projectIdFor(projectReal);
   const descDir = path.join(projectReal, 'canvas');
-  const descStat = await lstat(descDir).catch(err => (err.code === 'ENOENT' ? null : Promise.reject(err)));
+  const descStat = await ignoreExpectedError(() => lstat(descDir), 'ENOENT', null);
   if (descStat?.isSymbolicLink()) {
     throw new Error('项目 canvas 目录禁止符号链接');
   }
@@ -321,7 +337,7 @@ async function resolveSafeProfileTarget({ project, profile, miyooHomeDir }) {
   }
 
   const profileFile = path.join(profileDir, 'profile.json');
-  const profileStat = await lstat(profileFile).catch(err => (err.code === 'ENOENT' ? null : Promise.reject(err)));
+  const profileStat = await ignoreExpectedError(() => lstat(profileFile), 'ENOENT', null);
   if (profileStat && (profileStat.isSymbolicLink() || !profileStat.isFile())) {
     throw new Error('本机 profile.json 必须是普通文件且不得为符号链接');
   }
@@ -336,6 +352,8 @@ async function resolveSafeProfileTarget({ project, profile, miyooHomeDir }) {
   };
 }
 
+/** @param {any} existing
+ * @param {Record<string, any>} args */
 function buildNextService(existing, args) {
   const hasExisting = existing !== null;
   if (!hasExisting && args.origin === undefined) {
@@ -352,6 +370,8 @@ function buildNextService(existing, args) {
   return next;
 }
 
+/** @param {any} before
+ * @param {any} after */
 function computeServiceDiff(before, after) {
   const changedFields = [];
   const fields = ['origin', 'label', 'aliases', 'container'];
@@ -375,6 +395,7 @@ function computeServiceDiff(before, after) {
   return { action, diff, diffHash };
 }
 
+/** @param {string} descDir */
 async function readOptionalCanvas(descDir) {
   try {
     return (await read(path.join(descDir, 'canvas.json'))).data;
@@ -383,6 +404,7 @@ async function readOptionalCanvas(descDir) {
   }
 }
 
+/** @param {any[]} services */
 function checkServiceOriginOverlap(services) {
   const seen = new Map();
   const diagnostics = [];
@@ -390,7 +412,7 @@ function checkServiceOriginOverlap(services) {
     const base = '/profile.json/services/' + index;
     const sources = [
       [service.origin, base + '/origin'],
-      ...(service.aliases ?? []).map((alias, i) => [alias, base + '/aliases/' + i]),
+      ...(service.aliases ?? []).map((/** @type {any} */ alias, /** @type {number} */ i) => [alias, base + '/aliases/' + i]),
     ];
     for (const [source, pointer] of sources) {
       if (seen.has(source) && seen.get(source) !== index) {
@@ -402,6 +424,7 @@ function checkServiceOriginOverlap(services) {
   return diagnostics;
 }
 
+/** @param {{ nextProfile: any, canvasData: any, profileDir: string, descDir: string }} params */
 async function validateCandidateProfile({ nextProfile, canvasData, profileDir, descDir }) {
   const docIssues = validateDocument('profile', nextProfile);
   const serviceIssues = checkServiceOriginOverlap(nextProfile.services ?? []);
@@ -419,11 +442,12 @@ async function validateCandidateProfile({ nextProfile, canvasData, profileDir, d
   return combined.filter(item => item.level === 'warning');
 }
 
+/** @param {{ origin: URL, projectReal: string, projectId: string, targetServiceId: string }} params */
 async function probeHotReloadStatus({ origin, projectReal, projectId, targetServiceId }) {
   if (!origin?.href) {
     return { serverRunning: false, restarted: false, projectRegistered: false, effectiveImmediately: false };
   }
-  const serverStatus = await fetchServerStatus(origin.href).catch(() => null);
+  const serverStatus = await fetchServerStatus(origin.href).catch((/** @type {unknown} */ err) => { logMcpStderr('检查服务配置热生效状态失败', err); return null; });
   if (!serverStatus?.ok) {
     return { serverRunning: false, restarted: false, projectRegistered: false, effectiveImmediately: false };
   }
@@ -447,12 +471,12 @@ async function probeHotReloadStatus({ origin, projectReal, projectId, targetServ
     return { serverRunning: true, restarted: false, projectRegistered: false, effectiveImmediately: false };
   }
 
-  const projectRes = await localRequest(origin.href, `/${matchedSlug}/api/status`, { timeoutMs: 1500 }).catch(() => null);
+  const projectRes = await localRequest(origin.href, `/${matchedSlug}/api/status`, { timeoutMs: 1500 }).catch((/** @type {unknown} */ err) => { logMcpStderr('查询项目服务状态失败', err); return null; });
   const projectStatus = projectRes?.status === 200 && projectRes.json?.ok ? projectRes.json : null;
   const serviceVisible = Boolean(
     projectStatus
     && Array.isArray(projectStatus.services)
-    && projectStatus.services.some(svc => svc?.id === targetServiceId),
+    && projectStatus.services.some((/** @type {any} */ svc) => svc?.id === targetServiceId),
   );
   return {
     serverRunning: true,
@@ -462,6 +486,7 @@ async function probeHotReloadStatus({ origin, projectReal, projectId, targetServ
   };
 }
 
+/** @param {{ project: string, origin: URL, profile?: string, miyooHomeDir?: string, args: Record<string, any> }} params */
 export async function configureService({ project, origin, profile, miyooHomeDir, args }) {
   validateServiceArgs(args);
   const target = await resolveSafeProfileTarget({ project, profile, miyooHomeDir });
@@ -472,7 +497,7 @@ export async function configureService({ project, origin, profile, miyooHomeDir,
     try {
       profileRead = await read(target.profileFile);
     } catch (error) {
-      if (error.code !== 'ENOENT') throw error;
+      if (/** @type {{ code?: unknown } | null} */ (error)?.code !== 'ENOENT') throw error;
     }
     const baseProfile = profileRead
       ? structuredClone(profileRead.data)
@@ -516,6 +541,7 @@ export async function configureService({ project, origin, profile, miyooHomeDir,
     };
   }
 
+  /** @type {any} */
   let committed = null;
   let rejected = null;
   await retryConflict(async () => {
@@ -567,6 +593,7 @@ export async function configureService({ project, origin, profile, miyooHomeDir,
     projectId: target.projectId,
     targetServiceId: args.serviceId,
   });
+  if (!committed) throw new Error('服务配置写入失败');
   return {
     ok: true,
     applied: true,
@@ -581,6 +608,9 @@ export async function configureService({ project, origin, profile, miyooHomeDir,
 }
 
 /** Dispatch local profile service/container configuration MCP tools. */
+/** @param {string} toolName
+ * @param {Record<string, any>} args
+ * @param {import('../mcp-types.mjs').McpToolContext} ctx */
 export async function handleServiceTool(toolName, args, ctx) {
   if (toolName === 'miyoo_configure_service') {
     return ctx.runSerializedWrite(() => configureService({

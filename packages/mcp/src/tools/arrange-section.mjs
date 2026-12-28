@@ -1,3 +1,4 @@
+// @ts-check
 import { read, validateDocument, write } from '@miyoo/schema';
 import { planArrangeSections } from '@miyoo/schema/layout';
 import { recordLayoutWriteJournal } from '@miyoo/server/layout-guard';
@@ -13,6 +14,7 @@ import {
   tool,
 } from './common.mjs';
 
+/** @param {Record<string, any>} args */
 function normalizeSectionIds(args) {
   const collected = [];
   if (typeof args.sectionId === 'string' && args.sectionId.trim()) {
@@ -51,6 +53,11 @@ export const arrangeSectionTools = [
   ),
 ];
 
+/**
+ * @param {string} toolName
+ * @param {Record<string, any>} args
+ * @param {import('../mcp-types.mjs').McpToolContext} ctx
+ */
 export async function handleArrangeSectionTool(toolName, args, ctx) {
   if (toolName !== 'miyoo_arrange_section') throw new Error('未知工具：' + toolName);
   const sectionIds = normalizeSectionIds(args);

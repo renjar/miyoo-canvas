@@ -1,7 +1,9 @@
+// @ts-check
 import { realpath } from 'node:fs/promises';
 import { agentAckChanges, agentGetChanges, agentReportChanges } from '@miyoo/server/changes';
 import { deriveBatchPresence } from '@miyoo/server/presence';
 import { resolveProjectLocation } from '@miyoo/server/project-location';
+import { logMcpStderr } from '../stderr-log.mjs';
 import {
   agentId,
   batchIdSchema,
@@ -49,14 +51,19 @@ export const changeTools = [
   }, ['results']),
 ];
 
-/** Dispatch change-sheet MCP tools (`miyoo_get_changes`, `miyoo_ack_changes`, `miyoo_report_changes`). */
+/**
+ * Dispatch change-sheet MCP tools (`miyoo_get_changes`, `miyoo_ack_changes`, `miyoo_report_changes`).
+ * @param {string} toolName
+ * @param {Record<string, any>} args
+ * @param {import('../mcp-types.mjs').McpToolContext} ctx
+ */
 export async function handleChangeTool(toolName, args, ctx) {
   if (toolName === 'miyoo_get_changes') {
     await ctx.waitForPendingWrite();
-    const location = await resolveProjectLocation(ctx.project);
+    const location = await /** @type {any} */ (resolveProjectLocation)(ctx.project);
     const projectRoot = await realpath(location.root);
     const profileDir = resolveEffectiveProfileDir(projectRoot, ctx.profile, ctx.miyooHomeDir);
-    return agentGetChanges({
+    return /** @type {any} */ (agentGetChanges)({
       projectDir: projectRoot,
       profileDir,
       agentId: args.agentId,
@@ -66,26 +73,27 @@ export async function handleChangeTool(toolName, args, ctx) {
     });
   }
   const outcome = await ctx.runSerializedWrite(async () => {
-    const location = await resolveProjectLocation(ctx.project);
+    const location = await /** @type {any} */ (resolveProjectLocation)(ctx.project);
     const projectRoot = await realpath(location.root);
     const profileDir = resolveEffectiveProfileDir(projectRoot, ctx.profile, ctx.miyooHomeDir);
+    /** @param {Record<string, any>} info */
     const syncPresence = async info => {
       const effectiveId = ctx.registeredAgentId ?? info.agentId;
-      const derived = deriveBatchPresence({
+      const derived = /** @type {any} */ (deriveBatchPresence)({
         ...info,
         agentId: effectiveId,
         name: ctx.getClientDisplayName?.() ?? info.name ?? effectiveId.slice(0, 40),
         agentType: ctx.getClientType?.() ?? info.agentType,
       });
       if (derived.mode === 'clear') {
-        await ctx.enqueuePresence(() => ctx.report({ agentId: effectiveId }, true)).catch(() => {});
+        await ctx.enqueuePresence(() => ctx.report({ agentId: effectiveId }, true)).catch((/** @type {unknown} */ err) => { logMcpStderr('清理变更光标失败', err); });
       } else if (derived.payload) {
-        await ctx.enqueuePresence(() => ctx.report(derived.payload, false)).catch(() => {});
+        await ctx.enqueuePresence(() => ctx.report(derived.payload, false)).catch((/** @type {unknown} */ err) => { logMcpStderr('上报变更光标失败', err); });
       }
     };
     if (toolName === 'miyoo_ack_changes') {
       return {
-        result: await agentAckChanges({
+        result: await /** @type {any} */ (agentAckChanges)({
           projectDir: projectRoot,
           profileDir,
           agentId: args.agentId,
@@ -101,7 +109,7 @@ export async function handleChangeTool(toolName, args, ctx) {
     if (toolName === 'miyoo_report_changes') {
       return {
         projectRoot,
-        result: await agentReportChanges({
+        result: await /** @type {any} */ (agentReportChanges)({
           projectDir: projectRoot,
           profileDir,
           agentId: args.agentId,
@@ -118,10 +126,10 @@ export async function handleChangeTool(toolName, args, ctx) {
 
   if (toolName === 'miyoo_report_changes' && outcome.result?.applied?.length) {
     const autoSurfaceRefresh = await autoRefreshNativeBoardsForReport({
-      projectRoot: outcome.projectRoot,
+      projectRoot: /** @type {string} */ (outcome.projectRoot),
       appliedIds: outcome.result.applied,
       ctx,
-    }).catch(() => []);
+    }).catch((/** @type {unknown} */ err) => { logMcpStderr('自动刷新已修改画板表面失败', err); return []; });
     if (autoSurfaceRefresh.length) {
       return { ...outcome.result, autoSurfaceRefresh };
     }
