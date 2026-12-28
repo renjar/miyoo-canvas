@@ -238,6 +238,75 @@ function parsePackageName(spec) {
   return spec.split('/')[0];
 }
 
+const NODE_ONLY_SCHEMA_SPECS = new Set([
+  '@miyoo/schema',
+  '@miyoo/schema/store',
+  '@miyoo/schema/validate',
+  '@miyoo/schema/validate-schema',
+  '@miyoo/schema/schema-backup',
+  '@miyoo/schema/cli',
+]);
+
+function isBrowserBoundaryFile(rel) {
+  return rel.startsWith('packages/canvas/src/') || rel.startsWith('packages/server/src/bridge/');
+}
+
+function resolveIntraPackageTarget(rel, spec, srcFileSet) {
+  const base = path.posix.normalize(path.posix.join(path.posix.dirname(rel), spec));
+  if (srcFileSet.has(base)) return base;
+  for (const ext of ['.mjs', '.js', '.jsx', '.ts', '.tsx']) {
+    if (srcFileSet.has(base + ext)) return base + ext;
+  }
+  for (const idx of ['/index.mjs', '/index.js', '/index.jsx', '/index.ts', '/index.tsx']) {
+    if (srcFileSet.has(base + idx)) return base + idx;
+  }
+  return null;
+}
+
+export function findCircularDependencySccs(adjMap) {
+  let indexCounter = 0;
+  const indices = new Map();
+  const lowlink = new Map();
+  const stack = [];
+  const onStack = new Set();
+  const cycles = [];
+
+  function strongConnect(node) {
+    indices.set(node, indexCounter);
+    lowlink.set(node, indexCounter);
+    indexCounter += 1;
+    stack.push(node);
+    onStack.add(node);
+
+    for (const neighbor of adjMap.get(node) ?? []) {
+      if (!indices.has(neighbor)) {
+        strongConnect(neighbor);
+        lowlink.set(node, Math.min(lowlink.get(node), lowlink.get(neighbor)));
+      } else if (onStack.has(neighbor)) {
+        lowlink.set(node, Math.min(lowlink.get(node), indices.get(neighbor)));
+      }
+    }
+
+    if (lowlink.get(node) === indices.get(node)) {
+      const component = [];
+      while (true) {
+        const w = stack.pop();
+        onStack.delete(w);
+        component.push(w);
+        if (w === node) break;
+      }
+      if (component.length >= 2) {
+        cycles.push(component.sort().join(' <-> '));
+      }
+    }
+  }
+
+  for (const node of [...adjMap.keys()].sort()) {
+    if (!indices.has(node)) strongConnect(node);
+  }
+  return cycles.sort();
+}
+
 function stripCommentsAndStrings(code) {
   return code.replace(
     /\/\*[\s\S]*?\*\/|\/\/[^\n]*|'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"|`(?:\\.|[^`\\])*`/g,
@@ -260,6 +329,7 @@ function readBaseline(baselinePath) {
     return {
       maxTestLines: MAX_TEST_LINES,
       deepImports: [],
+      circularDeps: [],
       oversizedTests: {},
       sourceReadTests: [],
       missing: true,
@@ -269,6 +339,7 @@ function readBaseline(baselinePath) {
   return {
     maxTestLines: Number.isInteger(raw.maxTestLines) && raw.maxTestLines > 0 ? raw.maxTestLines : MAX_TEST_LINES,
     deepImports: Array.isArray(raw.deepImports) ? raw.deepImports : [],
+    circularDeps: Array.isArray(raw.circularDeps) ? raw.circularDeps : [],
     oversizedTests: raw.oversizedTests && typeof raw.oversizedTests === 'object' && !Array.isArray(raw.oversizedTests)
       ? raw.oversizedTests
       : {},
@@ -304,13 +375,18 @@ export function checkCodeRules(
     return { errors, changed: false, stats: null };
   }
 
-  // 1) esbuild metafile DAG + ghost dependency + cross-package deep import check
+  // 1) esbuild metafile DAG + ghost dependency + cross-package deep import + intra-package SCC + isomorphic boundary check
   const baseDeepSet = new Set(baseline.deepImports);
+  const baseCircularSet = new Set(baseline.circularDeps);
   const foundDeepImports = new Set();
+  const foundCircularDeps = new Set();
   for (const pkg of INTERNAL_PKGS) {
     const allowedTargets = PACKAGE_DAG_ALLOWLIST[pkg];
     const declaredDeps = readDeclaredDeps(rootDir, pkg);
-    for (const rel of collectPackageSrcFiles(rootDir, pkg)) {
+    const pkgFiles = collectPackageSrcFiles(rootDir, pkg);
+    const pkgFileSet = new Set(pkgFiles);
+    const adjMap = new Map(pkgFiles.map(file => [file, new Set()]));
+    for (const rel of pkgFiles) {
       const code = readFileSync(path.join(rootDir, rel), 'utf8');
       if (pkg === 'canvas' && /\.[cm]?[jt]sx?$/.test(rel)) {
         errors.push(...findBareQueryFocusViolations(code, rel));
@@ -323,7 +399,7 @@ export function checkCodeRules(
         continue;
       }
       for (const spec of specs) {
-        // 1a) Relative cross-package checks (DAG hard-block + all subpaths deep-import)
+        // 1a) Relative cross-package checks (DAG hard-block + all subpaths deep-import) & intra-package adjacency
         if (spec.startsWith('.') || spec.startsWith('/')) {
           const targetPkg = resolveRelativeTargetPkg(rel, spec);
           if (targetPkg && targetPkg !== pkg) {
@@ -334,12 +410,22 @@ export function checkCodeRules(
               errors.push(`[包依赖 DAG] @miyoo/${pkg} 不允许依赖 @miyoo/${targetPkg}：${entry}`);
             }
             foundDeepImports.add(entry);
+          } else if (spec.startsWith('.')) {
+            const resolved = resolveIntraPackageTarget(rel, spec, pkgFileSet);
+            if (resolved && resolved !== rel) {
+              adjMap.get(rel).add(resolved);
+            }
           }
           continue;
         }
 
         // 1b) Skip Node built-ins
         if (NODE_BUILTINS.has(spec)) continue;
+
+        // 1b-iso) Isomorphic boundary lock for browser-side code
+        if (isBrowserBoundaryFile(rel) && NODE_ONLY_SCHEMA_SPECS.has(spec)) {
+          errors.push(`[同构边界] 浏览器端代码禁止导入含 Node 依赖的 @miyoo/schema 入口或子路径：${rel} -> ${spec}`);
+        }
 
         const pkgName = parsePackageName(spec);
 
@@ -359,9 +445,13 @@ export function checkCodeRules(
         }
       }
     }
+    for (const cycle of findCircularDependencySccs(adjMap)) {
+      foundCircularDeps.add(cycle);
+    }
   }
 
   const nextDeepImports = [];
+  const nextCircularDeps = [];
   let changed = baseline.missing;
 
   for (const entry of [...foundDeepImports].sort()) {
@@ -378,6 +468,23 @@ export function checkCodeRules(
     if (!foundDeepImports.has(entry)) {
       if (update) changed = true;
       else errors.push(`[跨包深链] 基线条目已消除，请运行 npm run check:code-rules -- --update 移出基线：${entry}`);
+    }
+  }
+
+  for (const cycle of [...foundCircularDeps].sort()) {
+    if (baseCircularSet.has(cycle)) {
+      nextCircularDeps.push(cycle);
+    } else if (update && allowNewExemption) {
+      nextCircularDeps.push(cycle);
+      changed = true;
+    } else {
+      errors.push(`[循环依赖] 禁止新增包内循环依赖：${cycle}`);
+    }
+  }
+  for (const cycle of baseCircularSet) {
+    if (!foundCircularDeps.has(cycle)) {
+      if (update) changed = true;
+      else errors.push(`[循环依赖] 基线循环依赖已消除，请运行 npm run check:code-rules -- --update 移出基线：${cycle}`);
     }
   }
 
@@ -475,6 +582,7 @@ export function checkCodeRules(
     const payload = {
       maxTestLines: baseline.maxTestLines,
       deepImports: nextDeepImports,
+      circularDeps: nextCircularDeps,
       oversizedTests: Object.fromEntries(
         Object.entries(nextOversized).sort(([a], [b]) => a.localeCompare(b)),
       ),
@@ -488,6 +596,7 @@ export function checkCodeRules(
     changed,
     stats: {
       deepImports: nextDeepImports.length,
+      circularDeps: nextCircularDeps.length,
       oversizedTests: Object.keys(nextOversized).length,
       sourceReadTests: nextSourceReadTests.length,
     },
@@ -515,7 +624,7 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
     process.exitCode = 1;
   } else {
     console.log(
-      `实测 代码规则门禁通过（跨包深链基线 ${result.stats.deepImports} 处，超长单测基线 ${result.stats.oversizedTests} 个，源码读取正则测试基线 ${result.stats.sourceReadTests} 个，增量 diff 规则 0 违规）`,
+      `实测 代码规则门禁通过（跨包深链基线 ${result.stats.deepImports} 处，循环依赖基线 ${result.stats.circularDeps} 组，超长单测基线 ${result.stats.oversizedTests} 个，源码读取正则测试基线 ${result.stats.sourceReadTests} 个，增量 diff 规则 0 违规）`,
     );
   }
 }
