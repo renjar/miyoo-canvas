@@ -34,9 +34,17 @@ test('右列底部状态栏收窄至 22px、垂直居中、已连接移至右侧
   assert.doesNotMatch(workspaceShellSource, /className="workspace-upper"/);
 
   const tokensCss = readFileSync(path.join(canvasRoot, 'src/tokens.css'), 'utf8');
+  assert.equal(workspaceBlock.get('--workspace-card-border'), undefined, '主工作区边框统一继承 tokens.css 单一真源');
+  assert.doesNotMatch(workspaceCss, /:root\[data-theme="dark"\]\s*\.workspace\s*\{/s, 'workspace.css 不再写局部暗色补丁');
   assert.match(tokensCss, /:root\s*\{[^}]*--workspace-card-border:\s*color-mix\(in srgb, var\(--colors-text\) 10%, transparent\);/s, '浅色主工作区边框在 tokens.css 使用 10% 半透明墨黑');
   assert.match(tokensCss, /:root\[data-theme="dark"\]\s*\{[^}]*--workspace-card-border:\s*color-mix\(in srgb, var\(--colors-text\) 9%, transparent\);/s, '深色主工作区边框在 tokens.css 使用 9% 半透明白');
-  assert.match(workspaceCss, /:root\[data-canvas-bg="charcoal"\]\s*\.workspace\s*\{[^}]*--workspace-card-border:\s*color-mix\(in srgb, var\(--canvas-text\) 10%, transparent\);/s, '深炭画布主工作区边框使用 10% 白透');
+  assert.match(tokensCss, /--workspace-shell-bg:\s*var\(--canvas-shell-bg,\s*var\(--colors-canvas\)\);/, '外层背景变量通过 --canvas-shell-bg 联动预设');
+  assert.equal(workspaceBlock.get('--workspace-shell-bg'), undefined, '.workspace 不应写死遮蔽 --workspace-shell-bg');
+  assert.doesNotMatch(workspaceCss, /:root\[data-theme="dark"\]\s*\.workspace\s*\{[^}]*--workspace-shell-bg:/s, '暗色 .workspace 不应写死遮蔽 --workspace-shell-bg');
+  assert.match(tokensCss, /:root\[data-canvas-bg="sage"\]\s*\{[^}]*--canvas-shell-bg:[^;]+;[^}]*--canvas-bg:[^;]+;/s, '浅色青灰预设同时定义 --canvas-shell-bg 与 --canvas-bg');
+  assert.match(tokensCss, /:root\[data-theme="dark"\]\[data-canvas-bg="sage"\]\s*\{[^}]*--canvas-shell-bg:[^;]+;[^}]*--canvas-bg:[^;]+;/s, '暗色青灰预设同时定义 --canvas-shell-bg 与 --canvas-bg');
+  assert.doesNotMatch(tokensCss, /charcoal/, 'tokens.css 无残留 charcoal 补丁');
+  assert.doesNotMatch(workspaceCss, /charcoal/, 'workspace.css 无残留 charcoal 补丁');
   const cardBlock = blockFor(workspaceCss, '.workspace-unified-card');
   assert.equal(cardBlock.get('border'), '0', '主工作区外边框归零，改由顶层内边框承载');
   const cardAfterBlock = blockFor(workspaceCss, '.workspace-unified-card::after');
@@ -46,8 +54,15 @@ test('右列底部状态栏收窄至 22px、垂直居中、已连接移至右侧
   assert.equal(cardAfterBlock.get('z-index'), '9', '内边框位于画布与右栏顶层');
   assert.equal(cardAfterShellBlock.get('border-radius'), 'inherit', '内边框贴合卡片圆角');
   assert.match(workspaceCss, /\.workspace\[data-canvas-fullscreen="true"\]\s*\.workspace-unified-card::after,\s*\.workspace\[data-drawer="true"\]\s*\.workspace-unified-card::after\s*\{[^}]*content:\s*none;[^}]*display:\s*none;/s, '全屏与抽屉态隐藏内边框');
-  const rightPaneShellBlock = blockFor(shellCss, '.workspace-right-pane');
-  assert.equal(rightPaneShellBlock.get('box-shadow'), 'inset 1px 0 0 var(--workspace-card-border)', '右侧分屏线与主工作区内边框保持一致');
+  const rightPaneBeforeBlock = blockFor(workspaceCss, '.workspace-right-pane::before');
+  assert.equal(rightPaneBeforeBlock.get('background'), 'var(--workspace-card-border)', '右侧分屏线在 ::before 顶层绘制且与主工作区内边框同色');
+  assert.equal(rightPaneBeforeBlock.get('inline-size'), '1px', '右侧分屏线宽度为 1px');
+  assert.equal(rightPaneBeforeBlock.get('pointer-events'), 'none', '右侧分屏线不拦截点击事件');
+  assert.equal(rightPaneBeforeBlock.get('z-index'), '7', '右侧分屏线绘制在内容与光效上方、拖拽热区下方');
+  assert.match(workspaceCss, /\.workspace-right-pane:is\(\[data-fullscreen="true"\],\s*\[data-collapsed="true"\]\)::before\s*\{[^}]*content:\s*none;[^}]*display:\s*none;/s, '全屏与折叠态隐藏右侧分屏线');
+  assert.equal(blockFor(shellCss, '.workspace-right-pane').get('box-shadow'), undefined, 'shell.css 不再使用会被子层遮挡的 inset box-shadow');
+  assert.equal(blockFor(workspaceCss, '.workspace-right-pane[data-fullscreen="true"]').get('border-inline-start-width'), undefined, '全屏态不再保留失效 border-inline-start 规则');
+  assert.equal(blockFor(workspaceCss, '.workspace-right-pane[data-collapsed="true"]').get('border-inline-start-width'), undefined, '折叠态不再保留失效 border-inline-start 规则');
   assert.equal(cardBlock.get('margin'), 'var(--spacing-xs) var(--spacing-xs) 0 0', '画布上右收紧至 4px 且底部 0 间距紧挨状态栏');
   const cardShellBlock = blockFor(shellCss, '.workspace-unified-card');
   assert.equal(cardShellBlock.get('box-shadow'), 'none', '去掉画布四周外阴影');
@@ -89,6 +104,75 @@ test('右列底部状态栏收窄至 22px、垂直居中、已连接移至右侧
     registry: { entries: () => [] },
   }));
   assert.doesNotMatch(publicMarkup, /workspace-status-voice/, '公网评审模式不展示本地语音模型状态');
+});
+
+test('底部状态栏右段渲染原生模拟器状态项、未安装自动隐藏、公网评审不渲染且保护 USB 真机（#246）', async () => {
+  const { StatusBar, formatSimulatorStatusItems, canPerformSimulatorAction } = await loadComponent('src/workspace/status-bar.jsx');
+
+  const items = formatSimulatorStatusItems({
+    platforms: {
+      ios: { installed: true, state: 'booting', phase: 'booting_simulator', activeDeviceName: 'iPhone 18 Pro', availableCount: 4, devices: [] },
+      android: { installed: true, state: 'booted', devices: [{ id: 'R58M998877', name: 'Galaxy S24', isPhysical: true }], availableCount: 1 },
+      harmony: { installed: false, state: 'unavailable', devices: [] },
+    },
+  });
+  assert.deepEqual(items.map(i => i.key), ['ios', 'android']);
+  assert.equal(items[0].variant, 'accent');
+  assert.equal(items[0].pulsing, true);
+  assert.equal(items[0].canOpenWindow, true);
+  assert.equal(items[1].variant, 'success');
+  assert.equal(items[1].hasOnlyPhysicalAndroid, true);
+  assert.equal(items[1].canStop, false);
+  assert.equal(canPerformSimulatorAction('android', 'stop', {
+    installed: true,
+    state: 'booted',
+    devices: [{ id: 'emulator-5554', isPhysical: false }],
+  }), true);
+
+  const markup = renderToStaticMarkup(React.createElement(StatusBar, {
+    connected: true,
+    registry: { entries: () => [] },
+    simulatorStatus: {
+      ok: true,
+      platforms: {
+        ios: { installed: true, state: 'booted', devices: [{ id: 'IOS-1', name: 'iPhone 18 Pro' }], availableCount: 1 },
+        android: { installed: false, state: 'unavailable', devices: [], availableCount: 0 },
+      },
+    },
+  }));
+  assert.match(markup, /data-testid="workspace-status-sim-ios"/);
+  assert.doesNotMatch(markup, /data-testid="workspace-status-sim-android"/);
+
+  const pubMarkup = renderToStaticMarkup(React.createElement(StatusBar, {
+    connected: true,
+    isPublicReview: true,
+    registry: { entries: () => [] },
+    simulatorStatus: {
+      ok: true,
+      platforms: {
+        ios: { installed: true, state: 'booted', devices: [{ id: 'IOS-1', name: 'iPhone 18 Pro' }], availableCount: 1 },
+      },
+    },
+  }));
+  assert.doesNotMatch(pubMarkup, /workspace-status-sim-ios/);
+});
+
+test('原生画板阶段切换联动派发 miyoo:native-simulators-changed，状态栏监听并带节流 refresh=1（#246, #251）', () => {
+  const liveModelSrc = readFileSync(path.join(canvasRoot, 'src/board/native-live-model.mjs'), 'utf8');
+  const liveSrc = readFileSync(path.join(canvasRoot, 'src/board/native-live-container.jsx'), 'utf8');
+  const statusSrc = readFileSync(path.join(canvasRoot, 'src/workspace/status-bar.jsx'), 'utf8');
+
+  assert.match(liveModelSrc, /NATIVE_SIM_CHANGED_EVENT = 'miyoo:native-simulators-changed'/);
+  assert.match(liveSrc, /NATIVE_SIM_CHANGED_EVENT/);
+  assert.match(liveSrc, /new CustomEvent\(NATIVE_SIM_CHANGED_EVENT,\s*\{\s*detail:\s*\{\s*platform,\s*phase:\s*attachPhase\s*\}\s*\}\)/);
+  assert.match(liveSrc, /typeof window === 'undefined'/, '事件派发须兼容 SSR / 无 window');
+
+  assert.match(statusSrc, /miyoo:native-simulators-changed/);
+  assert.match(statusSrc, /addEventListener\(NATIVE_SIM_CHANGED_EVENT,\s*handleSimChanged\)/);
+  assert.match(statusSrc, /removeEventListener\(NATIVE_SIM_CHANGED_EVENT,\s*handleSimChanged\)/);
+  assert.match(statusSrc, /fetchSimulatorStatus\(true\)/, '收到事件须触发带 refresh=1 的强制刷新');
+  assert.match(statusSrc, /simFetchInflightRef/, '状态刷新须做好防重入保护');
+  assert.doesNotMatch(statusSrc, /setInterval\(/, '禁止引入后台定时器轮询');
 });
 
 test('右下角提示条位于画布安全底部间距之上且层级高于画布元素', () => {
@@ -361,7 +445,7 @@ test('全局设置头像入口位于左栏底部第一位（展开态与 48px �
   }, React.createElement('div', null, '场景')));
   const [expandedHeader, expandedFooter] = expandedMarkup.split('data-testid="left-nav-footer-icons"');
   assert.doesNotMatch(expandedHeader, /global-settings-trigger/, '顶部 header 不应包含头像入口');
-  assert.match(expandedFooter, /data-testid="comment-author-chip"[\s\S]*global-settings-trigger[\s\S]*workspace-theme-toggle/);
+  assert.match(expandedFooter, /workspace-left-footer-collapse[\s\S]*workspace-theme-toggle[\s\S]*workspace-left-footer-avatar[\s\S]*data-testid="comment-author-chip"[\s\S]*global-settings-trigger/);
 
   const railMarkup = renderToStaticMarkup(React.createElement(WorkspaceLeftNav, {
     title: '测试场景',
@@ -370,7 +454,7 @@ test('全局设置头像入口位于左栏底部第一位（展开态与 48px �
   }, React.createElement('div', null, '场景')));
   const [railHeader, railFooter] = railMarkup.split('data-testid="left-nav-footer-icons"');
   assert.doesNotMatch(railHeader, /global-settings-trigger/, '窄条态顶部 header 不应包含头像入口');
-  assert.match(railFooter, /data-testid="comment-author-chip"[\s\S]*global-settings-trigger[\s\S]*workspace-theme-toggle/);
+  assert.match(railFooter, /workspace-left-footer-collapse[\s\S]*workspace-theme-toggle[\s\S]*workspace-left-footer-avatar[\s\S]*data-testid="comment-author-chip"[\s\S]*global-settings-trigger/);
 
   const shellCss = readFileSync(path.join(canvasRoot, 'src/ui/shell.css'), 'utf8');
   const avatar = blockFor(shellCss, '.review-avatar');

@@ -26,18 +26,13 @@ import { consumeConnectProxyResume } from './board/direct-board-connect.mjs';
 import { useFloatingPanel } from './workspace/floating-panel';
 import { WorkspaceInspector } from './workspace/workspace-inspector';
 import { Scenes } from './workspace/scene-nav';
-import { WorkspaceShell, createBuiltinRightPaneRegistry } from './workspace/workspace-shell';
-import { registerDocsBrowserExtension, resolveAddablePaneItems } from './docs-browser/register-docs-browser';
+import { WorkspaceShell } from './workspace/workspace-shell';
+import { useRequirementBoardWorkspace } from './requirement-board/use-requirement-board-workspace';
 import { useWorkspaceLayout } from './workspace/use-workspace-layout';
 import { GlobalSettingsMenu } from './workspace/global-settings-menu';
 import { themeStore } from './workspace/theme.mjs';
 import { installInputModalityListeners, preferencesStore } from './workspace/preferences.mjs';
-import {
-  workspaceLeftTopSlots,
-  workspaceNewMenu,
-  workspaceRightPanes,
-  workspaceSlots,
-} from './workspace/workspace-slots';
+import { workspaceLeftTopSlots, workspaceNewMenu, workspaceRightPanes, workspaceSlots } from './workspace/workspace-slots';
 import { isEmbeddedHostBrowser } from './workspace/host-browser.mjs';
 import { overviewId } from './workspace/scene-model.mjs';
 import { requestJsonResponse } from './lib/request-json.mjs';
@@ -83,6 +78,7 @@ function Workspace({
   fileError,
   connected,
   changesEventKey = 0,
+  requirementBoardEventKey = 0,
   agents = [],
   connectedAgents = [],
   previews = [],
@@ -122,11 +118,11 @@ function Workspace({
   }, [clearBrowserStatus]);
 
   const renameRightTabRef = useRef(null);
-  const rightPaneRegistry = useMemo(() => {
-    const registry = createBuiltinRightPaneRegistry(rightPanes);
-    registerDocsBrowserExtension({ rightPanes: registry, enabled: capabilities.canUseDocsBrowser, projectSlug: data.scope, storage: storage(), onRenameTab: (id, nextTitle) => renameRightTabRef.current?.(id, nextTitle), onNotify: showTransientStatus });
-    return registry;
-  }, [rightPanes, capabilities.canUseDocsBrowser, data.scope, showTransientStatus]);
+  const reqBoardWs = useRequirementBoardWorkspace({
+    rightPanes, leftTopSlots, newMenu, capabilities, isPublicReview, data, storage: storage(),
+    eventKey: requirementBoardEventKey, showTransientStatus, renameRightTabRef, projectTitle: title,
+  });
+  const { rightPaneRegistry, addablePaneItems } = reqBoardWs;
   const canvasActive = true;
   const bridges = useBoardBridges({ isPublicReview });
   // 首层页面请求返回但无可退历史：原地不动，仅用状态栏轻提示。
@@ -226,11 +222,7 @@ function Workspace({
     bindPanelActions,
   } = panelToggles;
 
-  const layout = useWorkspaceLayout({
-    storage: storage(),
-    rightPaneRegistry,
-    drawerLayout,
-  });
+  const layout = useWorkspaceLayout({ storage: storage(), rightPaneRegistry, drawerLayout, scope: data.scope });
   renameRightTabRef.current = layout.renameTab;
   activateCanvasRef.current = () => {
     if (layout.rightPane.fullscreen) layout.toggleRightFullscreen();
@@ -340,13 +332,18 @@ function Workspace({
     }
   }, [drawerLayout, inspectorPinned, inspectorVisible, layout.openTab, layout.closeTabsByKind]);
 
+  const syncedChangesOpenRef = useRef(false);
   useEffect(() => {
     if (drawerLayout) return;
-    if (capabilities.canManageChanges && changeSheet.open) {
-      layout.openTab('changes', { title: '变更清单' });
-    } else {
-      layout.closeTabsByKind('changes');
+    if (!syncedChangesOpenRef.current) {
+      syncedChangesOpenRef.current = true;
+      if (capabilities.canManageChanges && layout.rightPane.tabs.some(t => t.kind === 'changes')) {
+        if (!changeSheet.open) changeSheet.setOpen(true);
+        return;
+      }
     }
+    if (capabilities.canManageChanges && changeSheet.open) layout.openTab('changes', { title: '变更清单' });
+    else layout.closeTabsByKind('changes');
   }, [drawerLayout, capabilities.canManageChanges, changeSheet.open, layout.openTab, layout.closeTabsByKind]);
 
   function clearSelectedChangeItem() {
@@ -576,10 +573,15 @@ function Workspace({
     }
   }, [current.id, showTransientStatus]);
 
-  const addablePaneItems = useMemo(
-    () => resolveAddablePaneItems({ newMenu, rightPaneRegistry, canUseDocsBrowser: capabilities.canUseDocsBrowser }),
-    [newMenu, rightPaneRegistry, capabilities.canUseDocsBrowser],
-  );
+  reqBoardWs.bindContext({
+    layout, model, entries, current, chooseScene, locateBoard, agents: mergedAgents,
+    targetAgent: companion.selectedBot ?? companion.sceneBoundAgent ?? inspectorTargetAgent ?? commentTargetAgent,
+    selectedBot: companion.selectedBot, launchState: agentLaunch,
+    voice, promptVoiceResult: companion.promptVoiceResult,
+    onSelectBot: companion.handleSelectBot,
+    onSelectSession: agent => companion.handleSelectSession(agent, null), onSubmitPrompt: companion.handleSubmitPrompt,
+    onConfirmLaunch: agentLaunch?.launchSession ? async cfg => { const res = await agentLaunch.launchSession({ ...cfg, boardId: null, groupId: current?.id && !String(current.id).startsWith(':') ? current.id : null, groupTitle: current?.title ?? null }); if (res?.ok) handleLaunchedSession?.(res, null); return res; } : null,
+  });
 
   const handleCloseRightTab = useCallback(tabId => {
     const target = layout.rightPane.tabs.find(tab => tab.id === tabId);
@@ -654,7 +656,7 @@ function Workspace({
       onCreateScene={capabilities.canEditCanvas ? sceneActions.createScene : null}
       onCreateCategory={capabilities.canEditCanvas ? sceneActions.createCategory : null}
       addablePaneItems={addablePaneItems}
-      leftTopSlots={leftTopSlots}
+      leftTopSlots={reqBoardWs.resolveLeftTopSlots(layout.activeRightTab?.kind)}
       serviceLoginAction={serviceLogin.headerAction}
       globalSettingsTrigger={globalSettingsTrigger}
       activeSceneTitle={current.title}
@@ -770,7 +772,7 @@ function Workspace({
 function CanvasApp() {
   const state = useCanvasData();
   if (state.authRequired) return <PublicAuthGate onSubmit={state.submitAuthToken} error={state.authError} pending={state.authPending} />;
-  if (state.data) return <Workspace key={state.data.scope} data={state.data} refreshData={state.refresh} agents={state.agents} connectedAgents={state.connectedAgents} previews={state.previews} oversizedServices={state.oversizedServices} patchDocument={state.patchDocument} fileError={state.error} connected={state.connected} changesEventKey={state.changesEventKey} />;
+  if (state.data) return <Workspace key={state.data.scope} data={state.data} refreshData={state.refresh} agents={state.agents} connectedAgents={state.connectedAgents} previews={state.previews} oversizedServices={state.oversizedServices} patchDocument={state.patchDocument} fileError={state.error} connected={state.connected} changesEventKey={state.changesEventKey} requirementBoardEventKey={state.requirementBoardEventKey} />;
   return <Center axis="both" minHeight="100dvh" padding={4}>
     {state.error ? <StateView kind="canvas-open-failed" diagnostic={{ project: projectSlugFromLocation(), summary: state.error }} onReload={() => window.location.reload()} onBackToProjects={() => { window.location.href = '/'; }} /> : <Text role="status">正在读取场景…</Text>}
   </Center>;
@@ -781,9 +783,7 @@ function App() {
   const { fontSize } = useSyncExternalStore(preferencesStore.subscribe, preferencesStore.getSnapshot);
   const slug = projectSlugFromLocation();
 
-  useEffect(() => {
-    preferencesStore?.reconcileThemeMode?.(mode);
-  }, [mode]);
+  useEffect(() => { preferencesStore?.reconcileThemeMode?.(mode); }, [mode]);
 
   return <MiYooProvider theme={canvasTheme} mode={mode}>
     <SizeProvider value={fontSize === 'standard' ? 'md' : 'lg'}>

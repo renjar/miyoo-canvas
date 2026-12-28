@@ -578,12 +578,18 @@ export function createIdbCompanionPool({
     return extractFirstBytesField(proto, 1).toString('utf8');
   }
 
+  function warmup(udid) {
+    if (!isAvailable() || disposed) return Promise.resolve(false);
+    return ensureEntry(udid).then(() => true);
+  }
+
   function dispose() {
     poolHandle.dispose();
   }
 
   return {
     isAvailable,
+    warmup,
     resetTarget,
     screenshot,
     openMjpegStream,

@@ -4,7 +4,7 @@ import cellular from '../../assets/status-cellular.svg';
 import wifi from '../../assets/status-wifi.svg';
 import battery from '../../assets/status-battery.svg';
 import { isAppTabBarActive, isStackActive, normalizeTabBar } from './app-stack.mjs';
-import { useAppStackState, useBridgeShell } from './board-bridge';
+import { useAppStackState, useBridgeShell, useBridgeTopCollision, useBridgeViewportFit } from './board-bridge';
 import { resolveLockedStatusAppearance } from './board-status.mjs';
 import { contrastTone, parseStatusBarColor } from './devices.mjs';
 import { BoardCurtainOverlay, BoardInterruptedOverlay, useCurtainReveal } from './curtain-reveal';
@@ -12,10 +12,16 @@ import { CURTAIN_PHASES, isCurtainHoldingLoad } from './curtain-reveal-model.mjs
 import { BoardContent, LayerCover, PreviewOffline, sourceLabel } from './board-content-layers';
 import { LiveContent } from './board-live-content';
 import { MiniappCapsuleOverlay } from './miniapp-capsule';
+import {
+  isAppFullscreenActive,
+  resolveDeclaredSafeAreaMode,
+  resolveDeviceContentLayout,
+  resolveEffectiveSafeAreaMode,
+} from './safe-area-mode.mjs';
 import { resolveBoardSurfaceDriver } from './surface-drivers.mjs';
 import './surface-chrome.css';
 
-export { LayerCover, sourceLabel };
+export { LayerCover, resolveDeviceContentLayout, resolveEffectiveSafeAreaMode, sourceLabel };
 
 export function DeviceFrame({
   board, source, display: state, interactive: enabled, mode, bridges,
@@ -52,12 +58,47 @@ export function DeviceFrame({
   const activeLayerIndex = stack ? stack.activeLayerIndex : 0;
   const activeLayerId = stack?.activeLayerId ?? ':single';
   const shell = useBridgeShell(bridges, board.id);
+  const liveViewportFit = useBridgeViewportFit(bridges, board.id);
+  const liveTopCollision = useBridgeTopCollision(bridges, board.id);
+  const viewportFitCacheRef = useRef({ url: null, fit: null, topCollision: false });
+  const sourceUrl = source?.url ?? null;
+  if (viewportFitCacheRef.current.url !== sourceUrl) {
+    viewportFitCacheRef.current = { url: sourceUrl, fit: null, topCollision: false };
+  }
+  if (liveViewportFit) {
+    viewportFitCacheRef.current.fit = liveViewportFit;
+  }
+  if (liveTopCollision !== null) {
+    viewportFitCacheRef.current.topCollision = liveTopCollision;
+  }
+  const pageViewportFit = liveViewportFit ?? viewportFitCacheRef.current.fit ?? undefined;
+  const pageTopCollision = liveTopCollision ?? viewportFitCacheRef.current.topCollision;
+  const isAppFullscreen = isAppFullscreenActive(source?.container, board.context);
+  const declaredSafeAreaMode = resolveDeclaredSafeAreaMode({
+    boardMode: board.context?.safeAreaMode,
+    serviceMode: source?.safeAreaMode,
+  });
+  const effectiveSafeAreaMode = resolveEffectiveSafeAreaMode({
+    boardMode: board.context?.safeAreaMode,
+    serviceMode: source?.safeAreaMode,
+    pageViewportFit,
+    pageTopCollision,
+    isAppFullscreen,
+    isPc: board.device.isPc,
+    surfaceKind: surfaceInfo.kind,
+  });
+  const contentLayout = resolveDeviceContentLayout({
+    device: board.device,
+    effectiveSafeAreaMode,
+    surfaceKind: surfaceInfo.kind,
+  });
   const appearanceCacheRef = useRef({ byLayer: new Map(), lastLive: null });
   const appearance = resolveLockedStatusAppearance(state, activeLayerId, shell.statusAppearance, appearanceCacheRef.current);
 
   const defaultTone = board.theme === 'dark' ? 'light' : 'dark';
   const overrideColor = activeLayerIndex === 0 ? parseStatusBarColor(board.context?.statusBarColor) : null;
   let stripBg;
+  let bottomBg;
   let leftTone = defaultTone;
   let rightTone = defaultTone;
   if (overrideColor) {
@@ -65,17 +106,30 @@ export function DeviceFrame({
     const tone = contrastTone(overrideColor.rgb);
     leftTone = tone;
     rightTone = tone;
-  } else {
+  } else if (!contentLayout.isInset) {
     leftTone = appearance?.leftTone ?? defaultTone;
     rightTone = appearance?.rightTone ?? defaultTone;
+  } else if (appearance?.topBg) {
+    stripBg = appearance.topBg;
+    leftTone = appearance.leftTone ?? defaultTone;
+    rightTone = appearance.rightTone ?? defaultTone;
   }
-  const bottomTone = tabBar && activeLayerIndex === 0 ? defaultTone : (appearance?.bottomTone ?? defaultTone);
+  const showTabBottom = Boolean(tabBar && activeLayerIndex === 0);
+  if (contentLayout.isInset && !showTabBottom && appearance?.bottomBg) {
+    bottomBg = appearance.bottomBg;
+  }
+  const bottomTone = showTabBottom
+    ? defaultTone
+    : (contentLayout.isInset
+      ? (bottomBg ? (appearance?.bottomTone ?? defaultTone) : defaultTone)
+      : (appearance?.bottomTone ?? defaultTone));
   const hideChromeBars = surfaceInfo.kind === 'native-app';
   const showMiniappCapsule = surfaceInfo.kind === 'miniapp' && surfaceInfo.driver.supportsCapsule && !board.device.isPc;
 
   return <div className="device-screen" data-device={kind} data-board-theme={board.theme}
     data-surface-kind={surfaceInfo.kind}
-    style={{ '--screen-width': w + 'px', '--device-safe-bottom': bottom + 'px', width: w, height: h }}>
+    data-safe-area-mode={effectiveSafeAreaMode}
+    style={{ '--screen-width': w + 'px', '--device-safe-bottom': (contentLayout.isInset ? 0 : bottom) + 'px', width: w, height: h }}>
     {!hideChromeBars && statusPosition !== 'right' && top > 0 && <div className="device-status" data-overlay="true"
       style={{ height: top, ...(stripBg && { background: stripBg }) }} aria-hidden="true">
       {kind !== 'none' && <>
@@ -103,21 +157,25 @@ export function DeviceFrame({
       />
     )}
     {!hideChromeBars && bottom > 0 && kind === 'phone' && <div className="device-home" data-overlay="true" data-tone={bottomTone}
-      style={{ height: bottom }} aria-hidden="true" />}
+      style={{ height: bottom, ...(bottomBg && { background: bottomBg }) }} aria-hidden="true" />}
   </div>;
 
   function renderContent(display, interactive) {
     const holdingCurtain = isCurtainHoldingLoad(curtain.phase);
     const interrupted = curtain.phase === CURTAIN_PHASES.INTERRUPTED;
     const liveAttachRenderer = surfaceInfo.useLiveAttach ? surfaceInfo.liveAttachDriver?.render : null;
-    return <div className="device-content" ref={content} inert={warm} style={{ width: w, height: h }}>
+    const contentStyle = contentLayout.isInset
+      ? { top: contentLayout.insetTop, left: contentLayout.insetLeft, width: contentLayout.contentW, height: contentLayout.contentH }
+      : { width: w, height: h };
+    return <div className="device-content" data-safe-area-mode={effectiveSafeAreaMode} ref={content} inert={warm} style={contentStyle}>
       {source?.offline ? <PreviewOffline key={'offline:' + source.previewId} board={board} previewId={source.previewId}
           isPublicReview={isPublicReview} onRetry={() => { if (onRetryBoard) onRetryBoard(); else bridges?.changed?.(); }} />
         : liveAttachRenderer ? liveAttachRenderer({ board, source, display, interactive, mode, isPublicReview, selectedNodeId, onSelectSurfaceNode })
         : source ? <LiveContent key={source.configHash ? `${source.url}\0${source.configHash}` : source.url}
           board={board} source={source} display={display} interactive={interactive} mode={mode} bridges={bridges}
           isPublicReview={isPublicReview} tabBar={tabBar} stackActive={stackActive} selected={selected} visible={visible}
-          curtainRetryNonce={curtainRetryNonce} suppressFailureOverlay={holdingCurtain} onFrameStatus={handleFrameStatus} />
+          curtainRetryNonce={curtainRetryNonce} suppressFailureOverlay={holdingCurtain} onFrameStatus={handleFrameStatus}
+          effectiveSafeAreaMode={effectiveSafeAreaMode} declaredSafeAreaMode={declaredSafeAreaMode} />
         : interrupted ? <BoardInterruptedOverlay board={board} isPublicReview={isPublicReview} onResume={onResumeInterruptedBoard} />
         : <BoardContent key={board.source?.src ?? board.source?.snapshotSrc ?? board.source?.kind}
             board={board} isPublicReview={isPublicReview} selected={selected} visible={visible !== false} mode={mode}

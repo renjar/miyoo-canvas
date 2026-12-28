@@ -1,14 +1,60 @@
 import { deviceGeometry } from './layout/devices.mjs';
 import {
   DEFAULT_MINIAPP_CAPSULE,
+  NATIVE_PRESENTATIONS,
   normalizeBoardSurface,
   normalizeNativePlatform,
   surfaceUnitForBoard,
 } from './surface-model.mjs';
 
+export { NATIVE_PRESENTATIONS };
+
 export const CONTAINER_MATCH_VALUES = Object.freeze(['all', 'explicit-app']);
+export const SAFE_AREA_MODES = Object.freeze(['auto', 'inset', 'cover']);
 export const FORBIDDEN_PROTOTYPE_KEYS = Object.freeze(new Set(['__proto__', 'constructor', 'prototype']));
 export const BUILTIN_CONTAINER_TEMPLATE_VARS = Object.freeze(new Set(['top', 'right', 'bottom', 'left']));
+export const MAX_NATIVE_ROUTE_LENGTH = 512;
+export const MAX_NATIVE_SCHEME_LENGTH = 1024;
+export const MAX_NATIVE_PARAM_KEYS = 32;
+export const MAX_NATIVE_PARAM_VALUE_LENGTH = 512;
+
+const DANGEROUS_NATIVE_SCHEME_RE = /^(?:javascript|vbscript|data|file|blob|about|chrome|devtools):/i;
+const NATIVE_DISALLOWED_CHARS_RE = /[\s\p{Cc}\\"'`<>|;]/u;
+const NATIVE_SCHEME_SYNTAX_RE = /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\/\S+$/;
+const NATIVE_PRESENTATION_SET = new Set(NATIVE_PRESENTATIONS);
+
+export function isValidNativePresentation(value) {
+  return typeof value === 'string' && NATIVE_PRESENTATION_SET.has(value);
+}
+
+/**
+ * 校验原生页面路由（route）合法性：限制长度、禁控制字符/空白/引号/管道/分号、禁前导 `-` 与危险协议。
+ */
+export function isValidNativeRoute(value) {
+  if (typeof value !== 'string') return false;
+  if (value.length === 0 || value.length > MAX_NATIVE_ROUTE_LENGTH) return false;
+  if (value.startsWith('-') || value.startsWith('//') || value.includes('://')) return false;
+  if (NATIVE_DISALLOWED_CHARS_RE.test(value)) return false;
+  if (DANGEROUS_NATIVE_SCHEME_RE.test(value)) return false;
+  return true;
+}
+
+/**
+ * 校验原生 Deep Link Scheme 合法性：限制长度与协议格式，严禁危险协议与控制/注入字符。
+ */
+export function isValidNativeScheme(value) {
+  if (typeof value !== 'string') return false;
+  if (value.length === 0 || value.length > MAX_NATIVE_SCHEME_LENGTH) return false;
+  if (value.startsWith('-')) return false;
+  if (NATIVE_DISALLOWED_CHARS_RE.test(value)) return false;
+  if (DANGEROUS_NATIVE_SCHEME_RE.test(value)) return false;
+  return NATIVE_SCHEME_SYNTAX_RE.test(value);
+}
+
+function hasForbiddenPathSegment(pathValue) {
+  if (typeof pathValue !== 'string' || !pathValue) return false;
+  return pathValue.split('.').some(seg => isForbiddenPrototypeKey(seg));
+}
 
 export const PLATFORM_DEFAULT_SAFE_AREAS = Object.freeze({
   ios: Object.freeze({
@@ -69,6 +115,46 @@ export function findContainerPrototypePollution(container, at = '') {
         hits.push({ path: pointer, code: 'PROTOTYPE_POLLUTION_FORBIDDEN', message: `容器桥 ${label} 禁止使用原型链保留名：${val}` });
       }
     }
+    const checkSpecPaths = (spec, specAt) => {
+      if (!spec || typeof spec !== 'object' || Array.isArray(spec)) return;
+      for (const field of ['urlPath', 'routePath', 'schemePath']) {
+        if (hasForbiddenPathSegment(spec[field])) {
+          hits.push({ path: `${specAt}/${field}`, code: 'PROTOTYPE_POLLUTION_FORBIDDEN', message: `容器桥 ${field} 禁止包含原型链保留键：${spec[field]}` });
+        }
+      }
+      if (spec.paramPaths && typeof spec.paramPaths === 'object' && !Array.isArray(spec.paramPaths)) {
+        for (const [paramKey, paramPath] of Object.entries(spec.paramPaths)) {
+          if (hasForbiddenPathSegment(paramPath)) {
+            hits.push({
+              path: `${specAt}/paramPaths/${paramKey.replaceAll('~', '~0').replaceAll('/', '~1')}`,
+              code: 'PROTOTYPE_POLLUTION_FORBIDDEN',
+              message: `容器桥 paramPaths.${paramKey} 禁止包含原型链保留键：${paramPath}`,
+            });
+          }
+        }
+      }
+    };
+    if (bridge.handlers && typeof bridge.handlers === 'object' && !Array.isArray(bridge.handlers)) {
+      for (const [handlerName, handler] of Object.entries(bridge.handlers)) {
+        if (hasForbiddenPathSegment(handler?.methodPath)) {
+          hits.push({
+            path: `${at}/bridge/handlers/${handlerName.replaceAll('~', '~0').replaceAll('/', '~1')}/methodPath`,
+            code: 'PROTOTYPE_POLLUTION_FORBIDDEN',
+            message: `容器桥 methodPath 禁止包含原型链保留键：${handler.methodPath}`,
+          });
+        }
+        if (handler?.methods && typeof handler.methods === 'object' && !Array.isArray(handler.methods)) {
+          for (const [methodName, spec] of Object.entries(handler.methods)) {
+            checkSpecPaths(spec, `${at}/bridge/handlers/${handlerName.replaceAll('~', '~0').replaceAll('/', '~1')}/methods/${methodName.replaceAll('~', '~0').replaceAll('/', '~1')}`);
+          }
+        }
+      }
+    }
+    if (bridge.legacy?.calls && typeof bridge.legacy.calls === 'object' && !Array.isArray(bridge.legacy.calls)) {
+      for (const [callKey, spec] of Object.entries(bridge.legacy.calls)) {
+        checkSpecPaths(spec, `${at}/bridge/legacy/calls/${callKey.replaceAll('~', '~0').replaceAll('/', '~1')}`);
+      }
+    }
   }
   return hits;
 }
@@ -103,30 +189,86 @@ export function isAppContainerActive(container, context) {
   return Boolean(container?.kind === 'app' && containerMatchesContext(container, context));
 }
 
+export function normalizeSafeAreaMode(value) {
+  if (value === 'auto' || value === 'inset' || value === 'cover') return value;
+  return undefined;
+}
+
+export function resolveDeclaredSafeAreaMode({ boardMode, serviceMode } = {}) {
+  const board = normalizeSafeAreaMode(boardMode);
+  if (board) return board;
+  return normalizeSafeAreaMode(serviceMode) ?? 'auto';
+}
+
+export function isAppFullscreenActive(container, context) {
+  if (!isAppContainerActive(container, context)) return false;
+  const param = typeof container?.fullscreen?.param === 'string'
+    ? container.fullscreen.param.trim()
+    : (typeof container?.fullscreenParam === 'string' ? container.fullscreenParam.trim() : '');
+  return Boolean(param);
+}
+
 /**
- * 合并项目级 canvas.json 的无凭证服务容器声明与本机 profile.json 服务配置。
- * 本机 profile.json 优先：若本机服务显式配置了 container 字段，则以本机为准覆盖项目级声明。
+ * 统一解析 Web / H5 移动与平板画板的生效安全区适配模式（'inset' | 'cover'）。
+ * - PC、原生（native-app）、小程序（miniapp）、图片/占位画板豁免，统一返回 'cover'（不内缩容器）。
+ * - 显式声明 'inset' 或 'cover'（画板 context.safeAreaMode 优先于服务 service.safeAreaMode）时直接采用，无视 pageTopCollision。
+ * - 声明或回退为 'auto' 时：运行态检测到顶部内容真实撞栏（pageTopCollision）一律回退 'inset'；否则按 viewport-fit=cover / fullscreen 走 'cover'，其余走 'inset'。
+ */
+export function resolveEffectiveSafeAreaMode({
+  boardMode,
+  serviceMode,
+  pageViewportFit,
+  pageTopCollision = false,
+  isAppFullscreen = false,
+  isPc = false,
+  surfaceKind = 'web',
+} = {}) {
+  if (isPc === true) return 'cover';
+  if (surfaceKind && surfaceKind !== 'web') return 'cover';
+  const declared = resolveDeclaredSafeAreaMode({ boardMode, serviceMode });
+  if (declared === 'inset' || declared === 'cover') return declared;
+  if (pageTopCollision === true) return 'inset';
+  const fit = typeof pageViewportFit === 'string' ? pageViewportFit.trim().toLowerCase() : 'auto';
+  if (fit === 'cover' || Boolean(isAppFullscreen)) return 'cover';
+  return 'inset';
+}
+
+/**
+ * 合并项目级 canvas.json 的无凭证服务容器与安全区声明与本机 profile.json 服务配置。
+ * 本机 profile.json 优先：若本机服务显式配置了 container 或 safeAreaMode，则以本机为准覆盖项目级声明。
  */
 export function mergeProfileServicesWithCanvas(profile, canvas) {
   if (!profile || typeof profile !== 'object' || !Array.isArray(profile.services) || !Array.isArray(canvas?.services) || !canvas.services.length) {
     return profile;
   }
-  const projectContainers = new Map();
+  const projectServices = new Map();
   for (const svc of canvas.services) {
-    if (svc && typeof svc.id === 'string' && svc.container && typeof svc.container === 'object' && !Array.isArray(svc.container)) {
-      projectContainers.set(svc.id, svc.container);
+    if (!svc || typeof svc.id !== 'string') continue;
+    const inherited = {};
+    if (svc.container && typeof svc.container === 'object' && !Array.isArray(svc.container)) {
+      inherited.container = svc.container;
     }
+    const mode = normalizeSafeAreaMode(svc.safeAreaMode);
+    if (mode) inherited.safeAreaMode = mode;
+    if (Object.keys(inherited).length) projectServices.set(svc.id, inherited);
   }
-  if (!projectContainers.size) return profile;
+  if (!projectServices.size) return profile;
 
   let changed = false;
   const services = profile.services.map(service => {
     if (!service || typeof service !== 'object') return service;
-    if (Object.hasOwn(service, 'container') && service.container !== undefined) return service;
-    const inherited = projectContainers.get(service.id);
+    const inherited = projectServices.get(service.id);
     if (!inherited) return service;
-    changed = true;
-    return { ...service, container: inherited };
+    let next = service;
+    if (inherited.container && !(Object.hasOwn(service, 'container') && service.container !== undefined)) {
+      next = { ...next, container: inherited.container };
+      changed = true;
+    }
+    if (inherited.safeAreaMode && !(Object.hasOwn(service, 'safeAreaMode') && service.safeAreaMode !== undefined)) {
+      next = { ...next, safeAreaMode: inherited.safeAreaMode };
+      changed = true;
+    }
+    return next;
   });
   return changed ? { ...profile, services } : profile;
 }

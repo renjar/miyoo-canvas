@@ -356,6 +356,91 @@ button.ui-section-header { cursor: pointer; }
   cursor: pointer;
 }
 
+/* 增量组件外观收口（border-radius / box-shadow 统一走语义 Token，亮暗双主题自动适配） */
+.workspace-right-header {
+  box-shadow: inset 0 -1px 0 var(--workspace-card-border);
+}
+.workspace-sim-error {
+  border-radius: var(--rounded-md);
+}
+.ui-chart-card {
+  border-radius: var(--rounded-lg);
+}
+.ui-chart-legend-swatch {
+  border-radius: var(--rounded-full);
+}
+.ui-chart-tooltip {
+  border-radius: var(--rounded-md);
+  box-shadow: var(--surface-elevation-float);
+}
+.ui-chart-table-toggle {
+  border-radius: var(--rounded-sm);
+}
+.ui-chart-table-wrap {
+  border-radius: var(--rounded-md);
+}
+.ui-loading-overlay-spinner-dot,
+.ui-loading-overlay-error-icon,
+.ui-loading-overlay-action {
+  border-radius: var(--rounded-full);
+}
+.req-board-ai-glow {
+  border-end-end-radius: var(--rounded-lg);
+  box-shadow:
+    inset 0 0 12px color-mix(in srgb, var(--colors-inspect) 7%, transparent),
+    inset 0 0 30px color-mix(in srgb, var(--colors-review) 5%, transparent),
+    inset 0 1px 10px color-mix(in srgb, var(--colors-inspect) 6%, transparent),
+    inset 0 -1px 12px color-mix(in srgb, var(--colors-review) 5%, transparent);
+}
+.workspace-right-pane[data-fullscreen="true"] .req-board-ai-glow {
+  border-end-start-radius: var(--rounded-lg);
+}
+.req-board-ai-glow::before {
+  border-radius: inherit;
+}
+.req-board-ai-status,
+.req-board-ai-status-dot,
+.req-board-kpi-delta,
+.req-empty-illu-back-line,
+.req-empty-illu-dot,
+.req-empty-illu-tag,
+.req-empty-illu-line,
+.req-empty-illu-bullet,
+.req-empty-illu-bar,
+.req-empty-illu-chip,
+.req-empty-illu-chip-dot,
+.req-empty-illu-chip-bar,
+.req-board-generating-ring,
+.req-board-generating-ring-core,
+.req-board-skeleton-bar {
+  border-radius: var(--rounded-full);
+}
+.req-board-callout-note,
+.req-board-goals-panel,
+.req-board-item-card,
+.req-board-kpi-card,
+.req-board-ref-row,
+.req-empty-illu-back,
+.req-empty-illu-card,
+.req-board-editor {
+  border-radius: var(--rounded-lg);
+}
+.req-board-item-detail,
+.req-board-editor-scope-item {
+  border-radius: var(--rounded-md);
+}
+.req-board-text-toggle,
+.req-empty-illu-bars {
+  border-radius: var(--rounded-sm);
+}
+.req-board-empty-composer {
+  border-radius: var(--rounded-panel);
+  box-shadow: none;
+}
+.req-board-empty-action {
+  border-radius: var(--rounded-full);
+}
+
 /* 全局设置面板（基于底座 SettingsSheet / AnchoredPanel / SettingsGroup / ChoiceCard / SelectableRow） */
 .global-settings-trigger-anchor {
   display: inline-flex;
@@ -365,7 +450,7 @@ button.ui-section-header { cursor: pointer; }
   border-radius: var(--rounded-full);
 }
 .global-settings-panel.ui-settings-sheet {
-  block-size: min(calc(460px * var(--ui-font-scale, 1)), calc(100dvh - 32px));
+  block-size: min(calc(540px * var(--ui-font-scale, 1)), calc(100dvh - 32px));
 }
 .global-settings-panel.ui-settings-sheet .ui-settings-sheet-title {
   padding-inline-start: 10px;
@@ -427,6 +512,14 @@ button.ui-section-header { cursor: pointer; }
   align-items: center;
   gap: var(--spacing-md);
   min-inline-size: 0;
+}
+.global-settings-row--avatar {
+  align-items: start;
+}
+.global-settings-row--avatar > .global-settings-field-label {
+  display: inline-flex;
+  align-items: center;
+  min-block-size: 40px;
 }
 .global-settings-field-label {
   font: var(--typography-body);
@@ -774,6 +867,9 @@ button.ui-section-header { cursor: pointer; }
   .global-settings-row {
     grid-template-columns: minmax(0, 1fr);
     gap: var(--spacing-xs);
+  }
+  .global-settings-row--avatar > .global-settings-field-label {
+    min-block-size: 0;
   }
   .global-settings-graphic-grid {
     grid-template-columns: repeat(3, minmax(0, 1fr));

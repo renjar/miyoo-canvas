@@ -26,6 +26,7 @@ export function isPageTokenErrorCode(code) {
  * 归一化发送回调返回值与捕获异常为 `{ ok, message, code }`。
  */
 export function resolveSubmitOutcome(result, capturedError = null, fallbackMessage = '发送失败，请稍后重试') {
+  if (typeof result === 'function') throw new TypeError('resolveSubmitOutcome 须传入已 await 的结果而非函数回调');
   const ok = typeof result === 'object' && result !== null ? result.ok !== false : result !== false;
   if (ok) return { ok: true, message: '', code: null };
   return {

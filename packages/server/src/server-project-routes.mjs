@@ -7,6 +7,7 @@ import { handleDocsBrowserRoute } from './docs-browser-routes.mjs';
 import { editDocument } from './edits.mjs';
 import { handleLayoutGuardRoute } from './layout-guard.mjs';
 import { handleMcpFastpath } from './mcp-fastpath.mjs';
+import { createMiniappRuntimeManager } from './miniapp-runtime.mjs';
 import { createMockGateway } from './mock-gateway.mjs';
 import { createNativeLiveSessionManager } from './native-live-session.mjs';
 import { createNativeSurfaceRegistry } from './native-surfaces.mjs';
@@ -19,6 +20,7 @@ import { buildAuthStateConnectSrc } from './proxy-auth-state.mjs';
 import { enforcePublicProjectAccess } from './public-auth.mjs';
 import { buildCanvasApiResponse, sanitizePublicEditResponseBody } from './public-review-guard.mjs';
 import { handlePublicSyncAnnotations } from './public-sync.mjs';
+import { handleRequirementBoardRoute, matchRequirementBoardRoute } from './requirement-board-api.mjs';
 import { handleScenariosRequest, matchScenariosRoute } from './scenarios-api.mjs';
 import { redactOutboundPayload, verifySameOriginAndPageToken } from './security-gateway.mjs';
 import { handleSurfaceProjectRoutes } from './server-surfaces-routes.mjs';
@@ -77,6 +79,10 @@ export function createProjectRequestHandler({
   options,
 }) {
   const sharedNativeLive = network?.isPublicReview ? null : createNativeLiveSessionManager();
+  const sharedMiniappRuntime = network?.isPublicReview ? null : createMiniappRuntimeManager({
+    miyooHomeDir: capturedMiyooHome,
+    ...options.miniappRuntimeOptions,
+  });
   const projectIconResolver = options.projectIconResolver ?? createProjectIconResolver(options.projectIconOptions);
   let localAsrService = null;
   let localPolishManager = null;
@@ -348,6 +354,20 @@ export function createProjectRequestHandler({
       });
       return json(response, status, body, headers);
     }
+    if (matchRequirementBoardRoute(subpath)) {
+      const result = await handleRequirementBoardRoute(request, {
+        subpath,
+        origin,
+        descDir: rt.descDir,
+        isPublicReview: network.isPublicReview,
+        verifyPageToken: rt.verifyPageToken,
+        verifyControlToken: token => validControlToken(token, controlToken),
+        readJson: readJsonBody,
+        knownDirs: [meta.projectDir, resolveEffectiveProfileDir(meta)].filter(Boolean),
+        onUpdated: payload => rt.events.emitRequirementBoard?.(payload),
+      });
+      if (result) return json(response, result.status, result.body, result.headers);
+    }
     if (matchConnectProxyRoute(subpath)) {
       const result = await handleConnectProxyRequest(request, {
         subpath,
@@ -389,6 +409,22 @@ export function createProjectRequestHandler({
     });
     if (v14Result) return json(response, v14Result.status, v14Result.body, v14Result.headers);
 
+    if (subpath === '/api/miniapp-runtime' || subpath === '/miniapp-runtime/health') {
+      if (network.isPublicReview || !sharedMiniappRuntime) {
+        return json(response, 403, { ok: false, code: 'PUBLIC_ROUTE_FORBIDDEN', message: '公网评审模式禁止访问本地小程序运行时接口' });
+      }
+      const miniappResult = await sharedMiniappRuntime.handleRoute(request, subpath, {
+        origin,
+        meta,
+        rt,
+        profileDir: resolveEffectiveProfileDir(meta),
+        isPublicReview: network.isPublicReview,
+        readJsonBody,
+        verifyControlToken: token => validControlToken(token, controlToken),
+        verifyAgentToken: token => Boolean(typeof token === 'string' && token && rt.events.agents.getByLeaseToken(token)),
+      });
+      if (miniappResult) return json(response, miniappResult.status, miniappResult.body, miniappResult.headers);
+    }
     const surfaceServices = getOrCreateSurfaceServices(rt, sharedNativeLive);
     const surfaceResult = await handleSurfaceProjectRoutes(request, subpath, {
       origin,
@@ -543,6 +579,7 @@ export function createProjectRequestHandler({
   };
   handleProjectRequest.dispose = () => {
     sharedNativeLive?.dispose?.();
+    void sharedMiniappRuntime?.dispose?.();
     void localAsrService?.dispose?.();
     localPolishManager?.dispose?.();
   };

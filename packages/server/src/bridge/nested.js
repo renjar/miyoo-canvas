@@ -151,7 +151,13 @@ export function installNestedModule(ctx) {
           const script = doc.createElement('script');
           script.dataset.miyooCanvasOrigin = window.origin;
           if (ctx.isPc) script.dataset.miyooPc = 'true';
-          else script.dataset.miyooSafeArea = '{"top":0,"right":0,"bottom":0,"left":0}';
+          else {
+            const area = ctx.currentSafeArea ?? { top: 0, right: 0, bottom: 0, left: 0 };
+            script.dataset.miyooSafeArea = JSON.stringify(area);
+            if (ctx.safeAreaMode === 'inset' || ctx.safeAreaMode === 'cover') {
+              script.dataset.miyooSafeAreaMode = ctx.safeAreaMode;
+            }
+          }
           if (!ctx.rewriteEnabled) script.dataset.miyooSafeAreaRewrite = 'false';
           script.src = bridgeURL;
           doc.head.append(script);
@@ -183,12 +189,43 @@ export function installNestedModule(ctx) {
     return nestedRequest(record, cmd, { ...payload, selector });
   }
 
+  function buildNestedSafeAreaUpdate() {
+    const safeArea = ctx.currentSafeArea ?? { top: 0, right: 0, bottom: 0, left: 0 };
+    return {
+      safeArea: { ...safeArea },
+      deviceSafeArea: { ...safeArea },
+      isPc: Boolean(ctx.isPc),
+      theme: ctx.boardTheme === 'dark' ? 'dark' : 'light',
+      ...(ctx.safeAreaMode === 'inset' || ctx.safeAreaMode === 'cover' ? { safeAreaMode: ctx.safeAreaMode } : {}),
+    };
+  }
+
+  function syncNestedSafeArea() {
+    const update = buildNestedSafeAreaUpdate();
+    for (const record of nestedFrames.values()) {
+      if (!record.connected) continue;
+      try {
+        record.frame?.contentWindow?.postMessage?.({
+          channel: BRIDGE_CHANNEL,
+          type: BRIDGE_HOST_TYPES.SAFE_AREA_UPDATE,
+          frameId: record.frameId,
+          token: record.token,
+          ...update,
+        }, window.origin);
+      } catch { /* detached nested frame */ }
+    }
+  }
+
   function bindNested(record) {
     if (record.connected) return;
     record.token = safeRandomUUID();
     record.connected = true;
     record.frame.contentWindow.postMessage({
-      channel: BRIDGE_CHANNEL, type: BRIDGE_HOST_TYPES.INIT, frameId: record.frameId, token: record.token,
+      channel: BRIDGE_CHANNEL,
+      type: BRIDGE_HOST_TYPES.INIT,
+      frameId: record.frameId,
+      token: record.token,
+      ...(ctx.currentSafeArea ? { initialSafeArea: buildNestedSafeAreaUpdate() } : {}),
     }, window.origin);
   }
 
@@ -332,6 +369,7 @@ export function installNestedModule(ctx) {
   ctx.setCanvasZoomShortcuts = setCanvasZoomShortcuts;
   ctx.nestedNotes = nestedNotes;
   ctx.syncNested = syncNested;
+  ctx.syncNestedSafeArea = syncNestedSafeArea;
   ctx.disconnectNested = disconnectNested;
   ctx.nestedDocument = nestedDocument;
   ctx.scanNested = scanNested;

@@ -3,11 +3,14 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
+import { EventEmitter } from 'node:events';
 import {
   autoPrepareSurface,
   cleanupSurfaceResources,
   diagnoseSurfaceEnvironment,
   installHostToolWithConsent,
+  openIosSimulatorWindow,
+  probeNativeSimulators,
   RED_LINE_POLICY,
 } from '../src/surface-doctor.mjs';
 
@@ -177,4 +180,158 @@ test('[Server] cleanupSurfaceResources 仅关闭模拟器，严禁关闭物理 A
   assert.ok(calls.some(c => c.join(' ') === 'xcrun simctl shutdown IOS-BOOT-1'));
   assert.ok(calls.some(c => c.join(' ') === 'adb -s emulator-5554 emu kill'));
   assert.equal(calls.some(c => c.includes('R58M998877') && c.includes('kill')), false);
+});
+
+test('[Server] autoPrepareSurface iOS 优先匹配已安装目标 bundleId 的模拟器（不盲挑 available[0]）', async () => {
+  const calls = [];
+  const fakeExec = async (cmd, args) => {
+    calls.push([cmd, ...args]);
+    if (cmd === 'xcrun' && args.includes('available')) {
+      return {
+        stdout: JSON.stringify({
+          devices: {
+            'iOS 18': [
+              { udid: 'IOS-EMPTY', name: 'iPhone 18 Pro Max', state: 'Shutdown', isAvailable: true, dataPath: '/tmp/empty' },
+              { udid: 'IOS-TARGET', name: 'iPhone 18 Pro', state: 'Shutdown', isAvailable: true, dataPath: '/tmp/target' },
+            ],
+          },
+        }),
+      };
+    }
+    if (cmd === 'xcrun' && args[1] === 'get_app_container') {
+      if (args[2] === 'IOS-TARGET' && args[3] === 'com.demo.target') {
+        return { stdout: '/path/to/Demo.app\n' };
+      }
+      throw new Error('No such file or directory');
+    }
+    return { stdout: '' };
+  };
+
+  const phases = [];
+  const res = await autoPrepareSurface({
+    surface: 'ios',
+    bundleId: 'com.demo.target',
+    platform: 'darwin',
+    onPhase: p => phases.push(p),
+    execFileImpl: fakeExec,
+  });
+  assert.equal(res.ok, true);
+  assert.equal(res.device.id, 'IOS-TARGET');
+  assert.equal('dataPath' in res.device, false);
+  assert.ok(calls.some(c => c.join(' ') === 'xcrun simctl boot IOS-TARGET'));
+  assert.equal(phases[0]?.phase, 'booting_simulator');
+  assert.match(phases[0]?.message, /iPhone 18 Pro/);
+});
+
+test('[Server] autoPrepareSurface Android 校验 sys.boot_completed、捕获 stderr 并在超时/早退时返回 ok: false', async () => {
+  // 1) emulator 启动后提前退出：捕获 stderr 并立即返回 ok: false
+  const earlyExitRes = await autoPrepareSurface({
+    surface: 'android',
+    pollIntervalMs: 5,
+    maxWaitMs: 200,
+    execFileImpl: async (cmd) => {
+      if (cmd === 'adb') return { stdout: 'List of devices attached\n' };
+      if (cmd === 'emulator') return { stdout: 'Pixel_8_API_35\n' };
+      return { stdout: '' };
+    },
+    spawnImpl: (cmd, args, opts) => {
+      assert.deepEqual(opts.stdio, ['ignore', 'ignore', 'pipe']);
+      const child = new EventEmitter();
+      child.stderr = new EventEmitter();
+      child.stderr.resume = () => {};
+      child.stderr.unref = () => {};
+      child.unref = () => {};
+      queueMicrotask(() => {
+        child.stderr.emit('data', Buffer.from('ERROR: x86_64 emulation currently requires hardware acceleration!\n'));
+        child.emit('exit', 1, null);
+      });
+      return child;
+    },
+  });
+  assert.equal(earlyExitRes.ok, false);
+  assert.equal(earlyExitRes.status, 'error');
+  assert.match(earlyExitRes.message, /hardware acceleration/);
+  assert.match(earlyExitRes.stderrTail, /hardware acceleration/);
+
+  // 2) adb 出现 device 但 sys.boot_completed 一直为 0：超时返回 ok: false (boot_timeout)
+  const timeoutRes = await autoPrepareSurface({
+    surface: 'android',
+    pollIntervalMs: 5,
+    maxWaitMs: 25,
+    execFileImpl: async (cmd, args) => {
+      if (cmd === 'adb' && args[0] === 'devices') {
+        return { stdout: 'List of devices attached\nemulator-5554 device model:Pixel_8\n' };
+      }
+      if (cmd === 'adb' && args.includes('sys.boot_completed')) {
+        return { stdout: '0\n' };
+      }
+      return { stdout: '' };
+    },
+    spawnImpl: () => { throw new Error('不应重复拉起已在启动中的模拟器'); },
+  });
+  assert.equal(timeoutRes.ok, false);
+  assert.equal(timeoutRes.status, 'boot_timeout');
+  assert.match(timeoutRes.message, /sys\.boot_completed/);
+
+  // 3) 只有 sys.boot_completed 返回 1 才判定开机就绪
+  let checks = 0;
+  const okRes = await autoPrepareSurface({
+    surface: 'android',
+    pollIntervalMs: 5,
+    maxWaitMs: 200,
+    execFileImpl: async (cmd, args) => {
+      if (cmd === 'adb' && args[0] === 'devices') {
+        return { stdout: 'List of devices attached\nemulator-5554 device model:Pixel_8\n' };
+      }
+      if (cmd === 'adb' && args.includes('sys.boot_completed')) {
+        checks += 1;
+        return { stdout: checks >= 2 ? '1\n' : '0\n' };
+      }
+      return { stdout: '' };
+    },
+  });
+  assert.equal(okRes.ok, true);
+  assert.equal(okRes.action, 'booted_android_emulator');
+  assert.equal(okRes.device.id, 'emulator-5554');
+  assert.ok(checks >= 2);
+});
+
+test('[Server] openIosSimulatorWindow 与 probeNativeSimulators 正确返回公开字段并拒绝非 macOS', async () => {
+  const winRes = await openIosSimulatorWindow({ platform: 'linux' });
+  assert.equal(winRes.ok, false);
+  assert.equal(winRes.status, 'unsupported_os');
+
+  const calls = [];
+  const macRes = await openIosSimulatorWindow({
+    platform: 'darwin',
+    execFileImpl: async (cmd, args) => { calls.push([cmd, ...args]); return { stdout: '' }; },
+  });
+  assert.equal(macRes.ok, true);
+  assert.deepEqual(calls, [['open', '-a', 'Simulator']]);
+
+  const platforms = await probeNativeSimulators({
+    platform: 'darwin',
+    execFileImpl: async (cmd, args) => {
+      if (cmd === 'xcode-select') return { stdout: '/Applications/Xcode.app/Contents/Developer\n' };
+      if (cmd === 'xcrun' && args.includes('available')) {
+        return {
+          stdout: JSON.stringify({
+            devices: {
+              'iOS 18': [{ udid: 'IOS-1', name: 'iPhone 18 Pro', state: 'Shutdown', isAvailable: true, dataPath: '/secret/host/path' }],
+            },
+          }),
+        };
+      }
+      if (cmd === 'adb') return { stdout: 'List of devices attached\nR58M998877 device model:Galaxy_S24\n' };
+      if (cmd === 'emulator') return { stdout: '' };
+      if (cmd === 'hdc') return { stdout: '[Empty]\n' };
+      return { stdout: '' };
+    },
+  });
+  assert.equal(platforms.ios.installed, true);
+  assert.equal(platforms.ios.state, 'shutdown');
+  assert.equal('dataPath' in platforms.ios.devices[0], false);
+  assert.equal(platforms.android.state, 'booted');
+  assert.equal(platforms.android.devices[0].isPhysical, true);
+  assert.equal('harmony' in platforms, false);
 });

@@ -6,15 +6,17 @@ import {
   AlignEndHorizontal, AlignEndVertical, AlignHorizontalSpaceBetween,
   AlignJustify, AlignLeft, AlignRight, AlignStartHorizontal,
   AlignStartVertical, AlignVerticalSpaceBetween, ArrowDown, ArrowDownUp, ArrowLeft, ArrowLeftRight, ArrowRight,
-  BarChart3, Bell, BetweenHorizontalStart, Bold, Bookmark, BookOpen, Briefcase, Calendar, Camera, ChevronDown as StepperChevron, CircleHelp, ClipboardCheck, Cloud, Code, Compass, Cpu, createLucideIcon, CreditCard, Crosshair,
+  BarChart3, Bell, BetweenHorizontalStart, Bold, Bookmark, BookOpen, Briefcase, Calendar, Camera, ChevronDown as StepperChevron, ChevronsLeft, ChevronsRight, CircleHelp, ClipboardCheck, Cloud, Code, Compass, Cpu, createLucideIcon, CreditCard, Crosshair,
   Database, Download, Eraser, Eye, FileText, Film, Flag, Focus, Folder, FolderOpen, Gift, Globe, Hand, Heart, Home, ImagePlus, Info, Layers, LayoutGrid, Link, Link2, List, ListTodo,
-  LockKeyhole, Mail, MapPin, Maximize2, MessageSquare, MessageSquarePlus, MessagesSquare, Mic, Minus, Monitor, Moon, MousePointer2, Music, Navigation,
+  LockKeyhole, Mail, MapPin, Maximize2, MessageSquare, MessageSquarePlus, MessagesSquare, Mic, Minimize2, Minus, Monitor, Moon, MousePointer2, Music, Navigation,
   Package, PaintBucket, PaintbrushVertical, Palette, PanelLeft, PanelLeftClose, PanelLeftOpen, PanelRight, Paperclip, Pause, Pencil, Phone, PictureInPicture2, Pin, PinOff, Play, Plug, Plus,
   RectangleHorizontal, RectangleVertical, Redo2, RefreshCw, Rocket, RotateCcw, Scan, SendHorizontal, SeparatorHorizontal, SeparatorVertical, Settings, Share, Shield, ShoppingBag, ShoppingCart, SlidersHorizontal, Smartphone, Sparkles, SquareDashed,
   SquareSquare, Star, Store, Sun, Tablet, Tags, Terminal, Ticket, Trash2, Tv, Type, Undo2, Upload, User, Users, Video, Wallet, Wifi, Workflow, Zap,
 } from 'lucide-react';
 import {
-  Check, ChevronDown, ChevronRight, Copy, Eye as EyeData, EyeOff, Menu, Monitor as MonitorData, Moon as MoonData,
+  Check, ChevronDown, ChevronRight, ChevronsLeft as ChevronsLeftData, ChevronsRight as ChevronsRightData,
+  Copy, Eye as EyeData, EyeOff, Maximize2 as Maximize2Data, Menu, Minimize2 as Minimize2Data,
+  Monitor as MonitorData, Moon as MoonData, Pencil as PencilData,
   Pin as PinData, PinOff as PinOffData, RectangleHorizontal as RectangleHorizontalData,
   RectangleVertical as RectangleVerticalData, Sun as SunData, X,
 } from 'lucide';
@@ -29,10 +31,10 @@ export const icons = Object.freeze({
   AlignJustify, AlignLeft, AlignRight, AlignStartHorizontal,
   AlignStartVertical, AlignVerticalSpaceBetween, ArrowDown, ArrowDownUp, ArrowLeft,
   ArrowLeftRight, ArrowRight, ArrowUp: 'arrowUp', BarChart3, Bell, BetweenHorizontalStart, Bold, Bookmark, BookOpen, Briefcase, Calendar, Camera, Check: 'check',
-  ChevronDown: 'chevronDown', ChevronRight: 'chevronRight', CircleHelp, ClipboardCheck, Clock: 'clock', Cloud, Code, Compass, Cpu, CreditCard,
+  ChevronDown: 'chevronDown', ChevronRight: 'chevronRight', ChevronsLeft, ChevronsRight, CircleHelp, ClipboardCheck, Clock: 'clock', Cloud, Code, Compass, Cpu, CreditCard,
   Copy: 'copy', Crosshair, Database, Download, Ellipsis: 'moreHorizontal', Eraser, ExternalLink: 'externalLink', Eye,
   EyeOff: 'eyeSlash', FileText, Film, Flag, Focus, Folder, FolderOpen, Gift, Globe, Hand, Heart, Home, ImagePlus, Info, Layers, LayoutGrid, Link, Link2, List, ListTodo,
-  LockKeyhole, Mail, MapPin, Maximize2, Menu: 'menu', MessageSquare, MessageSquarePlus, MessagesSquare, Minus, Monitor, Moon,
+  LockKeyhole, Mail, MapPin, Maximize2, Menu: 'menu', MessageSquare, MessageSquarePlus, MessagesSquare, Minimize2, Minus, Monitor, Moon,
   MousePointer2, Music, Navigation, Package, PaintbrushVertical, PaintBucket, Palette, PanelLeft, PanelLeftClose, PanelLeftOpen, PanelRight, Paperclip, Phone, PictureInPicture2,
   Pencil, Pin, PinOff, Plug, Plus, RectangleHorizontal, RectangleVertical, Redo2, RefreshCw, Rocket, RotateCcw, Scan, Search: 'search', SendHorizontal,
   SeparatorHorizontal, SeparatorVertical, Settings, Share, Shield, ShoppingBag, ShoppingCart, SlidersHorizontal, Smartphone, Sparkles, Square: 'stop', SquareDashed, SquareSquare, Star, Store, Sun,
@@ -45,7 +47,9 @@ export const canvasUiTheme = {
 };
 
 const morphIcons = {
-  Check, ChevronDown, ChevronRight, Copy, Eye: EyeData, EyeOff, Menu, Monitor: MonitorData, Moon: MoonData,
+  Check, ChevronDown, ChevronRight, ChevronsLeft: ChevronsLeftData, ChevronsRight: ChevronsRightData,
+  Copy, Eye: EyeData, EyeOff, Maximize2: Maximize2Data, Menu, Minimize2: Minimize2Data,
+  Monitor: MonitorData, Moon: MoonData, Pencil: PencilData,
   Pin: PinData, PinOff: PinOffData, RectangleHorizontal: RectangleHorizontalData,
   RectangleVertical: RectangleVerticalData, Sun: SunData, X,
 };
@@ -186,10 +190,10 @@ function AnimatedGlyph({ name, size }) {
   useLayoutEffect(() => {
     if (previous.current === target) return;
     previous.current = target;
-    morph.current.morphTo(target);
+    morph.current?.morphTo?.(target);
     setAnimating(true);
     const timer = setTimeout(() => {
-      morph.current.set(target);
+      morph.current?.set?.(target);
       setAnimating(false);
     }, 320);
     return () => clearTimeout(timer);

@@ -199,6 +199,27 @@ test('[Server] stageSnapshotAsset、三端真机采集 mock 与小程序工程�
     assert.equal(mpPrepared.context.tabBar.items.length, 2);
     assert.equal(mpPrepared.capsuleCollisions.hasCollisions, true);
 
+    // 验证 autoStartRuntime 注入运行时并自动登记 miniapp-local + 构造 /?path=... 直达路径
+    const mpLivePrepared = await prepareMiniappSurface({
+      projectDir: root,
+      miyooHomeDir: path.join(root, 'miyoo-home'),
+      miniappDir: 'miniapp',
+      entryPath: 'pages/cart/index',
+      autoStartRuntime: true,
+      runtimeManager: {
+        start: async () => ({
+          url: 'http://127.0.0.1:45678',
+          port: 45678,
+          baseLibVersion: '3.7.0',
+          pages: ['pages/home/index', 'pages/cart/index'],
+        }),
+      },
+    });
+    assert.equal(mpLivePrepared.source.service, 'miniapp-local');
+    assert.equal(mpLivePrepared.source.path, '/?path=pages/cart/index');
+    assert.equal(mpLivePrepared.captureMeta.hasLiveSource, true);
+    assert.equal(mpLivePrepared.captureMeta.runtime.port, 45678);
+
     await assert.rejects(() => prepareMiniappSurface({ projectDir: root, miniappDir: '../outside' }), /越出/);
   } finally {
     await rm(root, { recursive: true, force: true });

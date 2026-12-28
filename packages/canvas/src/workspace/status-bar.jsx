@@ -1,11 +1,23 @@
-import React, { useMemo, useSyncExternalStore } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { Glyph } from '../ui/icons';
-import { Button, IconButton, StatusDot } from '../ui/controls';
+import { Button, HStack, IconButton, Popover, StatusDot, Text, VStack } from '../ui/controls';
 import { WorkspaceSlot } from './workspace-slots';
 import { Presence } from '../ui/motion';
 import { Pill } from '../ui';
+import { projectUrl, withPageTokenHeaders } from '../canvas/project-path.mjs';
 import { preferencesStore } from './preferences.mjs';
 import { useLocalVoiceStatus } from './global-settings-runtime.mjs';
+
+const SIM_STATUS_STALE_MS = 15_000;
+const SIM_EVENT_THROTTLE_MS = 200;
+const NATIVE_SIM_CHANGED_EVENT = 'miyoo:native-simulators-changed';
+const SIM_PLATFORM_LABELS = {
+  ios: 'iOS',
+  android: 'Android',
+  harmony: 'Harmony',
+};
+const SIM_PLATFORM_ORDER = ['ios', 'android', 'harmony'];
+const ANDROID_EMULATOR_ID_RE = /^emulator-\d+$/;
 
 const defaultVoicePrefSnapshot = { localVoiceEnabled: true };
 const subscribeVoicePref = listener => (preferencesStore ? preferencesStore.subscribe(listener) : () => {});
@@ -94,10 +106,202 @@ export function formatVoiceStatusBarSummary(voiceSummary = null, { localVoiceEna
   };
 }
 
+export function canPerformSimulatorAction(platformKey, action, info) {
+  if (!info?.installed) return false;
+  if (platformKey !== 'ios' && platformKey !== 'android') return false;
+  if (action === 'start') {
+    return info.state !== 'booted' && info.state !== 'booting' && info.state !== 'unavailable';
+  }
+  if (action === 'stop') {
+    if (info.state !== 'booted') return false;
+    if (platformKey === 'android') {
+      const devices = Array.isArray(info.devices) ? info.devices : [];
+      return devices.some(d => d?.isPhysical === false || ANDROID_EMULATOR_ID_RE.test(String(d?.id ?? '')));
+    }
+    return true;
+  }
+  if (action === 'open-window') {
+    return platformKey === 'ios';
+  }
+  return false;
+}
+
+export function formatSimulatorStatusItems(simStatus = null) {
+  const platforms = simStatus?.platforms;
+  if (!platforms || typeof platforms !== 'object') return [];
+  const items = [];
+  for (const key of SIM_PLATFORM_ORDER) {
+    const info = platforms[key];
+    if (!info || !info.installed) continue;
+    const state = info.state || 'unavailable';
+    const hasError = Boolean(info.error);
+    let variant = 'neutral';
+    let pulsing = false;
+    let stateText = '未启动';
+    if (state === 'booting') {
+      variant = 'accent';
+      pulsing = true;
+      stateText = '启动中…';
+    } else if (state === 'booted') {
+      variant = hasError ? 'error' : 'success';
+      stateText = '运行中';
+    } else if (hasError) {
+      variant = 'error';
+      stateText = '异常';
+    } else if (state === 'unavailable') {
+      variant = 'neutral';
+      stateText = '不可用';
+    }
+    const devices = Array.isArray(info.devices) ? info.devices : [];
+    const primaryDevice = info.activeDeviceName
+      || devices[0]?.name
+      || devices[0]?.id
+      || '';
+    const hasOnlyPhysicalAndroid = key === 'android'
+      && state === 'booted'
+      && devices.length > 0
+      && !devices.some(d => d?.isPhysical === false || ANDROID_EMULATOR_ID_RE.test(String(d?.id ?? '')));
+    items.push({
+      key,
+      label: SIM_PLATFORM_LABELS[key] || key,
+      state,
+      phase: info.phase || 'idle',
+      phaseMessage: info.phaseMessage || '',
+      variant,
+      pulsing,
+      stateText,
+      primaryDevice,
+      devices,
+      availableCount: Number(info.availableCount) || 0,
+      error: info.error || '',
+      hasOnlyPhysicalAndroid,
+      canStart: canPerformSimulatorAction(key, 'start', info),
+      canStop: canPerformSimulatorAction(key, 'stop', info),
+      canOpenWindow: canPerformSimulatorAction(key, 'open-window', info),
+      title: `${SIM_PLATFORM_LABELS[key] || key} 模拟器：${stateText}${primaryDevice ? ` · ${primaryDevice}` : ''}${info.error ? `（${info.error}）` : ''}`,
+    });
+  }
+  return items;
+}
+
+function SimulatorStatusItem({
+  item,
+  busyAction,
+  actionError,
+  onRefresh,
+  onAction,
+  onOpen,
+}) {
+  const [open, setOpen] = useState(false);
+  const busy = Boolean(busyAction);
+
+  const handleOpenChange = nextOpen => {
+    setOpen(nextOpen);
+    if (nextOpen) onOpen?.();
+  };
+
+  const statusPriority = item.state === 'booting' || item.error ? 'normal' : 'low';
+  const detailLine = item.phaseMessage
+    || (item.state === 'booted' && item.primaryDevice
+      ? item.primaryDevice
+      : (item.availableCount > 0 ? `可用设备 ${item.availableCount} 台` : '暂无可用模拟器'));
+
+  return (
+    <Popover
+      label={`${item.label} 模拟器控制`}
+      placement="above"
+      alignment="end"
+      width={260}
+      padding={2}
+      isOpen={open}
+      onOpenChange={handleOpenChange}
+      content={open && (
+        <VStack gap={2} className="workspace-sim-popover" data-testid={`workspace-sim-popover-${item.key}`}>
+          <HStack align="center" justify="between" gap={2}>
+            <HStack align="center" gap={1.5}>
+              <StatusDot variant={item.variant} isPulsing={item.pulsing} label={item.stateText} />
+              <Text size="sm" weight="medium">{item.label}</Text>
+              <Text size="xs" color="secondary">{item.stateText}</Text>
+            </HStack>
+            <IconButton
+              size="sm"
+              variant="ghost"
+              label={`刷新 ${item.label} 状态`}
+              isDisabled={busy}
+              icon={<Glyph name="RefreshCw" size={13} />}
+              data-testid={`workspace-sim-refresh-${item.key}`}
+              onClick={() => onRefresh?.(true)}
+            />
+          </HStack>
+          <VStack gap={1}>
+            <Text size="xs" color="secondary">{detailLine}</Text>
+            {item.hasOnlyPhysicalAndroid && (
+              <Text size="xs" color="secondary">当前为 USB 真机，状态栏不会停止真机</Text>
+            )}
+            {(item.error || actionError) && (
+              <div className="workspace-sim-error" role="alert">
+                {actionError || item.error}
+              </div>
+            )}
+          </VStack>
+          <HStack gap={1.5} wrap="wrap">
+            {item.canStart && (
+              <Button
+                size="sm"
+                variant="secondary"
+                label="启动"
+                isLoading={busyAction === `${item.key}:start`}
+                isDisabled={busy}
+                data-testid={`workspace-sim-start-${item.key}`}
+                onClick={() => onAction?.(item.key, 'start')}
+              />
+            )}
+            {item.canStop && (
+              <Button
+                size="sm"
+                variant="ghost"
+                label="停止"
+                isLoading={busyAction === `${item.key}:stop`}
+                isDisabled={busy}
+                data-testid={`workspace-sim-stop-${item.key}`}
+                onClick={() => onAction?.(item.key, 'stop')}
+              />
+            )}
+            {item.canOpenWindow && (
+              <Button
+                size="sm"
+                variant="ghost"
+                label="打开窗口"
+                isLoading={busyAction === `${item.key}:open-window`}
+                isDisabled={busy}
+                data-testid={`workspace-sim-open-window-${item.key}`}
+                onClick={() => onAction?.(item.key, 'open-window')}
+              />
+            )}
+          </HStack>
+        </VStack>
+      )}
+    >
+      <button
+        type="button"
+        className="workspace-status-sim"
+        data-testid={`workspace-status-sim-${item.key}`}
+        data-sim-state={item.state}
+        data-status-priority={statusPriority}
+        title={item.title}
+        aria-expanded={open}
+      >
+        <StatusDot variant={item.variant} isPulsing={item.pulsing} label={item.title} />
+        <span className="workspace-status-sim-text">{item.label}</span>
+      </button>
+    </Popover>
+  );
+}
+
 /**
  * 右列极细底部实时状态栏（常驻 22px，仅占右列宽度，不横穿左栏底部）：
  * - 左段：保留扩展槽位；
- * - 右段：Agent 摘要 + 本地语音模型状态（点击直达 AI 与语音设置）+ 服务连接态（已连接 / 服务已就绪 / 服务连接中断）。
+ * - 右段：Agent 摘要 + 原生模拟器状态与启停（公网评审不渲染、未安装工具链自动隐藏）+ 本地语音模型状态（点击直达 AI 与语音设置）+ 服务连接态（已连接 / 服务已就绪 / 服务连接中断）。
  */
 export function StatusBar({
   connected = true,
@@ -109,6 +313,7 @@ export function StatusBar({
   isPublicReview = false,
   projectId = null,
   voiceStatus = undefined,
+  simulatorStatus = undefined,
   onOpenVoiceSettings = null,
   hidden = false,
 }) {
@@ -132,6 +337,117 @@ export function StatusBar({
       })),
     [voiceStatus, localVoiceRuntime.voiceSummary, localVoiceRuntime.loaded, localVoiceEnabled],
   );
+
+  const autoSimEnabled = Boolean(!hidden && !isPublicReview && projectId && simulatorStatus === undefined);
+  const [fetchedSimStatus, setFetchedSimStatus] = useState(null);
+  const [simBusyAction, setSimBusyAction] = useState('');
+  const [simActionErrors, setSimActionErrors] = useState({});
+  const lastSimFetchAtRef = useRef(0);
+  const simFetchInflightRef = useRef(false);
+  const simRefreshQueuedRef = useRef(false);
+  const simEventTimerRef = useRef(0);
+
+  const fetchSimulatorStatus = useCallback(async (force = false) => {
+    if (!autoSimEnabled) return;
+    if (simFetchInflightRef.current) {
+      if (force) simRefreshQueuedRef.current = true;
+      return;
+    }
+    simFetchInflightRef.current = true;
+    lastSimFetchAtRef.current = Date.now();
+    try {
+      const url = projectUrl(`/api/native-simulators/status${force ? '?refresh=1' : ''}`);
+      const res = await fetch(url, {
+        method: 'GET',
+        headers: withPageTokenHeaders(),
+      });
+      if (!res.ok) return;
+      const payload = await res.json().catch(() => null);
+      if (payload?.ok && payload?.platforms) {
+        setFetchedSimStatus(payload);
+      }
+    } catch {
+      // 状态栏探测失败静默忽略，不打扰画布主流程
+    } finally {
+      simFetchInflightRef.current = false;
+      if (simRefreshQueuedRef.current) {
+        simRefreshQueuedRef.current = false;
+        void fetchSimulatorStatus(true);
+      }
+    }
+  }, [autoSimEnabled]);
+
+  useEffect(() => {
+    if (!autoSimEnabled) return undefined;
+    void fetchSimulatorStatus(false);
+    const hasDoc = typeof document !== 'undefined';
+    const hasWin = typeof window !== 'undefined' && typeof window.addEventListener === 'function';
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        void fetchSimulatorStatus(false);
+      }
+    };
+    const handleSimChanged = () => {
+      if (simEventTimerRef.current) return;
+      simEventTimerRef.current = setTimeout(() => {
+        simEventTimerRef.current = 0;
+        void fetchSimulatorStatus(true);
+      }, SIM_EVENT_THROTTLE_MS);
+    };
+    if (hasDoc) document.addEventListener('visibilitychange', handleVisibility);
+    if (hasWin) window.addEventListener(NATIVE_SIM_CHANGED_EVENT, handleSimChanged);
+    return () => {
+      if (hasDoc) document.removeEventListener('visibilitychange', handleVisibility);
+      if (hasWin) window.removeEventListener(NATIVE_SIM_CHANGED_EVENT, handleSimChanged);
+      if (simEventTimerRef.current) {
+        clearTimeout(simEventTimerRef.current);
+        simEventTimerRef.current = 0;
+      }
+    };
+  }, [autoSimEnabled, fetchSimulatorStatus]);
+
+  const handleSimulatorOpen = useCallback(() => {
+    if (!autoSimEnabled) return;
+    if (Date.now() - lastSimFetchAtRef.current >= SIM_STATUS_STALE_MS || !fetchedSimStatus) {
+      void fetchSimulatorStatus(false);
+    }
+  }, [autoSimEnabled, fetchedSimStatus, fetchSimulatorStatus]);
+
+  const handleSimulatorAction = useCallback(async (platform, action) => {
+    if (isPublicReview || simBusyAction) return;
+    const key = `${platform}:${action}`;
+    setSimBusyAction(key);
+    setSimActionErrors(prev => (prev[platform] ? { ...prev, [platform]: '' } : prev));
+    try {
+      const res = await fetch(projectUrl('/api/native-simulators/action'), {
+        method: 'POST',
+        headers: withPageTokenHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify({ platform, action }),
+      });
+      const payload = await res.json().catch(() => null);
+      if (!res.ok || !payload?.ok) {
+        setSimActionErrors(prev => ({
+          ...prev,
+          [platform]: payload?.message || '操作失败，请稍后重试',
+        }));
+      }
+    } catch (err) {
+      setSimActionErrors(prev => ({
+        ...prev,
+        [platform]: err?.message || '网络请求失败',
+      }));
+    } finally {
+      setSimBusyAction('');
+      void fetchSimulatorStatus(true);
+    }
+  }, [isPublicReview, simBusyAction, fetchSimulatorStatus]);
+
+  const effectiveSimStatus = simulatorStatus !== undefined ? simulatorStatus : fetchedSimStatus;
+  const simulatorItems = useMemo(
+    () => (isPublicReview ? [] : formatSimulatorStatusItems(effectiveSimStatus)),
+    [isPublicReview, effectiveSimStatus],
+  );
+
   if (hidden) return null;
   const toast = typeof message === 'string'
     ? (message ? { text: message } : null)
@@ -155,6 +471,17 @@ export function StatusBar({
             <span className="workspace-status-agent-text">{agentSummary.text}</span>
           </span>
         )}
+        {simulatorItems.map(item => (
+          <SimulatorStatusItem
+            key={item.key}
+            item={item}
+            busyAction={simBusyAction}
+            actionError={simActionErrors[item.key] || ''}
+            onOpen={handleSimulatorOpen}
+            onRefresh={fetchSimulatorStatus}
+            onAction={handleSimulatorAction}
+          />
+        ))}
         {voiceBadge && (
           <button
             type="button"

@@ -1,21 +1,31 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { StateView } from '../ui';
+import { LoadingOverlay, StateView } from '../ui';
 import { projectUrl, withPageTokenHeaders } from '../canvas/project-path.mjs';
 import { SurfaceTreeOverlay } from '../review/surface-tree-overlay';
 import {
   NATIVE_BURST_MS,
   NATIVE_BURST_POLL_MS,
   NATIVE_IDLE_POLL_MS,
+  NATIVE_LIVE_LAUNCH_EVENT,
+  NATIVE_LIVE_RELOAD_EVENT,
+  NATIVE_LIVE_TREE_UPDATED_EVENT,
+  NATIVE_PHASE_POLL_MS,
+  NATIVE_SIM_CHANGED_EVENT,
   classifyPointerGesture,
+  consumePendingNativeLaunch,
   createLiveFrameCache,
   createMjpegChunkParser,
+  formatNativeLiveOverlayCopy,
+  setLatestLiveUiTree,
   shouldActivateNativeLive,
+  shouldShowNativeLiveStatus,
   wheelDeltaToSwipe,
 } from './native-live-model.mjs';
 import './surface-chrome.css';
 
 const sharedFrameCache = createLiveFrameCache(24);
 const TEXT_COALESCE_MS = 16;
+const NATIVE_NOTIFY_PHASES = new Set(['idle', 'booting_simulator', 'launching_app', 'live', 'error']);
 
 function postNativeLive(body, { keepalive = false, signal } = {}) {
   return fetch(projectUrl('/api/native-live'), {
@@ -53,6 +63,8 @@ export function NativeLiveContainer({
   const [broken, setBroken] = useState(false);
   const [imgAttempt, setImgAttempt] = useState(0);
   const [attachPhase, setAttachPhase] = useState('idle');
+  const [attachPhaseMessage, setAttachPhaseMessage] = useState('');
+  const [attachDeviceName, setAttachDeviceName] = useState('');
   const [attachError, setAttachError] = useState('');
   const [retryNonce, setRetryNonce] = useState(0);
 
@@ -70,10 +82,73 @@ export function NativeLiveContainer({
   const decodingRef = useRef(false);
   const queuedFrameRef = useRef(null);
   const hasPaintedRef = useRef(false);
+  const forceReloadNextRef = useRef(false);
+  const pendingLaunchRef = useRef(null);
+  const prevAttachPhaseRef = useRef(attachPhase);
 
   const liveActive = shouldActivateNativeLive({ board, selected, visible, mode, isPublicReview });
-  const liveReady = liveActive && attachPhase === 'live';
+  const liveReady = liveActive && attachPhase === 'live' && hasLiveCanvasFrame;
   const inspectActive = selected && !isPublicReview && (mode === 'edit' || mode === 'comment');
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.addEventListener !== 'function') return undefined;
+    const myPlatform = board?.source?.platform ? String(board.source.platform).toLowerCase() : '';
+    const onLaunch = event => {
+      if (event?.detail?.boardId !== board.id) return;
+      const d = event.detail;
+      pendingLaunchRef.current = {
+        ...(d.overrideRoute ? { overrideRoute: d.overrideRoute } : {}),
+        ...(d.overrideScheme ? { overrideScheme: d.overrideScheme } : {}),
+        ...(d.params && typeof d.params === 'object' ? { params: d.params } : {}),
+        ...(d.presentation ? { presentation: d.presentation } : {}),
+      };
+      if (!liveActive) return;
+      forceReloadNextRef.current = true;
+      setRetryNonce(n => n + 1);
+    };
+    const onReload = event => {
+      if (event?.detail?.boardId !== board.id || !liveActive) return;
+      event.detail.handled = true;
+      forceReloadNextRef.current = event.detail?.forceReload !== false;
+      hasPaintedRef.current = false;
+      setHasLiveCanvasFrame(false);
+      setRetryNonce(n => n + 1);
+    };
+    const onTreeUpdated = event => {
+      if (event?.detail?.boardId !== board.id || !event?.detail?.uiTree) return;
+      setLatestLiveUiTree(board.id, event.detail.uiTree);
+      setLiveUiTree(event.detail.uiTree);
+    };
+    const onSimChanged = event => {
+      if (event?.detail?.action !== 'stop') return;
+      const stoppedPlatform = event.detail?.platform ? String(event.detail.platform).toLowerCase() : '';
+      if (stoppedPlatform && myPlatform && stoppedPlatform !== myPlatform) return;
+      hasPaintedRef.current = false;
+      setHasLiveCanvasFrame(false);
+      setAttachPhase('idle');
+      setAttachPhaseMessage('');
+      setAttachError('');
+    };
+    window.addEventListener(NATIVE_LIVE_LAUNCH_EVENT, onLaunch);
+    window.addEventListener(NATIVE_LIVE_RELOAD_EVENT, onReload);
+    window.addEventListener(NATIVE_LIVE_TREE_UPDATED_EVENT, onTreeUpdated);
+    window.addEventListener(NATIVE_SIM_CHANGED_EVENT, onSimChanged);
+    return () => {
+      window.removeEventListener(NATIVE_LIVE_LAUNCH_EVENT, onLaunch);
+      window.removeEventListener(NATIVE_LIVE_RELOAD_EVENT, onReload);
+      window.removeEventListener(NATIVE_LIVE_TREE_UPDATED_EVENT, onTreeUpdated);
+      window.removeEventListener(NATIVE_SIM_CHANGED_EVENT, onSimChanged);
+    };
+  }, [board.id, board?.source?.platform, liveActive]);
+
+  useEffect(() => {
+    const prev = prevAttachPhaseRef.current;
+    prevAttachPhaseRef.current = attachPhase;
+    if (prev === attachPhase || !NATIVE_NOTIFY_PHASES.has(attachPhase)) return;
+    if (typeof window === 'undefined' || typeof window.dispatchEvent !== 'function' || typeof CustomEvent !== 'function') return;
+    const platform = board?.source?.platform ? String(board.source.platform).toLowerCase() : '';
+    window.dispatchEvent(new CustomEvent(NATIVE_SIM_CHANGED_EVENT, { detail: { platform, phase: attachPhase } }));
+  }, [attachPhase, board?.source?.platform]);
 
   const markBurst = useCallback(() => {
     burstUntilRef.current = Date.now() + NATIVE_BURST_MS;
@@ -176,13 +251,40 @@ export function NativeLiveContainer({
       hasPaintedRef.current = false;
       setHasLiveCanvasFrame(false);
       setAttachPhase('idle');
+      setAttachPhaseMessage('');
+      setAttachDeviceName('');
       setAttachError('');
       return undefined;
     }
     let cancelled = false;
+    let attachSettled = false;
     let timer = 0;
+    let phaseTimer = 0;
     const controller = new AbortController();
     const isCancelled = () => cancelled;
+
+    async function pollAttachPhase() {
+      if (cancelled || attachSettled) return;
+      try {
+        const res = await fetch(
+          projectUrl(`/api/native-live?boardId=${encodeURIComponent(board.id)}&status=1`),
+          { method: 'GET', headers: withPageTokenHeaders(), signal: controller.signal },
+        );
+        if (!cancelled && !attachSettled && res.ok) {
+          const data = await res.json().catch(() => null);
+          if (data && (data.phase === 'booting_simulator' || data.phase === 'launching_app')) {
+            setAttachPhase(data.phase);
+            if (data.deviceName) setAttachDeviceName(String(data.deviceName));
+            if (data.message) setAttachPhaseMessage(String(data.message));
+          }
+        }
+      } catch {
+        // 状态查询失败不影响主附着流程
+      }
+      if (!cancelled && !attachSettled) {
+        phaseTimer = setTimeout(pollAttachPhase, NATIVE_PHASE_POLL_MS);
+      }
+    }
 
     async function pollFrame() {
       if (cancelled) return;
@@ -241,12 +343,34 @@ export function NativeLiveContainer({
     }
 
     setAttachPhase('connecting');
+    setAttachPhaseMessage('');
+    setAttachDeviceName('');
     setAttachError('');
     markBurst();
-    void postNativeLive({ action: 'attach', boardId: board.id }, { signal: controller.signal })
+    const pendingLaunch = pendingLaunchRef.current ?? consumePendingNativeLaunch(board.id);
+    pendingLaunchRef.current = null;
+    const forceReload = forceReloadNextRef.current || Boolean(pendingLaunch);
+    forceReloadNextRef.current = false;
+    phaseTimer = setTimeout(pollAttachPhase, 250);
+    void postNativeLive(
+      {
+        action: 'attach',
+        boardId: board.id,
+        ...(forceReload ? { forceReload: true } : {}),
+        ...(pendingLaunch?.overrideRoute ? { overrideRoute: pendingLaunch.overrideRoute } : {}),
+        ...(pendingLaunch?.overrideScheme ? { overrideScheme: pendingLaunch.overrideScheme } : {}),
+        ...(pendingLaunch?.params ? { params: pendingLaunch.params } : {}),
+      },
+      { signal: controller.signal },
+    )
       .then(async res => {
+        attachSettled = true;
+        clearTimeout(phaseTimer);
         if (cancelled) return;
         if (res.ok) {
+          const payload = await res.json().catch(() => null);
+          if (payload?.deviceName) setAttachDeviceName(String(payload.deviceName));
+          setAttachPhaseMessage('');
           setAttachPhase('live');
           void startMjpegStream();
           return;
@@ -262,6 +386,8 @@ export function NativeLiveContainer({
         }
       })
       .catch(err => {
+        attachSettled = true;
+        clearTimeout(phaseTimer);
         if (cancelled || err?.name === 'AbortError') return;
         setAttachError(err?.message ? String(err.message) : '共享模拟器连接失败');
         setAttachPhase('error');
@@ -271,9 +397,13 @@ export function NativeLiveContainer({
       cancelled = true;
       flushPendingText();
       clearTimeout(timer);
+      clearTimeout(phaseTimer);
       controller.abort();
       queuedFrameRef.current = null;
-      void postNativeLive({ action: 'detach', boardId: board.id }, { keepalive: true }).catch(() => {});
+      // 仅在已完成附着进入实时流后才通知 detach；开机/启动中失焦不中断后台开机
+      if (attachSettled) {
+        void postNativeLive({ action: 'detach', boardId: board.id }, { keepalive: true }).catch(() => {});
+      }
     };
   }, [liveActive, board.id, flushPendingText, markBurst, paintJpegBytes, retryNonce]);
 
@@ -284,7 +414,10 @@ export function NativeLiveContainer({
     void postNativeLive({ action: 'sync_tree', boardId: board.id })
       .then(res => (res.ok ? res.json() : null))
       .then(data => {
-        if (!cancelled && data?.uiTree) setLiveUiTree(data.uiTree);
+        if (!cancelled && data?.uiTree) {
+          setLatestLiveUiTree(board.id, data.uiTree);
+          setLiveUiTree(data.uiTree);
+        }
       })
       .catch(() => {});
     return () => { cancelled = true; };
@@ -369,6 +502,13 @@ export function NativeLiveContainer({
   const displaySrc = liveFrameUrl || posterUrl;
   const effectiveUiTree = liveUiTree ?? board?.source?.uiTree ?? null;
   const showOverlay = Boolean(effectiveUiTree) && !liveActive;
+  const showStatusPill = liveActive && shouldShowNativeLiveStatus({ attachPhase, hasLiveCanvasFrame });
+  const overlayCopy = formatNativeLiveOverlayCopy({
+    phase: attachPhase,
+    deviceName: attachDeviceName,
+    bundleId: board?.source?.bundleId || board?.source?.appId || '',
+    message: attachPhase === 'error' ? attachError : attachPhaseMessage,
+  });
 
   return (
     <div
@@ -416,29 +556,15 @@ export function NativeLiveContainer({
           aria-hidden="true"
         />
       )}
-      {liveActive && (attachPhase === 'connecting' || attachPhase === 'error') && (
-        <div
-          className="device-native-live-status"
-          data-phase={attachPhase}
-          role="status"
-          aria-live="polite"
-          onPointerDown={event => event.stopPropagation()}
-        >
-          <span>{attachPhase === 'connecting' ? '正在连接共享模拟器…' : attachError}</span>
-          {attachPhase === 'error' && (
-            <button
-              type="button"
-              className="device-native-live-retry"
-              onClick={event => {
-                event.stopPropagation();
-                setRetryNonce(n => n + 1);
-              }}
-            >
-              重试
-            </button>
-          )}
-        </div>
-      )}
+      <LoadingOverlay
+        visible={showStatusPill}
+        phase={attachPhase === 'error' ? 'error' : 'loading'}
+        title={overlayCopy.title}
+        detail={overlayCopy.detail}
+        actionLabel="重试"
+        onAction={() => setRetryNonce(n => n + 1)}
+        testId="native-live-loading-overlay"
+      />
       {liveActive && (
         <textarea
           ref={inputRef}

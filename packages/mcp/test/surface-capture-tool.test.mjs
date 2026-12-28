@@ -93,6 +93,22 @@ test('[MCP] miyoo_capture_surface 支持小程序工程上墙、活页服务自�
     });
     assert.equal(placedWithProfile.ok, true);
     assert.equal(placedWithProfile.board.source.packageDir, undefined);
+
+    // 验证 profile 中已有 miniapp-local 服务时自动生成 /?path=... 直达活页路径
+    await writeFile(path.join(extProfileDir, 'profile.json'), JSON.stringify({
+      schema: 'miyoo/0',
+      id: 'proj-ext',
+      services: [{ id: 'miniapp-local', origin: 'http://127.0.0.1:45679', label: '小程序本地活页' }],
+    }));
+    const placedLocalLive = await callToolWithProfile('miyoo_capture_surface', {
+      mode: 'miniapp',
+      boardId: 'mp-local-live',
+      miniappDir: 'miniapp',
+      entryPath: 'pages/mine/index',
+    });
+    assert.equal(placedLocalLive.ok, true);
+    assert.equal(placedLocalLive.board.source.service, 'miniapp-local');
+    assert.equal(placedLocalLive.board.source.path, '/?path=pages/mine/index');
   } finally {
     await rm(root, { recursive: true, force: true });
   }

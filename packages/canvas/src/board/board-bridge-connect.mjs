@@ -6,10 +6,22 @@ import { createContainerHandshakeGuard, createIframeReloader } from './container
 import { markPointerModality } from '../workspace/preferences.mjs';
 import { createFrameAnchorController } from '../canvas/canvas-anchor-store.mjs';
 import { attachContextMenuExpandableElement } from '../flow/expand-board-model.mjs';
+import { sanitizeOpenNativeMessage } from './native-live-model.mjs';
 
 const channel = BRIDGE_CHANNEL;
 const CANVAS_ZOOM_MIN_FACTOR = 0.25;
 const CANVAS_ZOOM_MAX_FACTOR = 4;
+
+function sanitizeRgbColor(value) {
+  if (typeof value !== 'string') return null;
+  const match = /^rgb\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})\s*\)$/.exec(value.trim());
+  if (!match) return null;
+  const r = Number(match[1]);
+  const g = Number(match[2]);
+  const b = Number(match[3]);
+  if (r > 255 || g > 255 || b > 255) return null;
+  return `rgb(${r}, ${g}, ${b})`;
+}
 
 export const defaultShellSnapshot = Object.freeze({ statusAppearance: null, native: Object.freeze([]) });
 
@@ -97,7 +109,11 @@ export function connect(iframe, source, boardId, changed, onStatus, onLinkAnchor
   let shellSnapshot = defaultShellSnapshot;
   let nativeList = [];
   let desiredSafeArea = null;
+  let desiredDeclaredMode = null;
   let appliedSafeAreaSig = '';
+  let detectedViewportFit = null;
+  let detectedTopCollision = false;
+  let detectedCollisionRoute = null;
   const plane = iframe.closest('.canvas-plane');
   function setSpace(active) {
     if (active || space) plane?.toggleAttribute('data-space-pan', active);
@@ -125,6 +141,9 @@ export function connect(iframe, source, boardId, changed, onStatus, onLinkAnchor
     canGoBack = false;
     appliedTheme = undefined;
     appliedSafeAreaSig = '';
+    detectedViewportFit = null;
+    detectedTopCollision = false;
+    detectedCollisionRoute = null;
     anchorCtrl.reset();
     linkAnchors = {};
     updateShell(null);
@@ -155,7 +174,7 @@ export function connect(iframe, source, boardId, changed, onStatus, onLinkAnchor
     });
   }
 
-  function acceptHello({ origin, sandboxed, containerBound }) {
+  function acceptHello({ origin, sandboxed, containerBound, viewportFit }) {
     if (binding && binding !== probingBinding) return;
     const verdict = handshakeGuard.onHello(containerBound, { sandboxed });
     if (verdict.ignored) return;
@@ -164,10 +183,30 @@ export function connect(iframe, source, boardId, changed, onStatus, onLinkAnchor
       if (verdict.shouldRetry) { handshakeGuard.scheduleRetry(() => api.reload()); changed(); return; }
     } else delete iframe.dataset.miyooContainerDegraded;
     if (binding && binding === probingBinding) { probingBinding = undefined; invalidate(false); }
+    const normalizedFit = viewportFit === 'cover' || viewportFit === 'contain' || viewportFit === 'auto' ? viewportFit : null;
+    const fitChanged = normalizedFit !== null && normalizedFit !== detectedViewportFit;
+    if (normalizedFit !== null) detectedViewportFit = normalizedFit;
     binding = { token: safeRandomUUID(), origin, target: sandboxed ? '*' : source.bridgeOrigin };
     // 首帧握手直接随 INIT 携带目标安全区，确保子页在重写 CSS 并等待两帧落稳后再上报 STATE 揭开快照，杜绝 0px->真实高度跳变。
-    if (desiredSafeArea) appliedSafeAreaSig = JSON.stringify(desiredSafeArea);
-    send({ type: BRIDGE_HOST_TYPES.INIT, ...(desiredSafeArea ? { initialSafeArea: desiredSafeArea } : {}) });
+    let initSafeArea = desiredSafeArea;
+    if (
+      normalizedFit === 'cover'
+      && !detectedTopCollision
+      && desiredDeclaredMode === 'auto'
+      && desiredSafeArea
+      && !desiredSafeArea.isPc
+      && desiredSafeArea.safeAreaMode === 'inset'
+      && desiredSafeArea.deviceSafeArea
+    ) {
+      initSafeArea = {
+        ...desiredSafeArea,
+        safeAreaMode: 'cover',
+        safeArea: { ...desiredSafeArea.deviceSafeArea },
+      };
+    }
+    if (initSafeArea) appliedSafeAreaSig = JSON.stringify(initSafeArea);
+    send({ type: BRIDGE_HOST_TYPES.INIT, ...(initSafeArea ? { initialSafeArea: initSafeArea } : {}) });
+    if (fitChanged) changed();
   }
 
   function onLoad() {
@@ -230,7 +269,15 @@ export function connect(iframe, source, boardId, changed, onStatus, onLinkAnchor
     if (data.type === BRIDGE_PAGE_TYPES.HELLO) {
       const sandboxed = event.origin === 'null' && data.sandboxed === true;
       if (!sandboxed && (event.origin !== source.bridgeOrigin || data.sandboxed !== false)) return;
-      const helloInfo = { origin: event.origin, sandboxed, containerBound: typeof data.containerBound === 'boolean' ? data.containerBound : null };
+      const viewportFit = data.viewportFit === 'cover' || data.viewportFit === 'contain' || data.viewportFit === 'auto'
+        ? data.viewportFit
+        : null;
+      const helloInfo = {
+        origin: event.origin,
+        sandboxed,
+        containerBound: typeof data.containerBound === 'boolean' ? data.containerBound : null,
+        viewportFit,
+      };
       if (!loaded) { if (!reloader.reloadingBlank) pendingHello = helloInfo; return; }
       acceptHello(helloInfo);
       return;
@@ -247,11 +294,15 @@ export function connect(iframe, source, boardId, changed, onStatus, onLinkAnchor
     } else if (data.type === BRIDGE_PAGE_TYPES.STATUS_BAR_APPEARANCE && data.appearance && typeof data.appearance === 'object') {
       const a = data.appearance;
       const validTone = v => v === 'light' || v === 'dark';
+      const topBg = sanitizeRgbColor(a.topBg);
+      const bottomBg = sanitizeRgbColor(a.bottomBg);
       const next = {
         leftTone: validTone(a.leftTone) ? a.leftTone : 'dark',
         rightTone: validTone(a.rightTone) ? a.rightTone : 'dark',
         bottomTone: validTone(a.bottomTone) ? a.bottomTone : 'dark',
         confidence: a.confidence === 'low' ? 'low' : 'high',
+        ...(topBg && { topBg }),
+        ...(bottomBg && { bottomBg }),
       };
       if (updateShell(next)) changed();
     } else if (data.type === BRIDGE_PAGE_TYPES.STATE && validState(data.state, binding.origin === 'null')) {
@@ -267,6 +318,20 @@ export function connect(iframe, source, boardId, changed, onStatus, onLinkAnchor
       const prevRoute = state?.route;
       failed = false;
       state = data.state;
+      if (state.viewportFit === 'cover' || state.viewportFit === 'contain' || state.viewportFit === 'auto') {
+        detectedViewportFit = state.viewportFit;
+      }
+      if (prevRoute && prevRoute !== state.route && detectedCollisionRoute && detectedCollisionRoute !== state.route) {
+        detectedTopCollision = false;
+        detectedCollisionRoute = null;
+      }
+      if (state.topCollision === true) {
+        detectedTopCollision = true;
+        detectedCollisionRoute = state.route;
+      } else if (state.topCollision === false && (!detectedCollisionRoute || detectedCollisionRoute === state.route)) {
+        detectedTopCollision = false;
+        detectedCollisionRoute = null;
+      }
       if (prevRoute && prevRoute !== state.route) anchorCtrl.onRouteChange(state.route);
       onStatus('ready');
       iframe.dataset.miyooBridge = state.sandboxed ? 'sandboxed' : 'ready';
@@ -334,6 +399,9 @@ export function connect(iframe, source, boardId, changed, onStatus, onLinkAnchor
       onStackEvent?.({ type: BRIDGE_PAGE_TYPES.POP_PAGE });
     } else if (data.type === BRIDGE_PAGE_TYPES.BACK_BOUNDARY) {
       onStackEvent?.({ type: BRIDGE_PAGE_TYPES.BACK_BOUNDARY });
+    } else if (data.type === BRIDGE_PAGE_TYPES.OPEN_NATIVE) {
+      const payload = sanitizeOpenNativeMessage(data);
+      if (payload) options?.onOpenNative?.(payload);
     } else if (data.type === BRIDGE_PAGE_TYPES.LINK_ANCHORS) {
       const next = normalizeLinkAnchors(data.anchors); if (next) { linkAnchors = next; onLinkAnchors?.(); }
     } else if (data.type === BRIDGE_PAGE_TYPES.SNAPSHOT_DIRTY && Number.isSafeInteger(data.revision) && data.revision > 0 &&
@@ -363,6 +431,9 @@ export function connect(iframe, source, boardId, changed, onStatus, onLinkAnchor
     get canGoBack() { return canGoBack; },
     get documentKey() { return state ? binding.token : undefined; },
     get shellState() { return shellSnapshot; },
+    get viewportFit() { return state?.viewportFit ?? detectedViewportFit; },
+    get topCollision() { return Boolean(detectedTopCollision && (!detectedCollisionRoute || state?.route === detectedCollisionRoute)); },
+    get collisionRoute() { return detectedCollisionRoute; },
     supportsInspection: Boolean(source.bridgeOrigin),
     get contentRevision() { return contentRevision; },
     subscribeContentChange(listener) {
@@ -398,8 +469,10 @@ export function connect(iframe, source, boardId, changed, onStatus, onLinkAnchor
         ...(next?.deviceSafeArea && { deviceSafeArea: next.deviceSafeArea }),
         ...(typeof next?.clientType === 'string' && next.clientType && { clientType: next.clientType }),
         ...(typeof next?.version === 'string' && next.version && { version: next.version }),
+        ...(next?.safeAreaMode === 'inset' || next?.safeAreaMode === 'cover' ? { safeAreaMode: next.safeAreaMode } : {}),
       };
       desiredSafeArea = normalized;
+      desiredDeclaredMode = next?.declaredSafeAreaMode ?? desiredDeclaredMode;
       if (!binding) return;
       const sig = JSON.stringify(normalized);
       if (sig === appliedSafeAreaSig) return;

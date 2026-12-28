@@ -112,13 +112,15 @@ describe('全局设置单层面板、快捷键编排、渲染隔离与语音运�
     }));
     assert.match(lightSectionsHtml, /data-testid="global-settings-theme"/);
     assert.match(lightSectionsHtml, /aria-label="跟随系统"[^>]*data-theme-option="system"[\s\S]*aria-label="浅色"[^>]*data-theme-option="light"[\s\S]*aria-label="深色"[^>]*data-theme-option="dark"/);
-    assert.doesNotMatch(lightSectionsHtml, />(?:跟随系统|浅色|深色|标准|大号|超大|默认|极简|柔灰|暖灰|冷灰)</, '外观与画布图形选项不展示冗余文字，仅保留 aria-label 与 title');
+    assert.doesNotMatch(lightSectionsHtml, />(?:跟随系统|浅色|深色|标准|大号|超大|默认|极简|柔灰|暖灰|冷灰|青灰)</, '外观与画布图形选项不展示冗余文字，仅保留 aria-label 与 title');
     assert.match(lightSectionsHtml, /data-testid="global-settings-font-size"/);
     assert.match(lightSectionsHtml, /aria-label="标准"[^>]*data-font-size-option="standard"[\s\S]*>Aa<[\s\S]*aria-label="大号"[^>]*data-font-size-option="large"[\s\S]*>Aa<[\s\S]*aria-label="超大"[^>]*data-font-size-option="xlarge"[\s\S]*>Aa</);
     assert.doesNotMatch(lightSectionsHtml, /ui-choice-card/, '外观与画布图形项不再多包一层 ChoiceCard 套娃框');
     assert.doesNotMatch(lightSectionsHtml, /global-settings-option-check/, '图形选中态统一用外框选择，不再叠加圆圈勾选角标');
     assert.match(lightSectionsHtml, /class="global-settings-row"/, '设置项采用左右布局（左选项名 + 右控件）');
-    assert.doesNotMatch(lightSectionsHtml, /data-bg="charcoal"/, '浅色模式严禁出现深炭画布背景选项');
+    assert.match(lightSectionsHtml, /data-bg="sage"[^>]*data-canvas-bg-swatch="sage"/, '浅色模式包含青灰画布背景预设');
+    assert.doesNotMatch(lightSectionsHtml, /data-bg="charcoal"|data-canvas-bg-swatch="charcoal"/, '浅色模式严禁出现深炭画布背景选项');
+    assert.equal((lightSectionsHtml.match(/data-canvas-bg-swatch="/g) ?? []).length, 6, '浅色模式包含 6 套画布背景预设');
     assert.doesNotMatch(lightSectionsHtml, /global-settings-voice-source/, '个人语音 API 不再展示顶部冗余长来源说明');
     assert.doesNotMatch(lightSectionsHtml, /astryx-segmented-control/, '外观与画布分类不再使用 SegmentedControl 切换主题或字号');
 
@@ -126,7 +128,9 @@ describe('全局设置单层面板、快捷键编排、渲染隔离与语音运�
       const items = mod.useGlobalSettingsSections({ serverMode: 'local', themeModeOverride: 'dark' });
       return React.createElement('div', null, items.map(item => React.createElement('div', { key: item.id }, item.content)));
     }));
-    assert.match(darkSectionsHtml, /data-bg="charcoal"/, '深色模式包含深炭等深色背景预设');
+    assert.match(darkSectionsHtml, /data-bg="sage"[^>]*data-canvas-bg-swatch="sage"/, '深色模式包含青灰画布背景预设');
+    assert.doesNotMatch(darkSectionsHtml, /data-bg="charcoal"|data-canvas-bg-swatch="charcoal"/, '深色模式不再包含深炭预设');
+    assert.equal((darkSectionsHtml.match(/data-canvas-bg-swatch="/g) ?? []).length, 6, '深色模式包含 6 套画布背景预设');
   });
 
   test('[业务] ShortcutGroupsList：复用单一快捷键真相源并按能力门控过滤', async () => {
@@ -338,7 +342,7 @@ describe('全局设置单层面板、快捷键编排、渲染隔离与语音运�
     assert.equal(prefStore.getSnapshot().localVoiceEnabled, false);
     assert.equal(createPreferencesStore(fakeBrowser).getSnapshot().localVoiceEnabled, false);
 
-    // 3) 深炭画布切回浅色模式自动回退到浅色默认背景
+    // 3) 已移除的 charcoal 不再被接受，sage 在浅/深色下均保留
     const darkBrowser = {
       document: { documentElement: { dataset: { theme: 'dark' } } },
       localStorage: {
@@ -348,12 +352,14 @@ describe('全局设置单层面板、快捷键编排、渲染隔离与语音运�
       },
     };
     const themeAwarePref = createPreferencesStore(darkBrowser);
+    themeAwarePref.setCanvasBg('sage');
+    assert.equal(themeAwarePref.getSnapshot().canvasBg, 'sage');
     themeAwarePref.setCanvasBg('charcoal');
-    assert.equal(themeAwarePref.getSnapshot().canvasBg, 'charcoal');
+    assert.equal(themeAwarePref.getSnapshot().canvasBg, 'sage', '已移除的 charcoal 不再被接受');
     darkBrowser.document.documentElement.dataset.theme = 'light';
     themeAwarePref.reconcileThemeMode('light');
-    assert.equal(themeAwarePref.getSnapshot().canvasBg, 'default', '切回浅色模式时深炭画布背景必须自动回退为 default');
-    assert.equal(darkBrowser.document.documentElement.dataset.canvasBg, 'default');
+    assert.equal(themeAwarePref.getSnapshot().canvasBg, 'sage', '青灰预设在浅色与深色模式下均保留');
+    assert.equal(darkBrowser.document.documentElement.dataset.canvasBg, 'sage');
 
     // 4) SettingsGroup 复用底座 ui-settings-group 原语，语音开关按序排布且无多余按钮
     const groupHtml = renderToStaticMarkup(React.createElement(mod.SettingsGroup, {
@@ -369,6 +375,14 @@ describe('全局设置单层面板、快捷键编排、渲染隔离与语音运�
       const items = mod.useGlobalSettingsSections({ serverMode: 'local' });
       return React.createElement('div', null, items.filter(i => i.categoryId === 'ai-voice').map(item => React.createElement('div', { key: item.id }, item.content)));
     }));
+    const appearanceSectionsHtml = renderToStaticMarkup(React.createElement(function AppearanceSections() {
+      const items = mod.useGlobalSettingsSections({ serverMode: 'local', themeModeOverride: 'light' });
+      return React.createElement('div', null, items.filter(i => i.categoryId === 'appearance').map(item => React.createElement('div', { key: item.id }, item.content)));
+    }));
+    assert.match(appearanceSectionsHtml, /data-bg="sage"[^>]*data-canvas-bg-swatch="sage"/);
+    assert.equal((appearanceSectionsHtml.match(/data-canvas-bg-swatch="/g) ?? []).length, 6, '外观与画布页包含 6 套画布背景预设');
+    assert.doesNotMatch(appearanceSectionsHtml, /data-bg="charcoal"|data-canvas-bg-swatch="charcoal"/, '浅色深炭预设已移除');
+
     assert.doesNotMatch(aiSectionsHtml, /astryx-segmented-control/, '默认使用语音评论不再使用分段条');
     assert.doesNotMatch(aiSectionsHtml, /global-settings-voice-runtime-action/, '本地实时语音不再使用右侧立即准备按钮');
     assert.doesNotMatch(aiSectionsHtml, /global-settings-voice-source/, '个人语音 API 不再展示冗余长来源说明');

@@ -53,6 +53,28 @@ export function useExpandBoard({
 
   const expandSelectedElement = useCallback(async (target = null) => {
     if (busyRef.current) return false;
+    const isNativeTarget = Boolean(target?.native && target?.element?.selector && target?.selectedPage?.sceneId);
+    if (isNativeTarget) {
+      const { data: latestData, model: latestModel, scene: latestScene } = latestRef.current;
+      const { sourceBoard } = resolveIntentSceneContext(
+        { sourceBoardId: target.selectedPage.sceneId },
+        latestData,
+        latestModel,
+        latestScene,
+      );
+      if (!sourceBoard) return false;
+      const next = createExpandBoardIntent({
+        kind: EXPAND_INTENT_KINDS.PLACEHOLDER,
+        sourceBoard,
+        sourceRoute: target.selectedPage.route || '/',
+        element: target.element,
+        viewport: target.viewport ?? { w: sourceBoard.w, h: sourceBoard.h },
+      });
+      if (!next) return false;
+      createdRef.current = null;
+      setIntent(next);
+      return true;
+    }
     const hasExplicitTarget = Boolean(target?.element && target?.frame && target?.selectedPage);
     const source = hasExplicitTarget ? target : latestRef.current.styles;
     if (!source?.frame?.request || !source?.element?.selector || !source?.selectedPage?.sceneId) {

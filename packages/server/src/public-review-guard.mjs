@@ -98,6 +98,14 @@ export function checkPublicProjectRoute(method, subpath) {
       ? { allowed: true, auth: 'view' }
       : { allowed: false, status: 403 };
   }
+  if (subpath === '/api/requirement-board') {
+    return method === 'GET'
+      ? { allowed: true, auth: 'view' }
+      : { allowed: false, status: 403 };
+  }
+  if (subpath === '/api/requirement-board/metrics') {
+    return { allowed: false, status: 403 };
+  }
   if (subpath === '/api/events') {
     return method === 'GET'
       ? { allowed: true, auth: 'view', rateKey: 'sse' }
@@ -251,6 +259,7 @@ export function buildCanvasApiResponse({
       ...(typeof service.loginPath === 'string' ? { loginPath: service.loginPath, hasLoggedInCookieCheck: Boolean(service.hasLoggedInCookieCheck) } : {}),
       originAgentCluster: service.originAgentCluster !== false,
       safeAreaRewrite: service.safeAreaRewrite !== false,
+      ...(service.safeAreaMode ? { safeAreaMode: service.safeAreaMode } : {}),
       shareCookies: false,
       container: service.container ?? null,
       themeVia: service.themeVia ?? null,

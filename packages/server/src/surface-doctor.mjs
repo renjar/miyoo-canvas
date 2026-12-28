@@ -1,55 +1,44 @@
-import { execFile, spawn } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { access, readdir } from 'node:fs/promises';
 import path from 'node:path';
-import { setTimeout as delay } from 'node:timers/promises';
-import { promisify } from 'node:util';
 import { buildToolExecEnv, probeSurfaceEnvironment } from './surface-capture.mjs';
 import {
   ALLOWED_TOOL_IDS,
   ANDROID_EMULATOR_RE,
+  appendStderrTail,
+  assertSafeDeviceId,
   AVD_NAME_RE,
   buildToolInstallPlan,
-  DEVICE_ID_RE,
   finalizeConsentPlan,
+  formatStderrTail,
+  isAndroidBootCompleted,
   makeGuide,
+  openIosSimulatorWindow,
   parseAdbDeviceStates,
   parseAvdList,
   parseHdcTargets,
   parseSimctlAvailable,
+  probeIosBundleInstalled,
+  probeNativeSimulators,
   RED_LINE_POLICY,
   resolveSurfaceStatus,
+  runProbe,
+  selectIosSimulator,
+  sortIosCandidates,
+  toPublicDeviceInfo,
+  waitForAndroidBoot,
 } from './surface-doctor-plans.mjs';
 
-export { RED_LINE_POLICY };
+export {
+  openIosSimulatorWindow,
+  probeIosBundleInstalled,
+  probeNativeSimulators,
+  RED_LINE_POLICY,
+  selectIosSimulator,
+};
 
-const execFileAsync = promisify(execFile);
-const PROBE_TIMEOUT_MS = 4000;
 const INSTALL_TIMEOUT_MS = 180_000;
-
-function defaultExecFile(cmd, args, options = {}) {
-  return execFileAsync(cmd, args, {
-    timeout: PROBE_TIMEOUT_MS,
-    maxBuffer: 4 * 1024 * 1024,
-    windowsHide: true,
-    ...options,
-    env: buildToolExecEnv(options.env ?? process.env),
-  });
-}
-
-function runProbe(execFileImpl, cmd, args, timeout = PROBE_TIMEOUT_MS) {
-  const fn = execFileImpl ?? defaultExecFile;
-  return fn(cmd, args, { timeout, maxBuffer: 4 * 1024 * 1024 });
-}
-
-function assertSafeDeviceId(deviceId) {
-  if (deviceId === undefined || deviceId === null || deviceId === '') return null;
-  const text = String(deviceId).trim();
-  if (!DEVICE_ID_RE.test(text)) {
-    throw new Error(`设备标识格式非法：${text}`);
-  }
-  return text;
-}
 
 async function pathReadable(target) {
   try {
@@ -265,8 +254,8 @@ export async function diagnoseSurfaceEnvironment({
         ? '模拟器已运行，建议经确认后补装 idb 以启用控件树精确拾取（也可直接抓截图）'
         : '工程含 Podfile 且未检测到 CocoaPods，建议经确认后补装',
       readySummary: `模拟器 ${iosDevices.booted[0]?.name || ''} 已运行且 idb 控件树工具就绪`.trim(),
-      bootedDevices: iosDevices.booted,
-      availableSimulators: iosDevices.available.slice(0, 8),
+      bootedDevices: iosDevices.booted.map(toPublicDeviceInfo),
+      availableSimulators: sortIosCandidates(iosDevices.available).slice(0, 8).map(toPublicDeviceInfo),
     };
   }
   const iosStatus = resolveSurfaceStatus('ios', iosChecks, relevanceSet);
@@ -443,6 +432,8 @@ export async function diagnoseSurfaceEnvironment({
 export async function autoPrepareSurface({
   surface,
   deviceId,
+  bundleId,
+  onPhase,
   execFileImpl,
   spawnImpl = spawn,
   pollIntervalMs = 1500,
@@ -462,13 +453,16 @@ export async function autoPrepareSurface({
     }
     const { stdout } = await runProbe(execFileImpl, 'xcrun', ['simctl', 'list', 'devices', 'available', '-j']);
     const { booted, available } = parseSimctlAvailable(stdout);
-    const already = safeId ? booted.find(d => d.id === safeId) : booted[0];
-    if (already) {
-      return { ok: true, action: 'already_booted', surface, device: already };
+    const { device: chosen, alreadyBooted } = await selectIosSimulator({
+      booted,
+      available,
+      deviceId: safeId,
+      bundleId,
+      execFileImpl,
+    });
+    if (chosen && alreadyBooted) {
+      return { ok: true, action: 'already_booted', surface, device: toPublicDeviceInfo(chosen) };
     }
-    const chosen = safeId
-      ? available.find(d => d.id === safeId)
-      : (available.find(d => /iphone/i.test(d.name)) ?? available[0]);
     if (!chosen) {
       return {
         ok: false,
@@ -484,17 +478,43 @@ export async function autoPrepareSurface({
         )],
       };
     }
-    await runProbe(execFileImpl, 'xcrun', ['simctl', 'boot', chosen.id], 20_000).catch(err => {
-      if (!/Unable to boot device in current state:\s*Booted/i.test(String(err?.stderr || err?.message || ''))) {
-        throw err;
-      }
+    onPhase?.({
+      phase: 'booting_simulator',
+      deviceId: chosen.id,
+      deviceName: chosen.name,
+      message: `正在启动 ${chosen.name}…`,
     });
-    await runProbe(execFileImpl, 'xcrun', ['simctl', 'bootstatus', chosen.id, '-b'], maxWaitMs).catch(() => {});
+    try {
+      await runProbe(execFileImpl, 'xcrun', ['simctl', 'boot', chosen.id], 20_000);
+    } catch (err) {
+      const detail = formatStderrTail(err?.stderr || err?.message);
+      if (!/Unable to boot device in current state:\s*Booted/i.test(detail)) {
+        return {
+          ok: false,
+          status: 'error',
+          surface,
+          message: `启动 iOS 模拟器 ${chosen.name} 失败：${detail || '未知错误'}`,
+          manualGuides: [],
+        };
+      }
+    }
+    try {
+      await runProbe(execFileImpl, 'xcrun', ['simctl', 'bootstatus', chosen.id, '-b'], maxWaitMs);
+    } catch (err) {
+      const detail = formatStderrTail(err?.stderr || err?.message);
+      return {
+        ok: false,
+        status: 'boot_timeout',
+        surface,
+        message: `等待 iOS 模拟器 ${chosen.name} 开机就绪失败：${detail || 'bootstatus 超时'}`,
+        manualGuides: [],
+      };
+    }
     return {
       ok: true,
       action: 'booted_ios_simulator',
       surface,
-      device: { ...chosen, state: 'Booted' },
+      device: toPublicDeviceInfo({ ...chosen, state: 'Booted' }),
     };
   }
 
@@ -514,7 +534,23 @@ export async function autoPrepareSurface({
     }
     const online = safeId ? adbStates.online.find(d => d.id === safeId) : adbStates.online[0];
     if (online) {
-      return { ok: true, action: 'already_online', surface, device: online };
+      if (!ANDROID_EMULATOR_RE.test(online.id) || await isAndroidBootCompleted(execFileImpl, online.id)) {
+        return { ok: true, action: 'already_online', surface, device: toPublicDeviceInfo(online) };
+      }
+      onPhase?.({
+        phase: 'booting_simulator',
+        deviceId: online.id,
+        deviceName: online.name,
+        message: `正在等待 ${online.name} 完成开机…`,
+      });
+      return waitForAndroidBoot({
+        execFileImpl,
+        preferredId: online.id,
+        avdName: online.name,
+        surface,
+        maxWaitMs,
+        pollIntervalMs,
+      });
     }
     if (adbStates.unauthorized.length > 0) {
       return {
@@ -552,38 +588,58 @@ export async function autoPrepareSurface({
         )],
       };
     }
-    const child = spawnImpl('emulator', ['-avd', avdName, '-no-snapshot-save'], {
-      detached: true,
-      stdio: 'ignore',
-      env: buildToolExecEnv(process.env),
+    onPhase?.({
+      phase: 'booting_simulator',
+      deviceId: avdName,
+      deviceName: avdName,
+      message: `正在启动 ${avdName}…`,
+    });
+
+    let stderrBuf = '';
+    let spawnFailure = '';
+    let child = null;
+    try {
+      child = spawnImpl('emulator', ['-avd', avdName, '-no-snapshot-save'], {
+        detached: true,
+        stdio: ['ignore', 'ignore', 'pipe'],
+        env: buildToolExecEnv(process.env),
+      });
+    } catch (err) {
+      return {
+        ok: false,
+        status: 'error',
+        surface,
+        avdName,
+        message: `无法启动 Android 模拟器 ${avdName}：${formatStderrTail(err?.message) || 'spawn 失败'}`,
+      };
+    }
+    const onStderrData = chunk => { stderrBuf = appendStderrTail(stderrBuf, chunk); };
+    child?.stderr?.on?.('data', onStderrData);
+    child?.once?.('error', err => {
+      spawnFailure = err?.message || 'emulator 进程启动失败';
+    });
+    child?.once?.('exit', (code, signal) => {
+      if (!spawnFailure) {
+        spawnFailure = `emulator 进程提前退出（code=${code ?? 'null'}${signal ? `, signal=${signal}` : ''}）`;
+      }
     });
     child?.unref?.();
 
-    const deadline = Date.now() + maxWaitMs;
-    while (Date.now() <= deadline) {
-      if (pollIntervalMs > 0) await delay(pollIntervalMs);
-      try {
-        const { stdout } = await runProbe(execFileImpl, 'adb', ['devices', '-l']);
-        const latest = parseAdbDeviceStates(stdout);
-        if (latest.online.length > 0) {
-          return {
-            ok: true,
-            action: 'booted_android_emulator',
-            surface,
-            avdName,
-            device: latest.online[0],
-          };
-        }
-      } catch { /* 继续轮询 */ }
-      if (pollIntervalMs <= 0) break;
+    try {
+      return await waitForAndroidBoot({
+        execFileImpl,
+        avdName,
+        surface,
+        maxWaitMs,
+        pollIntervalMs,
+        getSpawnFailure: () => spawnFailure,
+        getStderrTail: () => stderrBuf,
+      });
+    } finally {
+      child?.stderr?.off?.('data', onStderrData);
+      child?.stderr?.resume?.();
+      child?.stderr?.unref?.();
     }
-    return {
-      ok: true,
-      action: 'launching_android_emulator',
-      surface,
-      avdName,
-      message: `已触发启动模拟器 ${avdName}，请稍候片刻再重新体检或采集。`,
-    };
   }
 
   throw new Error(`auto_prepare 仅支持 ios 或 android，收到：${String(surface)}`);

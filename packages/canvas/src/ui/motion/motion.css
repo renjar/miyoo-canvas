@@ -675,3 +675,68 @@ dialog:is(.ui-dialog, .ui-drawer):not([open])::backdrop {
     transition: none;
   }
 }
+
+/* 右侧分屏平滑展开/收起（左栏遵循 Astryx SideNav 原生 railMotion 瞬切裁切规范，严禁外层叠宽度 transition 引发闪跳） */
+.workspace-right-pane {
+  transition:
+    flex-basis var(--motion-base) var(--ease-out),
+    inline-size var(--motion-base) var(--ease-out),
+    opacity var(--motion-base) var(--ease-out),
+    border-inline-start-width var(--motion-base) var(--ease-out),
+    border-inline-start-color var(--motion-base) var(--ease-out);
+}
+.workspace-right-pane[data-resizing="true"] {
+  transition: none;
+}
+.workspace-right-restore {
+  animation: workspace-right-restore-in var(--motion-base) var(--ease-out);
+}
+@keyframes workspace-right-restore-in {
+  from { opacity: 0; transform: translateX(4px); }
+  to { opacity: 1; transform: translateX(0); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .workspace-right-pane,
+  .workspace-right-restore {
+    transition: none;
+    animation: none;
+  }
+}
+
+/* 增量组件过渡与关键帧动效收口 */
+.ui-chart-bar-mark,
+.ui-chart-funnel-stage {
+  transition: opacity var(--motion-fast-duration, 120ms) var(--ease-out, ease-out),
+    filter var(--motion-fast-duration, 120ms) var(--ease-out, ease-out);
+}
+.ui-chart-point {
+  transition: r var(--motion-fast-duration, 120ms) var(--ease-out, ease-out);
+}
+.ui-chart-table-toggle,
+.req-board-text-toggle {
+  transition: background var(--motion-fast-duration, 120ms) var(--ease-out, ease-out),
+    color var(--motion-fast-duration, 120ms) var(--ease-out, ease-out);
+}
+.req-board-ref-row {
+  transition: background var(--motion-fast) var(--ease-out);
+}
+@keyframes ui-loading-overlay-spin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+@keyframes req-board-glow-breathe {
+  0%, 100% { opacity: 0.68; }
+  50% { opacity: 1; }
+}
+@keyframes req-board-glow-drift {
+  0% { opacity: 0.72; transform: scale(1); }
+  100% { opacity: 1; transform: scale(1.015); }
+}
+@keyframes req-board-dot-pulse {
+  0%, 100% { opacity: 0.45; transform: scale(0.9); }
+  50% { opacity: 1; transform: scale(1.1); }
+}
+@keyframes req-board-skeleton-shimmer {
+  0% { background-position: 200% 0; }
+  100% { background-position: -200% 0; }
+}

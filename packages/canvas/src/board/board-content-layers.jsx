@@ -63,6 +63,7 @@ export function BoardContent({
   }
 
   if (kind === 'miniapp') {
+    const hasLiveConfig = Boolean(board?.source?.url || (board?.source?.service && board?.source?.path));
     return (
       <>
         {url && !broken ? (
@@ -87,7 +88,11 @@ export function BoardContent({
               boardTitle: board.title,
               boardId: board.id,
               filePath: rawSrc || '',
-              summary: rawSrc ? '小程序快照加载失败' : '尚未接入小程序运行容器或快照',
+              service: board?.source?.service || '',
+              route: board?.source?.path || board?.source?.entryPath || '',
+              summary: rawSrc
+                ? '小程序快照加载失败'
+                : (hasLiveConfig ? '小程序活页服务尚未就绪或未登记' : '尚未接入小程序运行容器或快照'),
             }}
             onRetry={rawSrc ? () => { setBroken(false); setImgAttempt(value => value + 1); } : undefined}
           />

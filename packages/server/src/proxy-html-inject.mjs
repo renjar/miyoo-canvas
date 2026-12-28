@@ -1,7 +1,16 @@
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import { containerMatchesContext, resolveContainerClientType } from '@miyoo/schema/container';
+import {
+  containerMatchesContext,
+  isAppFullscreenActive,
+  normalizeSafeAreaMode,
+  resolveContainerClientType,
+  resolveDeclaredSafeAreaMode,
+  resolveEffectiveSafeAreaMode,
+} from '@miyoo/schema/container';
 import { startFrameLoader } from './frame-loader.mjs';
+
+const ZERO_SAFE_AREA = Object.freeze({ top: 0, right: 0, bottom: 0, left: 0 });
 
 export const bridgePath = '/__miyoo/bridge.js';
 export const bindPath = '/__miyoo/frame.js';
@@ -86,13 +95,22 @@ export async function serveScript(request, response, pathname, service, boardCon
       if (response.destroyed) return;
       const bound = confirmedFrame(service, boardContext, id);
       if (!bound) return response.writeHead(200, headers).end(deferredTools);
+      const isFullscreen = isAppFullscreenActive(bound.container, bound.context);
+      const declared = bound.declaredSafeAreaMode ?? 'auto';
+      const externalMode = bound.isPc
+        ? null
+        : (bound.surfaceKind === 'miniapp' || declared === 'cover' || (declared === 'auto' && isFullscreen)
+          ? 'cover'
+          : (declared === 'inset' ? 'inset' : 'auto'));
+      const externalSafeArea = externalMode === 'inset' ? { ...ZERO_SAFE_AREA } : bound.safeArea;
       const payload = {
         miyooBoard: bound.boardId,
-        miyooSafeArea: JSON.stringify(bound.safeArea),
+        miyooSafeArea: JSON.stringify(externalSafeArea),
         miyooPc: String(bound.isPc),
         miyooSafeAreaRewrite: String(bound.rewriteEnabled),
         miyooContainer: JSON.stringify(bound.container),
         miyooStack: String(bound.stack === true),
+        ...(externalMode ? { miyooSafeAreaMode: externalMode } : {}),
         ...(bound.surfaceKind === 'miniapp' ? { miyooSurface: 'miniapp' } : {}),
         ...(bound.capsuleSafeArea?.enabled ? { miyooCapsule: JSON.stringify(bound.capsuleSafeArea) } : {}),
       };
@@ -130,6 +148,25 @@ export function cspNonce(csp, directiveNames) {
       source.startsWith("'nonce-") || source.startsWith("'sha") || source === "'strict-dynamic'");
   });
   return { nonce, inlineAllowed };
+}
+
+export function detectViewportFitFromHtml(html) {
+  if (typeof html !== 'string' || !html) return 'auto';
+  const pattern = /<!--[\s\S]*?-->|<script\b(?:[^>"']|"[^"]*"|'[^']*')*>[\s\S]*?<\/script\s*>|<style\b(?:[^>"']|"[^"]*"|'[^']*')*>[\s\S]*?<\/style\s*>|<meta\b(?:[^>"']|"[^"]*"|'[^']*')*>/gi;
+  let detected = 'auto';
+  for (const match of html.matchAll(pattern)) {
+    const tag = match[0];
+    if (!/^<meta\b/i.test(tag)) continue;
+    if (!/\bname\s*=\s*(?:"viewport"|'viewport'|viewport\b)/i.test(tag)) continue;
+    const contentMatch = /\bcontent\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i.exec(tag);
+    const content = contentMatch?.[1] ?? contentMatch?.[2] ?? contentMatch?.[3] ?? '';
+    const fitMatch = /\bviewport-fit\s*=\s*([^\s,;]+)/i.exec(content);
+    if (fitMatch) {
+      const value = fitMatch[1].trim().toLowerCase();
+      detected = (value === 'cover' || value === 'contain' || value === 'auto') ? value : 'auto';
+    }
+  }
+  return detected;
 }
 
 export function viewportWithCover(html) {
@@ -183,8 +220,53 @@ function capsuleCssVars(capsule) {
   return `--miyoo-capsule-width:${w}px;--miyoo-capsule-height:${h}px;--miyoo-capsule-top:${top}px;--miyoo-capsule-right:${right}px;`;
 }
 
+function isWxaRunnerHostHtml(html) {
+  return typeof html === 'string' && html.includes('id="wxa-root"') && html.includes('/__wxa__/runtime/host.js');
+}
+
+function wxaFramelessCss(safeArea) {
+  const safeTop = Number.isFinite(safeArea?.top) ? `${safeArea.top}px` : '0px';
+  const safeBottom = Number.isFinite(safeArea?.bottom) ? `${safeArea.bottom}px` : '0px';
+  return [
+    'html,body,#wxa-root{margin:0!important;padding:0!important;width:100%!important;height:100%!important;overflow:hidden!important;background:#fff!important}',
+    '.wxa-stage{min-height:100%!important;height:100%!important;width:100%!important;padding:0!important;gap:0!important;display:block!important;background:transparent!important}',
+    '.wxa-device-slot{width:100%!important;height:100%!important;transform:none!important}',
+    `.wxa-device{display:flex!important;flex-direction:column!important;position:relative!important;inset:0!important;width:100%!important;height:100%!important;border-radius:0!important;box-shadow:none!important;transform:none!important;--wxa-safe-bottom:${safeBottom}!important}`,
+    `.wxa-statusbar{height:${safeTop}!important;padding:0!important}`,
+    '.wxa-pages{flex:1 1 auto!important;min-height:0!important;width:100%!important;height:100%!important;position:relative!important}',
+    '.wxa-pages>iframe{width:100%!important;height:100%!important;border:0!important}',
+    '.wxa-statusbar-time,.wxa-statusbar-icons,.wxa-capsule,.wxa-notch,.wxa-home-indicator,.wxa-toolbar{display:none!important}',
+  ].join('');
+}
+
+function safeAreaStyleTag(area, styleNonce) {
+  if (!area) return '';
+  const safeVars = `--miyoo-safe-top:${area.top}px;--miyoo-safe-right:${area.right}px;--miyoo-safe-bottom:${area.bottom}px;--miyoo-safe-left:${area.left}px;`;
+  return '<style id="miyoo-safe-style"' + (styleNonce ? ' nonce="' + escapeAttribute(styleNonce) + '"' : '') + '>:root{' + safeVars + '}</style>';
+}
+
+function capsuleStyleTag(capsule, styleNonce) {
+  const capVars = capsuleCssVars(capsule);
+  if (!capVars) return '';
+  return '<style id="miyoo-capsule-style"' + (styleNonce ? ' nonce="' + escapeAttribute(styleNonce) + '"' : '') + '>:root{' + capVars + '}</style>';
+}
+
 export function injectBridge(html, csp, canvasOrigin, loadFailed, options = {}) {
-  const { safeArea, isPc = false, rewriteEnabled = true, themeParam = '', frame = null, phishingMode = null, loadError = null, surfaceKind = null, capsuleSafeArea = null } = options;
+  const {
+    safeArea,
+    safeAreaMode = undefined,
+    serviceSafeAreaMode = undefined,
+    container = null,
+    isPc = false,
+    rewriteEnabled = true,
+    themeParam = '',
+    frame = null,
+    phishingMode = null,
+    loadError = null,
+    surfaceKind = null,
+    capsuleSafeArea = null,
+  } = options;
+  const pageViewportFit = detectViewportFitFromHtml(html);
   const scriptPolicies = [csp, options.reportOnly].filter(Boolean).flat();
   const { nonce, inlineAllowed } = cspNonce(scriptPolicies, ['script-src-elem', 'script-src', 'default-src']);
   const fromHtml = /<script\b(?:[^>"']|"[^"]*"|'[^']*')*?\snonce\s*=\s*(?:"([^"]+)"|'([^']+)'|([^\s>]+))/i.exec(html);
@@ -200,17 +282,47 @@ export function injectBridge(html, csp, canvasOrigin, loadFailed, options = {}) 
   const prelude = frame ? '<script' + (inlineAllowed ? '' : ' src="' + bindPath + '"') +
     common + ' data-miyoo-frame="' + frame.nonce + '" data-miyoo-release="' + frame.release + '"' +
     (loadFailed ? ' data-miyoo-load-failed="true"' : '') + nonceAttr + '>' + (inlineAllowed ? bindScript : '') + '</script>' : '';
-  function bridgeTag(bound) {
+  function resolveRenderPlan(bound) {
     const pc = bound?.isPc ?? isPc;
-    const area = bound?.safeArea ?? (frame ? null : safeArea);
+    const effectiveSurface = bound?.surfaceKind ?? surfaceKind ?? 'web';
+    const effectiveContainer = bound ? (bound.container ?? null) : container;
+    const boardMode = bound ? bound.context?.safeAreaMode : safeAreaMode;
+    const svcMode = bound?.serviceSafeAreaMode ?? serviceSafeAreaMode;
+    const declaredMode = resolveDeclaredSafeAreaMode({ boardMode, serviceMode: svcMode });
+    const isFullscreen = isAppFullscreenActive(effectiveContainer, bound?.context ?? null);
+    const effectiveMode = resolveEffectiveSafeAreaMode({
+      boardMode,
+      serviceMode: svcMode,
+      pageViewportFit,
+      isAppFullscreen: isFullscreen,
+      isPc: pc,
+      surfaceKind: effectiveSurface,
+    });
+    const rawArea = bound?.safeArea ?? (frame ? null : safeArea);
+    const effectiveArea = !pc && rawArea
+      ? (effectiveMode === 'inset' ? { ...ZERO_SAFE_AREA } : rawArea)
+      : null;
+    const effectiveCapsule = bound?.capsuleSafeArea ?? capsuleSafeArea;
+    return {
+      pc,
+      effectiveSurface,
+      effectiveContainer,
+      declaredMode,
+      effectiveMode,
+      effectiveArea,
+      effectiveCapsule,
+    };
+  }
+  function bridgeTag(bound, plan) {
+    const { pc, effectiveSurface, effectiveMode, effectiveArea, effectiveCapsule } = plan;
     const rewrite = bound?.rewriteEnabled ?? rewriteEnabled;
     const src = frame && !inlineAllowed ? bridgePath + '?frame=' + frame.nonce : bridgePath;
     const toolsOnly = frame && inlineAllowed && !bound;
-    const effectiveSurface = bound?.surfaceKind ?? surfaceKind;
-    const effectiveCapsule = bound?.capsuleSafeArea ?? capsuleSafeArea;
     return '<script src="' + src + '"' + common +
       (toolsOnly ? ' async fetchpriority="low"' : '') +
-      (!pc && area ? ' data-miyoo-safe-area="' + escapeAttribute(JSON.stringify(area)) + '"' : '') +
+      (!pc && effectiveArea ? ' data-miyoo-safe-area="' + escapeAttribute(JSON.stringify(effectiveArea)) + '"' : '') +
+      (!pc && (!frame || bound) ? ' data-miyoo-safe-area-mode="' + effectiveMode + '"' : '') +
+      (!pc ? ' data-miyoo-viewport-fit="' + pageViewportFit + '"' : '') +
       (pc ? ' data-miyoo-pc="true"' : '') +
       (rewrite ? '' : ' data-miyoo-safe-area-rewrite="false"') +
       (bound ? ' data-miyoo-board="' + escapeAttribute(bound.boardId) + '"' : '') +
@@ -222,6 +334,7 @@ export function injectBridge(html, csp, canvasOrigin, loadFailed, options = {}) 
       (loadFailed ? ' data-miyoo-load-failed="true"' + loadErrorAttr : '') + nonceAttr + '></script>';
   }
 
+  const isWxaHost = isWxaRunnerHostHtml(html);
   // 省略 head 时也要让浏览器先解析原来的 doctype 和 html，避免进入怪异模式。
   let index = 0;
   const tags = /<!--[\s\S]*?-->|<!doctype\b[^>]*>|<\/?[a-z][\w:-]*(?=[\s/>])(?:[^>"']|"[^"]*"|'[^']*')*>/gi;
@@ -231,49 +344,65 @@ export function injectBridge(html, csp, canvasOrigin, loadFailed, options = {}) 
     if (/^<head(?=[\s/>])/i.test(tag[0])) break;
   }
   const prefix = html.slice(0, index) + prelude;
-  let rest = html.slice(index);
-  if (!isPc) {
-    const vp = viewportWithCover(rest);
-    rest = vp.html;
+  const rest = html.slice(index);
+
+  function injectHeadAssets(restHtml, plan, { includeSafeStyle }) {
+    if (plan.pc) return restHtml;
+    let output = restHtml;
     const headExtras = [];
-    if (!vp.updated) headExtras.push('<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">');
-    if (!frame && (safeArea || capsuleSafeArea?.enabled) && styleInlineAllowed) {
-      const safeVars = safeArea
-        ? `--miyoo-safe-top:${safeArea.top}px;--miyoo-safe-right:${safeArea.right}px;--miyoo-safe-bottom:${safeArea.bottom}px;--miyoo-safe-left:${safeArea.left}px;`
-        : '';
-      const capVars = capsuleCssVars(capsuleSafeArea);
-      const vars = `:root{${safeVars}${capVars}}`;
-      headExtras.push('<style id="miyoo-safe-style"' + (styleNonce ? ' nonce="' + escapeAttribute(styleNonce) + '"' : '') + '>' + vars + '</style>');
+    // 仅在显式配置或解析需要强制 cover 时补充 viewport-fit=cover；auto 模式不篡改原始 HTML 的 viewport-fit。
+    if (plan.declaredMode === 'cover') {
+      const vp = viewportWithCover(output);
+      output = vp.html;
+      if (!vp.updated) headExtras.push('<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">');
     }
-    if (headExtras.length) {
-      const closeHead = /<\/head\s*>/i.exec(rest);
-      if (closeHead) {
-        rest = rest.slice(0, closeHead.index) + headExtras.join('') + rest.slice(closeHead.index);
+    if (includeSafeStyle && styleInlineAllowed) {
+      if (plan.effectiveArea) headExtras.push(safeAreaStyleTag(plan.effectiveArea, styleNonce));
+      if (plan.effectiveCapsule?.enabled) headExtras.push(capsuleStyleTag(plan.effectiveCapsule, styleNonce));
+      if (isWxaHost && plan.effectiveSurface === 'miniapp') {
+        headExtras.push('<style id="miyoo-wxa-frameless"' + (styleNonce ? ' nonce="' + escapeAttribute(styleNonce) + '"' : '') + '>' + wxaFramelessCss(plan.effectiveArea) + '</style>');
       }
     }
+    if (headExtras.length) {
+      const closeHead = /<\/head\s*>/i.exec(output);
+      if (closeHead) {
+        output = output.slice(0, closeHead.index) + headExtras.join('') + output.slice(closeHead.index);
+      }
+    }
+    return output;
   }
+
   // 只允许外部脚本时先交付整个文档，由桥脚本请求等待确认，避免 HTML 占满同源连接。
-  if (!frame || !inlineAllowed) return prefix + bridgeTag() + rest;
+  if (!frame || !inlineAllowed) {
+    const plan = resolveRenderPlan(null);
+    return prefix + bridgeTag(null, plan) + injectHeadAssets(rest, plan, { includeSafeStyle: !frame });
+  }
   return {
     prefix,
     finish: bound => {
-      const capVars = !isPc && styleInlineAllowed ? capsuleCssVars(bound?.capsuleSafeArea ?? capsuleSafeArea) : '';
-      const capStyle = capVars
-        ? '<style id="miyoo-capsule-style"' + (styleNonce ? ' nonce="' + escapeAttribute(styleNonce) + '"' : '') + '>:root{' + capVars + '}</style>'
-        : '';
-      return bridgeTag(bound) + capStyle + rest;
+      const plan = resolveRenderPlan(bound);
+      return bridgeTag(bound, plan) + injectHeadAssets(rest, plan, { includeSafeStyle: Boolean(bound) });
     },
   };
 }
 
 export function confirmedFrame(service, boardContext, id) {
   const frame = id && boardContext.resolveFrame(id);
-  return id && frame?.boardId === id ? {
+  if (!id || frame?.boardId !== id) return null;
+  const container = containerPayload(service, frame.context, frame.isPc, frame.device);
+  const serviceSafeAreaMode = normalizeSafeAreaMode(service.safeAreaMode);
+  const declaredSafeAreaMode = resolveDeclaredSafeAreaMode({
+    boardMode: frame.context?.safeAreaMode,
+    serviceMode: serviceSafeAreaMode,
+  });
+  return {
     ...frame,
+    serviceSafeAreaMode,
+    declaredSafeAreaMode,
     rewriteEnabled: service.safeAreaRewrite !== false && !frame.isPc,
-    container: containerPayload(service, frame.context, frame.isPc, frame.device),
+    container,
     stack: !frame.isPc && frame.stack === true,
-  } : null;
+  };
 }
 
 // 同一个 HTTP 响应分两段。先发引导，确认后再发静态桥和业务原文。
