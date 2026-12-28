@@ -19,10 +19,25 @@ const DEFAULT_CONTAINER_LIMITS = {
   maxStringLength: 1024,
 };
 
+export const SERVICE_ID_RE2_PATTERN = '^[a-z0-9]+(?:-[a-z0-9]+)*$';
+const RUNTIME_PATTERN = Symbol('runtimePattern');
+
 export const agentId = { type: 'string', minLength: 1, maxLength: 64, pattern: '^[A-Za-z0-9._:-]{1,64}$' };
 export const boardId = { type: 'string', minLength: 2, maxLength: 64, pattern: '^[a-z][a-z0-9_-]{1,63}$' };
-export const previewId = { type: 'string', minLength: 2, maxLength: 30, pattern: SERVICE_ID_PATTERN.source };
-export const serviceId = { type: 'string', minLength: 2, maxLength: 30, pattern: SERVICE_ID_PATTERN.source };
+export const previewId = {
+  type: 'string',
+  minLength: 2,
+  maxLength: 30,
+  pattern: SERVICE_ID_RE2_PATTERN,
+  [RUNTIME_PATTERN]: SERVICE_ID_PATTERN,
+};
+export const serviceId = {
+  type: 'string',
+  minLength: 2,
+  maxLength: 30,
+  pattern: SERVICE_ID_RE2_PATTERN,
+  [RUNTIME_PATTERN]: SERVICE_ID_PATTERN,
+};
 export const batchIdSchema = { type: 'string', minLength: 1, maxLength: 128, pattern: '^[A-Za-z0-9._:-]{1,128}$' };
 export const changeItemIdSchema = { type: 'string', minLength: 1, maxLength: 512 };
 export const name = { type: 'string', minLength: 1, maxLength: 40 };
@@ -144,15 +159,15 @@ function withinContainerLimits(value, schema) {
   }
 }
 
-function matches(schema, value) {
-  if (schema.anyOf) return schema.anyOf.some(option => matches(option, value));
+function matches(schema, value, ctx) {
+  if (schema.anyOf) return schema.anyOf.some(option => matches(option, value, ctx));
   if (schema.type === 'null') return value === null;
   if (schema.type === 'boolean') return typeof value === 'boolean';
   if (schema.type === 'array') {
     if (!Array.isArray(value)) return false;
     if (value.length < (schema.minItems ?? 0) || value.length > (schema.maxItems ?? Infinity)) return false;
     if (!withinContainerLimits(value, schema)) return false;
-    return !schema.items || value.every(item => matches(schema.items, item));
+    return !schema.items || value.every(item => matches(schema.items, item, ctx));
   }
   if (schema.type === 'object') {
     if (!object(value)) return false;
@@ -160,7 +175,7 @@ function matches(schema, value) {
     if (!withinContainerLimits(value, schema)) return false;
     return Object.entries(value).every(([key, entry]) =>
       Object.hasOwn(schema.properties ?? {}, key)
-        ? matches(schema.properties[key], entry)
+        ? matches(schema.properties[key], entry, ctx)
         : schema.additionalProperties !== false);
   }
   if (schema.type === 'number' || schema.type === 'integer') {
@@ -169,15 +184,21 @@ function matches(schema, value) {
   }
   if (typeof value !== 'string') return false;
   if (!stringFitsLength(value, schema.minLength ?? 0, schema.maxLength ?? Infinity)) return false;
-  return (!schema.enum || schema.enum.includes(value)) &&
-    (!schema.pattern || new RegExp(schema.pattern).test(value));
+  if (schema.enum && !schema.enum.includes(value)) return false;
+  if (schema.pattern && !new RegExp(schema.pattern).test(value)) return false;
+  if (schema[RUNTIME_PATTERN] && !schema[RUNTIME_PATTERN].test(value)) {
+    if (ctx) ctx.runtimePatternFailed = true;
+    return false;
+  }
+  return true;
 }
 
 export function checkArguments(schema, args) {
   if (!object(args) || schema.required.some(key => !Object.hasOwn(args, key))) throw new Error('缺少必填工具参数');
   for (const [key, value] of Object.entries(args)) {
-    if (!Object.hasOwn(schema.properties, key) || !matches(schema.properties[key], value)) {
-      throw new Error('工具参数无效：' + key);
+    const ctx = { runtimePatternFailed: false };
+    if (!Object.hasOwn(schema.properties, key) || !matches(schema.properties[key], value, ctx)) {
+      throw new Error(ctx.runtimePatternFailed ? `工具参数无效：${key}（不能以 xn- 开头）` : '工具参数无效：' + key);
     }
   }
 }
