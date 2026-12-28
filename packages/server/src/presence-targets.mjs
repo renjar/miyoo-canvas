@@ -1,3 +1,4 @@
+// @ts-check
 export const PRESENCE_MAX_TTL_MS = 600_000;
 export const ANNOUNCE_WRITE_TTL_MS = 30_000;
 export const BUILDING_LEASE_TTL_MS = 180_000;
@@ -20,9 +21,12 @@ const targetFields = [
   'buildingLease', 'leaseStartedAt',
 ];
 
+/** @param {unknown} value @param {number} min @param {number} max @returns {value is string} */
 const chars = (value, min, max) => typeof value === 'string' && [...value].length >= min && [...value].length <= max;
+/** @param {unknown} value @returns {value is string} */
 export const validAgentId = value => typeof value === 'string' && /^[A-Za-z0-9._:-]{1,64}$/.test(value);
 
+/** @param {string} value @returns {string} */
 function hashString(value) {
   let hash = 2166136261;
   for (let i = 0; i < value.length; i += 1) {
@@ -31,6 +35,7 @@ function hashString(value) {
   return (hash >>> 0).toString(36);
 }
 
+/** @param {Record<string, any>} [target] @returns {string} */
 export function deriveTargetKey(target = {}) {
   if (typeof target.targetKey === 'string' && target.targetKey.trim()) {
     const raw = target.targetKey.trim();
@@ -46,11 +51,14 @@ export function deriveTargetKey(target = {}) {
   return base.length <= 256 ? base : `${base.slice(0, 240)}:${hashString(base)}`;
 }
 
+/** @param {unknown} action @returns {boolean} */
 export function isActiveTargetAction(action) {
   return action !== 'done' && action !== 'idle';
 }
 
+/** @param {any[]} list @param {number} [max] @returns {any[]} */
 export function trimTargets(list, max = PRESENCE_MAX_TARGETS) {
+  /** @type {Map<string, any>} */
   const byKey = new Map();
   for (const entry of list) {
     if (!entry) continue;
@@ -66,6 +74,7 @@ export function trimTargets(list, max = PRESENCE_MAX_TARGETS) {
   return [...passive.slice(-(max - active.length)), ...active];
 }
 
+/** @param {Record<string, any>} agent */
 export function stripTopLevelTargetFields(agent) {
   const {
     boardId: _boardId,
@@ -81,6 +90,7 @@ export function stripTopLevelTargetFields(agent) {
   return rest;
 }
 
+/** @param {Record<string, any>} target */
 export function pickTopLevelTargetFields(target) {
   return {
     ...(target.boardId !== undefined ? { boardId: target.boardId } : {}),
@@ -96,6 +106,11 @@ export function pickTopLevelTargetFields(target) {
   };
 }
 
+/**
+ * @param {Record<string, any>} state
+ * @param {number} expiresAt
+ * @param {number} [now]
+ */
 export function snapshotTargetFromState(state, expiresAt, now = Date.now()) {
   return {
     targetKey: deriveTargetKey(state),
@@ -114,6 +129,7 @@ export function snapshotTargetFromState(state, expiresAt, now = Date.now()) {
   };
 }
 
+/** @param {any} state @returns {boolean} */
 export function hasTargetLocator(state) {
   return Boolean(
     state?.boardId !== undefined
@@ -124,6 +140,7 @@ export function hasTargetLocator(state) {
   );
 }
 
+/** @param {unknown} value @param {number} [maxLen] @returns {string | null} */
 export function sanitizeDisplayName(value, maxLen = 40) {
   if (typeof value !== 'string') return null;
   const cleaned = value.replace(/\p{C}+/gu, ' ').trim().replace(/\s+/g, ' ');
@@ -132,12 +149,18 @@ export function sanitizeDisplayName(value, maxLen = 40) {
 }
 
 export class PresenceError extends Error {
+  /** @param {number} status @param {string} message */
   constructor(status, message) {
     super(message);
     this.status = status;
   }
 }
 
+/**
+ * @param {any} input
+ * @param {{ action: string, label: any, ttlMs: number }} defaults
+ * @param {number} now
+ */
 export function validateTarget(input, defaults, now) {
   if (!input || typeof input !== 'object' || Array.isArray(input) || Object.keys(input).some(key => !targetFields.includes(key))) {
     throw new PresenceError(422, '光标目标字段无效');
@@ -150,7 +173,8 @@ export function validateTarget(input, defaults, now) {
     leaseStartedAt: rawLeaseStartedAt,
     selector, itemId, route, anchor,
   } = input;
-  const position = value => value === undefined || (Number.isFinite(value) && (!boardId || value >= 0 && value <= 1));
+  /** @param {unknown} value */
+  const position = value => value === undefined || (Number.isFinite(value) && (!boardId || (/** @type {number} */ (value) >= 0 && /** @type {number} */ (value) <= 1)));
   const validAnchor = anchor === undefined || (
     Boolean(anchor) && typeof anchor === 'object' && !Array.isArray(anchor)
     && Number.isFinite(anchor.x) && anchor.x >= 0 && anchor.x <= 1
@@ -190,6 +214,11 @@ export function validateTarget(input, defaults, now) {
   return { ...resolved, targetKey: deriveTargetKey(resolved) };
 }
 
+/**
+ * @param {any} input
+ * @param {number} [now]
+ * @returns {Record<string, any>}
+ */
 export function validatePresenceInput(input, now = Date.now()) {
   if (!input || typeof input !== 'object' || Array.isArray(input) || Object.keys(input).some(key => !fields.includes(key))) {
     throw new PresenceError(422, '光标状态字段无效');
@@ -203,7 +232,8 @@ export function validatePresenceInput(input, now = Date.now()) {
     removeBoardIds: rawRemoveBoardIds,
     removeTargetKeys: rawRemoveTargetKeys,
   } = input;
-  const position = value => value === undefined || (Number.isFinite(value) && (!boardId || value >= 0 && value <= 1));
+  /** @param {unknown} value */
+  const position = value => value === undefined || (Number.isFinite(value) && (!boardId || (/** @type {number} */ (value) >= 0 && /** @type {number} */ (value) <= 1)));
   const validAnchor = anchor === undefined || (
     Boolean(anchor) && typeof anchor === 'object' && !Array.isArray(anchor)
     && Number.isFinite(anchor.x) && anchor.x >= 0 && anchor.x <= 1
@@ -233,7 +263,7 @@ export function validatePresenceInput(input, now = Date.now()) {
   const defaults = { action, label, ttlMs };
   let targets;
   if (rawTargets !== undefined) {
-    targets = trimTargets(rawTargets.map(entry => validateTarget(entry, defaults, now)));
+    targets = trimTargets(rawTargets.map(/** @param {any} entry */ entry => validateTarget(entry, defaults, now)));
   } else if (rawBoardIds !== undefined) {
     const uniqueBoardIds = [...new Set(rawBoardIds)];
     targets = trimTargets(uniqueBoardIds.map(id => validateTarget({
@@ -281,11 +311,16 @@ export function validatePresenceInput(input, now = Date.now()) {
   };
 }
 
+/**
+ * @param {any} agent
+ * @param {number} now
+ * @returns {{ deleted: true, changed: true } | { deleted?: false, agent: any, changed: boolean }}
+ */
 export function pruneAgentTargets(agent, now) {
   if (!Array.isArray(agent.targets) || !agent.targets.length) {
     return agent.expiresAt <= now ? { deleted: true, changed: true } : { agent, changed: false };
   }
-  const liveTargets = agent.targets.filter(t => t && t.expiresAt > now);
+  const liveTargets = agent.targets.filter(/** @param {any} t */ t => t && t.expiresAt > now);
   if (!liveTargets.length) {
     return agent.expiresAt <= now
       ? { deleted: true, changed: true }
@@ -294,8 +329,8 @@ export function pruneAgentTargets(agent, now) {
   if (liveTargets.length === agent.targets.length) {
     return { agent, changed: false };
   }
-  const primary = liveTargets.find(t => isActiveTargetAction(t.action)) ?? liveTargets[0];
-  const nextExpiresAt = Math.max(...liveTargets.map(t => t.expiresAt));
+  const primary = liveTargets.find(/** @param {any} t */ t => isActiveTargetAction(t.action)) ?? liveTargets[0];
+  const nextExpiresAt = Math.max(...liveTargets.map(/** @param {any} t */ t => t.expiresAt));
   return {
     changed: true,
     agent: {
@@ -308,10 +343,15 @@ export function pruneAgentTargets(agent, now) {
   };
 }
 
+/**
+ * @param {any} existing
+ * @param {number} now
+ * @returns {any[]}
+ */
 export function existingTargetsOf(existing, now) {
   if (!existing || existing.expiresAt <= now || existing.action === 'done') return [];
   if (Array.isArray(existing.targets) && existing.targets.length > 0) {
-    return existing.targets.filter(t => t && t.expiresAt > now);
+    return existing.targets.filter(/** @param {any} t */ t => t && t.expiresAt > now);
   }
   if (hasTargetLocator(existing)) {
     return [snapshotTargetFromState(existing, existing.expiresAt, now)];
@@ -319,6 +359,12 @@ export function existingTargetsOf(existing, now) {
   return [];
 }
 
+/**
+ * @param {any[]} baseTargets
+ * @param {any[]} incomingTargets
+ * @param {number} [max]
+ * @returns {any[]}
+ */
 export function mergeTargetLists(baseTargets, incomingTargets, max = PRESENCE_MAX_TARGETS) {
   const byKey = new Map();
   for (const t of baseTargets) {

@@ -1,10 +1,11 @@
+// @ts-check
+import { disposeQuietly } from '@miyoo/schema/errors';
 import { stripPublicAnchorFields } from '@miyoo/schema/element-anchor';
 import { hitTestUiNodeTree, normalizeUiNodeTree } from '@miyoo/schema/ui-node-tree';
 import { analyzeMiniAppCapsuleCollisions, buildMiniAppSandboxEnv } from './miniapp-sandbox.mjs';
 import { loadProjectMocks } from './mock-engine.mjs';
 import { createMockGateway } from './mock-gateway.mjs';
 import { sanitizeNativeParams, sanitizeOverrideRoute, sanitizeOverrideScheme } from './native-live-helpers.mjs';
-import { createNativeLiveSessionManager } from './native-live-session.mjs';
 import { createNativeSurfaceRegistry } from './native-surfaces.mjs';
 import { isPlainObject } from './runtime-utils.mjs';
 import { TRUST_DOMAINS, enforceZeroTrustRoute } from './security-gateway.mjs';
@@ -36,10 +37,23 @@ const VALID_MOCK_SURFACES = new Set(['web', 'miniapp', 'native-app']);
 const READ_DOMAINS = [TRUST_DOMAINS.LOCAL_OWNER, TRUST_DOMAINS.TRUSTED_AGENT, TRUST_DOMAINS.PUBLIC_REVIEWER];
 const WRITE_DOMAINS = [TRUST_DOMAINS.LOCAL_OWNER, TRUST_DOMAINS.TRUSTED_AGENT];
 
+/** @param {number} status @param {string} code @param {string} message @param {Record<string, any>} [extra] */
 const bad = (status, code, message, extra = {}) => ({ status, body: { ok: false, code, message, ...extra } });
+/** @param {any} body @param {string} trustDomain @param {string[]} knownDirs */
 const stripIfPublic = (body, trustDomain, knownDirs) =>
   trustDomain === TRUST_DOMAINS.PUBLIC_REVIEWER ? stripPublicAnchorFields(body, { knownDirs }) : body;
 
+/** @param {any} rt @returns {Promise<any>} */
+async function loadRuntimeSafe(rt) {
+  if (typeof rt?.load !== 'function') return null;
+  try {
+    return await rt.load();
+  } catch {
+    return null;
+  }
+}
+
+/** @param {URLSearchParams} searchParams */
 function parseQueryCoords(searchParams) {
   const rawX = searchParams.get('x');
   const rawY = searchParams.get('y');
@@ -54,6 +68,7 @@ function parseQueryCoords(searchParams) {
     : { error: '参数 x 与 y 必须为有限数值' };
 }
 
+/** @param {any} data @param {string} boardId */
 function findBoardContext(data, boardId) {
   const scenes = data?.view?.scenes ?? data?.canvas?.scenes ?? [];
   const board = Array.isArray(scenes) ? (scenes.find(item => item?.id === boardId) ?? null) : null;
@@ -64,6 +79,7 @@ function findBoardContext(data, boardId) {
   return { board, service, device };
 }
 
+/** @param {string} boardId @param {any} tree */
 function buildInlineTreeMeta(boardId, tree) {
   return {
     boardId,
@@ -75,6 +91,7 @@ function buildInlineTreeMeta(boardId, tree) {
   };
 }
 
+/** @param {any} result */
 function serializeGatewayResult({ payload, ...rest }) {
   if (!Buffer.isBuffer(payload)) return rest;
   const text = payload.toString('utf8');
@@ -85,6 +102,7 @@ function serializeGatewayResult({ payload, ...rest }) {
   return { ...rest, body, payloadBytes: payload.length };
 }
 
+/** @param {any} request @param {{ verifyControlToken: any, verifyAgentToken: any }} tokens */
 function rejectExplicitInvalidTokens(request, { verifyControlToken, verifyAgentToken }) {
   const headers = request?.headers ?? {};
   for (const [header, code, msg, fn] of [
@@ -98,16 +116,19 @@ function rejectExplicitInvalidTokens(request, { verifyControlToken, verifyAgentT
   return null;
 }
 
+/** @param {any} request @param {any} readJsonBody */
 async function parseJsonObject(request, readJsonBody) {
   let body;
   try {
     body = await readJsonBody(request, MAX_SURFACE_BODY_BYTES);
   } catch (err) {
-    return { error: bad(err?.status === 413 ? 413 : 400, err?.status === 413 ? 'PAYLOAD_TOO_LARGE' : 'INVALID_BODY', err?.message || '请求体解析失败') };
+    const e = /** @type {any} */ (err);
+    return { error: bad(e?.status === 413 ? 413 : 400, e?.status === 413 ? 'PAYLOAD_TOO_LARGE' : 'INVALID_BODY', e?.message || '请求体解析失败') };
   }
   return isPlainObject(body) ? { body } : { error: bad(400, 'INVALID_BODY', '请求体必须为 JSON 对象') };
 }
 
+/** @param {any} loaded @param {string | undefined} descDir */
 async function resolveProjectMocksMap(loaded, descDir) {
   if (loaded?.routing?.mocks instanceof Map) {
     return { mocks: loaded.routing.mocks, etag: loaded?.etags?.mocks ?? null };
@@ -117,6 +138,10 @@ async function resolveProjectMocksMap(loaded, descDir) {
   return { mocks: disk.mocks instanceof Map ? disk.mocks : new Map(), etag: disk.etag ?? null };
 }
 
+/**
+ * @param {any} request
+ * @param {{ origin: string, rt: any, nativeSurfaces: any, trustDomain: string, knownDirs: string[] }} opts
+ */
 async function handleGetNativeSurfaces(request, { origin, rt, nativeSurfaces, trustDomain, knownDirs }) {
   const parsed = new URL(request.url, origin);
   const boardId = parsed.searchParams.get('boardId')?.trim() || '';
@@ -124,7 +149,7 @@ async function handleGetNativeSurfaces(request, { origin, rt, nativeSurfaces, tr
   const coords = parseQueryCoords(parsed.searchParams);
   if (coords.error) return bad(400, 'INVALID_COORDS', coords.error);
 
-  const loaded = typeof rt?.load === 'function' ? await rt.load().catch(() => null) : null;
+  const loaded = await loadRuntimeSafe(rt);
   const { board, service, device } = findBoardContext(loaded, boardId);
   const cachedTree = nativeSurfaces.getUiTree(boardId);
   const rawInline = !cachedTree && isPlainObject(board?.source?.uiTree) ? board.source.uiTree : null;
@@ -144,7 +169,7 @@ async function handleGetNativeSurfaces(request, { origin, rt, nativeSurfaces, tr
     const unit = parsed.searchParams.get('unit')?.trim() || undefined;
     const opts = unit || surface?.viewport ? { ...(unit ? { unit } : {}), ...(surface?.viewport ? { viewport: surface.viewport } : {}) } : undefined;
     const rawHit = cachedTree ? nativeSurfaces.hitTest(boardId, coords.x, coords.y, opts)
-      : (inlineTree ? hitTestUiNodeTree(inlineTree, coords.x, coords.y, opts) : null);
+      : (inlineTree ? hitTestUiNodeTree(inlineTree, coords.x ?? 0, coords.y ?? 0, opts) : null);
     hitTest = rawHit ? structuredClone(rawHit) : null;
   }
   const payload = {
@@ -157,6 +182,10 @@ async function handleGetNativeSurfaces(request, { origin, rt, nativeSurfaces, tr
   return { status: 200, body: stripIfPublic(payload, trustDomain, knownDirs) };
 }
 
+/**
+ * @param {any} request
+ * @param {{ rt: any, nativeSurfaces: any, readJsonBody: any }} opts
+ */
 async function handlePostNativeSurfaces(request, { rt, nativeSurfaces, readJsonBody }) {
   const { body, error } = await parseJsonObject(request, readJsonBody);
   if (error) return error;
@@ -167,7 +196,7 @@ async function handlePostNativeSurfaces(request, { rt, nativeSurfaces, readJsonB
     return bad(400, 'INVALID_VERSION', 'version 必须为字符串或数值');
   }
 
-  const loaded = typeof rt?.load === 'function' ? await rt.load().catch(() => null) : null;
+  const loaded = await loadRuntimeSafe(rt);
   const { board, service, device } = findBoardContext(loaded, boardId);
   const surface = board ? nativeSurfaces.describeBoard(board, { service, device }) : null;
   let entry;
@@ -182,13 +211,15 @@ async function handlePostNativeSurfaces(request, { rt, nativeSurfaces, readJsonB
       } : {}),
     });
   } catch (err) {
-    if (err?.code === 'UI_TREE_INVALID') return bad(422, 'UI_TREE_INVALID', err.message, { errors: err.errors ?? [] });
-    return bad(400, 'INVALID_UI_TREE', err?.message || 'UiNodeTree 写入失败');
+    const e = /** @type {any} */ (err);
+    if (e?.code === 'UI_TREE_INVALID') return bad(422, 'UI_TREE_INVALID', e.message, { errors: e.errors ?? [] });
+    return bad(400, 'INVALID_UI_TREE', e?.message || 'UiNodeTree 写入失败');
   }
   rt?.events?.notifyChangesUpdated?.({ doc: 'native-surfaces', patch: { boardId, version: entry.version } });
   return { status: 200, body: { ok: true, boardId, uiTreeMeta: nativeSurfaces.getMeta(boardId), stats: nativeSurfaces.stats() } };
 }
 
+/** @param {any} probed @param {any} runtimeState */
 function mergeRuntimePlatformState(probed, runtimeState) {
   if (!runtimeState || runtimeState.phase === 'idle') return probed;
   const next = { ...probed };
@@ -226,10 +257,12 @@ function mergeRuntimePlatformState(probed, runtimeState) {
   return next;
 }
 
+/** @param {any} nativeLive */
 function getSimulatorCacheKey(nativeLive) {
   return nativeLive && typeof nativeLive === 'object' ? nativeLive : DEFAULT_CACHE_KEY;
 }
 
+/** @param {any} nativeLive */
 function invalidateSimulatorStatusCache(nativeLive) {
   simulatorStatusCache.delete(getSimulatorCacheKey(nativeLive));
 }
@@ -238,6 +271,9 @@ function invalidateSimulatorStatusCache(nativeLive) {
  * 分发多端运行时路由（`/api/native-surfaces`、`/api/native-live`、`/api/native-simulators/*`、`/api/miniapp-sandbox`、`/api/mock-gateway`）。
  * 统一经 `security-gateway.mjs` 核验信任域、同源与页面/控制/Agent 令牌；
  * 公网评审模式写接口与本机模拟器控制接口一律 403 `PUBLIC_FORBIDDEN`，读接口递归脱敏并剥离 `sourceRef` / `sourceHint`。
+ * @param {any} request
+ * @param {string} subpath
+ * @param {Record<string, any>} [ctx]
  */
 export async function handleSurfaceProjectRoutes(request, subpath, ctx = {}) {
   if (!SURFACE_ROUTES.has(subpath)) return null;
@@ -245,7 +281,7 @@ export async function handleSurfaceProjectRoutes(request, subpath, ctx = {}) {
     origin, meta, rt, profileDir = null, isPublicReview = false,
     readJsonBody = readJsonBodyLimited,
     verifyControlToken = null,
-    verifyAgentToken = token => Boolean(typeof token === 'string' && token && rt?.events?.agents?.getByLeaseToken?.(token)),
+    verifyAgentToken = /** @param {unknown} token */ token => Boolean(typeof token === 'string' && token && rt?.events?.agents?.getByLeaseToken?.(token)),
     nativeSurfaces = createNativeSurfaceRegistry(),
     nativeLive = null,
     mockGateway = null,
@@ -306,6 +342,7 @@ export async function handleSurfaceProjectRoutes(request, subpath, ctx = {}) {
           simulatorStatusCache.set(cacheKey, cached);
         }
         const liveStates = nativeLive?.getAllPlatformStates?.() ?? {};
+        /** @type {Record<string, any>} */
         const mergedPlatforms = {
           ios: mergeRuntimePlatformState(cached.platforms.ios, liveStates.ios),
           android: mergeRuntimePlatformState(cached.platforms.android, liveStates.android),
@@ -389,8 +426,9 @@ export async function handleSurfaceProjectRoutes(request, subpath, ctx = {}) {
             },
           };
         } catch (err) {
+          const e = /** @type {any} */ (err);
           invalidateSimulatorStatusCache(nativeLive);
-          return bad(err?.status ?? 500, err?.code ?? 'SIMULATOR_ACTION_FAILED', err?.message || '模拟器操作失败');
+          return bad(e?.status ?? 500, e?.code ?? 'SIMULATOR_ACTION_FAILED', e?.message || '模拟器操作失败');
         }
       },
     );
@@ -425,15 +463,16 @@ export async function handleSurfaceProjectRoutes(request, subpath, ctx = {}) {
               return bad(501, 'STREAM_UNSUPPORTED', '当前会话管理器不支持 MJPEG 推流');
             }
             return {
-              stream: (res, req) => new Promise(resolve => {
+              stream: /** @param {any} res @param {any} req */ (res, req) => new Promise(resolve => {
                 let ended = false;
+                /** @type {(() => void) | null} */
                 let unsubscribe = null;
                 const finish = () => {
                   if (ended) return;
                   ended = true;
                   try { unsubscribe?.(); } catch { /* 忽略清理错误 */ }
                   try { if (!res.writableEnded) res.end(); } catch { /* 忽略 */ }
-                  resolve();
+                  resolve(undefined);
                 };
                 try {
                   res.writeHead(200, {
@@ -444,6 +483,7 @@ export async function handleSurfaceProjectRoutes(request, subpath, ctx = {}) {
                   res.flushHeaders?.();
                   unsubscribe = nativeLive.subscribeFrames({
                     boardId,
+                    /** @param {Buffer} buffer @param {string} [mime] */
                     onFrame: (buffer, mime = 'image/jpeg') => {
                       if (ended || res.destroyed || res.writableEnded) return;
                       const header = Buffer.from(
@@ -457,9 +497,10 @@ export async function handleSurfaceProjectRoutes(request, subpath, ctx = {}) {
                     onError: () => { /* 单帧失败不中断流 */ },
                   });
                 } catch (err) {
+                  const e = /** @type {any} */ (err);
                   if (!res.headersSent) {
-                    res.writeHead(err?.status ?? 500, { 'Content-Type': 'application/json; charset=utf-8' });
-                    res.end(JSON.stringify({ ok: false, code: err?.code ?? 'STREAM_ERROR', message: err?.message || 'MJPEG 推流启动失败' }));
+                    res.writeHead(e?.status ?? 500, { 'Content-Type': 'application/json; charset=utf-8' });
+                    res.end(JSON.stringify({ ok: false, code: e?.code ?? 'STREAM_ERROR', message: e?.message || 'MJPEG 推流启动失败' }));
                   }
                   finish();
                   return;
@@ -488,7 +529,8 @@ export async function handleSurfaceProjectRoutes(request, subpath, ctx = {}) {
               },
             };
           } catch (err) {
-            return bad(err?.status ?? 500, err?.code ?? 'FRAME_CAPTURE_FAILED', err?.message || '画面帧采集失败');
+            const e = /** @type {any} */ (err);
+            return bad(e?.status ?? 500, e?.code ?? 'FRAME_CAPTURE_FAILED', e?.message || '画面帧采集失败');
           }
         }
         const { body, error } = await parseJsonObject(request, readJsonBody);
@@ -498,7 +540,7 @@ export async function handleSurfaceProjectRoutes(request, subpath, ctx = {}) {
         const action = String(body.action ?? '').trim();
         try {
           if (action === 'attach') {
-            const loaded = typeof rt?.load === 'function' ? await rt.load().catch(() => null) : null;
+            const loaded = await loadRuntimeSafe(rt);
             const { board, service, device } = findBoardContext(loaded, boardId);
             if (!board) return bad(404, 'BOARD_NOT_FOUND', `未找到画板: ${boardId}`);
             let overrideRoute;
@@ -528,12 +570,12 @@ export async function handleSurfaceProjectRoutes(request, subpath, ctx = {}) {
             return { status: 200, body: res };
           }
           if (action === 'prewarm') {
-            const loaded = typeof rt?.load === 'function' ? await rt.load().catch(() => null) : null;
+            const loaded = await loadRuntimeSafe(rt);
             const { board, service, device } = findBoardContext(loaded, boardId);
             if (!board) return bad(404, 'BOARD_NOT_FOUND', `未找到画板: ${boardId}`);
             const surface = nativeSurfaces.describeBoard(board, { service, device });
             if (typeof nativeLive.prewarm === 'function') {
-              void Promise.resolve(nativeLive.prewarm({ board, viewport: surface?.viewport })).catch(() => {});
+              void disposeQuietly(() => nativeLive.prewarm({ board, viewport: surface?.viewport }));
             }
             const status = typeof nativeLive.getBoardStatus === 'function'
               ? nativeLive.getBoardStatus(boardId)
@@ -554,11 +596,12 @@ export async function handleSurfaceProjectRoutes(request, subpath, ctx = {}) {
           }
           return bad(400, 'INVALID_ACTION', `不支持的原生交互动作: ${action}`);
         } catch (err) {
+          const e = /** @type {any} */ (err);
           return bad(
-            err?.status ?? 500,
-            err?.code ?? 'NATIVE_LIVE_ERROR',
-            err?.message || '原生实时会话操作失败',
-            err?.manualGuides ? { manualGuides: err.manualGuides } : {},
+            e?.status ?? 500,
+            e?.code ?? 'NATIVE_LIVE_ERROR',
+            e?.message || '原生实时会话操作失败',
+            e?.manualGuides ? { manualGuides: e.manualGuides } : {},
           );
         }
       },
@@ -579,7 +622,7 @@ export async function handleSurfaceProjectRoutes(request, subpath, ctx = {}) {
       async ({ trustDomain }) => {
         const boardId = new URL(request.url, origin).searchParams.get('boardId')?.trim() || '';
         if (!boardId) return bad(400, 'MISSING_BOARD_ID', '缺少必填参数 boardId');
-        const loaded = typeof rt?.load === 'function' ? await rt.load().catch(() => null) : null;
+        const loaded = await loadRuntimeSafe(rt);
         const { board, service, device } = findBoardContext(loaded, boardId);
         if (!board) return bad(404, 'BOARD_NOT_FOUND', `未找到画板: ${boardId}`);
         const sandbox = buildMiniAppSandboxEnv(board, { service, device });
@@ -616,14 +659,14 @@ export async function handleSurfaceProjectRoutes(request, subpath, ctx = {}) {
       if (typeof url !== 'string' || !url.trim()) return bad(400, 'INVALID_URL', 'url 必须为非空字符串');
 
       const boardId = typeof body.boardId === 'string' && body.boardId.trim() ? body.boardId.trim() : null;
-      const loaded = typeof rt?.load === 'function' ? await rt.load().catch(() => null) : null;
+      const loaded = await loadRuntimeSafe(rt);
       const { mocks: mocksMap, etag } = await resolveProjectMocksMap(loaded, rt?.descDir);
       const { board } = boardId ? findBoardContext(loaded, boardId) : { board: null };
       const mockId = typeof body.mockId === 'string' && body.mockId.trim()
         ? body.mockId.trim()
         : (typeof board?.data?.mock === 'string' && board.data.mock.trim() ? board.data.mock.trim() : null);
 
-      const gateway = mockGateway ?? createMockGateway({ resolveProfile: ({ mockId: id }) => (id ? (mocksMap.get(id) ?? null) : null) });
+      const gateway = mockGateway ?? createMockGateway(/** @type {any} */ ({ resolveProfile: /** @param {{ mockId?: string }} arg */ ({ mockId: id }) => (id ? (mocksMap.get(id) ?? null) : null) }));
       gateway.syncEtag(etag);
       const mockProfile = mockId ? (mocksMap.get(mockId) ?? null) : null;
       const evaluated = await gateway.evaluatePreUpstream(

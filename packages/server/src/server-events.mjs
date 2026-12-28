@@ -1,3 +1,5 @@
+// @ts-check
+import { disposeQuietly } from '@miyoo/schema/errors';
 import { createAgentRegistry } from './agents.mjs';
 import { createProjectAgentSessionsBridge } from './agent-sessions-api.mjs';
 import { createAskUserHub } from './ask-user.mjs';
@@ -8,6 +10,10 @@ import { createPreviewHub } from './previews.mjs';
 import { createDisabledLayoutGuard } from './public-review-guard.mjs';
 import { createProjectStateEngine } from './runtime-state-engine.mjs';
 
+/**
+ * @param {string} descDir
+ * @param {Record<string, any>} [options]
+ */
 export function createProjectEvents(descDir, {
   projectDir = null,
   profileDir = null,
@@ -21,49 +27,63 @@ export function createProjectEvents(descDir, {
   resolveSessionTitles = null,
   isPublicReview = false,
 } = {}) {
+  /** @type {Set<any>} */
   const clients = new Set();
+  /** @param {string} message */
   const broadcast = message => {
     for (const client of clients) {
       if (!client.write(message)) client.destroy();
     }
   };
 
+  /** @param {any} state */
   const presenceEvent = state => 'event: presence\ndata: ' + JSON.stringify(state) + '\n\n';
+  /** @param {any} state */
   const agentsEvent = state => 'event: agents\ndata: ' + JSON.stringify(state) + '\n\n';
+  /** @param {any} state */
   const previewsEvent = state => 'event: previews\ndata: ' + JSON.stringify(state) + '\n\n';
+  /** @param {any} state */
   const safeAreaEvent = state => 'event: safe-area-status\ndata: ' + JSON.stringify(state) + '\n\n';
+  /** @param {any} state */
   const changesEvent = state => 'event: changes\ndata: ' + JSON.stringify(state) + '\n\n';
+  /** @param {any} state */
   const layoutExternalEvent = state => 'event: layout-external-change\ndata: ' + JSON.stringify(state) + '\n\n';
+  /** @param {any} state */
   const askUserEvent = state => 'event: ask-user\ndata: ' + JSON.stringify(state) + '\n\n';
+  /** @param {any} state */
   const threadStreamEvent = state => 'event: thread-stream\ndata: ' + JSON.stringify(state) + '\n\n';
+  /** @param {any} state */
   const requirementBoardEvent = state => 'event: requirement-board\ndata: ' + JSON.stringify(state) + '\n\n';
 
-  const presence = createPresenceHub(state => broadcast(presenceEvent(state)));
-  const askUser = createAskUserHub({ broadcast: state => broadcast(askUserEvent(state)) });
+  const presence = createPresenceHub(/** @param {any} state */ state => broadcast(presenceEvent(state)));
+  const askUser = createAskUserHub(/** @type {any} */ ({ broadcast: /** @param {any} state */ state => broadcast(askUserEvent(state)) }));
+  /** @type {any} */
   let sessionsBridge = null;
   const agents = createAgentRegistry(
     () => broadcast(agentsEvent(sessionsBridge ? sessionsBridge.snapshot() : agents.snapshot())),
-    {
+    /** @type {any} */ ({
       expectedProjectId: projectId,
-      onRemove: id => (sessionsBridge ? sessionsBridge.handleAgentRemoved(id) : presence.removeIfPresent(id)),
-      onHeartbeat: ({ agentId, sessionId }) => sessionsBridge?.handleAgentHeartbeat?.(agentId, sessionId),
+      onRemove: /** @param {string} id */ id => (sessionsBridge ? sessionsBridge.handleAgentRemoved(id) : presence.removeIfPresent(id)),
+      onHeartbeat: /** @param {{ agentId: string, sessionId?: string }} payload */ ({ agentId, sessionId }) => sessionsBridge?.handleAgentHeartbeat?.(agentId, sessionId),
       resolveSessionTitle,
       resolveSessionTitles,
       hasActiveClients: () => clients.size > 0,
-    },
+    }),
   );
   const hasActiveAgent = () => (presence.snapshot()?.agents?.length ?? 0) > 0 || (agents.snapshot()?.agents?.length ?? 0) > 0;
   const layoutGuard = isPublicReview
     ? createDisabledLayoutGuard()
-    : createLayoutGuard({
+    : createLayoutGuard(/** @type {any} */ ({
         descDir,
         profileDir: layoutJournalDir ?? profileDir,
         extraProfileDirs: extraLayoutJournalDirs,
         hasActiveAgent,
-        onChange: state => broadcast(layoutExternalEvent(state)),
-      });
+        onChange: /** @param {any} state */ state => broadcast(layoutExternalEvent(state)),
+      }));
 
+  /** @type {any} */
   let stateEngine = null;
+  /** @param {any} info */
   const notifyChangesUpdated = info => {
     if (!stateEngine) return null;
     if (info && typeof info === 'object' && typeof info.doc === 'string') {
@@ -96,7 +116,7 @@ export function createProjectEvents(descDir, {
     layoutGuard,
     hasActiveClients: () => clients.size > 0,
     notifyChangesUpdated,
-    broadcastAgents: state => broadcast(agentsEvent(state)),
+    broadcastAgents: /** @param {any} state */ state => broadcast(agentsEvent(state)),
   });
 
   stateEngine = createProjectStateEngine({
@@ -105,6 +125,7 @@ export function createProjectEvents(descDir, {
     resolveProfileDir,
     writableDocs: writable,
     isPublicReview,
+    /** @param {any} event */
     onEvent(event) {
       if (event.doc === 'changes') {
         if (!isPublicReview) {
@@ -115,9 +136,9 @@ export function createProjectEvents(descDir, {
       if (event.doc === 'agentSessions') {
         if (!isPublicReview) {
           if (event.source === 'fs-watch') {
-            void sessionsBridge.reloadDoc()
-              .then(() => broadcast(agentsEvent(sessionsBridge.snapshot())))
-              .catch(() => {});
+            void disposeQuietly(
+              sessionsBridge.reloadDoc().then(() => broadcast(agentsEvent(sessionsBridge.snapshot()))),
+            );
           } else {
             broadcast(agentsEvent(sessionsBridge.snapshot()));
           }
@@ -126,12 +147,13 @@ export function createProjectEvents(descDir, {
       }
       broadcast('data: ' + JSON.stringify(event.ssePayload) + '\n\n');
       if (!isPublicReview && event.source === 'fs-watch' && clients.size > 0 && (event.doc === 'layout' || event.doc === 'canvas')) {
-        void layoutGuard.observe(event.etags.layout, event.etags.canvas).catch(() => {});
+        void disposeQuietly(layoutGuard.observe(event.etags.layout, event.etags.canvas));
       }
     },
   });
 
   const previews = createPreviewHub(state => broadcast(previewsEvent(state)));
+  /** @type {Set<string>} */
   const oversized = new Set();
   const oversizedSnapshot = () => ({ oversizedServices: [...oversized] });
 
@@ -150,15 +172,19 @@ export function createProjectEvents(descDir, {
       ]);
     },
     oversizedServices: () => [...oversized],
+    /** @param {any} payload */
     notifyMutation: payload => stateEngine.notifyMutation(payload),
     notifyChangesUpdated,
+    /** @param {number} sinceRev */
     getDeltaSince: sinceRev => stateEngine.getDeltaSince(sinceRev),
     getRev: () => stateEngine.getRev(),
+    /** @param {any} payload */
     emitThreadStream(payload) {
       if (!payload || typeof payload !== 'object' || isPublicReview) return;
       const { sessionId: _omit, ...pub } = payload;
       broadcast(threadStreamEvent(pub));
     },
+    /** @param {any} payload */
     emitRequirementBoard(payload) {
       if (!payload || typeof payload !== 'object') return;
       broadcast(requirementBoardEvent({
@@ -167,6 +193,7 @@ export function createProjectEvents(descDir, {
         ...(typeof payload.snapshotId === 'string' ? { snapshotId: payload.snapshotId } : {}),
       }));
     },
+    /** @param {string} serviceId */
     markOversized(serviceId) {
       if (!serviceId || oversized.has(serviceId)) return;
       oversized.add(serviceId);
@@ -177,6 +204,7 @@ export function createProjectEvents(descDir, {
       for (const client of clients) client.end();
       clients.clear();
     },
+    /** @param {any} response */
     connect(response) {
       response.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8' });
       response.write('data: ' + JSON.stringify(stateEngine.getSsePayload()) + '\n\n');
