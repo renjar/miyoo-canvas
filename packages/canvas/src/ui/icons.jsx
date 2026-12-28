@@ -14,7 +14,9 @@ import {
   SquareSquare, Star, Store, Sun, Tablet, Tags, Terminal, Ticket, Trash2, Tv, Type, Undo2, Upload, User, Users, Video, Wallet, Wifi, Workflow, Zap,
 } from 'lucide-react';
 import {
-  Check, ChevronDown, ChevronRight, Copy, Eye as EyeData, EyeOff, Menu, Monitor as MonitorData, Moon as MoonData,
+  Check, ChevronDown, ChevronRight, ChevronsLeft as ChevronsLeftData, ChevronsRight as ChevronsRightData,
+  Copy, Eye as EyeData, EyeOff, Maximize2 as Maximize2Data, Menu, Minimize2 as Minimize2Data,
+  Monitor as MonitorData, Moon as MoonData, Pencil as PencilData,
   Pin as PinData, PinOff as PinOffData, RectangleHorizontal as RectangleHorizontalData,
   RectangleVertical as RectangleVerticalData, Sun as SunData, X,
 } from 'lucide';
@@ -45,7 +47,9 @@ export const canvasUiTheme = {
 };
 
 const morphIcons = {
-  Check, ChevronDown, ChevronRight, Copy, Eye: EyeData, EyeOff, Menu, Monitor: MonitorData, Moon: MoonData,
+  Check, ChevronDown, ChevronRight, ChevronsLeft: ChevronsLeftData, ChevronsRight: ChevronsRightData,
+  Copy, Eye: EyeData, EyeOff, Maximize2: Maximize2Data, Menu, Minimize2: Minimize2Data,
+  Monitor: MonitorData, Moon: MoonData, Pencil: PencilData,
   Pin: PinData, PinOff: PinOffData, RectangleHorizontal: RectangleHorizontalData,
   RectangleVertical: RectangleVerticalData, Sun: SunData, X,
 };
@@ -186,10 +190,10 @@ function AnimatedGlyph({ name, size }) {
   useLayoutEffect(() => {
     if (previous.current === target) return;
     previous.current = target;
-    morph.current.morphTo(target);
+    morph.current?.morphTo?.(target);
     setAnimating(true);
     const timer = setTimeout(() => {
-      morph.current.set(target);
+      morph.current?.set?.(target);
       setAnimating(false);
     }, 320);
     return () => clearTimeout(timer);

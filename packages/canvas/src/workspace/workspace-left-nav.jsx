@@ -10,7 +10,7 @@ import {
   SideNavSection,
   Tooltip,
 } from '../ui/controls';
-import { Glyph } from '../ui/icons';
+import { Glyph, MorphGlyph } from '../ui/icons';
 import { PanelShell } from '../ui';
 import { useEscapeDismiss } from '../ui/use-overlay-dismiss';
 import { LeftTopSlot } from './workspace-slots';
@@ -386,7 +386,7 @@ export function WorkspaceLeftNav({
             label={collapseLabel}
             size="sm"
           >
-            <Glyph name={collapsed ? 'ChevronsRight' : 'ChevronsLeft'} />
+            <MorphGlyph kind="sidebar-collapse" name={collapsed ? 'ChevronsRight' : 'ChevronsLeft'} />
           </SideNavCollapseButton>
         </Tooltip>
       </div>

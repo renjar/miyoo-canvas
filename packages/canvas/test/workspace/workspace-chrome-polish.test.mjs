@@ -20,6 +20,31 @@ test('[业务] 右栏全屏隐藏态下 .canvas-scene-slot[inert] 不得将画�
   );
 });
 
+test('[业务] 左栏遵循 Astryx SideNav 原生 railMotion（motion.css 无左栏宽度过渡）且整列图标锁死中轴线', () => {
+  const motionCssPath = path.resolve(import.meta.dirname, '../../src/ui/motion/motion.css');
+  const motionCss = fs.readFileSync(motionCssPath, 'utf8');
+  assert.doesNotMatch(motionCss, /\.workspace-left-shell\s*\{[^}]*transition\s*:/);
+  assert.doesNotMatch(motionCss, /\.workspace-left-header-title\s*\{[^}]*transition\s*:/);
+  assert.match(motionCss, /\.workspace-right-pane\s*\{[^}]*transition\s*:/);
+
+  const workspaceCssPath = path.resolve(import.meta.dirname, '../../src/workspace.css');
+  const workspaceCss = fs.readFileSync(workspaceCssPath, 'utf8');
+  assert.match(
+    workspaceCss,
+    /\.workspace-left-project-anchor\s*\{[^}]*inline-size:\s*24px;[^}]*block-size:\s*24px;[^}]*margin-inline-start:\s*4px;/,
+  );
+  assert.match(workspaceCss, /\.workspace-left-top-slot\s*\{[^}]*inline-size\s*:\s*100%/);
+  assert.match(workspaceCss, /\.workspace-rail-scene-region\s*\{[^}]*inline-size\s*:\s*100%/);
+  assert.match(
+    workspaceCss,
+    /\.workspace-left-footer-collapse\s*\{[^}]*inline-size\s*:\s*calc\(48px \* var\(--ui-font-scale, 1\) - 2 \* var\(--spacing-2, 8px\)\)/,
+  );
+
+  const reqBoardCssPath = path.resolve(import.meta.dirname, '../../src/ui/requirement-board.css');
+  const reqBoardCss = fs.readFileSync(reqBoardCssPath, 'utf8');
+  assert.match(reqBoardCss, /\.req-board-entry-wrap--rail\s*\{[^}]*inline-size\s*:\s*100%[^}]*justify-content\s*:\s*center/);
+});
+
 test('[业务] 工作台左右侧边栏渲染 ChevronsLeft/ChevronsRight 极简图标，恢复按钮挂载 .ui-glass 且左栏展开收起复用同一头像节点', async () => {
   const { icons } = await loadBundledModule('src/ui/icons.jsx', { shimReactDom: true, jsx: 'automatic' });
   const { WorkspaceLeftNav } = await loadBundledModule('src/workspace/workspace-left-nav.jsx', { shimReactDom: true, jsx: 'automatic' });
@@ -43,15 +68,15 @@ test('[业务] 工作台左右侧边栏渲染 ChevronsLeft/ChevronsRight 极简�
     projectIcon: { kind: 'url', url: 'https://example.com/logo.png', source: 'orca' },
     collapsed: true,
   }));
-  assert.match(leftExpanded, /lucide-chevrons-left/);
-  assert.match(leftCollapsed, /lucide-chevrons-right/);
+  assert.match(leftExpanded, /class="ui-morph-glyph"[^>]*data-morph="sidebar-collapse"[\s\S]*?lucide-chevrons-left[\s\S]*?data-glyph="ChevronsLeft"/);
+  assert.match(leftCollapsed, /class="ui-morph-glyph"[^>]*data-morph="sidebar-collapse"[\s\S]*?lucide-chevrons-right[\s\S]*?data-glyph="ChevronsRight"/);
   assert.doesNotMatch(leftExpanded, /lucide-panel-left/);
   assert.doesNotMatch(leftCollapsed, /lucide-panel-left/);
   assert.match(leftExpanded, /data-testid="left-nav-project-icon"/);
   assert.match(leftCollapsed, /data-testid="left-nav-project-icon"/);
   assert.doesNotMatch(leftCollapsed, /workspace-left-header--rail/);
 
-  // 3) 右侧栏展开态：顶栏收起按钮使用 ChevronsRight
+  // 3) 右侧栏展开态：顶栏收起按钮使用 ChevronsRight，铺满按钮接入 MorphGlyph
   const rightHtml = renderToStaticMarkup(React.createElement(WorkspaceRightPane, {
     tabs: [{ id: 'tab-1', kind: 'inspector', title: '属性' }],
     activeTabId: 'tab-1',
@@ -60,7 +85,7 @@ test('[业务] 工作台左右侧边栏渲染 ChevronsLeft/ChevronsRight 极简�
   }));
   assert.match(rightHtml, /data-testid="right-pane-collapse-btn"[\s\S]*?lucide-chevrons-right/);
   assert.doesNotMatch(rightHtml, /lucide-panel-right-close/);
-  assert.match(rightHtml, /data-testid="right-pane-fullscreen-btn"[\s\S]*?lucide-maximize-2/);
+  assert.match(rightHtml, /data-testid="right-pane-fullscreen-btn"[\s\S]*?class="ui-morph-glyph"[^>]*data-morph="pane-fullscreen"[\s\S]*?lucide-maximize-2[\s\S]*?data-glyph="Maximize2"/);
 
   const rightFullscreenHtml = renderToStaticMarkup(React.createElement(WorkspaceRightPane, {
     tabs: [{ id: 'tab-1', kind: 'inspector', title: '属性' }],
@@ -68,7 +93,7 @@ test('[业务] 工作台左右侧边栏渲染 ChevronsLeft/ChevronsRight 极简�
     fullscreen: true,
     onToggleFullscreen: () => {},
   }));
-  assert.match(rightFullscreenHtml, /data-testid="right-pane-fullscreen-btn"[\s\S]*?lucide-minimize-2/);
+  assert.match(rightFullscreenHtml, /data-testid="right-pane-fullscreen-btn"[\s\S]*?class="ui-morph-glyph"[^>]*data-morph="pane-fullscreen"[\s\S]*?lucide-minimize-2[\s\S]*?data-glyph="Minimize2"/);
   assert.doesNotMatch(rightFullscreenHtml, /lucide-panel-right/);
 
   // 4) 右侧收起后右上角恢复入口挂载 .ui-glass 并使用 ChevronsLeft
