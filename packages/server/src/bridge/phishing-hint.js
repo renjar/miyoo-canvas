@@ -1,3 +1,6 @@
+// @ts-check
+
+/** @type {Record<string, Readonly<{ mode: string, persistentBanner: boolean, bannerText: string, passwordFocusText: string }>>} */
 const PHISHING_COPY = Object.freeze({
   'scenario-only': Object.freeze({
     mode: 'scenario-only',
@@ -21,6 +24,7 @@ const PHISHING_COPY = Object.freeze({
 
 /**
  * 按公网代理 credentialMode 返回防钓鱼轻提示文案；本机模式或未知模式返回 null。
+ * @param {unknown} mode
  */
 export function getPhishingHintCopy(mode) {
   if (typeof mode !== 'string' || !Object.prototype.hasOwnProperty.call(PHISHING_COPY, mode)) {
@@ -29,6 +33,7 @@ export function getPhishingHintCopy(mode) {
   return PHISHING_COPY[mode];
 }
 
+/** @param {any} target */
 function isPasswordInput(target) {
   if (!target || typeof target !== 'object') return false;
   const tag = String(target.tagName ?? target.localName ?? '').toLowerCase();
@@ -37,6 +42,10 @@ function isPasswordInput(target) {
   return type === 'password';
 }
 
+/**
+ * @param {any} el
+ * @param {Record<string, string>} styles
+ */
 function applyStyles(el, styles) {
   if (!el?.style) return;
   for (const [key, value] of Object.entries(styles)) {
@@ -45,6 +54,10 @@ function applyStyles(el, styles) {
   }
 }
 
+/**
+ * @param {Document} doc
+ * @param {{ attrName: string, role: string, live: string | null, text: string, styles: Record<string, string> }} opts
+ */
 function createOverlayNode(doc, { attrName, role, live, text, styles }) {
   const el = doc.createElement('div');
   el.setAttribute('data-miyoo-overlay', 'phishing-hint');
@@ -56,6 +69,7 @@ function createOverlayNode(doc, { attrName, role, live, text, styles }) {
   return el;
 }
 
+/** @type {Record<string, string>} */
 const BANNER_STYLES = {
   position: 'fixed',
   top: '0',
@@ -74,6 +88,7 @@ const BANNER_STYLES = {
   'box-sizing': 'border-box',
 };
 
+/** @type {Record<string, string>} */
 const TOAST_STYLES = {
   position: 'fixed',
   top: '10px',
@@ -98,6 +113,8 @@ const TOAST_STYLES = {
  * - visitor-login：顶部常驻轻提示条；
  * - 全部公网代理模式：检测到 <input type="password"> 聚焦时显示轻提示；
  * - 本机模式（mode 为空/非法）：完全不安装任何节点或监听器。
+ * @param {Document | null | undefined} doc
+ * @param {unknown} mode
  */
 export function installPhishingHint(doc, mode) {
   const copy = getPhishingHintCopy(mode);
@@ -110,7 +127,9 @@ export function installPhishingHint(doc, mode) {
   }
   root.setAttribute?.('data-miyoo-phishing-hint', copy.mode);
 
+  /** @type {HTMLDivElement | null} */
   let bannerEl = null;
+  /** @type {HTMLDivElement | null} */
   let toastEl = null;
   let destroyed = false;
 
@@ -153,9 +172,11 @@ export function installPhishingHint(doc, mode) {
     }
   };
 
+  /** @param {Event} event */
   const onFocusIn = event => {
     if (isPasswordInput(event?.target)) showToast();
   };
+  /** @param {Event} event */
   const onFocusOut = event => {
     if (isPasswordInput(event?.target)) hideToast();
   };

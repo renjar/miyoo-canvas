@@ -299,8 +299,8 @@ test('Issue #93: computeElementSpacing 计算分离、交叉轴错位、包含�
 });
 
 test('Issue #93: 编辑态选中元素后 setCanvasHover 触发重绘并在移出时清除间距标尺', async () => {
-  const { installSelectionModule } = await import('../src/bridge/selection.js');
-  const { installMeasureModule } = await import('../src/bridge/measure.js');
+  const { createSelectionModule } = await import('../src/bridge/selection.js');
+  const { createMeasureModule } = await import('../src/bridge/measure.js');
 
   const attrs = () => {
     const map = new Map();
@@ -400,18 +400,25 @@ test('Issue #93: 编辑态选中元素后 setCanvasHover 触发重绘并在移�
       scheduleAnchors: () => {},
       cleanURL: () => '/',
     };
-    installMeasureModule(ctx);
-    installSelectionModule(ctx);
+    const measureMod = createMeasureModule(ctx, ctx, { visible: ctx.visible, find: () => null });
+    const selectionMod = createSelectionModule(ctx, ctx, {
+      renderMeasurement: () => measureMod.renderMeasurement(),
+      scheduleAnchors: ctx.scheduleAnchors,
+      clearSharedOutlines: () => {},
+      getNestedFrames: () => new Map(),
+      nestedPost: () => {},
+      signal: () => {},
+    });
 
-    ctx.renderMeasurement();
+    measureMod.renderMeasurement();
     assert.equal(measurement.querySelectorAll('[data-spacing-axis]').length, 0);
 
-    ctx.setCanvasHover(elB);
+    selectionMod.setCanvasHover(elB);
     assert.equal(measurement.querySelectorAll('[data-spacing-axis]').length, 1);
     const labels = measurement.querySelectorAll('.measure-label').map(n => [n.className, n.textContent]);
     assert.deepEqual(labels, [['measure-label size', '100 Hug × 40 Hug'], ['measure-label spacing', '16']]);
 
-    ctx.setCanvasHover(null);
+    selectionMod.setCanvasHover(null);
     assert.equal(measurement.querySelectorAll('[data-spacing-axis]').length, 0);
     assert.deepEqual(measurement.querySelectorAll('.measure-label').map(n => n.className), ['measure-label size']);
   } finally {

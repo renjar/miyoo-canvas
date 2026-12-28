@@ -1,3 +1,4 @@
+// @ts-check
 const MIN_PROBE_SAFE_TOP = 16;
 const COLLISION_DEBOUNCE_MS = 180;
 const COLLISION_TOP_MARGIN = 6;
@@ -16,6 +17,7 @@ const SKIP_TAGS = new Set([
 const MEDIA_TAGS = new Set(['img', 'video', 'canvas', 'picture', 'source']);
 const INTERACTIVE_TAGS = new Set(['a', 'button', 'input', 'select', 'textarea']);
 
+/** @param {CSSStyleDeclaration | null | undefined} cs */
 function isHiddenByStyle(cs) {
   if (!cs) return false;
   if (cs.display === 'none' || cs.visibility === 'hidden') return true;
@@ -26,6 +28,10 @@ function isHiddenByStyle(cs) {
   return false;
 }
 
+/**
+ * @param {any} el
+ * @param {(el: Element) => CSSStyleDeclaration | null} getStyle
+ */
 function isAncestorClickable(el, getStyle) {
   let node = el;
   for (let depth = 0; node && depth < 3; depth += 1) {
@@ -50,6 +56,9 @@ function isAncestorClickable(el, getStyle) {
 /**
  * 探测视口顶部安全区撞击带（0..max(12, safeTop - 6)）内是否存在可见文字或交互控件撞栏。
  * 纯背景色、背景图、全幅 hero 媒体以及已按 env(safe-area-inset-top) 避让的导航栏均不误报。
+ * @param {Document | null | undefined} doc
+ * @param {Window | null | undefined} win
+ * @param {{ safeTop?: number, overlaySelector?: string }} [options]
  */
 export function detectTopBarCollision(doc, win, { safeTop = 0, overlaySelector = '' } = {}) {
   if (!doc || !win || !(Number.isFinite(safeTop) && safeTop >= MIN_PROBE_SAFE_TOP)) return false;
@@ -57,10 +66,16 @@ export function detectTopBarCollision(doc, win, { safeTop = 0, overlaySelector =
   if (!root) return false;
   const vw = Number.isFinite(win.innerWidth) && win.innerWidth > 0 ? win.innerWidth : 0;
   const zoneBottom = Math.max(MIN_ZONE_BOTTOM, safeTop - COLLISION_TOP_MARGIN);
+  /** @type {(el: Element) => CSSStyleDeclaration | null} */
   const getStyle = typeof win.getComputedStyle === 'function'
     ? el => win.getComputedStyle(el)
     : (typeof getComputedStyle === 'function' ? el => getComputedStyle(el) : () => null);
 
+  /**
+   * @param {DOMRect | DOMRectReadOnly | null | undefined} rect
+   * @param {number} [minW]
+   * @param {number} [minH]
+   */
   function rectHitsZone(rect, minW = 0, minH = 0) {
     if (!rect) return false;
     if (!(rect.width >= minW && rect.height >= minH)) return false;
@@ -69,9 +84,10 @@ export function detectTopBarCollision(doc, win, { safeTop = 0, overlaySelector =
     return true;
   }
 
+  /** @param {Node} textNode */
   function hasVisibleTextHit(textNode) {
     if (!textNode.nodeValue || !textNode.nodeValue.trim()) return false;
-    if (typeof doc.createRange !== 'function') return false;
+    if (!doc || typeof doc.createRange !== 'function') return false;
     let rects;
     try {
       const range = doc.createRange();
@@ -87,6 +103,7 @@ export function detectTopBarCollision(doc, win, { safeTop = 0, overlaySelector =
     return false;
   }
 
+  /** @param {any} node @returns {boolean} */
   function walk(node) {
     if (!node) return false;
     if (node.nodeType === 3) return hasVisibleTextHit(node);
@@ -160,18 +177,35 @@ function readRouteKey() {
  * - 仅在 !isPc、cover 模式且顶部安全区 >= 16px 时运行探测；
  * - 同一 routeKey 一旦命中撞栏即锁定 topCollision = true，避免切入 inset 后震荡回弹；
  * - SPA 路由变更（hashchange / popstate / pushState）后自动重置并重新探测。
+ * @param {{
+ *   isPc: boolean,
+ *   safeAreaMode?: 'inset' | 'cover' | undefined,
+ *   currentSafeArea?: { top: number, right: number, bottom: number, left: number },
+ *   miyooOverlaySelector?: string,
+ *   later?: (fn: () => void, ms: number) => any,
+ *   unlater?: (id: any) => void,
+ *   onTopCollisionChange?: (payload: { topCollision: boolean, routeKey: string }) => void,
+ * }} ctx
+ * @param {{ raf?: (fn: () => void) => any, cancelRaf?: (id: any) => void, debounceMs?: number }} [options]
  */
 export function createSafeAreaProbe(ctx, options = {}) {
+  /** @type {(fn: () => void, ms: number) => any} */
   const later = ctx.later ?? (typeof setTimeout === 'function' ? (fn, ms) => setTimeout(fn, ms) : () => 0);
+  /** @type {(id: any) => void} */
   const unlater = ctx.unlater ?? (typeof clearTimeout === 'function' ? id => clearTimeout(id) : () => {});
+  /** @type {(fn: () => void) => any} */
   const raf = options.raf ?? (typeof requestAnimationFrame === 'function' ? fn => requestAnimationFrame(fn) : fn => fn());
+  /** @type {(id: any) => void} */
   const cancelRaf = options.cancelRaf ?? (typeof cancelAnimationFrame === 'function' ? id => cancelAnimationFrame(id) : () => {});
-  const debounceMs = Number.isFinite(options.debounceMs) ? options.debounceMs : COLLISION_DEBOUNCE_MS;
+  const debounceMs = typeof options.debounceMs === 'number' && Number.isFinite(options.debounceMs) ? options.debounceMs : COLLISION_DEBOUNCE_MS;
 
   let currentRouteKey = readRouteKey();
   let topCollision = false;
+  /** @type {string | null} */
   let collisionRouteKey = null;
+  /** @type {any} */
   let timer = 0;
+  /** @type {any} */
   let rafId = 0;
 
   function canProbeNow() {
@@ -201,7 +235,7 @@ export function createSafeAreaProbe(ctx, options = {}) {
     const doc = typeof document === 'undefined' ? null : document;
     const win = typeof window === 'undefined' ? null : window;
     const hit = detectTopBarCollision(doc, win, {
-      safeTop: ctx.currentSafeArea.top,
+      safeTop: ctx.currentSafeArea?.top ?? 0,
       overlaySelector: ctx.miyooOverlaySelector,
     });
     if (hit) {

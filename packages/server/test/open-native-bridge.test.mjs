@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { BRIDGE_PAGE_TYPES } from '@miyoo/schema/bridge-messages';
-import { installContainerModule } from '../src/bridge/container.js';
+import { createContainerModule } from '../src/bridge/container.js';
 import {
   appendQueryParamsToScheme,
   quoteForRemoteShell,
@@ -69,7 +69,7 @@ function setupBridgeEnv(containerConfig) {
     appendRawParam: (search, key, val) => `${search ? `${search}&` : '?'}${encodeURIComponent(key)}=${encodeURIComponent(val)}`,
     signal: (type, payload) => signals.push({ type, payload }),
   };
-  installContainerModule(ctx);
+  createContainerModule(ctx, ctx, { signal: ctx.signal });
 
   return {
     winObj,

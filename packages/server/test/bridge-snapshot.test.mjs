@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 import { BRIDGE_PAGE_TYPES } from '@miyoo/schema/bridge-messages';
-import { installMessagingModule } from '../src/bridge/messaging.js';
+import { createMessagingModule } from '../src/bridge/messaging.js';
 import {
   extractCssUrls,
-  installSnapshotModule,
+  createSnapshotModule,
   isMiyooMutation,
   isSafeImageDataUrl,
   replaceCssUrls,
@@ -118,12 +118,12 @@ test('[业务] markSnapshotDirty 节流上报并保留高优先级原因（route
     },
     signal: (type, detail) => signals.push({ type, detail }),
   };
-  installSnapshotModule(ctx);
+  const snap = createSnapshotModule(ctx, ctx, { signal: ctx.signal });
 
-  ctx.markSnapshotDirty('dom');
-  ctx.markSnapshotDirty('dom');
-  ctx.markSnapshotDirty('auth');
-  ctx.markSnapshotDirty('dom');
+  snap.markSnapshotDirty('dom');
+  snap.markSnapshotDirty('dom');
+  snap.markSnapshotDirty('auth');
+  snap.markSnapshotDirty('dom');
   assert.equal(timers.length, 1, '同窗口内多次变更合并为一次节流上报');
   assert.equal(signals.length, 0);
 
@@ -136,7 +136,7 @@ test('[业务] markSnapshotDirty 节流上报并保留高优先级原因（route
 
   // 未绑定或沙箱态不上报
   ctx.binding = undefined;
-  ctx.markSnapshotDirty('dom');
+  snap.markSnapshotDirty('dom');
   assert.equal(timers.length, 1);
 });
 
@@ -177,9 +177,9 @@ test('[业务] markSnapshotDirty 支持 safe-area 高优先级原因', () => {
     },
     signal: (type, detail) => signals.push({ type, detail }),
   };
-  installSnapshotModule(ctx);
-  ctx.markSnapshotDirty('safe-area');
-  ctx.markSnapshotDirty('dom');
+  const snap = createSnapshotModule(ctx, ctx, { signal: ctx.signal });
+  snap.markSnapshotDirty('safe-area');
+  snap.markSnapshotDirty('dom');
   timers[0].fn();
   assert.equal(signals.length, 1);
   assert.equal(signals[0].detail.reason, 'safe-area');
@@ -220,21 +220,12 @@ test('[业务] INIT 携带 initialSafeArea 时先同步应用安全区再改写 
   globalThis.requestAnimationFrame = fn => { rafQueue.push(fn); return rafQueue.length; };
   try {
     const ctx = {
-      canvasOrigin: 'http://canvas.local',
-      sandboxed: false,
-      isPc: false,
-      rewriteEnabled: true,
-      cleanURL: () => '/home',
-      mountSurface: () => {},
-      startNested: () => {},
-      publishNavigationState: () => {},
-      flushNativeCalls: () => {},
-      scheduleStatusSample: () => {},
-      hasStyleEntries: () => false,
-      applyContainerSafeAreaUpdate: payload => events.push(['safeArea', payload.safeArea.top]),
-      rewriteDomCssNode: () => events.push(['rewriteCss']),
+      canvasOrigin: 'http://canvas.local', sandboxed: false, isPc: false, rewriteEnabled: true, cleanURL: () => '/home',
     };
-    installMessagingModule(ctx);
+    createMessagingModule(ctx, ctx, {
+      container: { flushNativeCalls: () => {}, scheduleStatusSample: () => {}, applyContainerSafeAreaUpdate: payload => events.push(['safeArea', payload.safeArea.top]), rewriteDomCssNode: () => events.push(['rewriteCss']) },
+      styles: { hasStyleEntries: () => false }, nested: { startNested: () => {} }, selection: { mountSurface: () => {} }, navigation: { publishNavigationState: () => {} },
+    });
     const onMessage = listeners.get('message');
     await onMessage({
       source: parentWin,
@@ -265,7 +256,7 @@ test('[业务] INIT 携带 initialSafeArea 时先同步应用安全区再改写 
 });
 
 test('[代理] 无 INIT 的快照/沙箱页面启动即改写既有与动态插入 style 的 env(safe-area-inset-*)，且收到 INIT 不重复挂 observer（#209）', async () => {
-  const { installContainerModule } = await import('../src/bridge/container.js');
+  const { createContainerModule } = await import('../src/bridge/container.js');
   const savedWindow = globalThis.window;
   const savedDoc = globalThis.document;
   const savedLoc = globalThis.location;
@@ -352,8 +343,12 @@ test('[代理] 无 INIT 的快照/沙箱页面启动即改写既有与动态插�
       scheduleStatusSample: () => {},
       hasStyleEntries: () => false,
     };
-    installContainerModule(ctx);
-    installMessagingModule(ctx);
+    const containerMod = createContainerModule(ctx, ctx);
+    createMessagingModule(ctx, ctx, {
+      container: containerMod, styles: { hasStyleEntries: ctx.hasStyleEntries },
+      nested: { startNested: ctx.startNested }, selection: { mountSurface: ctx.mountSurface },
+      navigation: { publishNavigationState: ctx.publishNavigationState },
+    });
 
     assert.match(existingStyle.textContent, /var\(--miyoo-safe-top/);
     assert.equal(observers.length, 1, '启动阶段即应挂载 1 个 CSS 改写监听');
@@ -604,8 +599,8 @@ test('[业务] snapshot：首屏冻结 → 剔除屏外图与背景并还原可�
 
   try {
     const ctx = { canvasOrigin: 'http://canvas.local', boardTheme: 'light', miyooOverlaySelector: '[data-miyoo-overlay]', later: () => 0 };
-    installSnapshotModule(ctx);
-    const frozen = await ctx.captureSnapshot({ scale: 2 });
+    const snap = createSnapshotModule(ctx, ctx);
+    const frozen = await snap.captureSnapshot({ scale: 2 });
     assert.equal(frozen.outW, 780);
     assert.equal(frozen.outH, 1688);
     assert.match(frozen.svgXml, /^<svg width="390" height="844" viewBox="0 0 390 844">/);
@@ -665,8 +660,8 @@ test('[业务] snapshot：视口内未完成慢图计入 pendingImages，破图�
 
   try {
     const ctx = { canvasOrigin: 'http://canvas.local', boardTheme: 'light', miyooOverlaySelector: '[data-miyoo-overlay]', later: () => 0 };
-    installSnapshotModule(ctx);
-    const frozen = await ctx.captureSnapshot({ scale: 1 });
+    const snap = createSnapshotModule(ctx, ctx);
+    const frozen = await snap.captureSnapshot({ scale: 1 });
     assert.equal(frozen.quality.droppedImages, 1);
     assert.equal(frozen.quality.pendingImages, 1);
   } finally {
@@ -704,8 +699,8 @@ test('[业务] snapshot：冻结输出注入动画终态静止样式且不改动
 
   try {
     const ctx = { canvasOrigin: 'http://miyoo.localhost:47631', boardTheme: 'dark', miyooOverlaySelector: '[data-miyoo-overlay]', later: () => 0 };
-    installSnapshotModule(ctx);
-    const frozen = await ctx.captureSnapshot({ scale: 1 });
+    const snap = createSnapshotModule(ctx, ctx);
+    const frozen = await snap.captureSnapshot({ scale: 1 });
     const expectedFreeze = '<style data-miyoo-snapshot-freeze="">*,*::before,*::after{animation-delay:-9999s !important;animation-duration:0.0001s !important;animation-iteration-count:1 !important;animation-play-state:paused !important;transition:none !important}</style>';
     assert.ok(frozen.svgXml.includes(expectedFreeze), '冻结 SVG 末尾应注入动画终态静止样式');
     assert.ok(
