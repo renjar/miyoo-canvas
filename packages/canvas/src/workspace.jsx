@@ -576,7 +576,9 @@ function Workspace({
   reqBoardWs.bindContext({
     layout, model, entries, current, chooseScene, locateBoard, agents: mergedAgents,
     targetAgent: companion.selectedBot ?? companion.sceneBoundAgent ?? inspectorTargetAgent ?? commentTargetAgent,
-    selectedBot: companion.selectedBot, launchState: agentLaunch, onSelectBot: companion.handleSelectBot,
+    selectedBot: companion.selectedBot, launchState: agentLaunch,
+    voice, promptVoiceResult: companion.promptVoiceResult,
+    onSelectBot: companion.handleSelectBot,
     onSelectSession: agent => companion.handleSelectSession(agent, null), onSubmitPrompt: companion.handleSubmitPrompt,
     onConfirmLaunch: agentLaunch?.launchSession ? async cfg => { const res = await agentLaunch.launchSession({ ...cfg, boardId: null, groupId: current?.id && !String(current.id).startsWith(':') ? current.id : null, groupTitle: current?.title ?? null }); if (res?.ok) handleLaunchedSession?.(res, null); return res; } : null,
   });

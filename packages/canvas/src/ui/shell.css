@@ -1905,10 +1905,19 @@ html[data-input-modality="keyboard"] .workspace-status-voice:focus-visible {
 .workspace-fullscreen-restore {
   transition: opacity var(--motion-fast) var(--ease-out);
 }
-.workspace-fullscreen-restore-btn,
-.workspace-right-restore-btn {
+.ui-icon-button.workspace-right-restore-btn.ui-glass,
+.ui-icon-button.workspace-right-restore-btn.ui-glass[data-variant="ghost"],
+.workspace-fullscreen-restore-btn.ui-glass {
   border-radius: var(--rounded-md);
-  background: var(--glass-surface);
+  background-color: var(--glass-surface);
+  -webkit-backdrop-filter: var(--glass-filter);
+  backdrop-filter: var(--glass-filter);
+  border: 1px solid var(--edge-weak);
+  box-shadow: var(--elevation-float);
+}
+.ui-icon-button.workspace-right-restore-btn.ui-glass[data-variant="ghost"]:not(:disabled, [aria-disabled="true"]):hover,
+.workspace-fullscreen-restore-btn.ui-glass:not(:disabled, [aria-disabled="true"]):hover {
+  background-color: color-mix(in srgb, var(--glass-surface) 88%, var(--fill-hover));
   box-shadow: var(--elevation-float);
 }
 .workspace-right-tab-close {

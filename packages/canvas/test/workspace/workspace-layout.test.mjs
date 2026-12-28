@@ -210,7 +210,7 @@ test('[业务] WorkspaceRightPane 渲染 TabList、末尾 + 号、收起/全屏�
   assert.match(html, /CHANGES_BODY/);
   assert.match(html, /data-testid="right-tabpanel-changes"[^>]*hidden/);
 
-  // 暂收态：整栏保持挂载（带 hidden 与 data-collapsed="true"），不卸载内部标签内容
+  // 暂收态：整栏保持挂载（带 data-collapsed="true"、aria-hidden="true" 与 inert），不卸载内部标签内容
   const collapsedHtml = renderToStaticMarkup(React.createElement(WorkspaceRightPane, {
     tabs: [{ id: 'browser-1', kind: 'browser', title: '飞书文档' }],
     activeTabId: 'browser-1',
@@ -220,7 +220,8 @@ test('[业务] WorkspaceRightPane 渲染 TabList、末尾 + 号、收起/全屏�
     registry,
     onToggleCollapsed: () => {},
   }));
-  assert.match(collapsedHtml, /data-collapsed="true"[^>]*data-testid="workspace-right-pane"[^>]*hidden/);
+  assert.match(collapsedHtml, /data-collapsed="true"[^>]*data-testid="workspace-right-pane"[^>]*aria-hidden="true"/);
+  assert.equal(/\shidden(?:=|(?:\s|>))/.test(collapsedHtml.match(/<aside[^>]*workspace-right-pane[^>]*>/)?.[0] ?? ''), false);
   assert.match(collapsedHtml, /BROWSER_BODY/);
 });
 

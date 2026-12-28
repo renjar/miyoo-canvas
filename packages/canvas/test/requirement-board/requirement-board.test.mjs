@@ -250,12 +250,17 @@ test('requirement-board ui: 概览、数据看板、埋点与空态/有数状态
     loading: false,
     isPublicReview: false,
     canCollaborateAgent: true,
-    onManualCreate: () => {},
+    voice: { availability: { visible: true }, state: { phase: 'idle', targetKind: null } },
   }));
   assert.ok(emptyPaneHtml.includes('data-testid="req-board-empty"'));
+  assert.ok(emptyPaneHtml.includes('data-testid="req-empty-illustration"'));
+  assert.ok(emptyPaneHtml.includes('empty-canvas-chat-composer ui-glass'));
+  assert.ok(emptyPaneHtml.includes('data-testid="companion-voice-trigger"'));
   assert.ok(emptyPaneHtml.includes('从项目需求文档生成需求概览'));
   assert.ok(emptyPaneHtml.includes('拉取迭代基线与数据对比'));
-  assert.ok(emptyPaneHtml.includes('手动新建概览'));
+  assert.equal(emptyPaneHtml.includes('req-empty-manual-create'), false);
+  assert.equal(emptyPaneHtml.includes('手动新建概览'), false);
+  assert.equal(emptyPaneHtml.includes('req-board-ai-glow'), false);
 
   const def = createRequirementBoardPaneDefinition({ renderPane: () => null });
   assert.equal(def.kind, 'requirement-board');
@@ -386,9 +391,28 @@ test('requirement-board empty: 点击快捷芯片真实调用 onSubmitPrompt、�
           contents: 'export function Glyph() { return null; }',
           loader: 'js',
         }));
+        plugin.onResolve({ filter: /ui\/miyoo-status-ring$/ }, () => ({ path: 'mock-ring', namespace: 'mock-ring' }));
+        plugin.onLoad({ filter: /.*/, namespace: 'mock-ring' }, () => ({
+          contents: 'export function MiyooStatusRing(props) { return { type: "MiyooStatusRing", props }; }',
+          loader: 'js',
+        }));
+        plugin.onResolve({ filter: /ui\/motion$/ }, () => ({ path: 'mock-motion', namespace: 'mock-motion' }));
+        plugin.onLoad({ filter: /.*/, namespace: 'mock-motion' }, () => ({
+          contents: `
+            export const MOTION_DURATION = { fast: 0.12, base: 0.18, slow: 0.28, exit: 0.12, reduced: 0.06 };
+            export const MOTION_EASE = { out: [0.2, 0.8, 0.2, 1], in: [0.4, 0, 1, 1], inOut: [0.4, 0, 0.2, 1] };
+            export function useReducedMotion() { return false; }
+            export function AnimatePresence({ children }) { return { type: 'AnimatePresence', props: { children } }; }
+            export const motion = { div: 'div' };
+          `,
+          loader: 'js',
+        }));
         plugin.onResolve({ filter: /companion-stream-store\.mjs$/ }, () => ({ path: 'mock-store', namespace: 'mock-store' }));
         plugin.onLoad({ filter: /.*/, namespace: 'mock-store' }, () => ({
-          contents: 'export const companionStreamStore = { getSnapshot: () => ({}), subscribe: () => () => {} };',
+          contents: `
+            export const companionStreamStore = { getSnapshot: () => ({}), subscribe: () => () => {} };
+            export function useCompanionStreamStore(sel) { return sel({ capabilities: { skills: [], mcps: [], slashCandidates: null } }); }
+          `,
           loader: 'js',
         }));
       },
@@ -398,12 +422,13 @@ test('requirement-board empty: 点击快捷芯片真实调用 onSubmitPrompt、�
   const dataUrl = `data:text/javascript;base64,${Buffer.from(built.outputFiles[0].text).toString('base64')}`;
   const { RequirementBoardEmpty } = await import(dataUrl);
 
-  // 场景 1：有目标 Agent 时点击「从项目需求文档生成需求概览」真实调用 onSubmitPrompt 一次，且触发通知与已发送提示
+  // 场景 1：有目标 Agent 时点击「从项目需求文档生成需求概览」进入生成态，点击「返回输入」可退回空态
   {
     const h = createHookHarness();
     globalThis[fakeKey] = h.api;
     const calls = [];
     const notices = [];
+    const generatingEvents = [];
     const props = {
       isPublicReview: false,
       canCollaborateAgent: true,
@@ -411,9 +436,11 @@ test('requirement-board empty: 点击快捷芯片真实调用 onSubmitPrompt、�
       targetAgent: { agentId: 'agent-1', displayName: 'Claude' },
       sceneId: 'home',
       onNotify: msg => notices.push(msg),
+      onGeneratingChange: meta => generatingEvents.push(meta),
       onSubmitPrompt: async payload => { calls.push(payload); return { ok: true }; },
     };
     let tree = h.render(RequirementBoardEmpty, props);
+    assert.equal(findNode(tree, n => n.props?.['data-testid'] === 'req-empty-manual-create'), null, '空态不再渲染手动新建入口');
     const overviewBtn = findNode(tree, n => n.props?.['data-testid'] === 'req-empty-chip-overview');
     assert.ok(overviewBtn, '应渲染生成需求概览芯片');
     await overviewBtn.props.onClick();
@@ -422,8 +449,18 @@ test('requirement-board empty: 点击快捷芯片真实调用 onSubmitPrompt、�
     assert.equal(calls[0].targetAgentId, 'agent-1');
     assert.deepEqual(calls[0].anchor, { kind: 'empty-scene', sceneId: 'home' });
     assert.equal(notices.length, 1);
+    assert.deepEqual(generatingEvents, [{ source: 'overview' }]);
     tree = h.render(RequirementBoardEmpty, props);
-    assert.ok(findNode(tree, n => n.props?.['data-testid'] === 'req-empty-submitted-hint'), '发送成功后应显示等待回写提示');
+    assert.ok(findNode(tree, n => n.props?.['data-testid'] === 'req-board-generating'), '发送成功后应切换至生成态视图');
+    assert.equal(findNode(tree, n => n.props?.['data-testid'] === 'req-empty-submitted-hint'), null, '废弃静态提示文案');
+
+    const cancelBtn = findNode(tree, n => n.props?.['data-testid'] === 'req-generating-cancel');
+    assert.ok(cancelBtn, '生成态应提供返回输入按钮');
+    cancelBtn.props.onClick();
+    assert.deepEqual(generatingEvents, [{ source: 'overview' }, null]);
+    tree = h.render(RequirementBoardEmpty, props);
+    assert.equal(findNode(tree, n => n.props?.['data-testid'] === 'req-board-generating'), null);
+    assert.ok(findNode(tree, n => n.props?.['data-testid'] === 'req-empty-chip-overview'), '返回输入后应恢复引导芯片');
   }
 
   // 场景 2：无可用 Agent 但 launchState.available === true 时弹出选择器并暂存 prompt，选完会话后自动续发
@@ -477,6 +514,212 @@ test('requirement-board empty: 点击快捷芯片真实调用 onSubmitPrompt、�
     assert.equal(capsule.props.submitError, '会话已断开');
     assert.equal(capsule.props.submitErrorCode, 'SESSION_OFFLINE');
     assert.equal(findNode(tree, n => n.props?.['data-testid'] === 'req-empty-submitted-hint'), null);
+    assert.equal(findNode(tree, n => n.props?.['data-testid'] === 'req-board-generating'), null);
+  }
+
+  delete globalThis[fakeKey];
+});
+
+test('requirement-board pane: AI 工作四周光效点亮、返回熄灭与 SSE updatedAt 回写自动熄灭', async () => {
+  const fakeKey = '__miyooReqBoardPaneReact';
+  const createHookHarness = () => {
+    const slots = [];
+    const effects = [];
+    let cursor = 0;
+    const sameDeps = (a, b) => Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((v, i) => Object.is(v, b[i]));
+    return {
+      api: {
+        useState(init) {
+          const i = cursor++;
+          if (!(i in slots)) slots[i] = typeof init === 'function' ? init() : init;
+          return [slots[i], next => { slots[i] = typeof next === 'function' ? next(slots[i]) : next; }];
+        },
+        useMemo(fn, deps) {
+          const i = cursor++;
+          const prev = slots[i];
+          if (!prev || !sameDeps(prev.deps, deps)) slots[i] = { value: fn(), deps };
+          return slots[i].value;
+        },
+        useCallback(fn, deps) {
+          const i = cursor++;
+          const prev = slots[i];
+          if (!prev || !sameDeps(prev.deps, deps)) slots[i] = { fn, deps };
+          return slots[i].fn;
+        },
+        useEffect(fn, deps) {
+          const i = cursor++;
+          const prev = slots[i];
+          if (!prev || !sameDeps(prev.deps, deps)) {
+            slots[i] = { deps };
+            effects.push(fn);
+          }
+        },
+        createElement: (type, props, ...children) => ({ type, props: props ?? {}, children }),
+      },
+      render(Component, props) {
+        cursor = 0;
+        effects.length = 0;
+        const tree = Component(props);
+        for (const fn of effects) fn();
+        return tree;
+      },
+    };
+  };
+
+  const findNode = (node, pred) => {
+    if (!node || typeof node !== 'object') return null;
+    if (Array.isArray(node)) {
+      for (const item of node) {
+        const hit = findNode(item, pred);
+        if (hit) return hit;
+      }
+      return null;
+    }
+    if (pred(node)) return node;
+    const kids = node.props?.children;
+    if (kids !== undefined) return findNode(kids, pred);
+    return null;
+  };
+
+  const built = await buildAndStop({
+    absWorkingDir: canvasRoot,
+    entryPoints: ['src/requirement-board/requirement-board-pane.jsx'],
+    bundle: true,
+    write: false,
+    format: 'esm',
+    platform: 'node',
+    jsx: 'automatic',
+    plugins: [{
+      name: 'req-pane-mocks',
+      setup(plugin) {
+        plugin.onResolve({ filter: /\.css$/ }, args => ({ path: args.path, namespace: 'ignore-css' }));
+        plugin.onLoad({ filter: /.*/, namespace: 'ignore-css' }, () => ({ contents: '', loader: 'js' }));
+        plugin.onResolve({ filter: /^react$/ }, () => ({ path: 'mock-react', namespace: 'mock-react' }));
+        plugin.onLoad({ filter: /.*/, namespace: 'mock-react' }, () => ({
+          contents: `
+            const g = () => globalThis.${fakeKey};
+            export const useState = (...a) => g().useState(...a);
+            export const useMemo = (...a) => g().useMemo(...a);
+            export const useCallback = (...a) => g().useCallback(...a);
+            export const useEffect = (...a) => g().useEffect(...a);
+            export const createElement = (...a) => g().createElement(...a);
+            export default { useState, useMemo, useCallback, useEffect, createElement };
+          `,
+          loader: 'js',
+        }));
+        plugin.onResolve({ filter: /^react\/jsx-runtime$/ }, () => ({ path: 'mock-jsx', namespace: 'mock-jsx' }));
+        plugin.onLoad({ filter: /.*/, namespace: 'mock-jsx' }, () => ({
+          contents: `
+            export const Fragment = Symbol.for('react.fragment');
+            export function jsx(type, props) { return { type, props: props ?? {}, children: [] }; }
+            export const jsxs = jsx;
+          `,
+          loader: 'js',
+        }));
+        plugin.onResolve({ filter: /ui\/controls$/ }, () => ({ path: 'mock-controls', namespace: 'mock-controls' }));
+        plugin.onLoad({ filter: /.*/, namespace: 'mock-controls' }, () => ({
+          contents: `
+            export function Badge(props) { return { type: 'Badge', props }; }
+            export function Button(props) { return { type: 'Button', props }; }
+            export function DropdownMenu(props) { return { type: 'DropdownMenu', props }; }
+            export function IconButton(props) { return { type: 'IconButton', props }; }
+            export function StatusDot(props) { return { type: 'StatusDot', props }; }
+            export function Tab(props) { return { type: 'Tab', props }; }
+            export function TabList(props) { return { type: 'TabList', props }; }
+            export function Tooltip(props) { return { type: 'Tooltip', props }; }
+          `,
+          loader: 'js',
+        }));
+        plugin.onResolve({ filter: /companion-stream-store\.mjs$/ }, () => ({ path: 'mock-store', namespace: 'mock-store' }));
+        plugin.onLoad({ filter: /.*/, namespace: 'mock-store' }, () => ({
+          contents: `
+            export const companionStreamStore = { getSnapshot: () => ({}), subscribe: () => () => {} };
+            export function useCompanionStreamStore(sel) { return sel({ capabilities: { skills: [], mcps: [], slashCandidates: null } }); }
+          `,
+          loader: 'js',
+        }));
+        plugin.onResolve({ filter: /ui\/icons$/ }, () => ({ path: 'mock-icons', namespace: 'mock-icons' }));
+        plugin.onLoad({ filter: /.*/, namespace: 'mock-icons' }, () => ({ contents: 'export function Glyph() { return null; }', loader: 'js' }));
+        plugin.onResolve({ filter: /ui\/motion$/ }, () => ({ path: 'mock-motion', namespace: 'mock-motion' }));
+        plugin.onLoad({ filter: /.*/, namespace: 'mock-motion' }, () => ({
+          contents: `
+            export const MOTION_DURATION = { fast: 0.12, base: 0.18, slow: 0.28, exit: 0.12, reduced: 0.06 };
+            export const MOTION_EASE = { out: [0.2, 0.8, 0.2, 1], in: [0.4, 0, 1, 1], inOut: [0.4, 0, 0.2, 1] };
+            export function useReducedMotion() { return false; }
+            export function AnimatePresence({ children }) { return { type: 'AnimatePresence', props: { children } }; }
+            export const motion = { div: 'div' };
+          `,
+          loader: 'js',
+        }));
+        plugin.onResolve({ filter: /requirement-board-empty$/ }, () => ({ path: 'mock-empty', namespace: 'mock-empty' }));
+        plugin.onLoad({ filter: /.*/, namespace: 'mock-empty' }, () => ({
+          contents: 'export function RequirementBoardEmpty(props) { return { type: "RequirementBoardEmpty", props }; }',
+          loader: 'js',
+        }));
+        plugin.onResolve({ filter: /requirement-board-(editor|metrics|overview|tracking)$/ }, args => ({ path: args.path, namespace: 'mock-sub' }));
+        plugin.onLoad({ filter: /.*/, namespace: 'mock-sub' }, () => ({
+          contents: 'export function RequirementBoardEditor() { return null; } export function RequirementBoardMetrics() { return null; } export function RequirementBoardOverview() { return null; } export function RequirementBoardTracking() { return null; }',
+          loader: 'js',
+        }));
+      },
+    }],
+  });
+
+  const dataUrl = `data:text/javascript;base64,${Buffer.from(built.outputFiles[0].text).toString('base64')}`;
+  const { RequirementBoardPane } = await import(dataUrl);
+
+  // 场景 A：空态进入生成态点亮四周光效，返回输入熄灭光效
+  {
+    const h = createHookHarness();
+    globalThis[fakeKey] = h.api;
+    const props = {
+      board: null,
+      metrics: { snapshots: [], updatedAt: null },
+      canCollaborateAgent: true,
+      targetAgent: { agentId: 'a1' },
+      onSubmitPrompt: async () => ({ ok: true }),
+    };
+    let tree = h.render(RequirementBoardPane, props);
+    assert.equal(findNode(tree, n => n.props?.['data-testid'] === 'req-board-ai-glow'), null);
+    const empty = findNode(tree, n => n.type?.name === 'RequirementBoardEmpty');
+    assert.ok(empty);
+    empty.props.onGeneratingChange({ source: 'overview' });
+    tree = h.render(RequirementBoardPane, props);
+    assert.ok(findNode(tree, n => n.props?.['data-testid'] === 'req-board-ai-glow'), '空态提交后应点亮四周光效');
+    empty.props.onGeneratingChange(null);
+    tree = h.render(RequirementBoardPane, props);
+    assert.equal(findNode(tree, n => n.props?.['data-testid'] === 'req-board-ai-glow'), null, '返回输入后应熄灭光效');
+  }
+
+  // 场景 B：内容态触发「AI 更新」点亮光效与状态指示，SSE 回写 updatedAt 变化后自动熄灭
+  {
+    const h = createHookHarness();
+    globalThis[fakeKey] = h.api;
+    const baseProps = {
+      board: { title: '迭代看板', updatedAt: '2026-12-27T10:00:00.000Z', overview: { summary: '初版' } },
+      metrics: { snapshots: [], updatedAt: null },
+      canCollaborateAgent: true,
+      targetAgent: { agentId: 'a1' },
+      onSubmitPrompt: async () => ({ ok: true }),
+    };
+    let tree = h.render(RequirementBoardPane, baseProps);
+    const menu = findNode(tree, n => n.type?.name === 'DropdownMenu');
+    assert.ok(menu, '内容态应渲染 AI 更新菜单');
+    menu.props.items[0].onClick();
+    await new Promise(resolve => setImmediate(resolve));
+    tree = h.render(RequirementBoardPane, baseProps);
+    assert.ok(findNode(tree, n => n.props?.['data-testid'] === 'req-board-ai-glow'), 'AI 更新提交后应点亮四周光效');
+    assert.ok(findNode(tree, n => n.props?.['data-testid'] === 'req-board-ai-status'), 'AI 更新提交后应显示顶栏更新态指示');
+
+    // 模拟 SSE 回写新的 board.updatedAt
+    const updatedProps = {
+      ...baseProps,
+      board: { ...baseProps.board, updatedAt: '2026-12-27T10:01:00.000Z' },
+    };
+    h.render(RequirementBoardPane, updatedProps);
+    tree = h.render(RequirementBoardPane, updatedProps);
+    assert.equal(findNode(tree, n => n.props?.['data-testid'] === 'req-board-ai-glow'), null, 'SSE 回写后应自动熄灭光效');
+    assert.equal(findNode(tree, n => n.props?.['data-testid'] === 'req-board-ai-status'), null, 'SSE 回写后应隐藏更新态指示');
   }
 
   delete globalThis[fakeKey];
