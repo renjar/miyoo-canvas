@@ -142,10 +142,12 @@ test('底部状态栏右段渲染原生模拟器状态项、未安装自动隐�
 });
 
 test('原生画板阶段切换联动派发 miyoo:native-simulators-changed，状态栏监听并带节流 refresh=1（#246, #251）', () => {
+  const liveModelSrc = readFileSync(path.join(canvasRoot, 'src/board/native-live-model.mjs'), 'utf8');
   const liveSrc = readFileSync(path.join(canvasRoot, 'src/board/native-live-container.jsx'), 'utf8');
   const statusSrc = readFileSync(path.join(canvasRoot, 'src/workspace/status-bar.jsx'), 'utf8');
 
-  assert.match(liveSrc, /miyoo:native-simulators-changed/);
+  assert.match(liveModelSrc, /NATIVE_SIM_CHANGED_EVENT = 'miyoo:native-simulators-changed'/);
+  assert.match(liveSrc, /NATIVE_SIM_CHANGED_EVENT/);
   assert.match(liveSrc, /new CustomEvent\(NATIVE_SIM_CHANGED_EVENT,\s*\{\s*detail:\s*\{\s*platform,\s*phase:\s*attachPhase\s*\}\s*\}\)/);
   assert.match(liveSrc, /typeof window === 'undefined'/, '事件派发须兼容 SSR / 无 window');
 

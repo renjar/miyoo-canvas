@@ -7,7 +7,58 @@ export const NATIVE_BURST_MS = 2500;
 export const NATIVE_BURST_POLL_MS = 60;
 export const NATIVE_IDLE_POLL_MS = 300;
 export const NATIVE_PHASE_POLL_MS = 800;
+export const NATIVE_SIM_CHANGED_EVENT = 'miyoo:native-simulators-changed';
+export const NATIVE_LIVE_RELOAD_EVENT = 'miyoo:native-live-reload';
+export const NATIVE_LIVE_TREE_UPDATED_EVENT = 'miyoo:native-live-tree-updated';
 const MJPEG_MAX_BUFFER_BYTES = 8 * 1024 * 1024;
+const liveUiTreeCache = new Map();
+
+export function setLatestLiveUiTree(boardId, uiTree) {
+  if (!boardId) return;
+  if (uiTree && typeof uiTree === 'object') liveUiTreeCache.set(boardId, uiTree);
+  else liveUiTreeCache.delete(boardId);
+}
+
+export function getLatestLiveUiTree(boardId) {
+  return boardId ? (liveUiTreeCache.get(boardId) ?? null) : null;
+}
+
+export function clearLatestLiveUiTree(boardId) {
+  if (boardId) liveUiTreeCache.delete(boardId);
+  else liveUiTreeCache.clear();
+}
+
+/**
+ * 筛选当前场景首个需要后台静默预热的原生画板（公网评审模式或禁止交互时跳过）。
+ */
+export function findScenePrewarmBoard(scene, { isPublicReview = false } = {}) {
+  if (isPublicReview || !Array.isArray(scene?.boards)) return null;
+  return scene.boards.find(board => (
+    board?.id
+    && board?.source?.kind === 'native-app'
+    && board?.source?.liveAttach?.interactive !== false
+  )) ?? null;
+}
+
+/**
+ * 将原生实时会话启动阶段转换为全覆盖蒙层标题与副提示文案。
+ */
+export function formatNativeLiveOverlayCopy({ phase, deviceName = '', bundleId = '', message = '' } = {}) {
+  const title = formatNativeLivePhaseLabel({ phase, deviceName, bundleId, message });
+  if (phase === 'booting_simulator') {
+    return { title, detail: '首次启动模拟器约需 15–20 秒' };
+  }
+  if (phase === 'launching_app') {
+    return { title, detail: bundleId ? '冷启动应用约需数秒，请稍候' : '即将进入实时画面' };
+  }
+  if (phase === 'connecting') {
+    return { title, detail: '即将进入实时画面' };
+  }
+  if (phase === 'error') {
+    return { title: '模拟器连接失败', detail: message || '共享模拟器连接失败' };
+  }
+  return { title, detail: '' };
+}
 
 /**
  * 将原生实时会话启动阶段转换为简明中文进度文案。

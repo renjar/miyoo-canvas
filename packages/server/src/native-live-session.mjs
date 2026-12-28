@@ -1,13 +1,40 @@
-import { execFile, spawn } from 'node:child_process';
-import { createHash } from 'node:crypto';
+import { spawn } from 'node:child_process';
 import { mkdir, readFile, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { promisify } from 'node:util';
 import { normalizeNativePlatform } from '@miyoo/schema/surface-model';
 import { createIdbCompanionPool } from './idb-companion-client.mjs';
 import {
-  buildToolExecEnv,
+  ANDROID_ACTIVITY_RE,
+  ASCII_PRINTABLE_RE,
+  BUNDLE_OR_APP_ID_RE,
+  DEFAULT_IDLE_HIBERNATE_MS,
+  DEVICE_ID_RE,
+  FRAME_COALESCE_TTL_MS,
+  HARMONY_ABILITY_RE,
+  INPUT_TIMEOUT_MS,
+  IOS_FRESH_BOOT_LAUNCH_BACKOFF_MS,
+  IOS_FRESH_BOOT_LAUNCH_RETRIES,
+  IOS_LAUNCH_BACKOFF_MS,
+  IOS_LAUNCH_READY_MAX_WAIT_MS,
+  IOS_LAUNCH_READY_POLL_MS,
+  IOS_LAUNCH_RETRIES,
+  IOS_POST_LAUNCH_SETTLE_MS,
+  LAUNCH_TIMEOUT_MS,
+  SCHEME_RE,
+  TREE_TIMEOUT_MS,
+  clamp01,
+  computeFrameEtag,
+  createIdlePlatformState,
+  delay,
+  isMostlyBlankLiveFrame,
+  makeDeviceError,
+  makeNotAttachedError,
+  pipeStdin,
+  runCmd,
+  sanitizeLaunchArgs,
+} from './native-live-helpers.mjs';
+import {
   parseAndroidUiAutomatorXml,
   parseHarmonyArkUiLayoutJson,
   parseIosAccessibilityTree,
@@ -27,117 +54,7 @@ import {
   parseSimctlAvailable,
 } from './surface-doctor-plans.mjs';
 
-const execFileAsync = promisify(execFile);
-const FRAME_TIMEOUT_MS = 12_000;
-const INPUT_TIMEOUT_MS = 20_000;
-const TREE_TIMEOUT_MS = 25_000;
-const LAUNCH_TIMEOUT_MS = 35_000;
-const IOS_LAUNCH_RETRIES = 3;
-const IOS_LAUNCH_BACKOFF_MS = 1200;
-const IOS_FRESH_BOOT_LAUNCH_RETRIES = 4;
-const IOS_FRESH_BOOT_LAUNCH_BACKOFF_MS = 2000;
-const IOS_POST_LAUNCH_SETTLE_MS = 350;
-const IOS_LAUNCH_READY_MAX_WAIT_MS = 6000;
-const IOS_LAUNCH_READY_POLL_MS = 500;
-const IOS_MIN_READY_JPEG_BYTES = 28 * 1024;
-const MAX_FRAME_BYTES = 16 * 1024 * 1024;
-const DEFAULT_IDLE_HIBERNATE_MS = 300_000;
-const FRAME_COALESCE_TTL_MS = 70;
-const DEVICE_ID_RE = /^[A-Za-z0-9._:-]{1,128}$/;
-const BUNDLE_OR_APP_ID_RE = /^[A-Za-z0-9._-]{2,128}$/;
-const SCHEME_RE = /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\/[^\s]+$/;
-const ANDROID_ACTIVITY_RE = /^[A-Za-z0-9._$/]+$/;
-const HARMONY_ABILITY_RE = /^[A-Za-z0-9._]+$/;
-const ASCII_PRINTABLE_RE = /^[\x20-\x7E]+$/;
-
-function defaultExecFile(cmd, args, options = {}) {
-  return execFileAsync(cmd, args, {
-    timeout: FRAME_TIMEOUT_MS,
-    maxBuffer: MAX_FRAME_BYTES + 1024 * 1024,
-    windowsHide: true,
-    ...options,
-    env: buildToolExecEnv(options.env ?? process.env),
-  });
-}
-
-function runCmd(execFileImpl, cmd, args, options = {}) {
-  const fn = execFileImpl ?? defaultExecFile;
-  return fn(cmd, args, { timeout: FRAME_TIMEOUT_MS, maxBuffer: MAX_FRAME_BYTES + 1024 * 1024, ...options });
-}
-
-function pipeStdin(spawnImpl, cmd, args, text) {
-  return new Promise((resolve, reject) => {
-    const child = spawnImpl(cmd, args, {
-      stdio: ['pipe', 'ignore', 'pipe'],
-      env: buildToolExecEnv(process.env),
-      windowsHide: true,
-    });
-    let stderr = '';
-    child.stderr?.on?.('data', chunk => { stderr += chunk; });
-    child.once('error', reject);
-    child.once('close', code => {
-      if (code === 0) resolve();
-      else reject(new Error(`${cmd} exited with ${code}: ${stderr.trim()}`));
-    });
-    child.stdin.end(Buffer.from(text, 'utf8'));
-  });
-}
-
-function clamp01(value, fallback = 0.5) {
-  const num = Number(value);
-  if (!Number.isFinite(num)) return fallback;
-  return Math.max(0, Math.min(1, num));
-}
-
-function sanitizeLaunchArgs(raw) {
-  if (!Array.isArray(raw)) return [];
-  return raw
-    .filter(item => typeof item === 'string' && item.trim() && !/[\r\n\0]/.test(item))
-    .slice(0, 16);
-}
-
-const computeFrameEtag = buffer => createHash('sha1').update(buffer).digest('hex').slice(0, 16);
-const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
-
-/**
- * 轻量判断实时帧是否仍为冷启动纯黑/极简过渡帧（零外部依赖）。
- * 实测 604x1312 纯黑+状态栏 JPEG 通常 < 18KB，真实有 UI 页面通常 > 30KB；
- * 仅对 JPEG 启用字节阈值判定，非 JPEG 默认视为非空白以避免误判。
- */
-export function isMostlyBlankLiveFrame(buffer, mime = 'image/jpeg') {
-  if (!Buffer.isBuffer(buffer) || buffer.length === 0) return true;
-  if (typeof mime === 'string' && mime.toLowerCase().includes('jpeg')) {
-    return buffer.length < IOS_MIN_READY_JPEG_BYTES;
-  }
-  return false;
-}
-
-function isIosAppTreeReady(raw, viewport) {
-  try {
-    const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
-    const rootList = Array.isArray(parsed) ? parsed : (parsed ? [parsed] : []);
-    const root = rootList[0];
-    if (!root || typeof root !== 'object') return false;
-    const rootName = String(root.AXLabel || root.AXValue || root.label || root.name || root.title || '').trim();
-    if (/^SpringBoard$/i.test(rootName)) return false;
-    const tree = parseIosAccessibilityTree(raw, { viewport });
-    return (tree?.nodes?.length ?? 0) >= 3;
-  } catch {
-    return false;
-  }
-}
-
-const makeDeviceError = (message, manualGuides = [], extra = {}) => Object.assign(new Error(message), {
-  code: extra.code ?? 'DEVICE_UNAVAILABLE',
-  status: extra.status ?? 503,
-  manualGuides,
-});
-const createIdlePlatformState = platform => ({
-  platform, phase: 'idle', message: '', deviceId: '', deviceName: '', bundleId: '', error: '', updatedAt: 0,
-});
-function makeNotAttachedError(boardId) {
-  return Object.assign(new Error(`画板 ${boardId} 尚未附着到共享模拟器`), { code: 'SESSION_NOT_ATTACHED', status: 404 });
-}
+export { isMostlyBlankLiveFrame };
 
 /**
  * 每平台单共享模拟器/真机实时交互会话管理器。
@@ -305,8 +222,8 @@ export function createNativeLiveSessionManager({
     return fallback();
   }
 
-  async function navigateOrLaunch(session, board, isTargetChanged, { freshlyBooted = false } = {}) {
-    if (!isTargetChanged && !freshlyBooted) return;
+  async function navigateOrLaunch(session, board, isTargetChanged, { freshlyBooted = false, forceReload = false } = {}) {
+    if (!isTargetChanged && !freshlyBooted && !forceReload) return;
     const source = board?.source ?? {};
     const scheme = typeof source.scheme === 'string' ? source.scheme.trim() : '';
     const bundleOrApp = typeof source.bundleId === 'string' && source.bundleId.trim()
@@ -330,8 +247,8 @@ export function createNativeLiveSessionManager({
       }
       if (bundleOrApp && BUNDLE_OR_APP_ID_RE.test(bundleOrApp)) {
         const previousSig = lastLaunchedSignatureByDevice.get(session.deviceId);
-        // 仅在切到不同目标画板/启动参数或刚冷启动时终止旧进程，重选同一画板直接拉回前台避免黑屏闪断
-        const shouldTerminate = launchArgs.length > 0 && !freshlyBooted && previousSig !== undefined && previousSig !== session.targetSignature;
+        // 仅在显式 forceReload 或切到不同启动参数画板时终止旧进程；冷启动无需 --terminate-running-process
+        const shouldTerminate = !freshlyBooted && (forceReload || (launchArgs.length > 0 && previousSig !== undefined && previousSig !== session.targetSignature));
         const args = ['simctl', 'launch', ...(shouldTerminate ? ['--terminate-running-process'] : []), session.deviceId, bundleOrApp, ...launchArgs];
         const maxRetries = freshlyBooted ? IOS_FRESH_BOOT_LAUNCH_RETRIES : IOS_LAUNCH_RETRIES;
         const backoffMs = freshlyBooted ? IOS_FRESH_BOOT_LAUNCH_BACKOFF_MS : IOS_LAUNCH_BACKOFF_MS;
@@ -361,9 +278,14 @@ export function createNativeLiveSessionManager({
       return;
     }
     if (session.platform === 'android') {
-      if (scheme && SCHEME_RE.test(scheme)) return runAdbAmStart(session, `目标页（${scheme}）`, ['-a', 'android.intent.action.VIEW', '-d', scheme]);
+      if (scheme && SCHEME_RE.test(scheme)) {
+        await runAdbAmStart(session, `目标页（${scheme}）`, ['-a', 'android.intent.action.VIEW', '-d', scheme]);
+        lastLaunchedSignatureByDevice.set(session.deviceId, session.targetSignature);
+        return;
+      }
       if (bundleOrApp && BUNDLE_OR_APP_ID_RE.test(bundleOrApp) && route && ANDROID_ACTIVITY_RE.test(route) && (route.includes('.') || route.includes('/'))) {
-        return runAdbAmStart(session, `页面 ${bundleOrApp}/${route}`, ['-n', `${bundleOrApp}/${route}`]);
+        await runAdbAmStart(session, `页面 ${bundleOrApp}/${route}`, ['-n', `${bundleOrApp}/${route}`]);
+        lastLaunchedSignatureByDevice.set(session.deviceId, session.targetSignature);
       }
       return;
     }
@@ -372,6 +294,7 @@ export function createNativeLiveSessionManager({
         const detail = extractCmdErrorText(err);
         throw makeLaunchError(`在鸿蒙设备 ${session.deviceName} 上启动 ${bundleOrApp}/${route} 失败：${detail || 'aa start 执行失败'}`, { detail });
       });
+      lastLaunchedSignatureByDevice.set(session.deviceId, session.targetSignature);
     }
   }
 
@@ -457,11 +380,6 @@ export function createNativeLiveSessionManager({
     }
   }
 
-  async function checkIosAppTreeReady(session) {
-    if (session.platform !== 'ios' || !iosCompanion?.isAvailable?.() || typeof iosCompanion.accessibilityInfo !== 'function') return false;
-    try { return isIosAppTreeReady(await iosCompanion.accessibilityInfo(session.deviceId), session.logicalViewport); } catch { return false; }
-  }
-
   async function waitForReadyLaunchFrame(session) {
     const maxWaitMs = Number.isFinite(waitReadyTimeoutMs) && waitReadyTimeoutMs > 0 ? waitReadyTimeoutMs : IOS_LAUNCH_READY_MAX_WAIT_MS;
     const pollMs = Number.isFinite(waitReadyPollMs) && waitReadyPollMs >= 0 ? waitReadyPollMs : IOS_LAUNCH_READY_POLL_MS;
@@ -474,37 +392,52 @@ export function createNativeLiveSessionManager({
         const ready = typeof frameReadyCheck === 'function'
           ? Boolean(await Promise.resolve(frameReadyCheck(frame, session)).catch(() => false))
           : !isMostlyBlankLiveFrame(frame.buffer, frame.mime);
-        if (ready || await checkIosAppTreeReady(session)) return frame;
+        if (ready) return frame;
       }
       if (Date.now() >= deadline) return lastFrame;
       if (pollMs > 0) await delay(Math.min(pollMs, Math.max(0, deadline - Date.now())));
     }
   }
 
-  async function attach({ board, viewport } = {}) {
+  function buildTargetSignature(board, boardId) {
+    const bundleOrApp = typeof board?.source?.bundleId === 'string' && board.source.bundleId.trim()
+      ? board.source.bundleId.trim() : (typeof board?.source?.appId === 'string' ? board.source.appId.trim() : '');
+    const launchArgs = sanitizeLaunchArgs(board?.source?.liveAttach?.launchArgs);
+    return {
+      bundleOrApp,
+      targetSignature: JSON.stringify([boardId, bundleOrApp, board?.source?.scheme || '', board?.source?.route || '', launchArgs]),
+    };
+  }
+
+  async function attach({ board, viewport, forceReload = false } = {}) {
     const boardId = typeof board?.id === 'string' ? board.id.trim() : '';
     if (!boardId) throw new TypeError('attach 缺少 board.id');
     const platform = normalizeNativePlatform(board?.source?.platform, 'ios');
     const preferredDeviceId = board?.source?.liveAttach?.deviceId ?? undefined;
-    const bundleOrApp = typeof board?.source?.bundleId === 'string' && board.source.bundleId.trim()
-      ? board.source.bundleId.trim() : (typeof board?.source?.appId === 'string' ? board.source.appId.trim() : '');
-    const launchArgs = sanitizeLaunchArgs(board?.source?.liveAttach?.launchArgs);
-    const targetSignature = JSON.stringify([boardId, bundleOrApp, board?.source?.scheme || '', board?.source?.route || '', launchArgs]);
+    const { bundleOrApp, targetSignature } = buildTargetSignature(board, boardId);
     boardTargetState.set(boardId, platform);
     const existingAttach = inflightAttachByPlatform.get(platform);
-    if (existingAttach && existingAttach.targetSignature === targetSignature) return existingAttach.promise;
+    if (!forceReload && existingAttach && existingAttach.targetSignature === targetSignature) return existingAttach.promise;
     const runAttach = async () => {
       const device = await ensureDeviceOnline(platform, preferredDeviceId, { bundleId: bundleOrApp }).catch(err => {
         setPlatformState(platform, { phase: 'error', message: err?.message || '模拟器启动失败', error: err?.message || '模拟器启动失败' });
         throw err;
       });
+      // 与 simctl launch 并行预热 idb_companion 连接，首帧就绪时可立即 110ms 抓帧
+      if (platform === 'ios' && iosCompanion?.isAvailable?.() && typeof iosCompanion.warmup === 'function') {
+        void iosCompanion.warmup(device.id).catch(() => {});
+      }
       const logicalViewport = {
         w: Number(viewport?.w ?? board?.w) > 0 ? Number(viewport?.w ?? board?.w) : 393,
         h: Number(viewport?.h ?? board?.h) > 0 ? Number(viewport?.h ?? board?.h) : 852,
       };
       const existing = sessionsByPlatform.get(platform);
       const isSameDevice = existing && existing.deviceId === device.id;
-      const isTargetChanged = !isSameDevice || existing.targetSignature !== targetSignature;
+      const previousSig = lastLaunchedSignatureByDevice.get(device.id);
+      const isWarmTarget = !forceReload && !device.freshlyBooted && (
+        (isSameDevice && existing.targetSignature === targetSignature) || previousSig === targetSignature
+      );
+      const isTargetChanged = Boolean(forceReload || !isWarmTarget);
       const session = isSameDevice ? existing : {
         boardId, platform, deviceId: device.id, deviceName: device.name, targetSignature, logicalViewport,
         pixelSize: { w: logicalViewport.w * 3, h: logicalViewport.h * 3 },
@@ -514,7 +447,10 @@ export function createNativeLiveSessionManager({
       };
       Object.assign(session, { boardId, targetSignature, logicalViewport, lastActivityAt: Date.now(), dirty: true });
       sessionsByPlatform.set(platform, session);
-      const launchMeta = await navigateOrLaunch(session, board, isTargetChanged, { freshlyBooted: Boolean(device.freshlyBooted) }).catch(err => {
+      const launchMeta = await navigateOrLaunch(session, board, isTargetChanged, {
+        freshlyBooted: Boolean(device.freshlyBooted),
+        forceReload: Boolean(forceReload),
+      }).catch(err => {
         const msg = err?.message || '打开目标应用失败';
         setPlatformState(platform, { phase: 'error', deviceId: session.deviceId, deviceName: session.deviceName, bundleId: bundleOrApp, message: msg, error: msg });
         throw err;
@@ -524,6 +460,7 @@ export function createNativeLiveSessionManager({
       setPlatformState(platform, { phase: 'streaming', deviceId: session.deviceId, deviceName: session.deviceName, bundleId: bundleOrApp, message: '', error: '' });
       return {
         ok: true, phase: 'streaming', boardId, platform, deviceId: session.deviceId, deviceName: session.deviceName,
+        warmReconnect: !isTargetChanged && !device.freshlyBooted,
         logicalViewport: session.logicalViewport, pixelSize: session.pixelSize, hasFrame: Boolean(frame), ...(frame ? { frameEtag: frame.etag } : {}),
       };
     };
@@ -532,6 +469,27 @@ export function createNativeLiveSessionManager({
     try { return await promise; } finally {
       if (inflightAttachByPlatform.get(platform)?.promise === promise) inflightAttachByPlatform.delete(platform);
     }
+  }
+
+  function prewarm({ board, viewport } = {}) {
+    if (disposed) return Promise.resolve({ ok: false, accepted: false, reason: 'disposed' });
+    const boardId = typeof board?.id === 'string' ? board.id.trim() : '';
+    if (!boardId) return Promise.resolve({ ok: false, accepted: false, reason: 'invalid_board' });
+    const platform = normalizeNativePlatform(board?.source?.platform, 'ios');
+    const st = getPlatformState(platform);
+    const { targetSignature } = buildTargetSignature(board, boardId);
+    const existing = sessionsByPlatform.get(platform);
+    if (
+      inflightBootByPlatform.has(platform)
+      || inflightAttachByPlatform.has(platform)
+      || st.phase === 'booting_simulator'
+      || st.phase === 'launching_app'
+      || st.phase === 'streaming'
+      || (existing && existing.targetSignature === targetSignature)
+    ) {
+      return Promise.resolve({ ok: true, accepted: true, reused: true, boardId, platform, status: st });
+    }
+    return attach({ board, viewport });
   }
 
   async function sendInput({ boardId, event } = {}) {
@@ -776,7 +734,7 @@ export function createNativeLiveSessionManager({
   }
 
   return {
-    attach, captureFrame, subscribeFrames, sendInput, syncTree, detach,
+    attach, prewarm, captureFrame, subscribeFrames, sendInput, syncTree, detach,
     startSimulator, stopSimulator, getPlatformState, getAllPlatformStates, getBoardStatus,
     getActiveSessions: () => [...sessionsByPlatform.values()].map(s => ({
       boardId: s.boardId, platform: s.platform, deviceId: s.deviceId, deviceName: s.deviceName, lastActivityAt: s.lastActivityAt,

@@ -13,6 +13,66 @@ import { useBridgeUpdates } from './board-bridge';
 import { openBoardInNewTab, resolveBoardOpenUrl } from './board-open-url.mjs';
 import { notifyBoardReloadEpoch } from '../workspace/use-board-refresh';
 import { buildScenarioDataPatch } from './board-scenario-section';
+import { projectUrl, withPageTokenHeaders } from '../canvas/project-path.mjs';
+import {
+  NATIVE_LIVE_RELOAD_EVENT,
+  NATIVE_LIVE_TREE_UPDATED_EVENT,
+  NATIVE_SIM_CHANGED_EVENT,
+  getLatestLiveUiTree,
+  setLatestLiveUiTree,
+} from './native-live-model.mjs';
+import { buildSurfaceNodePayload, createSurfaceTreeSession, hitTestSurfacePoint } from '../review/surface-tree-overlay-model.mjs';
+
+function postNativeLiveAction(body) {
+  return fetch(projectUrl('/api/native-live'), {
+    method: 'POST',
+    headers: withPageTokenHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify(body),
+  });
+}
+
+function postNativeSimulatorAction(body) {
+  return fetch(projectUrl('/api/native-simulators/action'), {
+    method: 'POST',
+    headers: withPageTokenHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify(body),
+  });
+}
+
+function emitWindowEvent(name, detail) {
+  if (typeof window === 'undefined' || typeof window.dispatchEvent !== 'function' || typeof CustomEvent !== 'function') return;
+  window.dispatchEvent(new CustomEvent(name, { detail }));
+}
+
+function hitTestNativeContextTarget(boardItem, event, boardEl) {
+  if (!boardItem || boardItem?.source?.kind !== 'native-app' || !boardEl) return null;
+  const host = boardEl.querySelector?.('.device-native-live, .device-screen, .board-image') ?? boardEl;
+  const rect = host.getBoundingClientRect?.();
+  if (!rect || !(rect.width > 0) || !(rect.height > 0)) return null;
+  const nx = Math.max(0, Math.min(1, (event.clientX - rect.left) / rect.width));
+  const ny = Math.max(0, Math.min(1, (event.clientY - rect.top) / rect.height));
+  const uiTree = getLatestLiveUiTree(boardItem.id) ?? boardItem?.source?.uiTree ?? null;
+  const vp = boardItem.device?.w > 0 && boardItem.device?.h > 0
+    ? { w: boardItem.device.w, h: boardItem.device.h }
+    : { w: boardItem.w || 393, h: boardItem.h || 852 };
+  const route = boardItem.source?.route || boardItem.source?.scheme || boardItem.source?.bundleId || '/';
+  let hitPayload = null;
+  if (uiTree) {
+    const session = createSurfaceTreeSession(boardItem, { uiTree, viewport: vp });
+    if (session) {
+      const hit = hitTestSurfacePoint(session, nx * session.viewport.w, ny * session.viewport.h);
+      if (hit?.node) {
+        hitPayload = buildSurfaceNodePayload(session, hit.node, {
+          boardId: boardItem.id,
+          sceneTitle: boardItem.title,
+          route,
+          pointPx: { x: nx * session.viewport.w, y: ny * session.viewport.h },
+        });
+      }
+    }
+  }
+  return { nx, ny, route, viewport: vp, hit: hitPayload };
+}
 
 const subscribePreferences = listener => (preferencesStore ? preferencesStore.subscribe(listener) : () => {});
 const getCanvasBg = () => (preferencesStore ? preferencesStore.getSnapshot().canvasBg : 'default');
@@ -95,48 +155,7 @@ export function buildBoardContextItems({
     const inMultiSelection = selectedBoardIds.length >= 2 && selectedBoardIds.includes(menu.boardId);
     const isMulti = inMultiSelection || (selectedBoardIds.length === 0 && selectedBoardCount >= 2);
     const targetBoardIds = inMultiSelection ? selectedBoardIds : [menu.boardId];
-    const canExpandTarget = Boolean(
-      menu?.expandableElement?.expandable
-      && menu?.expandableElement?.selector
-      && frame?.request
-      && onExpandElement,
-    );
-    const expandTargetPayload = canExpandTarget ? {
-      frame,
-      element: menu.expandableElement,
-      selectedPage: {
-        sceneId: menu.boardId,
-        route: frame?.state?.route ?? sources?.get(menu.boardId)?.path ?? '/',
-      },
-    } : null;
-    const expandGroup = canExpandTarget ? [
-      {
-        id: 'expand-board-element',
-        label: '展开为新画板',
-        icon: 'Sparkles',
-        isDisabled: expandingElement,
-        onClick: () => { void onExpandElement(expandTargetPayload); },
-      },
-      ...(onExpandBranches ? [{
-        id: 'expand-board-branches',
-        label: '展开全部条件分支',
-        icon: 'GitBranch',
-        isDisabled: expandingElement,
-        onClick: () => { void onExpandBranches(expandTargetPayload); },
-      }] : []),
-    ] : [];
-    const navGroup = [
-      { label: '返回上一页', icon: 'ArrowLeft', isDisabled: stackBackDisabled, onClick: () => navigate('back') },
-      { label: '前进', icon: 'ArrowRight', isDisabled: !frame?.ready, onClick: () => navigate('forward') },
-      { label: '刷新当前画板', icon: 'RefreshCw', isDisabled: !frame && !sources?.get(menu.boardId), onClick: () => navigate('reload') },
-      { label: '聚焦此画板', icon: 'Focus', onClick: () => onFocusBoard(menu.boardId) },
-      {
-        label: '在新标签页打开页面',
-        icon: 'ExternalLink',
-        isDisabled: !openUrl,
-        onClick: () => { if (openUrl) openBoardInNewTab(openUrl); },
-      },
-    ];
+    const isNativeBoard = boardItem?.source?.kind === 'native-app';
     const organizeGroup = [
       ...(onCreateGroup ? [{
         id: 'board-create-group',
@@ -151,60 +170,197 @@ export function buildBoardContextItems({
         onClick: () => onAutoArrange({ kind: 'selection' }),
       }] : []),
     ];
-    const scenarioGroup = [];
-    if (!isMulti && onChangeScenario && isLiveWebLikeSource(boardItem?.source) && sources?.get(menu.boardId)?.bridgeOrigin) {
-      const activeIdentity = boardItem.data?.identity || null;
-      const activeMock = boardItem.data?.mock || null;
-      if (identities.length > 0 || activeIdentity) {
-        scenarioGroup.push({
-          id: 'board-switch-identity',
-          label: '切换身份',
-          icon: 'User',
-          items: [
-            {
-              id: 'board-identity-default',
-              label: '默认身份',
-              endContent: !activeIdentity ? <Glyph name="Check" /> : undefined,
-              onClick: () => onChangeScenario(menu.boardId, { identity: null }),
-            },
-            ...identities.map(entry => ({
-              id: 'board-identity-' + entry.id,
-              label: entry.configured ? entry.name : `${entry.name}（未配凭据）`,
-              endContent: activeIdentity === entry.id ? <Glyph name="Check" /> : undefined,
-              onClick: () => onChangeScenario(menu.boardId, { identity: entry.id }),
-            })),
-          ],
-        });
-      }
-      if (mocks.length > 0 || activeMock) {
-        scenarioGroup.push({
-          id: 'board-switch-mock',
-          label: '接口模拟',
-          icon: 'Activity',
-          items: [
-            {
-              id: 'board-mock-none',
-              label: '无（真实接口）',
-              endContent: !activeMock ? <Glyph name="Check" /> : undefined,
-              onClick: () => onChangeScenario(menu.boardId, { mock: null }),
-            },
-            ...mocks.map(entry => ({
-              id: 'board-mock-' + entry.id,
-              label: entry.name,
-              endContent: activeMock === entry.id ? <Glyph name="Check" /> : undefined,
-              onClick: () => onChangeScenario(menu.boardId, { mock: entry.id }),
-            })),
-          ],
-        });
-      }
-    }
     const dangerGroup = onDeleteBoards ? [{
       id: 'board-delete',
       label: isMulti ? '删除所选画板' : '删除画板',
       icon: 'Trash2',
       onClick: () => onDeleteBoards(targetBoardIds),
     }] : [];
-    groups = [expandGroup, navGroup, scenarioGroup, organizeGroup, guideItems, dangerGroup];
+    if (isNativeBoard) {
+      const platform = String(boardItem.source?.platform || 'ios').toLowerCase();
+      const nativeHit = menu?.nativeTarget?.hit ?? null;
+      const nativeRoute = menu?.nativeTarget?.route
+        || boardItem.source?.route
+        || boardItem.source?.scheme
+        || boardItem.source?.bundleId
+        || '/';
+      const nativeViewport = menu?.nativeTarget?.viewport ?? {
+        w: boardItem.device?.w ?? boardItem.w ?? 393,
+        h: boardItem.device?.h ?? boardItem.h ?? 852,
+      };
+      const nativeExpandGroup = onExpandElement ? [{
+        id: 'expand-board-element',
+        label: '展开为新画板',
+        icon: 'Sparkles',
+        isDisabled: expandingElement,
+        onClick: () => {
+          const element = nativeHit ? {
+            selector: nativeHit.selector,
+            text: nativeHit.text || nativeHit.role || '',
+            tag: nativeHit.role || 'view',
+            rect: nativeHit.rect,
+            surfaceKind: 'native-app',
+          } : {
+            selector: `[data-board="${menu.boardId}"]`,
+            text: boardItem.title || nativeRoute,
+            tag: 'native-screen',
+            surfaceKind: 'native-app',
+          };
+          void onExpandElement({
+            native: true,
+            element,
+            viewport: nativeViewport,
+            selectedPage: { sceneId: menu.boardId, route: nativeRoute },
+          });
+        },
+      }] : [];
+      const nativeActionsGroup = [
+        {
+          id: 'native-force-reload',
+          label: '重启并直达当前页',
+          icon: 'RotateCcw',
+          onClick: () => {
+            const detail = { boardId: menu.boardId, forceReload: true, handled: false };
+            emitWindowEvent(NATIVE_LIVE_RELOAD_EVENT, detail);
+            if (!detail.handled) {
+              void postNativeLiveAction({ action: 'attach', boardId: menu.boardId, forceReload: true })
+                .then(() => emitWindowEvent(NATIVE_SIM_CHANGED_EVENT, { platform, phase: 'live' }))
+                .catch(() => {});
+            }
+          },
+        },
+        {
+          id: 'native-sync-tree',
+          label: '刷新实时控件树',
+          icon: 'RefreshCw',
+          onClick: () => {
+            void postNativeLiveAction({ action: 'sync_tree', boardId: menu.boardId })
+              .then(res => (res?.ok ? res.json() : null))
+              .then(payload => {
+                if (payload?.uiTree) {
+                  setLatestLiveUiTree(menu.boardId, payload.uiTree);
+                  emitWindowEvent(NATIVE_LIVE_TREE_UPDATED_EVENT, { boardId: menu.boardId, uiTree: payload.uiTree });
+                }
+              })
+              .catch(() => {});
+          },
+        },
+        ...(platform === 'ios' ? [{
+          id: 'native-open-window',
+          label: '打开模拟器窗口',
+          icon: 'ExternalLink',
+          onClick: () => {
+            void postNativeSimulatorAction({ platform: 'ios', action: 'open-window' }).catch(() => {});
+          },
+        }] : []),
+        {
+          id: 'native-stop-simulator',
+          label: '停止模拟器',
+          icon: 'Square',
+          onClick: () => {
+            void postNativeSimulatorAction({ platform, action: 'stop' })
+              .then(() => emitWindowEvent(NATIVE_SIM_CHANGED_EVENT, { platform, action: 'stop', phase: 'idle' }))
+              .catch(() => {});
+          },
+        },
+      ];
+      const commonGroup = [
+        { id: 'board-focus', label: '聚焦此画板', icon: 'Focus', onClick: () => onFocusBoard(menu.boardId) },
+        ...organizeGroup,
+      ];
+      groups = [nativeExpandGroup, nativeActionsGroup, commonGroup, guideItems, dangerGroup];
+    } else {
+      const canExpandTarget = Boolean(
+        menu?.expandableElement?.expandable
+        && menu?.expandableElement?.selector
+        && frame?.request
+        && onExpandElement,
+      );
+      const expandTargetPayload = canExpandTarget ? {
+        frame,
+        element: menu.expandableElement,
+        selectedPage: {
+          sceneId: menu.boardId,
+          route: frame?.state?.route ?? sources?.get(menu.boardId)?.path ?? '/',
+        },
+      } : null;
+      const expandGroup = canExpandTarget ? [
+        {
+          id: 'expand-board-element',
+          label: '展开为新画板',
+          icon: 'Sparkles',
+          isDisabled: expandingElement,
+          onClick: () => { void onExpandElement(expandTargetPayload); },
+        },
+        ...(onExpandBranches ? [{
+          id: 'expand-board-branches',
+          label: '展开全部条件分支',
+          icon: 'GitBranch',
+          isDisabled: expandingElement,
+          onClick: () => { void onExpandBranches(expandTargetPayload); },
+        }] : []),
+      ] : [];
+      const navGroup = [
+        { label: '返回上一页', icon: 'ArrowLeft', isDisabled: stackBackDisabled, onClick: () => navigate('back') },
+        { label: '前进', icon: 'ArrowRight', isDisabled: !frame?.ready, onClick: () => navigate('forward') },
+        { label: '刷新当前画板', icon: 'RefreshCw', isDisabled: !frame && !sources?.get(menu.boardId), onClick: () => navigate('reload') },
+        { label: '聚焦此画板', icon: 'Focus', onClick: () => onFocusBoard(menu.boardId) },
+        {
+          label: '在新标签页打开页面',
+          icon: 'ExternalLink',
+          isDisabled: !openUrl,
+          onClick: () => { if (openUrl) openBoardInNewTab(openUrl); },
+        },
+      ];
+      const scenarioGroup = [];
+      if (!isMulti && onChangeScenario && isLiveWebLikeSource(boardItem?.source) && sources?.get(menu.boardId)?.bridgeOrigin) {
+        const activeIdentity = boardItem.data?.identity || null;
+        const activeMock = boardItem.data?.mock || null;
+        if (identities.length > 0 || activeIdentity) {
+          scenarioGroup.push({
+            id: 'board-switch-identity',
+            label: '切换身份',
+            icon: 'User',
+            items: [
+              {
+                id: 'board-identity-default',
+                label: '默认身份',
+                endContent: !activeIdentity ? <Glyph name="Check" /> : undefined,
+                onClick: () => onChangeScenario(menu.boardId, { identity: null }),
+              },
+              ...identities.map(entry => ({
+                id: 'board-identity-' + entry.id,
+                label: entry.configured ? entry.name : `${entry.name}（未配凭据）`,
+                endContent: activeIdentity === entry.id ? <Glyph name="Check" /> : undefined,
+                onClick: () => onChangeScenario(menu.boardId, { identity: entry.id }),
+              })),
+            ],
+          });
+        }
+        if (mocks.length > 0 || activeMock) {
+          scenarioGroup.push({
+            id: 'board-switch-mock',
+            label: '接口模拟',
+            icon: 'Activity',
+            items: [
+              {
+                id: 'board-mock-none',
+                label: '无（真实接口）',
+                endContent: !activeMock ? <Glyph name="Check" /> : undefined,
+                onClick: () => onChangeScenario(menu.boardId, { mock: null }),
+              },
+              ...mocks.map(entry => ({
+                id: 'board-mock-' + entry.id,
+                label: entry.name,
+                endContent: activeMock === entry.id ? <Glyph name="Check" /> : undefined,
+                onClick: () => onChangeScenario(menu.boardId, { mock: entry.id }),
+              })),
+            ],
+          });
+        }
+      }
+      groups = [expandGroup, navGroup, scenarioGroup, organizeGroup, guideItems, dangerGroup];
+    }
   } else {
     groups = [
       [
@@ -298,6 +454,8 @@ export function BoardContext({
 }) {
   const [menu, setMenu] = useState(null);
   const canvasBg = useSyncExternalStore(subscribePreferences, getCanvasBg, getServerCanvasBg);
+  const dataRef = React.useRef(data);
+  dataRef.current = data;
   useBridgeUpdates(bridges);
   useEffect(() => {
     const plane = area.current;
@@ -310,10 +468,17 @@ export function BoardContext({
       }
       if (document.activeElement === document.body) plane.focus({ preventScroll: true });
       const guideId = event.target.closest('[data-guide-id]')?.dataset.guideId;
-      const boardId = event.target.closest('[data-board]')?.dataset.board;
+      const boardEl = event.target.closest('[data-board]');
+      const boardId = boardEl?.dataset.board;
       const sectionId = !guideId && !boardId ? event.target.closest('[data-section]')?.dataset.section : undefined;
       const expandableElement = boardId && !guideId ? consumeContextMenuExpandableElement(event) : null;
-      flushSync(() => setMenu({ boardId, guideId, sectionId, x: event.clientX, y: event.clientY, expandableElement }));
+      const targetBoardItem = boardId && !guideId
+        ? (dataRef.current?.canvas?.scenes?.find(scene => scene.id === boardId) ?? null)
+        : null;
+      const nativeTarget = targetBoardItem?.source?.kind === 'native-app'
+        ? hitTestNativeContextTarget(targetBoardItem, event, boardEl)
+        : null;
+      flushSync(() => setMenu({ boardId, guideId, sectionId, x: event.clientX, y: event.clientY, expandableElement, nativeTarget }));
     };
     const keyboard = event => {
       if (event.defaultPrevented || composingEvent(event) || contextKind(event.target) === 'native' ||
@@ -412,7 +577,7 @@ export function BoardContext({
   });
   return <ContextMenu label="画板操作" menuWidth={180} size="sm"
     onOpenChange={open => {
-      if (!open) setMenu(prev => (prev?.expandableElement ? { ...prev, expandableElement: null } : prev));
+      if (!open) setMenu(prev => (prev?.expandableElement || prev?.nativeTarget ? { ...prev, expandableElement: null, nativeTarget: null } : prev));
     }}
     items={items}>{children}</ContextMenu>;
 }

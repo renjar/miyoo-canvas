@@ -200,6 +200,8 @@
 - `packages/canvas/src/ui/icons.css`
 - `packages/canvas/src/ui/icons.jsx`
 - `packages/canvas/src/ui/index.jsx`
+- `packages/canvas/src/ui/loading-overlay.css`
+- `packages/canvas/src/ui/loading-overlay.jsx`
 - `packages/canvas/src/ui/miyoo-avatar.jsx`
 - `packages/canvas/src/ui/miyoo-status-ring.css`
 - `packages/canvas/src/ui/miyoo-status-ring.jsx`

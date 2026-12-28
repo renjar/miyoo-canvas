@@ -64,12 +64,17 @@ test('[Server] createNativeLiveSessionManager 每端单共享模拟器复用、�
     assert.equal(mgr.getActiveSessions().length, 1);
     assert.ok(calls.some(c => c.join(' ') === 'xcrun simctl launch IOS-1 com.demo.app -OPEN_A 1'));
 
-    // 断开后重选同一画板 A：不加 --terminate-running-process，避免杀死前台 App 黑屏闪断
+    // 断开后重选同一画板 A：热重连零冗余 simctl launch，直接抓最新帧返回
     mgr.detach({ boardId: 'ios-a' });
     calls.length = 0;
-    await mgr.attach({ board: boardA });
-    assert.ok(calls.some(c => c.join(' ') === 'xcrun simctl launch IOS-1 com.demo.app -OPEN_A 1'));
-    assert.equal(calls.some(c => c.includes('--terminate-running-process')), false);
+    const warmA = await mgr.attach({ board: boardA });
+    assert.equal(warmA.warmReconnect, true);
+    assert.equal(calls.some(c => c[0] === 'xcrun' && c[1] === 'simctl' && c[2] === 'launch'), false);
+
+    // 显式 forceReload: true 时强制重启并直达目标页
+    calls.length = 0;
+    await mgr.attach({ board: boardA, forceReload: true });
+    assert.ok(calls.some(c => c.join(' ') === 'xcrun simctl launch --terminate-running-process IOS-1 com.demo.app -OPEN_A 1'));
 
     // 切到不同启动参数画板 A2：自动 terminate 重启切到新页面
     calls.length = 0;
@@ -166,6 +171,53 @@ test('[Server] /api/native-live 路由支持 304 零字节帧复用并拒绝公�
   assert.equal(res304.status, 304);
   assert.equal(res304.raw, true);
   assert.equal(res304.body, '');
+
+  // prewarm：公网 403 拒绝，本机非阻塞立刻返回 accepted: true
+  let prewarmCalled = false;
+  let releasePrewarm;
+  const prewarmGate = new Promise(r => { releasePrewarm = r; });
+  let receivedForceReload = false;
+  const prewarmLive = {
+    ...fakeLive,
+    attach: async opts => {
+      receivedForceReload = Boolean(opts?.forceReload);
+      return { ok: true, boardId: 'ios-a', platform: 'ios', deviceId: 'IOS-1' };
+    },
+    prewarm: async () => {
+      prewarmCalled = true;
+      await prewarmGate;
+      return { ok: true };
+    },
+    getBoardStatus: boardId => ({ boardId, attached: false, phase: 'booting_simulator' }),
+  };
+  const pubPrewarm = await handleSurfaceProjectRoutes(
+    { method: 'POST', url: '/api/native-live', headers: { host: 'miyoo.localhost:48123' } },
+    '/api/native-live',
+    { origin, rt, nativeLive: prewarmLive, isPublicReview: true, readJsonBody: async () => ({ action: 'prewarm', boardId: 'ios-a' }) },
+  );
+  assert.equal(pubPrewarm.status, 403);
+  assert.equal(pubPrewarm.body.code, 'PUBLIC_FORBIDDEN');
+
+  const prewarmRes = await handleSurfaceProjectRoutes(
+    { method: 'POST', url: '/api/native-live', headers: { host: 'miyoo.localhost:48123', 'x-miyoo-page-token': 'valid-token' } },
+    '/api/native-live',
+    { origin, rt, nativeLive: prewarmLive, readJsonBody: async () => ({ action: 'prewarm', boardId: 'ios-a' }) },
+  );
+  assert.equal(prewarmRes.status, 200);
+  assert.equal(prewarmRes.body.ok, true);
+  assert.equal(prewarmRes.body.accepted, true);
+  assert.equal(prewarmRes.body.status.phase, 'booting_simulator');
+  assert.equal(prewarmCalled, true);
+  releasePrewarm();
+
+  // attach 透传 forceReload
+  const reloadRes = await handleSurfaceProjectRoutes(
+    { method: 'POST', url: '/api/native-live', headers: { host: 'miyoo.localhost:48123', 'x-miyoo-page-token': 'valid-token' } },
+    '/api/native-live',
+    { origin, rt, nativeLive: prewarmLive, readJsonBody: async () => ({ action: 'attach', boardId: 'ios-a', forceReload: true }) },
+  );
+  assert.equal(reloadRes.status, 200);
+  assert.equal(receivedForceReload, true);
 });
 
 test('[Server] native-live-session 拒绝静默吞掉启动错误并支持开机中 detach 不中止后台', async () => {
@@ -570,4 +622,77 @@ test('[Server] /api/native-simulators/status 探活超时返回 unavailable 时�
   assert.deepEqual(res.body.platforms.ios.devices, [
     { id: 'IOS-LIVE-1', name: 'iPhone 18 Pro', state: 'Booted', platform: 'ios' },
   ]);
+});
+
+test('[Server] prewarm 并行预热 idb_companion、复用运行态且不触发冗余 launch，纯帧门禁不调 accessibilityInfo', async () => {
+  const readyJpeg = Buffer.alloc(36 * 1024, 0x22);
+  const blankJpeg = Buffer.alloc(10 * 1024, 0x02);
+  const calls = [];
+  let warmupCount = 0;
+  let a11yCalls = 0;
+  let shotCount = 0;
+  let launchCount = 0;
+
+  const companionPool = {
+    isAvailable: () => true,
+    warmup: async () => { warmupCount += 1; return true; },
+    screenshot: async () => {
+      shotCount += 1;
+      return { buffer: shotCount < 2 ? blankJpeg : readyJpeg, mime: 'image/jpeg' };
+    },
+    accessibilityInfo: async () => {
+      a11yCalls += 1;
+      return '[]';
+    },
+    resetTarget: async () => {},
+    dispose: () => {},
+  };
+
+  const fakeExec = async (cmd, args) => {
+    calls.push([cmd, ...args]);
+    if (cmd === 'xcrun' && args.includes('available')) {
+      return {
+        stdout: JSON.stringify({
+          devices: { 'iOS 18': [{ udid: 'IOS-WARM', name: 'iPhone 18 Pro', state: 'Booted', isAvailable: true }] },
+        }),
+      };
+    }
+    if (cmd === 'xcrun' && args[1] === 'launch') {
+      launchCount += 1;
+      return { stdout: '' };
+    }
+    return { stdout: '' };
+  };
+
+  const mgr = createNativeLiveSessionManager({
+    execFileImpl: fakeExec,
+    companionPool,
+    idleHibernateMs: 0,
+    waitReadyTimeoutMs: 500,
+    waitReadyPollMs: 15,
+  });
+  try {
+    const board = { id: 'ios-prewarm', w: 402, h: 874, source: { kind: 'native-app', platform: 'ios', bundleId: 'com.demo.app' } };
+    const pre1 = await mgr.prewarm({ board });
+    assert.equal(pre1.ok, true);
+    assert.equal(pre1.hasFrame, true);
+    assert.equal(warmupCount, 1);
+    assert.equal(launchCount, 1);
+    assert.equal(shotCount, 2);
+    // 首帧门禁纯靠轻量截帧，严禁调用 7.5s 的 accessibilityInfo
+    assert.equal(a11yCalls, 0);
+
+    // 再次 prewarm（已在 streaming）直接复用，绝不重复 launch
+    const pre2 = await mgr.prewarm({ board });
+    assert.equal(pre2.reused, true);
+    assert.equal(launchCount, 1);
+
+    // 用户点击画板 attach 同目标页：零冗余 launch，直接热重连返回
+    const attached = await mgr.attach({ board });
+    assert.equal(attached.ok, true);
+    assert.equal(attached.warmReconnect, true);
+    assert.equal(launchCount, 1);
+  } finally {
+    mgr.dispose();
+  }
 });

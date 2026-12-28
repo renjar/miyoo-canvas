@@ -1,16 +1,20 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { StateView } from '../ui';
+import { LoadingOverlay, StateView } from '../ui';
 import { projectUrl, withPageTokenHeaders } from '../canvas/project-path.mjs';
 import { SurfaceTreeOverlay } from '../review/surface-tree-overlay';
 import {
   NATIVE_BURST_MS,
   NATIVE_BURST_POLL_MS,
   NATIVE_IDLE_POLL_MS,
+  NATIVE_LIVE_RELOAD_EVENT,
+  NATIVE_LIVE_TREE_UPDATED_EVENT,
   NATIVE_PHASE_POLL_MS,
+  NATIVE_SIM_CHANGED_EVENT,
   classifyPointerGesture,
   createLiveFrameCache,
   createMjpegChunkParser,
-  formatNativeLivePhaseLabel,
+  formatNativeLiveOverlayCopy,
+  setLatestLiveUiTree,
   shouldActivateNativeLive,
   shouldShowNativeLiveStatus,
   wheelDeltaToSwipe,
@@ -19,7 +23,6 @@ import './surface-chrome.css';
 
 const sharedFrameCache = createLiveFrameCache(24);
 const TEXT_COALESCE_MS = 16;
-const NATIVE_SIM_CHANGED_EVENT = 'miyoo:native-simulators-changed';
 const NATIVE_NOTIFY_PHASES = new Set(['idle', 'booting_simulator', 'launching_app', 'live', 'error']);
 
 function postNativeLive(body, { keepalive = false, signal } = {}) {
@@ -77,11 +80,48 @@ export function NativeLiveContainer({
   const decodingRef = useRef(false);
   const queuedFrameRef = useRef(null);
   const hasPaintedRef = useRef(false);
+  const forceReloadNextRef = useRef(false);
   const prevAttachPhaseRef = useRef(attachPhase);
 
   const liveActive = shouldActivateNativeLive({ board, selected, visible, mode, isPublicReview });
   const liveReady = liveActive && attachPhase === 'live' && hasLiveCanvasFrame;
   const inspectActive = selected && !isPublicReview && (mode === 'edit' || mode === 'comment');
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.addEventListener !== 'function') return undefined;
+    const myPlatform = board?.source?.platform ? String(board.source.platform).toLowerCase() : '';
+    const onReload = event => {
+      if (event?.detail?.boardId !== board.id || !liveActive) return;
+      event.detail.handled = true;
+      forceReloadNextRef.current = event.detail?.forceReload !== false;
+      hasPaintedRef.current = false;
+      setHasLiveCanvasFrame(false);
+      setRetryNonce(n => n + 1);
+    };
+    const onTreeUpdated = event => {
+      if (event?.detail?.boardId !== board.id || !event?.detail?.uiTree) return;
+      setLatestLiveUiTree(board.id, event.detail.uiTree);
+      setLiveUiTree(event.detail.uiTree);
+    };
+    const onSimChanged = event => {
+      if (event?.detail?.action !== 'stop') return;
+      const stoppedPlatform = event.detail?.platform ? String(event.detail.platform).toLowerCase() : '';
+      if (stoppedPlatform && myPlatform && stoppedPlatform !== myPlatform) return;
+      hasPaintedRef.current = false;
+      setHasLiveCanvasFrame(false);
+      setAttachPhase('idle');
+      setAttachPhaseMessage('');
+      setAttachError('');
+    };
+    window.addEventListener(NATIVE_LIVE_RELOAD_EVENT, onReload);
+    window.addEventListener(NATIVE_LIVE_TREE_UPDATED_EVENT, onTreeUpdated);
+    window.addEventListener(NATIVE_SIM_CHANGED_EVENT, onSimChanged);
+    return () => {
+      window.removeEventListener(NATIVE_LIVE_RELOAD_EVENT, onReload);
+      window.removeEventListener(NATIVE_LIVE_TREE_UPDATED_EVENT, onTreeUpdated);
+      window.removeEventListener(NATIVE_SIM_CHANGED_EVENT, onSimChanged);
+    };
+  }, [board.id, board?.source?.platform, liveActive]);
 
   useEffect(() => {
     const prev = prevAttachPhaseRef.current;
@@ -289,8 +329,13 @@ export function NativeLiveContainer({
     setAttachDeviceName('');
     setAttachError('');
     markBurst();
+    const forceReload = forceReloadNextRef.current;
+    forceReloadNextRef.current = false;
     phaseTimer = setTimeout(pollAttachPhase, 250);
-    void postNativeLive({ action: 'attach', boardId: board.id }, { signal: controller.signal })
+    void postNativeLive(
+      { action: 'attach', boardId: board.id, ...(forceReload ? { forceReload: true } : {}) },
+      { signal: controller.signal },
+    )
       .then(async res => {
         attachSettled = true;
         clearTimeout(phaseTimer);
@@ -342,7 +387,10 @@ export function NativeLiveContainer({
     void postNativeLive({ action: 'sync_tree', boardId: board.id })
       .then(res => (res.ok ? res.json() : null))
       .then(data => {
-        if (!cancelled && data?.uiTree) setLiveUiTree(data.uiTree);
+        if (!cancelled && data?.uiTree) {
+          setLatestLiveUiTree(board.id, data.uiTree);
+          setLiveUiTree(data.uiTree);
+        }
       })
       .catch(() => {});
     return () => { cancelled = true; };
@@ -428,7 +476,7 @@ export function NativeLiveContainer({
   const effectiveUiTree = liveUiTree ?? board?.source?.uiTree ?? null;
   const showOverlay = Boolean(effectiveUiTree) && !liveActive;
   const showStatusPill = liveActive && shouldShowNativeLiveStatus({ attachPhase, hasLiveCanvasFrame });
-  const statusPillText = formatNativeLivePhaseLabel({
+  const overlayCopy = formatNativeLiveOverlayCopy({
     phase: attachPhase,
     deviceName: attachDeviceName,
     bundleId: board?.source?.bundleId || board?.source?.appId || '',
@@ -481,29 +529,15 @@ export function NativeLiveContainer({
           aria-hidden="true"
         />
       )}
-      {showStatusPill && (
-        <div
-          className="device-native-live-status"
-          data-phase={attachPhase}
-          role="status"
-          aria-live="polite"
-          onPointerDown={event => event.stopPropagation()}
-        >
-          <span>{statusPillText}</span>
-          {attachPhase === 'error' && (
-            <button
-              type="button"
-              className="device-native-live-retry"
-              onClick={event => {
-                event.stopPropagation();
-                setRetryNonce(n => n + 1);
-              }}
-            >
-              重试
-            </button>
-          )}
-        </div>
-      )}
+      <LoadingOverlay
+        visible={showStatusPill}
+        phase={attachPhase === 'error' ? 'error' : 'loading'}
+        title={overlayCopy.title}
+        detail={overlayCopy.detail}
+        actionLabel="重试"
+        onAction={() => setRetryNonce(n => n + 1)}
+        testId="native-live-loading-overlay"
+      />
       {liveActive && (
         <textarea
           ref={inputRef}

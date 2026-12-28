@@ -163,42 +163,6 @@
   resize: none;
 }
 
-.device-native-live-status {
-  position: absolute;
-  inset-block-start: var(--spacing-md);
-  inset-inline-start: 50%;
-  transform: translateX(-50%);
-  z-index: 6;
-  display: inline-flex;
-  align-items: center;
-  gap: var(--spacing-xs);
-  max-width: calc(100% - var(--spacing-md) * 2);
-  padding: 6px 12px;
-  border-radius: var(--rounded-full);
-  border: 0;
-  background: var(--glass-surface);
-  color: var(--colors-text);
-  font: var(--typography-caption);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.device-native-live-status[data-phase="error"] {
-  background: color-mix(in srgb, var(--colors-danger) 14%, var(--glass-surface-opaque));
-  color: var(--colors-danger);
-}
-
-.device-native-live-retry {
-  border: 0;
-  border-radius: var(--rounded-full);
-  padding: 2px 8px;
-  background: color-mix(in srgb, var(--colors-danger) 18%, transparent);
-  color: var(--colors-danger);
-  font: var(--typography-caption);
-  cursor: pointer;
-}
-
 .device-surface-driver-badge {
   position: absolute;
   inset-block-start: var(--spacing-xs);

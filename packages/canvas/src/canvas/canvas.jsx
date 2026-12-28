@@ -28,6 +28,8 @@ import { applySelectAll } from './top-level-selection.mjs';
 import { finishMarqueeGesture, forwardBoardAnnotation, marqueeRect, mergeMarqueeSelection, normalizeSelection, resolveMarqueeHits, sameSelection, screenRectToWorld, shouldRecaptureMarquee } from './board-selection.mjs';
 import { canvasDensity, shouldHideBoardTitles } from '../ui/panel-state.mjs';
 import { EmptyState } from '../ui';
+import { NATIVE_SIM_CHANGED_EVENT, findScenePrewarmBoard } from '../board/native-live-model.mjs';
+import { projectUrl, withPageTokenHeaders } from './project-path.mjs';
 
 export { dispatchCanvasDeleteKeydown, forwardBoardAnnotation };
 
@@ -125,8 +127,27 @@ export function Canvas({ data, model, onChooseScene, scene, selected, inspectedB
     }
   }, [active, mode, setHostPick]);
   const suppressBoardClick = useRef(false);
+  const prewarmedBoardsRef = useRef(new Set());
   const restore = useRef(restoreCanvas);
   restore.current = restoreCanvas;
+  useEffect(() => {
+    if (!active || isPublicReview) return;
+    const targetBoard = findScenePrewarmBoard(scene, { isPublicReview });
+    if (!targetBoard) return;
+    const key = `${scene?.id ?? ''}:${targetBoard.id}`;
+    if (prewarmedBoardsRef.current.has(key)) return;
+    prewarmedBoardsRef.current.add(key);
+    void fetch(projectUrl('/api/native-live'), {
+      method: 'POST',
+      headers: withPageTokenHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify({ action: 'prewarm', boardId: targetBoard.id }),
+    }).then(() => {
+      if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function' && typeof CustomEvent === 'function') {
+        const platform = targetBoard.source?.platform ? String(targetBoard.source.platform).toLowerCase() : '';
+        window.dispatchEvent(new CustomEvent(NATIVE_SIM_CHANGED_EVENT, { detail: { platform, phase: 'prewarm' } }));
+      }
+    }).catch(() => {});
+  }, [active, isPublicReview, scene]);
   const [preview, setPreview] = useState(null);
   const [elementPreview, setElementPreview] = useState(null);
   const [sectionGuides, setSectionGuides] = useState(null);

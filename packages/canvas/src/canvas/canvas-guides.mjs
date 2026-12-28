@@ -252,6 +252,10 @@ export function contextKind(target) {
   const board = target.closest('[data-board]');
   if (!board) return 'canvas';
   const surface = target.closest('[data-board-surface][data-selected="true"]');
-  if (surface && target !== surface && !target.closest('.board-hit-target')) return 'native';
+  if (
+    surface
+    && target !== surface
+    && !target.closest('.board-hit-target,.device-native-live,.device-surface-tree-overlay,.board-image')
+  ) return 'native';
   return 'board';
 }

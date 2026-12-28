@@ -501,8 +501,21 @@ export async function handleSurfaceProjectRoutes(request, subpath, ctx = {}) {
             const { board, service, device } = findBoardContext(loaded, boardId);
             if (!board) return bad(404, 'BOARD_NOT_FOUND', `未找到画板: ${boardId}`);
             const surface = nativeSurfaces.describeBoard(board, { service, device });
-            const res = await nativeLive.attach({ board, viewport: surface?.viewport });
+            const res = await nativeLive.attach({ board, viewport: surface?.viewport, forceReload: Boolean(body.forceReload) });
             return { status: 200, body: res };
+          }
+          if (action === 'prewarm') {
+            const loaded = typeof rt?.load === 'function' ? await rt.load().catch(() => null) : null;
+            const { board, service, device } = findBoardContext(loaded, boardId);
+            if (!board) return bad(404, 'BOARD_NOT_FOUND', `未找到画板: ${boardId}`);
+            const surface = nativeSurfaces.describeBoard(board, { service, device });
+            if (typeof nativeLive.prewarm === 'function') {
+              void Promise.resolve(nativeLive.prewarm({ board, viewport: surface?.viewport })).catch(() => {});
+            }
+            const status = typeof nativeLive.getBoardStatus === 'function'
+              ? nativeLive.getBoardStatus(boardId)
+              : { boardId, attached: false, phase: 'idle', message: '', deviceId: '', deviceName: '', error: '' };
+            return { status: 200, body: { ok: true, accepted: true, status } };
           }
           if (action === 'input') {
             const res = await nativeLive.sendInput({ boardId, event: body.event });
