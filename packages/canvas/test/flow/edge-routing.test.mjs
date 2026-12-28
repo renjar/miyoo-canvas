@@ -589,11 +589,12 @@ test('[业务] 相邻平行直连边界（#156）：中间有障碍画板或错�
   assertOrthogonalPolyline(staggered.route.polyline);
 });
 
-test('[业务] 回归 #238：同排相邻画板直连 + 源画板同侧带分支出边时，直连边严格保持 2 点直线零拐角且端口不重叠', () => {
+test('[业务] 回归 #238：同排相邻画板直连 + 分支出边时，直连边严格保持 2 点直线零拐角且端口不重叠', () => {
+  // 1. 斜下方画板 c 与 b 垂直隔开：a->b 笔直 0 弯，a->c 走更优 1 弯 L 形（bottom->left）避开 b
   const a = board('a', 0, 0, 390, 844);
   const b = board('b', 520, 0, 390, 844);
   const c = board('c', 520, 980, 390, 844);
-  const [straight, branch] = routeAllEdges([a, b, c], [
+  const [straight, diagBranch] = routeAllEdges([a, b, c], [
     { id: 'e-ab', from: 'a', to: 'b' },
     { id: 'e-ac', from: 'a', to: 'c' },
   ]);
@@ -602,9 +603,23 @@ test('[业务] 回归 #238：同排相邻画板直连 + 源画板同侧带分支
   assert.equal(straight.route.polyline.length, 2, '直连相邻画板的连线应严格为 2 点直线');
   assert.equal(straight.route.corners.length, 0, '直连相邻画板的连线不应产生小 S 型折弯');
   assert.equal(straight.route.start.y, straight.route.end.y);
-  assert.equal(branch.sourceSide, 'right');
-  assert.ok(Math.abs(branch.route.start.y - straight.route.start.y) >= 16, '同侧分支出边应与直连端口错开不重叠');
-  assert.ok(branch.route.start.y > straight.route.start.y, '向下分支出边应避让到直连端口下方');
+  assert.equal(diagBranch.sourceSide, 'bottom');
+  assert.equal(diagBranch.targetSide, 'left');
+  assert.equal(diagBranch.route.corners.length, 1, '斜向分支应走 1 弯 L 形避开 b');
+  assertClearOfObstacles(diagBranch.route, [b]);
+
+  // 2. 共享 right 出口侧的直连 + 同侧分支：直连仍保持 2 点直线，分支端口错开 >= 16px
+  const cShared = board('c2', 520, 760, 390, 844);
+  const bShort = board('b2', 520, 0, 390, 620);
+  const [sharedStraight, sharedBranch] = routeAllEdges([a, bShort, cShared], [
+    { id: 'e-ab2', from: 'a', to: 'b2' },
+    { id: 'e-ac2', from: 'a', to: 'c2' },
+  ]);
+  assert.equal(sharedStraight.sourceSide, 'right');
+  assert.equal(sharedBranch.sourceSide, 'right');
+  assert.equal(sharedStraight.route.corners.length, 0, '共享侧边的直连边仍应零拐角');
+  assert.ok(Math.abs(sharedBranch.route.start.y - sharedStraight.route.start.y) >= 16, '同侧分支出边应与直连端口错开不重叠');
+  assert.ok(sharedBranch.route.start.y > sharedStraight.route.start.y, '向下分支出边应避让到直连端口下方');
 });
 
 test('[业务] 回归 #130P：L/Z/U 折线优先靠近入口画板避拐角，首段不足时顺延次近安全段，极短线兜底落位', () => {

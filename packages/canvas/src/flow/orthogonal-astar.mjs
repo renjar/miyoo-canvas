@@ -3,10 +3,13 @@ import {
   queryAabb,
   querySegmentCorridor,
 } from '@miyoo/schema/layout';
-import { offset, point, roundCoord, simplifyOrthogonal } from './edge-geometry.mjs';
+import { clampValue, offset, point, roundCoord, simplifyOrthogonal } from './edge-geometry.mjs';
 
 export const DEFAULT_CLEARANCE = 10;
 export const TITLE_BAND = 44;
+export const CORRIDOR_MARGIN = 34;
+export const TOP_CORRIDOR_MARGIN = 52;
+export const LANE_SPACING = 22;
 export const TURN_PENALTY = 64;
 
 export function boardBounds({ x, y, w, h }, margin = 0, heading = TITLE_BAND) {
@@ -304,8 +307,7 @@ function searchHananGrid(start, end, exit, entry, sourceDir, targetDir, localBox
  * 正交 Hanan 网格 A* 寻路（最小二叉堆 + 空间网格窗口裁剪）。
  * 先在起终点局部走廊窗口内搜索；若受阻则扩窗重试，避免百板/千板场景构造全图网格。
  */
-export function orthogonalAStar(start, end, sourceDir, targetDir, boxesOrIndex, sourceIdOrIdx, targetIdOrIdx, margin) {
-  const leadOut = 20;
+export function orthogonalAStar(start, end, sourceDir, targetDir, boxesOrIndex, sourceIdOrIdx, targetIdOrIdx, margin, { leadOut = 20 } = {}) {
   const exit = offset(start, sourceDir, leadOut);
   const entry = offset(end, targetDir, -leadOut);
   const isSpatial = Boolean(boxesOrIndex && boxesOrIndex.cells && boxesOrIndex.entries);
@@ -348,4 +350,91 @@ export function orthogonalAStar(start, end, sourceDir, targetDir, boxesOrIndex, 
       )
     : null;
   return searchHananGrid(start, end, exit, entry, sourceDir, targetDir, boxes, localIndex, 0);
+}
+
+/**
+ * 在画板左/右侧外找一条垂直爬升/下探间隙 X，保证垂直段严格落在画板及相邻障碍之外。
+ */
+export function findSideGapX(board, side, yA, yB, ctx, margin = DEFAULT_CLEARANCE) {
+  if (side !== 'left' && side !== 'right') return null;
+  const minY = Math.min(yA, yB) - margin;
+  const maxY = Math.max(yA, yB) + margin;
+  const isRight = side === 'right';
+  const edgeX = isRight ? board.x + board.w : board.x;
+  const searchSpan = 96;
+  const nearby = queryAabb(ctx.index, {
+    minX: isRight ? edgeX : edgeX - searchSpan,
+    minY,
+    maxX: isRight ? edgeX + searchSpan : edgeX,
+    maxY,
+  }, { strict: true, excludeIds: new Set([board.id]) });
+
+  let nearestEdge = null;
+  for (let i = 0; i < nearby.length; i++) {
+    const b = nearby[i];
+    if (isRight) {
+      if (b.x + b.w <= edgeX) continue;
+      if (b.x < edgeX) return null;
+      if (nearestEdge === null || b.x < nearestEdge) nearestEdge = b.x;
+    } else {
+      const right = b.x + b.w;
+      if (b.x >= edgeX) continue;
+      if (right > edgeX) return null;
+      if (nearestEdge === null || right > nearestEdge) nearestEdge = right;
+    }
+  }
+
+  if (nearestEdge === null) {
+    return roundCoord(isRight ? edgeX + 40 : edgeX - 40);
+  }
+  const gapWidth = isRight ? nearestEdge - edgeX : edgeX - nearestEdge;
+  if (gapWidth < margin * 2 + 2) return null;
+  const step = clampValue(gapWidth / 2, margin + 1, 48);
+  return roundCoord(isRight ? edgeX + step : edgeX - step);
+}
+
+/**
+ * 评估跨画板上方与下方空旷走廊的基准 Y 及无碰撞状态（基于空间网格局部查询）。
+ * 顶部走廊 Y 严格高于所有跨越画板的 `board.y - TITLE_BAND - TOP_CORRIDOR_MARGIN`。
+ */
+export function evaluateHorizontalCorridors(source, target, ctx, { x1 = null, x2 = null, elemRect = null } = {}) {
+  const sx = x1 ?? (elemRect ? source.x + (elemRect.left + elemRect.right) / 2 : source.x + source.w / 2);
+  const tx = x2 ?? (target.x + target.w / 2);
+  const minX = Math.min(source.x, target.x, sx, tx);
+  const maxX = Math.max(source.x + source.w, target.x + target.w, sx, tx);
+  const minSpanY = Math.min(source.y - TITLE_BAND, target.y - TITLE_BAND) - 200;
+  const maxSpanY = Math.max(source.y + source.h, target.y + target.h) + 200;
+  const spanBoards = queryAabb(ctx.index, {
+    minX: minX - DEFAULT_CLEARANCE,
+    minY: minSpanY,
+    maxX: maxX + DEFAULT_CLEARANCE,
+    maxY: maxSpanY,
+  }, { strict: true });
+
+  let minTop = Math.min(source.y - TITLE_BAND, target.y - TITLE_BAND);
+  let maxBot = Math.max(source.y + source.h, target.y + target.h);
+  for (let i = 0; i < spanBoards.length; i++) {
+    const b = spanBoards[i];
+    if (b.y - TITLE_BAND < minTop) minTop = b.y - TITLE_BAND;
+    if (b.y + b.h > maxBot) maxBot = b.y + b.h;
+  }
+
+  const excludeIds = source.id === target.id ? new Set([source.id]) : new Set([source.id, target.id]);
+  const findClearY = dir => {
+    const margin = dir === 'top' ? TOP_CORRIDOR_MARGIN : CORRIDOR_MARGIN;
+    let y = dir === 'top' ? minTop - margin : maxBot + margin;
+    for (let guard = 0; guard < 12; guard++) {
+      const hit = firstSegmentHitInSpatialIndex(ctx.index, point(sx, y), point(tx, y), DEFAULT_CLEARANCE, excludeIds);
+      if (!hit) break;
+      const box = boardBounds(hit, DEFAULT_CLEARANCE);
+      y = dir === 'top' ? box.top - margin : box.bottom + margin;
+    }
+    const startPt = point(sx, dir === 'top' ? source.y : source.y + source.h);
+    const endPt = point(tx, dir === 'top' ? target.y : target.y + target.h);
+    const pts = [startPt, point(sx, y), point(tx, y), endPt];
+    const clear = !polylineHitsSpatialIndex(ctx.index, pts, DEFAULT_CLEARANCE, { excludeIds });
+    return { dir, y: roundCoord(y), clear };
+  };
+
+  return { top: findClearY('top'), bottom: findClearY('bottom') };
 }
