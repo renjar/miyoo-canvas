@@ -17,18 +17,24 @@
       "type": "string",
       "minLength": 2,
       "maxLength": 30,
-      "pattern": "^(?!xn-)[a-z0-9]+(?:-[a-z0-9]+)*$",
+      "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$",
       "not": {
-        "pattern": "^(?:canvas|www|api|miyoo)$"
+        "anyOf": [
+          { "pattern": "^xn-" },
+          { "pattern": "^(?:canvas|www|api|miyoo)$" }
+        ]
       }
     },
     "slug": {
       "type": "string",
       "minLength": 2,
       "maxLength": 24,
-      "pattern": "^(?!xn-)(?!.*--)[a-z0-9]+(?:-[a-z0-9]+)*$",
+      "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$",
       "not": {
-        "pattern": "^(?:api|assets|ui|__miyoo|projects|status|health|settings|static|favicon\\.ico|robots\\.txt|canvas|www|miyoo|localhost)$"
+        "anyOf": [
+          { "pattern": "^xn-" },
+          { "pattern": "^(?:api|assets|ui|__miyoo|projects|status|health|settings|static|favicon\\.ico|robots\\.txt|canvas|www|miyoo|localhost)$" }
+        ]
       }
     },
     "name": {
@@ -55,9 +61,12 @@
             "type": "string",
             "minLength": 2,
             "maxLength": 30,
-            "pattern": "^(?!xn-)[a-z0-9]+(?:-[a-z0-9]+)*$",
+            "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$",
             "not": {
-              "pattern": "^(?:canvas|www|api|miyoo)$"
+              "anyOf": [
+                { "pattern": "^xn-" },
+                { "pattern": "^(?:canvas|www|api|miyoo)$" }
+              ]
             }
           },
           "origin": {
@@ -112,6 +121,9 @@
           },
           "safeAreaRewrite": {
             "type": "boolean"
+          },
+          "safeAreaMode": {
+            "type": "string"
           },
           "shareCookies": {
             "type": "boolean"
@@ -218,6 +230,7 @@
                                   "back",
                                   "close",
                                   "openPage",
+                                  "openNative",
                                   "none"
                                 ]
                               },
@@ -231,8 +244,88 @@
                                 "type": "string",
                                 "enum": [
                                   "push",
-                                  "present"
+                                  "present",
+                                  "page",
+                                  "sheet",
+                                  "modal"
                                 ]
+                              },
+                              "route": {
+                                "$ref": "#/$defs/nativeRoute"
+                              },
+                              "routePath": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 256
+                              },
+                              "scheme": {
+                                "$ref": "#/$defs/nativeScheme"
+                              },
+                              "schemePath": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 256
+                              },
+                              "params": {
+                                "type": "object",
+                                "propertyNames": {
+                                  "not": {
+                                    "enum": [
+                                      "__proto__",
+                                      "constructor",
+                                      "prototype"
+                                    ]
+                                  }
+                                },
+                                "additionalProperties": {
+                                  "anyOf": [
+                                    {
+                                      "type": "string",
+                                      "maxLength": 512
+                                    },
+                                    {
+                                      "type": "number"
+                                    },
+                                    {
+                                      "type": "boolean"
+                                    }
+                                  ]
+                                }
+                              },
+                              "paramPaths": {
+                                "type": "object",
+                                "propertyNames": {
+                                  "not": {
+                                    "enum": [
+                                      "__proto__",
+                                      "constructor",
+                                      "prototype"
+                                    ]
+                                  }
+                                },
+                                "additionalProperties": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 256
+                                }
+                              },
+                              "platform": {
+                                "type": "string",
+                                "enum": [
+                                  "ios",
+                                  "android",
+                                  "harmony"
+                                ]
+                              },
+                              "targetBoardId": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 128
+                              },
+                              "targetTitle": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 128
                               }
                             }
                           }
@@ -263,6 +356,7 @@
                                 "back",
                                 "close",
                                 "openPage",
+                                "openNative",
                                 "none"
                               ]
                             },
@@ -279,8 +373,88 @@
                               "type": "string",
                               "enum": [
                                 "push",
-                                "present"
+                                "present",
+                                "page",
+                                "sheet",
+                                "modal"
                               ]
+                            },
+                            "route": {
+                              "$ref": "#/$defs/nativeRoute"
+                            },
+                            "routePath": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 256
+                            },
+                            "scheme": {
+                              "$ref": "#/$defs/nativeScheme"
+                            },
+                            "schemePath": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 256
+                            },
+                            "params": {
+                              "type": "object",
+                              "propertyNames": {
+                                "not": {
+                                  "enum": [
+                                    "__proto__",
+                                    "constructor",
+                                    "prototype"
+                                  ]
+                                }
+                              },
+                              "additionalProperties": {
+                                "anyOf": [
+                                  {
+                                    "type": "string",
+                                    "maxLength": 512
+                                  },
+                                  {
+                                    "type": "number"
+                                  },
+                                  {
+                                    "type": "boolean"
+                                  }
+                                ]
+                              }
+                            },
+                            "paramPaths": {
+                              "type": "object",
+                              "propertyNames": {
+                                "not": {
+                                  "enum": [
+                                    "__proto__",
+                                    "constructor",
+                                    "prototype"
+                                  ]
+                                }
+                              },
+                              "additionalProperties": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 256
+                              }
+                            },
+                            "platform": {
+                              "type": "string",
+                              "enum": [
+                                "ios",
+                                "android",
+                                "harmony"
+                              ]
+                            },
+                            "targetBoardId": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 128
+                            },
+                            "targetTitle": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 128
                             }
                           }
                         }
@@ -368,7 +542,10 @@
           "type": "string",
           "minLength": 2,
           "maxLength": 64,
-          "pattern": "^(?!xn-)[a-z0-9]+(?:-[a-z0-9]+)*$"
+          "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$",
+          "not": {
+            "pattern": "^xn-"
+          }
         },
         "defaultAgent": {
           "$ref": "#/$defs/agentBindingTarget"
@@ -440,6 +617,18 @@
       "minLength": 1,
       "maxLength": 2048,
       "format": "miyoo-bridge-url"
+    },
+    "nativeRoute": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 512,
+      "format": "miyoo-native-route"
+    },
+    "nativeScheme": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 1024,
+      "format": "miyoo-native-scheme"
     },
     "agentBindingTarget": {
       "type": "object",

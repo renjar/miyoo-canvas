@@ -1,5 +1,5 @@
 // src/main.mjs
-import { spawn as spawn4 } from "node:child_process";
+import { spawn as spawn3 } from "node:child_process";
 import { mkdir as mkdir4, readFile as readFile8, writeFile as writeFile4 } from "node:fs/promises";
 import path11 from "node:path";
 import { fileURLToPath as fileURLToPath3 } from "node:url";
@@ -51,6 +51,7 @@ var RESERVED_SLUGS = /* @__PURE__ */ new Set([
   "health",
   "settings",
   "static",
+  "admin",
   "favicon.ico",
   "robots.txt",
   "canvas",
@@ -1058,7 +1059,7 @@ function recordRecentProject({ projectDir, profileDir = null, projectId, slug, t
 }
 
 // ../server/src/version.mjs
-var RUNTIME_VERSION = "0.15.0";
+var RUNTIME_VERSION = "0.16.0";
 
 // ../server/src/control.mjs
 var LEGACY_CANVAS_HOSTNAME = "canvas.localhost";
@@ -1322,11 +1323,9 @@ async function ensureProjectServer({
 }
 
 // ../server/src/surface-doctor.mjs
-import { execFile as execFile4, spawn as spawn2 } from "node:child_process";
 import { existsSync } from "node:fs";
 import { access, readdir } from "node:fs/promises";
 import path7 from "node:path";
-import { promisify as promisify4 } from "node:util";
 
 // ../server/src/surface-capture.mjs
 import { execFile as execFile3 } from "node:child_process";
@@ -1340,6 +1339,7 @@ var SURFACE_KINDS = Object.freeze(["web", "miniapp", "native-app", "image", "pla
 var SOURCE_KINDS = Object.freeze(["url", "miniapp", "native-app", "image", "placeholder"]);
 var SURFACE_UNITS = Object.freeze(["px", "rpx", "pt", "dp", "vp"]);
 var NATIVE_PLATFORMS = Object.freeze(["ios", "android", "harmony"]);
+var NATIVE_PRESENTATIONS = Object.freeze(["page", "sheet", "modal"]);
 var DEFAULT_MINIAPP_CAPSULE = Object.freeze({
   enabled: true,
   width: 87,
@@ -1358,8 +1358,10 @@ var PLATFORM_DEFAULT_UNIT = Object.freeze({
 
 // ../schema/src/container.mjs
 var CONTAINER_MATCH_VALUES = Object.freeze(["all", "explicit-app"]);
+var SAFE_AREA_MODES = Object.freeze(["auto", "inset", "cover"]);
 var FORBIDDEN_PROTOTYPE_KEYS = Object.freeze(/* @__PURE__ */ new Set(["__proto__", "constructor", "prototype"]));
 var BUILTIN_CONTAINER_TEMPLATE_VARS = Object.freeze(/* @__PURE__ */ new Set(["top", "right", "bottom", "left"]));
+var NATIVE_PRESENTATION_SET = new Set(NATIVE_PRESENTATIONS);
 var PLATFORM_DEFAULT_SAFE_AREAS = Object.freeze({
   ios: Object.freeze({
     portrait: Object.freeze({ top: 47, right: 0, bottom: 34, left: 0 }),
@@ -1596,6 +1598,8 @@ var iconNames = Object.freeze([
   "Check",
   "ChevronDown",
   "ChevronRight",
+  "ChevronsLeft",
+  "ChevronsRight",
   "CircleHelp",
   "ClipboardCheck",
   "Clock",
@@ -1640,6 +1644,7 @@ var iconNames = Object.freeze([
   "MessageSquare",
   "MessageSquarePlus",
   "MessagesSquare",
+  "Minimize2",
   "Minus",
   "Monitor",
   "Moon",
@@ -1942,7 +1947,11 @@ async function probeSurfaceEnvironment({ projectDir, codeRoot, miniappDir, execF
 }
 
 // ../server/src/surface-doctor-plans.mjs
+import { execFile as execFile4 } from "node:child_process";
 import { createHash as createHash2 } from "node:crypto";
+import { promisify as promisify4 } from "node:util";
+var execFileAsync4 = promisify4(execFile4);
+var PROBE_TIMEOUT_MS = 8e3;
 var ALLOWED_TOOL_IDS = /* @__PURE__ */ new Set(["ios_idb", "android_platform_tools", "cocoapods"]);
 var AVD_NAME_RE = /^[A-Za-z0-9._-]{1,128}$/;
 var DEVICE_ID_RE2 = /^[A-Za-z0-9._:-]{1,128}$/;
@@ -1977,7 +1986,15 @@ function parseSimctlAvailable(stdout) {
       if (!Array.isArray(list)) continue;
       for (const dev of list) {
         if (!dev?.udid || dev.isAvailable === false) continue;
-        const item = { id: dev.udid, name: dev.name || dev.udid, runtime, state: dev.state || "Shutdown", platform: "ios" };
+        const item = {
+          id: dev.udid,
+          name: dev.name || dev.udid,
+          runtime,
+          state: dev.state || "Shutdown",
+          platform: "ios",
+          ...typeof dev.dataPath === "string" && dev.dataPath ? { dataPath: dev.dataPath } : {},
+          ...typeof dev.lastUsedAt === "string" && dev.lastUsedAt ? { lastUsedAt: dev.lastUsedAt } : {}
+        };
         if (dev.state === "Booted") booted.push(item);
         else available.push(item);
       }
@@ -1986,6 +2003,30 @@ function parseSimctlAvailable(stdout) {
   } catch {
     return { booted: [], available: [] };
   }
+}
+function toPublicDeviceInfo(dev) {
+  if (!dev || typeof dev !== "object") return dev;
+  const out = {
+    id: dev.id,
+    name: dev.name || dev.id,
+    platform: dev.platform,
+    state: dev.state || "Unknown"
+  };
+  if (dev.runtime) out.runtime = dev.runtime;
+  if (dev.platform === "android" && typeof dev.id === "string") {
+    out.isPhysical = dev.state !== "Shutdown" && !ANDROID_EMULATOR_RE.test(dev.id);
+  }
+  return out;
+}
+function sortIosCandidates(devices = []) {
+  return [...devices].sort((a, b) => {
+    const aPhone = /iphone/i.test(String(a?.name ?? "")) ? 1 : 0;
+    const bPhone = /iphone/i.test(String(b?.name ?? "")) ? 1 : 0;
+    if (aPhone !== bPhone) return bPhone - aPhone;
+    const aUsed = a?.lastUsedAt ? Date.parse(a.lastUsedAt) || 0 : 0;
+    const bUsed = b?.lastUsedAt ? Date.parse(b.lastUsedAt) || 0 : 0;
+    return bUsed - aUsed;
+  });
 }
 function parseAdbDeviceStates(stdout) {
   const online = [];
@@ -2123,10 +2164,6 @@ function resolveSurfaceStatus(key, checks, relevanceSet) {
     ...checks.availableSimulators ? { availableSimulators: checks.availableSimulators } : {}
   };
 }
-
-// ../server/src/surface-doctor.mjs
-var execFileAsync4 = promisify4(execFile4);
-var PROBE_TIMEOUT_MS = 4e3;
 function defaultExecFile2(cmd, args, options = {}) {
   return execFileAsync4(cmd, args, {
     timeout: PROBE_TIMEOUT_MS,
@@ -2140,6 +2177,8 @@ function runProbe(execFileImpl, cmd, args, timeout = PROBE_TIMEOUT_MS) {
   const fn = execFileImpl ?? defaultExecFile2;
   return fn(cmd, args, { timeout, maxBuffer: 4 * 1024 * 1024 });
 }
+
+// ../server/src/surface-doctor.mjs
 async function pathReadable(target) {
   try {
     await access(target);
@@ -2364,8 +2403,8 @@ async function diagnoseSurfaceEnvironment({
       needsConsent: iosDevices.booted.length > 0 && Boolean(idbPlan || podPlan),
       consentSummary: idbPlan ? "\u6A21\u62DF\u5668\u5DF2\u8FD0\u884C\uFF0C\u5EFA\u8BAE\u7ECF\u786E\u8BA4\u540E\u8865\u88C5 idb \u4EE5\u542F\u7528\u63A7\u4EF6\u6811\u7CBE\u786E\u62FE\u53D6\uFF08\u4E5F\u53EF\u76F4\u63A5\u6293\u622A\u56FE\uFF09" : "\u5DE5\u7A0B\u542B Podfile \u4E14\u672A\u68C0\u6D4B\u5230 CocoaPods\uFF0C\u5EFA\u8BAE\u7ECF\u786E\u8BA4\u540E\u8865\u88C5",
       readySummary: `\u6A21\u62DF\u5668 ${iosDevices.booted[0]?.name || ""} \u5DF2\u8FD0\u884C\u4E14 idb \u63A7\u4EF6\u6811\u5DE5\u5177\u5C31\u7EEA`.trim(),
-      bootedDevices: iosDevices.booted,
-      availableSimulators: iosDevices.available.slice(0, 8)
+      bootedDevices: iosDevices.booted.map(toPublicDeviceInfo),
+      availableSimulators: sortIosCandidates(iosDevices.available).slice(0, 8).map(toPublicDeviceInfo)
     };
   }
   const iosStatus = resolveSurfaceStatus("ios", iosChecks, relevanceSet);
@@ -3019,8 +3058,8 @@ async function ensureServerForOpen({ origin, fetchStatus, controller }) {
 }
 
 // src/clipboard-helper.mjs
-import { spawn as spawn3 } from "node:child_process";
-function pipeToCommand(cmd, args, text, spawnImpl = spawn3, baseEnv = process.env) {
+import { spawn as spawn2 } from "node:child_process";
+function pipeToCommand(cmd, args, text, spawnImpl = spawn2, baseEnv = process.env) {
   return new Promise((resolve) => {
     let settled = false;
     const finish = (result) => {
@@ -3088,7 +3127,7 @@ async function writeClipboardText(text, deps = {}) {
     return { ok: false, error: "\u590D\u5236\u5185\u5BB9\u4E3A\u7A7A\u3002" };
   }
   const platform = deps.platform ?? process.platform;
-  const spawnImpl = deps.spawn ?? spawn3;
+  const spawnImpl = deps.spawn ?? spawn2;
   const baseEnv = deps.env ?? process.env;
   const commands = getClipboardCommands(platform);
   let lastError = "\u5F53\u524D\u7CFB\u7EDF\u4E0D\u652F\u6301\u526A\u8D34\u677F\u5199\u5165\u3002";
@@ -3268,6 +3307,9 @@ async function ensureRuntimeDropped(pluginRoot = PLUGIN_ROOT, options = {}) {
   const manifestPath = path9.join(mcpDist, "runtime-manifest.json");
   const manifest = await readFile7(manifestPath, "utf8").then(JSON.parse).catch(() => null);
   const targetVersion = options.version ?? manifest?.version ?? RUNTIME_VERSION;
+  const force = options.force === true;
+  const source = typeof options.source === "string" && options.source.trim() ? options.source.trim() : null;
+  const commit = typeof options.commit === "string" && options.commit.trim() ? options.commit.trim() : null;
   const keepReleases = options.keepReleases ?? DEFAULT_KEEP_RELEASES;
   const releaseMaxAgeMs = options.releaseMaxAgeMs ?? DEFAULT_RELEASE_MAX_AGE_MS;
   const discoveredFiles = [
@@ -3291,7 +3333,7 @@ async function ensureRuntimeDropped(pluginRoot = PLUGIN_ROOT, options = {}) {
   }
   const currentStat = await lstat6(currentLink).catch(() => null);
   const allPresent = hasSchemaFiles && hasServerSchemaFiles && Boolean(currentStat?.isSymbolicLink()) && (await Promise.all(requiredRelatives.map((rel) => existsNonEmptyReadable(path9.join(runtime, rel))))).every(Boolean);
-  if (installedVersion === targetVersion && allPresent) {
+  if (!force && installedVersion === targetVersion && allPresent) {
     return { runtime, updated: false, version: targetVersion };
   }
   await mkdir3(runtime, { recursive: true });
@@ -3320,9 +3362,16 @@ async function ensureRuntimeDropped(pluginRoot = PLUGIN_ROOT, options = {}) {
     if (missing.length) {
       throw new Error(`\u8FD0\u884C\u65F6\u843D\u76D8\u6821\u9A8C\u5931\u8D25\uFF0C\u7F3A\u5C11\u6216\u4E3A\u7A7A\u7684\u6587\u4EF6: ${missing.join(", ")}`);
     }
+    const versionPayload = {
+      version: targetVersion,
+      release: releaseName,
+      pluginRoot: path9.resolve(pluginRoot),
+      ...source ? { source } : {},
+      ...commit ? { commit } : {}
+    };
     await writeFile3(
       path9.join(stagingDir, "version.json"),
-      JSON.stringify({ version: targetVersion, release: releaseName, pluginRoot: path9.resolve(pluginRoot) }, null, 2) + "\n",
+      JSON.stringify(versionPayload, null, 2) + "\n",
       "utf8"
     );
     await rename2(stagingDir, releaseDir);
@@ -3893,7 +3942,7 @@ async function activate(orca) {
           fromVersion: RUNTIME_VERSION,
           targetVersion
         });
-        const child = spawn4(launch.cmd, launch.args, launch.spawnOpts);
+        const child = spawn3(launch.cmd, launch.args, launch.spawnOpts);
         child.unref();
         const deadline = Date.now() + 2e4;
         while (Date.now() < deadline) {

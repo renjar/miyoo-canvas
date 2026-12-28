@@ -18,6 +18,7 @@ MiYoo Canvas 是嵌入式实时界面画布。画布中的层级结构为：**�
 - **查看状态与自查**：调用 `miyoo_status` 查看画布服务状态、端口、指向项目、画板数量与校验诊断信息；调用 `miyoo_get_state` 渐进式读取画布状态（推荐先传 `scope: "summary"` 获取 `< 4KB` 的场景树、各端画板计数与服务/模拟摘要，再按需传 `scope: "scene"` + `sceneId` 获取目标场景内画板与连线；不传 `scope` 默认兼容全量返回并附轻量 `summary`）。
 - **配置本机服务与容器**：调用 `miyoo_configure_service` 新增或更新本机 `profile.json` 中 `services[]` 的服务地址（`origin`）、名称（`label`）、别名（`aliases`）与容器参数（`container`）。首次调用不传 `confirm`（或 `confirm: false`）先返回变更差异与 `diffHash` 供用户确认，确认后必须同时传入 `confirm: true` 与匹配的 `diffHash`（缺失或漂移时拒绝落盘并返回最新差异与 `diffHash`）原子落盘并立即热生效，无需重启画布服务；严禁修改 `codeRoot`、项目身份或写入任何账号、密码、Cookie、Token 等敏感凭证，且配置只落本机 `profile.json`、绝不写入业务项目目录或其任意子目录。
 - **增量添加与更新**：多页新做/重做前先调用 `miyoo_plan_boards` 一次摆好全部空画板；多块画板（支持 `web` / `miniapp` / `native-app` 含 `uiTree`）、多条连线 `links` 与分区 `sections` 推荐一次调用 `miyoo_batch_mutate` 单事务原子落盘（在线直通内存状态机 0ms 推 SSE 并写 `op_log`，离线自动回退单事务文件直写）；单板新增或更新调用 `miyoo_upsert_board`；单条连线调用 `miyoo_upsert_link`（可附带页面元素 `anchor`，见第 9 节）。
+- **显式重排/收紧 Section 外框（`miyoo_arrange_section`，慎用）**：**仅在用户明确要求整理、重排指定分组（Section）或收紧其外框时才允许调用**；常规新增/更新画板严禁擅自调用，以免破坏用户手动拖拽的布局。支持传 `sectionId` 或 `sectionIds`；默认 `fitOnly: false` 复用排版引擎重排内部画板并按四周 `100px` 内边距收紧外框（必要时联动兄弟 Section 避让，不动其他未指定 Section 内部排布）；传 `fitOnly: true` 仅收紧外框宽高，不移动内部画板相对坐标。
 - **原生与小程序采集上墙**：调用 `miyoo_capture_surface` 一键接入多端页面——传 `mode: "probe"` 探测本机已启动的 iOS 模拟器、Android `adb` 设备、HarmonyOS `hdc` 设备与项目小程序工程；传 `mode: "ios-simulator" | "android-adb" | "harmony-hdc"` 自动抓图入 `canvas/assets/` 并尽力采集原生控件树（`pt/dp/vp`）上墙；传 `mode: "miniapp"` 自动读取 `project.config.json`、`app.json` 与页面 `.wxml` 识别 `appId`/`tabBar`/导航配置，支持挂接活页服务（`service + path` 或 `url`，元素编辑模式 `V` 自动以 `rpx` 双向换算）或快照+控件树，并自动返回右上角 `87×32` 胶囊禁区碰撞报告。开发者也可在终端运行 `npm run capture -- --probe` 或传入 `--screenshot` / `--tree` 手动导入。
 - **多端环境体检与分级授权整备**：调用 `miyoo_doctor` 在上墙前完成体检与安全收尾——`action: "diagnose"` 只读检测各端工具链与可用模拟器并输出三档清单；`action: "auto_prepare"` 零风险自动拉起已安装的 iOS 模拟器或 Android AVD；`action: "install_tool"` 仅白名单补装（`ios_idb` / `android_platform_tools` / `cocoapods`），必须先获取 `planHash` 经用户明确同意后再传 `confirm: true` 与匹配 `planHash` 执行；`action: "cleanup_resources"` 采集后关闭模拟器释放内存（绝不关闭物理真机）。
 - **更新属性与归属**：用 `miyoo_upsert_board` 修改标题（`title`）、设备（`device`）、状态（`x-agent-status` / `status`）或更换父节点（`parent`）。已有画板坐标由用户掌控（同父容器更新时传入 `x`、`y` 会被忽略并返回 warning），严禁直接编辑 `canvas/layout.json` 或先删再建已有画板。
@@ -68,25 +69,31 @@ MiYoo Canvas 是嵌入式实时界面画布。画布中的层级结构为：**�
 - 字符串上限（Unicode 码点）
   - `color` ≤ 7。
   - `method` ≤ 16。
-  - `slug` ≤ 24。
+  - `slug`、`snapshot.kpis[].unit` ≤ 24。
   - `services[].id`、`serviceId`、`preview`、`service`、`previewId`、`projectId` ≤ 30。
   - `device`、`theme`、`agentName`、`boards[].device`、`boards[].theme`、`name` ≤ 40。
-  - `options[].id` ≤ 48。
-  - `canvasDir`、`diffHash`、`identityId`、`name`、`mockId`、`boardIds[]`、`boardId`、`ruleId`、`sceneId`、`parent`、`after`、`identity`、`mock`、`agentId`、`boards[].boardId`、`boards[].after`、`boards[].branchOf`、`linkId`、`from`、`to`、`planHash`、`id`、`targets[].boardId`、`removeBoardIds[]` ≤ 64。
-  - `services[].label`、`label`、`name`、`targets[].label` ≤ 80。
-  - `title`、`parentTitle`、`boards[].title`、`options[].label` ≤ 120。
-  - `deviceId`、`appId`、`bundleId`、`sceneId`、`targets[].sceneId`、`batchId`、`payloadHash`、`anchorId`、`turnId` ≤ 128。
+  - `options[].id`、`snapshot.kpis[].deltaLabel` ≤ 48。
+  - `canvasDir`、`diffHash`、`identityId`、`name`、`mockId`、`boardIds[]`、`boardId`、`ruleId`、`sceneId`、`parent`、`after`、`identity`、`mock`、`agentId`、`boards[].boardId`、`boards[].after`、`boards[].branchOf`、`sectionId`、`sectionIds[]`、`linkId`、`from`、`to`、`planHash`、`id`、`targets[].boardId`、`removeBoardIds[]`、`iteration`、`snapshot.capturedAt`、`snapshot.kpis[].baselineValue`、`snapshot.kpis[].targetValue`、`snapshot.kpis[].currentValue`、`snapshot.charts[].launchMarker`、`snapshot.charts[].categories[]`、`snapshot.charts[].series[].name` ≤ 64。
+  - `services[].label`、`label`、`name`、`targets[].label`、`snapshotId`、`overview.scopeItems[].id`、`tracking[].id`、`references[].id`、`snapshot.id`、`snapshot.kpis[].id`、`snapshot.charts[].id`、`snapshot.charts[].items[].label` ≤ 80。
+  - `title`、`parentTitle`、`boards[].title`、`options[].label`、`snapshot.label`、`snapshot.windowLabel`、`snapshot.kpis[].label`、`snapshot.charts[].title` ≤ 120。
+  - `deviceId`、`appId`、`bundleId`、`sceneId`、`targets[].sceneId`、`batchId`、`payloadHash`、`anchorId`、`turnId`、`overview.scopeItems[].linkedSceneId`、`overview.scopeItems[].linkedBoardId` ≤ 128。
+  - `overview.scopeItems[].title`、`tracking[].event`、`references[].title` ≤ 160。
   - `description`、`note`、`anchor.text` ≤ 200。
-  - `options[].description` ≤ 240。
+  - `options[].description`、`snapshot.sourceSummary`、`snapshot.charts[].subtitle` ≤ 240。
   - `launchArgs[]`、`targets[].targetKey`、`targets[].route`、`removeTargetKeys[]`、`itemId` ≤ 256。
   - `project`、`miniappDir` ≤ 260。
-  - `description` ≤ 300。
-  - `note`、`question` ≤ 500。
+  - `description`、`overview.goals[]` ≤ 300。
+  - `overview.scopeItems[].summary`、`snapshot.charts[].items[].detail` ≤ 400。
+  - `note`、`question`、`overview.summary`、`tracking[].description` ≤ 500。
   - `services[].origin`、`services[].command`、`serviceOrigin`、`serviceUrl`、`origin`、`aliases[]`、`path`、`anchor.selector`、`anchor.route`、`route`、`scheme`、`entryPath`、`url`、`snapshotSrc`、`targets[].selector`、`results[].id` ≤ 512。
   - `results[].summary`、`expected`、`actual` ≤ 1000。
   - `project` ≤ 1024。
-  - `steps`、`notes` ≤ 2000。
-  - `targets[].itemId` ≤ 2048。
+  - `snapshot.summaryNote` ≤ 1500。
+  - `steps`、`notes`、`snapshot.kpis[].detail` ≤ 2000。
+  - `targets[].itemId`、`references[].url` ≤ 2048。
+  - `tracking[].detail` ≤ 3000。
+  - `overview.background`、`overview.scopeItems[].detail` ≤ 4000。
+  - `overview.notes` ≤ 6000。
   - `cookies` ≤ 16384。
   - `uiTree` ≤ 65536。
 - 容器上限
@@ -119,6 +126,7 @@ MiYoo Canvas 是嵌入式实时界面画布。画布中的层级结构为：**�
   - `targets[]` 深度 ≤ 4、属性数 ≤ 16、字符串长度 ≤ 2048、字节数 ≤ 8192。
   - `results` 深度 ≤ 4、项数 ≤ 64、字节数 ≤ 32768。
   - `options` 深度 ≤ 4、项数 ≤ 8、字节数 ≤ 16384。
+  - `snapshot.charts[].detailRows` 深度 ≤ 3、属性数 ≤ 20、项数 ≤ 120、字符串长度 ≤ 240、字节数 ≤ 65536。
 - stdio 单行 JSON-RPC 请求 ≤ 1048576 字节。超限丢弃该行并返回错误，不影响后续请求。
 <!-- /limits -->
 
@@ -166,7 +174,7 @@ iPhone Air 安全区为推测。iPhone Duo 内外屏沿用旧原型画布取值�
 - **`tabBar`**：底部 Tab 配置 `{ items: [{ id, label, icon, path? }], active? }`（2–5 项）：
   - `id` 在 `items` 内唯一；`active` 指向默认高亮项 `id`（缺省或无效时回退首项并给出 warning）。
   - `path` 为同服务根相对路径（以 `/` 开头，如 `"/home"`、`"/bag?sort=hot"`）；缺省或非法时点击提示未配置页面。
-  - `icon` 仅支持画布内置图标键名（未知名自动回退 `LayoutGrid` 并给出 warning），完整可用键名：<!-- icons -->`Activity`, `AlignCenter`, `AlignCenterHorizontal`, `AlignCenterVertical`, `AlignEndHorizontal`, `AlignEndVertical`, `AlignHorizontalSpaceBetween`, `AlignJustify`, `AlignLeft`, `AlignRight`, `AlignStartHorizontal`, `AlignStartVertical`, `AlignVerticalSpaceBetween`, `ArrowDown`, `ArrowDownUp`, `ArrowLeft`, `ArrowLeftRight`, `ArrowRight`, `ArrowUp`, `BarChart3`, `Bell`, `BetweenHorizontalStart`, `Bold`, `Bookmark`, `BookOpen`, `Briefcase`, `Calendar`, `Camera`, `Check`, `ChevronDown`, `ChevronRight`, `CircleHelp`, `ClipboardCheck`, `Clock`, `Cloud`, `Code`, `Compass`, `Cpu`, `CreditCard`, `Copy`, `Crosshair`, `Database`, `Download`, `Ellipsis`, `Eraser`, `ExternalLink`, `Eye`, `EyeOff`, `FileText`, `Film`, `Flag`, `Focus`, `Folder`, `FolderOpen`, `Gift`, `Globe`, `Hand`, `Heart`, `Home`, `ImagePlus`, `Info`, `Layers`, `LayoutGrid`, `Link`, `Link2`, `List`, `ListTodo`, `LockKeyhole`, `Mail`, `MapPin`, `Maximize2`, `Menu`, `MessageSquare`, `MessageSquarePlus`, `MessagesSquare`, `Minus`, `Monitor`, `Moon`, `MousePointer2`, `Music`, `Navigation`, `Package`, `PaintbrushVertical`, `PaintBucket`, `Palette`, `PanelLeft`, `PanelLeftClose`, `PanelLeftOpen`, `PanelRight`, `Paperclip`, `Phone`, `PictureInPicture2`, `Pencil`, `Pin`, `PinOff`, `Plug`, `Plus`, `RectangleHorizontal`, `RectangleVertical`, `Redo2`, `RefreshCw`, `Rocket`, `RotateCcw`, `Scan`, `Search`, `SendHorizontal`, `SeparatorHorizontal`, `SeparatorVertical`, `Settings`, `Share`, `Shield`, `ShoppingBag`, `ShoppingCart`, `SlidersHorizontal`, `Smartphone`, `Sparkles`, `Square`, `SquareDashed`, `SquareSquare`, `Star`, `Store`, `Sun`, `Tablet`, `Tags`, `Terminal`, `Ticket`, `Trash2`, `Tv`, `Type`, `Undo2`, `Upload`, `User`, `Users`, `Video`, `Wallet`, `Wifi`, `Workflow`, `X`, `Zap`<!-- /icons -->。
+  - `icon` 仅支持画布内置图标键名（未知名自动回退 `LayoutGrid` 并给出 warning），完整可用键名：<!-- icons -->`Activity`, `AlignCenter`, `AlignCenterHorizontal`, `AlignCenterVertical`, `AlignEndHorizontal`, `AlignEndVertical`, `AlignHorizontalSpaceBetween`, `AlignJustify`, `AlignLeft`, `AlignRight`, `AlignStartHorizontal`, `AlignStartVertical`, `AlignVerticalSpaceBetween`, `ArrowDown`, `ArrowDownUp`, `ArrowLeft`, `ArrowLeftRight`, `ArrowRight`, `ArrowUp`, `BarChart3`, `Bell`, `BetweenHorizontalStart`, `Bold`, `Bookmark`, `BookOpen`, `Briefcase`, `Calendar`, `Camera`, `Check`, `ChevronDown`, `ChevronRight`, `ChevronsLeft`, `ChevronsRight`, `CircleHelp`, `ClipboardCheck`, `Clock`, `Cloud`, `Code`, `Compass`, `Cpu`, `CreditCard`, `Copy`, `Crosshair`, `Database`, `Download`, `Ellipsis`, `Eraser`, `ExternalLink`, `Eye`, `EyeOff`, `FileText`, `Film`, `Flag`, `Focus`, `Folder`, `FolderOpen`, `Gift`, `Globe`, `Hand`, `Heart`, `Home`, `ImagePlus`, `Info`, `Layers`, `LayoutGrid`, `Link`, `Link2`, `List`, `ListTodo`, `LockKeyhole`, `Mail`, `MapPin`, `Maximize2`, `Menu`, `MessageSquare`, `MessageSquarePlus`, `MessagesSquare`, `Minimize2`, `Minus`, `Monitor`, `Moon`, `MousePointer2`, `Music`, `Navigation`, `Package`, `PaintbrushVertical`, `PaintBucket`, `Palette`, `PanelLeft`, `PanelLeftClose`, `PanelLeftOpen`, `PanelRight`, `Paperclip`, `Phone`, `PictureInPicture2`, `Pencil`, `Pin`, `PinOff`, `Plug`, `Plus`, `RectangleHorizontal`, `RectangleVertical`, `Redo2`, `RefreshCw`, `Rocket`, `RotateCcw`, `Scan`, `Search`, `SendHorizontal`, `SeparatorHorizontal`, `SeparatorVertical`, `Settings`, `Share`, `Shield`, `ShoppingBag`, `ShoppingCart`, `SlidersHorizontal`, `Smartphone`, `Sparkles`, `Square`, `SquareDashed`, `SquareSquare`, `Star`, `Store`, `Sun`, `Tablet`, `Tags`, `Terminal`, `Ticket`, `Trash2`, `Tv`, `Type`, `Undo2`, `Upload`, `User`, `Users`, `Video`, `Wallet`, `Wifi`, `Workflow`, `X`, `Zap`<!-- /icons -->。
 
 ## 6. 默认摆放规则与语义相对定位
 
@@ -229,3 +237,12 @@ iPhone Air 安全区为推测。iPhone Duo 内外屏沿用旧原型画布取值�
 3. **空白新项目（未指定组件库）**：当用户从零搭建页面且未指定技术栈/组件库时，默认引导按需安装**固定精确版本**的 Astryx 底座（`0.7.28`）与开源 `@zhoujieh/miyoo-design`（通过公开 GitHub Release `.tgz` 分发，可选用内置 `miyoo` / `canvas` 主题或基于 `defineTheme()` 新建项目主题包）：
    - 锁版安装依赖：`@astryxdesign/core@0.7.28`、`@astryxdesign/theme-neutral@0.7.28`、`https://github.com/zhoujieh/miyoo-design/releases/download/miyoo-design-v0.2.0/zhoujieh-miyoo-design-0.2.0.tgz` 及开发依赖 `@astryxdesign/cli@0.7.28`（不留 `^`/`~` 浮动前缀，并在 `astryx.config.mjs` 注册 `integrations: ['@zhoujieh/miyoo-design']`）；
    - 同时为项目生成一份轻量 `DESIGN.md` 红线页（记录所选主题/主色、字阶与圆角规则、组件边界），后续页面开发与修改单均以该 `DESIGN.md` 与 CLI 检索结果为准。
+
+## 12. 需求看板与多期指标快照
+
+项目支持通用需求看板文档（`canvas/requirement-board.json`）与多期指标快照（`canvas/metrics-snapshots.json`）分离存储，互不覆盖：
+
+1. **读取现状**：调用 `miyoo_get_requirement_board` 查看当前看板内容与各期快照摘要；传入 `snapshotId` 可获取单期完整 KPI 与图表数据。
+2. **写入或局部更新需求概览**：调用 `miyoo_upsert_requirement_board`（默认 `merge: true` 局部合并更新，避免误清空未传入的 `overview`、`tracking` 或 `references`；外部链接仅允许 `http:` / `https:`）。
+3. **新增或更新单期数据快照**：调用 `miyoo_upsert_metrics_snapshot({ snapshot })`，按 `snapshot.id` 幂等更新一期快照（保留历史期次，支持 `comparison-bar` / `trend-line` / `distribution-bar` / `funnel` 四类通用图表）。
+4. **刷新机制**：当画布服务在线时，工具优先走本地 HTTP API 写入并通过 SSE 实时刷新所有打开该项目的客户端；服务离线时自动回退原子落盘 `canvas/`。
