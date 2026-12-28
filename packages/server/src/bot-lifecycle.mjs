@@ -5,7 +5,6 @@ import {
   buildAutoFixPrompt,
   buildMergeConflictAskPayload,
   captureCheckpointRecord,
-  DEFAULT_MAX_AUTO_FIX_RETRIES,
   defaultGitExec,
   executeCheckpointCleanup,
   executeCheckpointRollback,
@@ -21,7 +20,6 @@ import { patch, read, SCHEMA_VERSION, StoreError, write } from './schema-backup.
 export {
   buildAutoFixPrompt,
   buildMergeConflictAskPayload,
-  DEFAULT_MAX_AUTO_FIX_RETRIES,
   sanitizePreviewError,
 };
 
@@ -206,20 +204,6 @@ export async function markBotProtocolSent({ projectDir, profileDir, projectId = 
     mutator: doc => {
       if (doc.protocolSentBots[key]) return false;
       doc.protocolSentBots[key] = true;
-    },
-  }).catch(() => null);
-}
-
-export async function clearBotProtocolSent({ projectDir, profileDir, projectId = null, bot = null, host = null, botId = null } = {}) {
-  const key = resolveBotKey(bot ?? { host, botId });
-  if (!key || !projectDir || !profileDir) return null;
-  return mutateBotLifecycleState({
-    projectDir,
-    profileDir,
-    projectId,
-    mutator: doc => {
-      if (!doc.protocolSentBots[key]) return false;
-      delete doc.protocolSentBots[key];
     },
   }).catch(() => null);
 }

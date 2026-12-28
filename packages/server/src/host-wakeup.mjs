@@ -10,12 +10,9 @@ import {
   extractOrcaSessionTitle,
   FORBIDDEN_HOST_REQUEST_KEYS,
   ORCA_SESSION_ID_RE,
-  resolveAuthoritativeBinding,
-  resolveBatchBinding,
   sanitizeSessionTitle,
 } from './host-wakeup-bindings.mjs';
 import {
-  canReplayHostDelivery,
   hashDeliveryPayload,
   hashDeliveryText,
   markDeliveryBatchesRead,
@@ -30,7 +27,6 @@ import { expectedOrcaAgentId, isPlainObject as isObject } from './runtime-utils.
 
 export {
   collectBoundAgents,
-  canReplayHostDelivery,
   expectedOrcaAgentId,
   extractOrcaSessionTitle,
   FORBIDDEN_HOST_REQUEST_KEYS,
@@ -40,13 +36,10 @@ export {
   ORCA_SESSION_ID_RE,
   readAllDeliveryReceipts,
   readDeliveryReceipt,
-  resolveAuthoritativeBinding,
-  resolveBatchBinding,
   resolveHostAdapter,
   sanitizeSessionTitle,
   saveDeliveryReceipt,
 };
-export { formatWakeupBatchMessage } from './wakeup-message.mjs';
 
 const execFileAsync = promisify(execFile);
 

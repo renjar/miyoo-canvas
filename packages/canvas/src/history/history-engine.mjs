@@ -2,7 +2,6 @@ import { formatConflictMessage } from './footprint.mjs';
 
 export const MAX_HISTORY_STEPS = 100;
 export const DEFAULT_COALESCE_WINDOW_MS = 1500;
-export const ACTOR_KINDS = Object.freeze(['human', 'agent']);
 
 function normalizeActorKind(value) {
   return value === 'agent' ? 'agent' : 'human';

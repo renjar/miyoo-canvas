@@ -8,8 +8,8 @@ export const DEFAULT_AURORA_COLORS = [
   '#b684ff',
 ];
 
+/** @public */
 export const DEFAULT_RAINBOW_STOPS = DEFAULT_AURORA_COLORS;
-export const DEFAULT_AURORA_STOPS = DEFAULT_AURORA_COLORS;
 
 export const OFFICIAL_PULSING_BORDER_DEFAULTS = Object.freeze({
   colors: DEFAULT_AURORA_COLORS,
@@ -105,6 +105,7 @@ export function hasWebGLGlowSlot(slotId) {
   return webglPoolActive.has(slotId);
 }
 
+/** @public */
 export function getWebGLGlowPoolSnapshot() {
   return {
     limit: MAX_CONCURRENT_WEBGL_GLOWS,
@@ -114,6 +115,7 @@ export function getWebGLGlowPoolSnapshot() {
   };
 }
 
+/** @public */
 export function resetWebGLGlowPoolForTest() {
   webglPoolEntries.clear();
   webglPoolActive.clear();
@@ -146,10 +148,6 @@ function useWebGLGlowSlot(enabled, priority) {
   }, [enabled, slotId, priority]);
 
   return enabled && granted;
-}
-
-export function resetWebGL2SupportCacheForTest() {
-  cachedWebGL2Support = null;
 }
 
 export function computeBorderRoundness(

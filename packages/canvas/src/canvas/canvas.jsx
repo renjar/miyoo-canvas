@@ -4,7 +4,7 @@ import { createPortal } from 'react-dom';
 import { BoardContext } from '../board/board-context';
 import { CanvasAnnotations } from '../review/canvas-review';
 import { CanvasToolbar } from './canvas-toolbar';
-import { useGuides } from './canvas-guides';
+import { useGuides } from './canvas-guides.jsx';
 import { useBoardDrag } from './use-board-drag';
 import { broadcastBridgeCommand, useCanvasViewportInput } from './use-canvas-viewport-input';
 import { useCanvasBridgeSubscriptions, useCanvasCameraActions, useCanvasLiveRuntime, useCanvasViewportObserver } from './use-canvas-runtime';
@@ -42,6 +42,7 @@ import {
 import { boardLocalPosition } from './canvas-guides.mjs';
 import { projectUrl, withPageTokenHeaders } from './project-path.mjs';
 
+/** @public */
 export { dispatchCanvasDeleteKeydown, forwardBoardAnnotation };
 
 const zoomStep = 1.25;

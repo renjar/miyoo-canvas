@@ -3,7 +3,7 @@ import { BRIDGE_PAGE_TYPES } from '@miyoo/schema/bridge-messages';
 import { subscribeAllBridgeInspections } from '../board/board-bridge';
 import { percent, pixel, useResizable } from '../ui/controls';
 import { createPositionTransition } from '../ui/motion';
-import { inspectorPinKey } from './floating-panel';
+import { inspectorPinKey } from './floating-panel.jsx';
 import {
   closeInspectorState,
   initialInspectorState,

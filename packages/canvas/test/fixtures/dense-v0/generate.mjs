@@ -1,5 +1,5 @@
 import { mkdir, writeFile } from 'node:fs/promises';
-import { flowLayout } from '../../../src/flow/flow-layout.mjs';
+import { flowLayout } from '@miyoo/schema/layout';
 
 const schema = 'miyoo/0';
 const device = { w: 320, h: 400 };

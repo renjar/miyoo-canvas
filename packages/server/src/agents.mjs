@@ -5,7 +5,6 @@ import { readJsonBody, safeEqualText } from './runtime-utils.mjs';
 
 export { expectedOrcaAgentId };
 
-export const AGENT_HEARTBEAT_INTERVAL_MS = 20_000;
 export const AGENT_DEFAULT_TTL_MS = 60_000;
 const MAX_AGENTS = 32;
 const MAX_BYTES = 16 * 1024;

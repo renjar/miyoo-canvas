@@ -5,13 +5,6 @@ import { projectUrl, withPageTokenHeaders } from '../canvas/project-path.mjs';
 
 const UNGROUPED_LABEL = '项目默认';
 
-export function formatAgentGroupTag(groupId, groupTitleMap = null) {
-  if (groupId === null || groupId === undefined || groupId === '' || groupId === ':ungrouped') {
-    return UNGROUPED_LABEL;
-  }
-  return groupTitleMap?.get?.(groupId) || groupId;
-}
-
 export function connectionModeLabel(agent) {
   if (agent?.launching) return agent.action === 'thinking' ? '思考中' : '启动中';
   if (agent?.working && agent.action !== 'done' && agent.action !== 'idle') return '修改中';
@@ -140,6 +133,7 @@ export function useAgentSessionActions({ onNotify = null } = {}) {
 /**
  * 场景改绑行内选择器：展示可选场景及「项目默认」，点击直接改绑该会话到对应场景。
  */
+/** @public */
 export function AgentGroupBindMenu({
   agent,
   groups = [],

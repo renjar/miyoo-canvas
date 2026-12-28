@@ -51,7 +51,6 @@ export const LOCAL_POLISH_MANIFEST = Object.freeze([
     ]),
   }),
 ]);
-export const LOCAL_POLISH_TOTAL_BYTES = LOCAL_POLISH_MANIFEST.reduce((sum, item) => sum + item.size, 0);
 
 const ALLOWED_EXACT_HOSTS = new Set([
   'hf-mirror.com', 'huggingface.co', 'github.com',

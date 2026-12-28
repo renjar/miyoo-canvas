@@ -12,10 +12,6 @@ import {
 } from './review-media.mjs';
 import { isBlockedIp, parseIpv6Groups, resolvePinnedAddresses } from './snapshot-image.mjs';
 import {
-  DEFAULT_GEMINI_BASE_URL,
-  DEFAULT_OPENAI_BASE_URL,
-  DEFAULT_OPENAI_VOICE_MODEL,
-  DEFAULT_STT_MODEL,
   DEFAULT_VOICE_MODEL,
   DEFAULT_VOICE_SYSTEM_PROMPT,
   DEFAULT_VOICE_TEXT_SYSTEM_PROMPT,
@@ -34,10 +30,6 @@ import {
 import { transcribeVoiceAudio } from './voice-stt.mjs';
 
 export {
-  DEFAULT_GEMINI_BASE_URL,
-  DEFAULT_OPENAI_BASE_URL,
-  DEFAULT_OPENAI_VOICE_MODEL,
-  DEFAULT_STT_MODEL,
   DEFAULT_VOICE_MODEL,
   DEFAULT_VOICE_SYSTEM_PROMPT,
   DEFAULT_VOICE_TEXT_SYSTEM_PROMPT,

@@ -1,6 +1,3 @@
-import { createHash } from 'node:crypto';
-import { lstat, readFile } from 'node:fs/promises';
-import path from 'node:path';
 import { extractOrcaSessionTitle } from './host-wakeup-bindings.mjs';
 import { normalizeOrcaSessionId } from './orca-workspace.mjs';
 import { expectedOrcaAgentId, isPlainObject as isObject } from './runtime-utils.mjs';
@@ -17,17 +14,6 @@ export function createOrcaTitleResolvers(hostAdapter) {
     ? async ({ force = false } = {}) => (hostAdapter.name && hostAdapter.name !== 'orca' ? null : ((await hostAdapter.listSessionTitles({ force }))?.titles ?? null))
     : null;
   return { resolveSessionTitle, resolveSessionTitles };
-}
-
-export async function readAgentSessionsEtag(profileDir, filename = 'agent-sessions.json') {
-  if (!profileDir) return null;
-  const file = path.join(profileDir, filename);
-  try {
-    if ((await lstat(file)).isFile()) {
-      return createHash('sha256').update(await readFile(file)).digest('hex');
-    }
-  } catch { /* 文件尚未创建或短暂不可读 */ }
-  return null;
 }
 
 const AGENT_PALETTE = ['#C83722', '#D96B5C', '#B2A51C', '#4B8B32', '#147E72', '#435AA8'];

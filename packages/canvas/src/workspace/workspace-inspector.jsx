@@ -116,6 +116,7 @@ export function WorkspaceInspector({
 /**
  * 工作区级分组创建辅助（供左侧场景栏 `+` 按钮与批量属性面板复用）。
  */
+/** @public */
 export async function createWorkspaceGroup({ data, model, history, boardIds = [], parentSceneId = null, onSelect }) {
   if (history.pending || !data?.canvas) return null;
   const plan = resolveGroupCreationPlan({

@@ -19,6 +19,7 @@ import {
   SNAPSHOT_PRIORITIES,
 } from './snapshot-external-queue.mjs';
 
+/** @public */
 export {
   createSnapshotExternalQueue,
   DEFAULT_EXTERNAL_QUEUE_CONCURRENCY,

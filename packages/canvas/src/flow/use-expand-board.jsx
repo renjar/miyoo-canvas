@@ -16,6 +16,7 @@ import {
   resolveIntentSceneContext,
 } from './expand-board-intent.mjs';
 
+/** @public */
 export { EXPAND_BLOCKED_NOTICE, EXPAND_NO_NAVIGATION_NOTICE };
 
 export function useExpandBoard({

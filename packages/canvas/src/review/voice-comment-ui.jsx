@@ -1,4 +1,4 @@
-import React, { useState, useSyncExternalStore } from 'react';
+import React, { useSyncExternalStore } from 'react';
 import { AgentAuroraGlow } from '../agents/agent-aurora-glow';
 import { IconButton, Text } from '../ui/controls';
 import { Glyph } from '../ui/icons';
@@ -68,44 +68,6 @@ export function VoiceAudioList({ entry }) {
         />
       ))}
     </span>
-  );
-}
-
-/**
- * 评论/回复内原始逐字稿折叠区（默认收起，不展开时不增加视觉噪音）。
- */
-export function VoiceTranscriptDisclosure({ transcript }) {
-  const [open, setOpen] = useState(false);
-  const reduced = Boolean(useReducedMotion());
-  const text = typeof transcript === 'string' ? transcript.trim() : '';
-  if (!text) return null;
-
-  return (
-    <div className="ui-voice-transcript" data-testid="voice-transcript-disclosure" onClick={e => e.stopPropagation()}>
-      <button
-        type="button"
-        className="ui-voice-transcript-toggle"
-        aria-expanded={open}
-        onClick={() => setOpen(prev => !prev)}
-      >
-        <Glyph name={open ? 'ChevronDown' : 'ChevronRight'} size={12} />
-        <span>原始逐字稿</span>
-      </button>
-      <AnimatePresence initial={false}>
-        {open && (
-          <motion.p
-            className="ui-voice-transcript-body"
-            data-testid="voice-transcript-body"
-            initial={reduced ? false : { opacity: 0, height: 0 }}
-            animate={{ opacity: 1, height: 'auto' }}
-            exit={reduced ? { opacity: 0 } : { opacity: 0, height: 0 }}
-            transition={{ duration: reduced ? MOTION_DURATION.reduced : MOTION_DURATION.base, ease: MOTION_EASE.inOut }}
-          >
-            {text}
-          </motion.p>
-        )}
-      </AnimatePresence>
-    </div>
   );
 }
 

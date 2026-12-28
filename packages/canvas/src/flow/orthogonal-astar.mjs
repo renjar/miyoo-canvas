@@ -52,17 +52,6 @@ export function segmentHitsBoxes(a, b, boxes) {
   return false;
 }
 
-export function polylineHitsBoxes(pts, boxes, skipFirst = null, skipLast = null) {
-  for (let i = 0; i < pts.length - 1; i++) {
-    for (let b = 0; b < boxes.length; b++) {
-      if (i === 0 && b === skipFirst) continue;
-      if (i === pts.length - 2 && b === skipLast) continue;
-      if (segmentHitsBox(pts[i], pts[i + 1], boxes[b])) return true;
-    }
-  }
-  return false;
-}
-
 export function boardBoundsOf(board, margin = 0, heading = TITLE_BAND) {
   return {
     minX: board.x - margin,

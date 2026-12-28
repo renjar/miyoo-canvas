@@ -16,6 +16,7 @@ import {
   doesCompanionGlideCrossObstacle,
 } from './companion-placement-model.mjs';
 
+/** @public */
 export {
   ANCHOR_GAP_PX, COMMENT_PIN_GAP_PX, COMMENT_PIN_SIZE, COMPANION_ANCHOR_KINDS,
   COMPANION_CARD_HEIGHT, COMPANION_CARD_WIDTH, COMPANION_COMPOSER_HEIGHT, COMPANION_COMPOSER_WIDTH,
@@ -24,6 +25,7 @@ export {
   computeDraggedCompanionPlacement, computePillDragConstraints, doesCompanionGlideCrossObstacle,
   resolveHorizontalExpandDirection,
 } from './companion-placement-model.mjs';
+/** @public */
 export {
   PIN_POPOVER_GAP_PX, buildPinPopoverStyle, computePinContainerMorphPlacement, computePinPopoverPlacement,
 } from './companion-pin-popover-model.mjs';

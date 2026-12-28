@@ -1,6 +1,5 @@
 import React, { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { Token } from './controls';
-import { Glyph } from './icons';
 import { MOTION_DURATION, MOTION_EASE, motion } from './motion';
 
 export const CAPSULE_SINGLE_LINE_HEIGHT = 20;
@@ -305,113 +304,6 @@ export function renderCompanionComposerBody({
     </div>
   );
 }
-
-export const CompanionComposerBody = renderCompanionComposerBody;
-
-/**
- * 共享样式前后值明细与一键撤销上下文条（`CompanionCapsule` 与 `CompanionSessionCard` 复用）。
- */
-export function renderCompanionStyleDiffBar({
-  className = 'companion-style-summary-bar',
-  testId = 'companion-style-summary',
-  iconName = 'SlidersHorizontal',
-  styleDiffs = [],
-  summaryText = null,
-  fallbackClassName = 'companion-style-summary-fallback',
-  disabled = false,
-  onUndo = null,
-}) {
-  const visibleDiffs = Array.isArray(styleDiffs) ? styleDiffs.slice(0, 2) : [];
-  const totalCount = Array.isArray(styleDiffs) ? styleDiffs.length : 0;
-  return (
-    <div className={className} data-testid={testId}>
-      <Glyph name={iconName} size={12} className="companion-style-summary-icon" />
-      {visibleDiffs.length > 0 ? (
-        <div className="companion-style-diff-list" data-testid="companion-style-diffs">
-          {visibleDiffs.map((diff, idx) => (
-            <span key={`${diff.label}-${idx}`} className="companion-style-diff-item" data-testid="companion-style-diff-item">
-              <span className="companion-style-diff-label">{diff.label}:</span>
-              {diff.before && (
-                <>
-                  <span className="companion-style-diff-before">{diff.before}</span>
-                  <span className="companion-style-diff-arrow" aria-hidden="true">→</span>
-                </>
-              )}
-              <span className="companion-style-diff-after">{diff.after}</span>
-            </span>
-          ))}
-          {totalCount > 2 && (
-            <span className="companion-style-diff-more" data-testid="companion-style-diff-more">等 {totalCount} 项</span>
-          )}
-        </div>
-      ) : (
-        <span className={fallbackClassName}>{summaryText}</span>
-      )}
-      {onUndo && (
-        <button
-          type="button"
-          className="companion-style-undo-btn"
-          data-testid="companion-style-undo"
-          aria-label="撤销本次样式修改并移除气泡"
-          title="撤销本次样式修改并移除气泡"
-          disabled={disabled}
-          onClick={event => {
-            event.stopPropagation();
-            void onUndo();
-          }}
-        >
-          <Glyph name="RotateCcw" size={12} />
-          <span>撤销</span>
-        </button>
-      )}
-    </div>
-  );
-}
-
-export const CompanionStyleDiffBar = renderCompanionStyleDiffBar;
-
-/**
- * 共享已选 Skill / MCP 胶囊标签组（`CompanionCapsule` 与 `CompanionSessionCard` 复用）。
- */
-export function renderCompanionActiveCapabilityChips({
-  testId = 'companion-active-chips',
-  selectedSkills = [],
-  selectedMcps = [],
-  onRemoveSkill = null,
-  onRemoveMcp = null,
-}) {
-  if (!selectedSkills.length && !selectedMcps.length) return null;
-  return (
-    <div className="companion-active-chips" data-testid={testId}>
-      {selectedSkills.map(id => (
-        <button
-          key={`skill:${id}`}
-          type="button"
-          className="companion-active-chip"
-          onClick={() => onRemoveSkill?.(id)}
-          aria-label={`移除 Skill ${id}`}
-        >
-          <span>/{id}</span>
-          <Glyph name="X" size={11} />
-        </button>
-      ))}
-      {selectedMcps.map(id => (
-        <button
-          key={`mcp:${id}`}
-          type="button"
-          className="companion-active-chip"
-          onClick={() => onRemoveMcp?.(id)}
-          aria-label={`移除 MCP ${id}`}
-        >
-          <span>MCP: {id}</span>
-          <Glyph name="X" size={11} />
-        </button>
-      ))}
-    </div>
-  );
-}
-
-export const CompanionActiveCapabilityChips = renderCompanionActiveCapabilityChips;
 
 /**
  * 随行 AI 胶囊与完整会话卡共用的上下文抽屉（原生简洁语义折叠结构 + @astryxdesign/core `Token`）。
@@ -789,4 +681,5 @@ export function renderPinMorphSurface({
   );
 }
 
+/** @public */
 export const PinMorphSurface = renderPinMorphSurface;

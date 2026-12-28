@@ -1,5 +1,8 @@
 {
   "$schema": "https://unpkg.com/knip@6/schema.json",
+  "exclude": [
+    "duplicates"
+  ],
   "ignore": [
     "dist/**",
     "packages/*/dist/**",
@@ -37,8 +40,6 @@
       "entry": [
         "src/workspace.jsx",
         "src/review/voice-browser-stt-worker.mjs",
-        "build.mjs",
-        "check-provenance.mjs",
         "check-verbatim.mjs",
         "audit/*.mjs",
         "audit/*.jsx",
@@ -51,7 +52,6 @@
     "packages/server": {
       "entry": [
         "src/bridge/index.js",
-        "build.mjs",
         "test/**/*.test.mjs"
       ],
       "ignoreDependencies": [
@@ -60,7 +60,6 @@
     },
     "packages/mcp": {
       "entry": [
-        "build.mjs",
         "test/**/*.test.mjs",
         "test/helpers/*.mjs"
       ],
@@ -84,13 +83,11 @@
         "src/update-runner.mjs",
         "panels/panel.tsx",
         "panels/panel.check.ts",
-        "build.mjs",
         "test/**/*.test.mjs"
       ],
       "ignoreDependencies": [
         "esbuild",
-        "orca",
-        "orca/testing"
+        "orca"
       ]
     }
   }

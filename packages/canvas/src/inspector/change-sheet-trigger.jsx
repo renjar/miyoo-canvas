@@ -80,6 +80,7 @@ export function ChangeSheetToolbarButton({
 }
 
 /** 兼容旧版胶囊/测试的修改单与 Agent 状态触发按钮。 */
+/** @public */
 export function ChangeSheetTriggerPill({
   connected = true,
   agents = [],

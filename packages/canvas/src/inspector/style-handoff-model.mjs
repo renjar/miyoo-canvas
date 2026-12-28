@@ -11,7 +11,6 @@ export const styleGroups = [
 const labels = Object.assign({ border: '边框', display: '显示方式' }, ...styleGroups.map(([, props]) => props));
 export const stylePropertyLabel = prop => labels[prop] ?? prop;
 
-export const cssProperty = prop => prop.replace(/[A-Z]/g, letter => '-' + letter.toLowerCase());
 export const colorProperties = new Set(['color', 'backgroundColor', 'borderColor', 'fill', 'stroke']);
 
 export function isStyleValue(prop, value) {

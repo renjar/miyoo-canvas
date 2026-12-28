@@ -2,12 +2,11 @@ import { createHash } from 'node:crypto';
 import { lstat, open, readdir, readFile, realpath } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import path from 'node:path';
-import { ORCA_AGENT_LIST_CACHE_TTL_MS, sanitizeOrcaCliErrorMessage, tryParseOrcaJson } from './orca-workspace.mjs';
+import { sanitizeOrcaCliErrorMessage, tryParseOrcaJson } from './orca-workspace.mjs';
 import { sanitizeDisplayName } from './presence.mjs';
 import { within } from './project-location.mjs';
 import { isPlainObject as isObject } from './runtime-utils.mjs';
 
-export const DEFAULT_BOT_LIST_CACHE_TTL_MS = ORCA_AGENT_LIST_CACHE_TTL_MS;
 export const DEFAULT_BOT_AVATAR_MAX_BYTES = 2 * 1024 * 1024;
 const MAX_AVATAR_DATA_URL_LENGTH = Math.ceil((DEFAULT_BOT_AVATAR_MAX_BYTES * 4) / 3) + 128;
 const MAX_SOUL_BYTES = 64 * 1024;
