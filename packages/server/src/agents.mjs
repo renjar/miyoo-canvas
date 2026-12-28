@@ -1,7 +1,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { expectedOrcaAgentId, ORCA_SESSION_ID_RE, sanitizeSessionTitle } from './host-wakeup.mjs';
 import { sanitizeDisplayName, validAgentId } from './presence.mjs';
-import { safeEqualText } from './runtime-utils.mjs';
+import { readJsonBody, safeEqualText } from './runtime-utils.mjs';
 
 export { expectedOrcaAgentId };
 
@@ -439,24 +439,13 @@ export function createAgentRegistry(broadcast = () => {}, {
   };
 }
 
-async function readBody(request) {
-  if (!/^application\/json(?:\s*;\s*charset\s*=\s*(?:utf-8|"utf-8"))?$/i.test(request.headers['content-type'] ?? '')) {
-    throw new AgentRegistryError(415, '请求体必须是 application/json');
-  }
-  const tooLarge = () => new AgentRegistryError(413, 'Agent 登记请求体超过 16 KiB');
-  if (Number(request.headers['content-length']) > MAX_BYTES) throw tooLarge();
-  const chunks = [];
-  let length = 0;
-  for await (const chunk of request.iterator({ destroyOnReturn: false })) {
-    length += chunk.length;
-    if (length > MAX_BYTES) throw tooLarge();
-    chunks.push(chunk);
-  }
-  try {
-    return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks)));
-  } catch {
-    throw new AgentRegistryError(422, '请求体不是有效的 UTF-8 JSON');
-  }
+function readBody(request) {
+  return readJsonBody(request, {
+    maxBytes: MAX_BYTES,
+    requireJsonContentType: true,
+    tooLargeMessage: 'Agent 登记请求体超过 16 KiB',
+    onError: (status, message) => new AgentRegistryError(status, message),
+  });
 }
 
 export async function handleAgents(registry, request, pathname, origin, { allowCustomSession = null, resolveBoundAgent = null } = {}) {

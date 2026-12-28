@@ -2,7 +2,7 @@ import { createContext, useEffect, useRef, useState, useSyncExternalStore } from
 import { BRIDGE_COMMANDS } from '@miyoo/schema/bridge-messages';
 import { createBackBoundaryHub } from './back-boundary.mjs';
 import { createOpenNativeHub } from './native-live-model.mjs';
-import { createBoardSnapshotController } from './snapshot-store.mjs';
+import { createBoardSnapshotController } from './snapshot-controller.mjs';
 import {
   clearExitingLayer, createStackState, markStackUnloaded, MAX_STACK_DEPTH,
   popStackLayer, pushStackLayer, switchStackTab, syncStackConfig,

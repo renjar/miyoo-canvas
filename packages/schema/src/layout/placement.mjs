@@ -11,16 +11,24 @@ import {
 
 /**
  * 按声明顺序保留正向边，闭合已有路径的边作为回边。
+ * @param {any[]} boards
+ * @param {any[]} [links]
  */
 export function flowDirections(boards, links) {
+  /** @type {Map<string, any>} */
   const outgoing = new Map(boards.map(({ id }) => [id, new Set()]));
+  /** @type {Map<string, any>} */
   const incoming = new Map(boards.map(({ id }) => [id, new Set()]));
   const backward = new Set();
+  /**
+   * @param {string} from
+   * @param {string} to
+   */
   function reaches(from, to) {
     const pending = [from];
     const seen = new Set();
     while (pending.length) {
-      const next = pending.pop();
+      const next = /** @type {string} */ (pending.pop());
       if (next === to) return true;
       if (seen.has(next)) continue;
       seen.add(next);
@@ -43,6 +51,9 @@ export function flowDirections(boards, links) {
 
 /**
  * 按正向流程拓扑为一组画板计算整齐坐标（供用户主动自动整理与拓扑布局调用）。
+ * @param {any[]} boards
+ * @param {any[]} [links]
+ * @param {{ x?: number, y?: number, columnGap?: number, rowGap?: number, groupGap?: number }} [options]
  */
 export function flowLayout(
   boards,
@@ -63,6 +74,7 @@ export function flowLayout(
       if (remaining.get(next) === 0) ready.push(next);
     }
   }
+  /** @type {number[]} */
   const widths = [];
   const groups = new Map();
   const byId = new Map(boards.map(board => [board.id, board]));
@@ -81,14 +93,20 @@ export function flowLayout(
 
   const positions = new Map();
   for (const group of groups.values()) {
+    /** @type {string[][]} */
     const rows = [];
+    /** @param {string} id */
     const parent = id => incoming.get(id).values().next().value;
+    /** @param {string | undefined} id */
     function trace(id) {
+      /** @type {string[]} */
       const row = [];
+      /** @type {string[]} */
       const branches = [];
       while (id !== undefined) {
         row.push(id);
         const [first, ...rest] = outgoing.get(id);
+        /** @param {string} next */
         const follows = next => parent(next) === id && byId.get(next).parent === byId.get(id).parent;
         for (const next of rest.filter(follows)) branches.push(next);
         id = first !== undefined && follows(first) ? first : undefined;
@@ -109,6 +127,11 @@ export function flowLayout(
   return Object.fromEntries(positions);
 }
 
+/**
+ * @param {{ x: number, y: number, w: number, h: number }} a
+ * @param {{ x: number, y: number, w: number, h: number }} b
+ * @param {number} [headingHeight]
+ */
 function rectsOverlap(a, b, headingHeight = BOARD_HEADING_HEIGHT) {
   return a.x < b.x + b.w &&
     a.x + a.w > b.x &&
@@ -116,10 +139,17 @@ function rectsOverlap(a, b, headingHeight = BOARD_HEADING_HEIGHT) {
     a.y + a.h + headingHeight > b.y;
 }
 
+/**
+ * @param {any[]} siblings
+ * @param {any} rowIndexById
+ * @param {number} headingHeight
+ * @param {number} rowGap
+ */
 function buildRowBands(siblings, rowIndexById, headingHeight, rowGap) {
   const rowTolerance = headingHeight + rowGap;
   const bands = new Map();
   const assignedRow = new Map();
+  /** @param {number} rowIdx */
   const ensureBand = rowIdx => {
     let band = bands.get(rowIdx);
     if (!band) {
@@ -128,6 +158,10 @@ function buildRowBands(siblings, rowIndexById, headingHeight, rowGap) {
     }
     return band;
   };
+  /**
+   * @param {number} rowIdx
+   * @param {any} item
+   */
   const addToBand = (rowIdx, item) => {
     const band = ensureBand(rowIdx);
     band.items.push(item);
@@ -172,6 +206,7 @@ function buildRowBands(siblings, rowIndexById, headingHeight, rowGap) {
  * 4. 连线来源画板右侧（`links` 中 `link.to === boardId` 的同容器源板，有阻挡则向下避让）。
  * 5. 最近新增兄弟右侧（在所属容器实际宽度与单行数量上限 `maxBoardsPerRow` 内且无遮挡）。
  * 6. 容器现有内容下方（换行左缘与容器左缘对齐，绝不硬回 `x = 0`）。
+ * @param {{ boardId?: string, w: number, h: number, siblings?: any[], links?: any[], after?: string | null, row?: number | null, branchOf?: string | null, rowIndexById?: any, branchIndex?: number | null, maxBoardsPerRow?: number, container?: any, colGap?: number, rowGap?: number, headingHeight?: number }} params
  */
 export function findFlowPlacement({
   boardId,
@@ -191,12 +226,17 @@ export function findFlowPlacement({
   headingHeight = BOARD_HEADING_HEIGHT,
 }) {
   const byId = new Map(siblings.map(item => [item.id, item]));
+  /**
+   * @param {number} x
+   * @param {number} y
+   */
   const collidersAt = (x, y) => siblings.filter(sibling => rectsOverlap({ x, y, w, h }, sibling, headingHeight));
   const startX = Number.isFinite(container?.left) ? container.left : 0;
   const startY = Number.isFinite(container?.top) ? container.top : 0;
-  const hasExplicitRow = Number.isInteger(row) && row >= 0;
+  const hasExplicitRow = Number.isInteger(row) && /** @type {number} */ (row) >= 0;
   const defaultRowStride = h + headingHeight + rowGap;
 
+  /** @param {any} anchor */
   const placeRightOf = anchor => {
     const candidateX = anchor.x + anchor.w + colGap;
     let candidateY = anchor.y;
@@ -210,7 +250,7 @@ export function findFlowPlacement({
 
   // 空容器：显式 Section 落在内边距起点 (padding, topInset)，非显式容器落在 (left ?? 0, top ?? 0)。
   if (!siblings.length) {
-    return { x: startX, y: hasExplicitRow ? startY + row * defaultRowStride : startY };
+    return { x: startX, y: hasExplicitRow ? startY + /** @type {number} */ (row) * defaultRowStride : startY };
   }
 
   // 1. 显式语义相对定位：紧跟指定画板右侧落位。
@@ -240,6 +280,7 @@ export function findFlowPlacement({
   }
 
   const { bands, assignedRow } = buildRowBands(siblings, rowIndexById, headingHeight, rowGap);
+  /** @param {number} targetRow */
   const resolveRowTopY = targetRow => {
     if (bands.has(targetRow)) return bands.get(targetRow).y;
     let prevRow = -1;
@@ -257,8 +298,8 @@ export function findFlowPlacement({
   if (typeof branchOf === 'string' && branchOf && byId.has(branchOf)) {
     const source = byId.get(branchOf);
     const sourceRow = assignedRow.get(branchOf) ?? 0;
-    const stepOffset = Number.isInteger(branchIndex) && branchIndex >= 1 ? branchIndex : 1;
-    const targetRow = hasExplicitRow ? row : sourceRow + stepOffset;
+    const stepOffset = Number.isInteger(branchIndex) && /** @type {number} */ (branchIndex) >= 1 ? /** @type {number} */ (branchIndex) : 1;
+    const targetRow = hasExplicitRow ? /** @type {number} */ (row) : sourceRow + stepOffset;
     const targetX = source.x;
     let candidateY = resolveRowTopY(targetRow);
     if (!hasExplicitRow || targetRow > sourceRow) {
@@ -287,19 +328,19 @@ export function findFlowPlacement({
 
   // 3. 显式行号（row: 0 主线第一排从左往右；row: 1, 2... 下方分支行）。
   if (hasExplicitRow) {
-    let candidateY = resolveRowTopY(row);
+    let candidateY = resolveRowTopY(/** @type {number} */ (row));
     const bandItems = bands.get(row)?.items
       ?? siblings.filter(item => Math.abs(item.y - candidateY) < headingHeight + rowGap);
     let candidateX = wrapLeft;
     if (bandItems.length) {
       const rightmost = bandItems.reduce(
-        (best, item) => (item.x + item.w > best.x + best.w ? item : best),
+        /** @param {any} best @param {any} item */ (best, item) => (item.x + item.w > best.x + best.w ? item : best),
         bandItems[0],
       );
       candidateX = rightmost.x + rightmost.w + colGap;
       if (hasExplicitContainer && candidateX + w > wrapRight) {
         candidateX = wrapLeft;
-        candidateY = Math.max(...bandItems.map(item => item.y + item.h)) + headingHeight + rowGap;
+        candidateY = Math.max(...bandItems.map(/** @param {any} item */ item => item.y + item.h)) + headingHeight + rowGap;
       }
     }
     for (let guard = 0; guard < 100; guard++) {

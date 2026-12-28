@@ -16,6 +16,11 @@ const lockTimeoutMs = 6_000;
 const tokenPattern = /^[0-9a-f-]{36}$/;
 
 export class StoreError extends Error {
+  /**
+   * @param {string} code
+   * @param {string} message
+   * @param {Record<string, any>} [details]
+   */
   constructor(code, message, details = {}) {
     super(message);
     this.name = 'StoreError';
@@ -24,6 +29,11 @@ export class StoreError extends Error {
   }
 }
 
+/**
+ * @param {any} data
+ * @param {boolean} writing
+ * @param {{ allowLowerMajor?: boolean, targetVersion?: string | number }} [options]
+ */
 function checkEnvelope(data, writing, { allowLowerMajor = false, targetVersion = SCHEMA_VERSION } = {}) {
   const cmp = compareSchemaVersions(data?.schema, targetVersion);
   if (cmp === null) {
@@ -38,10 +48,12 @@ function checkEnvelope(data, writing, { allowLowerMajor = false, targetVersion =
   }
 }
 
+/** @param {Buffer | string} bytes */
 function etagOf(bytes) {
   return createHash('sha256').update(bytes).digest('hex');
 }
 
+/** @param {Buffer} bytes */
 function decode(bytes) {
   let parsed;
   try {
@@ -57,19 +69,29 @@ function decode(bytes) {
   return parsed;
 }
 
+/**
+ * @template [T=any]
+ * @param {string} file
+ * @returns {Promise<{ data: T, etag: string, raw: string }>}
+ */
 export async function read(file) {
   const { data, etag, raw } = decode(await readFile(file));
   return { data, etag, raw };
 }
 
+/** @param {string} file */
 async function unlinkIfPresent(file) {
   try {
     await unlink(file);
-  } catch (error) {
+  } catch (/** @type {any} */ error) {
     if (error.code !== 'ENOENT') throw error;
   }
 }
 
+/**
+ * @param {string} file
+ * @param {{ pid: number, token: string }} owner
+ */
 async function tryLock(file, owner) {
   const candidate = path.join(path.dirname(file), `.miyoo-lock-${owner.token}.tmp`);
   await writeFile(candidate, JSON.stringify(owner), { flag: 'wx', mode: 0o600 });
@@ -77,7 +99,7 @@ async function tryLock(file, owner) {
     // 独占发布完整的锁元数据。连结目标已存在时返回 EEXIST。
     await link(candidate, file);
     return true;
-  } catch (error) {
+  } catch (/** @type {any} */ error) {
     if (error.code !== 'EEXIST') throw error;
     return false;
   } finally {
@@ -85,6 +107,7 @@ async function tryLock(file, owner) {
   }
 }
 
+/** @param {string} file */
 async function snapshotLock(file) {
   let handle;
   try {
@@ -93,7 +116,7 @@ async function snapshotLock(file) {
     const owner = JSON.parse(await handle.readFile('utf8'));
     if (!Number.isInteger(owner?.pid) || owner.pid <= 0 || !tokenPattern.test(owner.token)) return null;
     return { ...owner, mtimeMs };
-  } catch (error) {
+  } catch (/** @type {any} */ error) {
     if (error.code === 'ENOENT' || error instanceof SyntaxError) return null;
     throw error;
   } finally {
@@ -101,17 +124,22 @@ async function snapshotLock(file) {
   }
 }
 
+/** @param {number} pid */
 function isDead(pid) {
   try {
     process.kill(pid, 0);
     return false;
-  } catch (error) {
+  } catch (/** @type {any} */ error) {
     if (error.code === 'ESRCH') return true;
     if (error.code === 'EPERM') return false;
     throw error;
   }
 }
 
+/**
+ * @param {string} file
+ * @param {(stale: { pid: number, token: string, mtimeMs: number }) => Promise<void>} [cleanUp]
+ */
 async function reclaim(file, cleanUp) {
   const stale = await snapshotLock(file);
   if (!stale || Date.now() - stale.mtimeMs < staleAfterMs || !isDead(stale.pid)) return;
@@ -131,10 +159,20 @@ async function reclaim(file, cleanUp) {
   }
 }
 
+/**
+ * @param {string} file
+ * @param {string} token
+ */
 function tempFile(file, token) {
   return path.join(path.dirname(file), `.miyoo-write-${token}.tmp`);
 }
 
+/**
+ * @template T
+ * @param {string} file
+ * @param {(target: string, temporary: string) => Promise<T>} update
+ * @returns {Promise<T>}
+ */
 async function withLock(file, update) {
   const parent = await realpath(path.dirname(file));
   file = path.join(parent, path.basename(file));
@@ -154,19 +192,30 @@ async function withLock(file, update) {
   }
 }
 
+/**
+ * @template T
+ * @param {string} file
+ * @param {() => Promise<T>} fn
+ * @returns {Promise<T>}
+ */
 export async function withFileLock(file, fn) {
   return withLock(file, () => fn());
 }
 
+/** @param {string} file */
 async function currentBytes(file) {
   try {
     return await readFile(file);
-  } catch (error) {
+  } catch (/** @type {any} */ error) {
     if (error.code === 'ENOENT') return null;
     throw error;
   }
 }
 
+/**
+ * @param {Buffer | null} bytes
+ * @param {any} incoming
+ */
 function difference(bytes, incoming) {
   if (!incoming) return null;
   let current;
@@ -183,6 +232,12 @@ function difference(bytes, incoming) {
   ).sort();
 }
 
+/**
+ * @param {string | null | undefined} expectedEtag
+ * @param {string | null} currentEtag
+ * @param {Buffer | null} bytes
+ * @param {any} incoming
+ */
 function conflict(expectedEtag, currentEtag, bytes, incoming) {
   return new StoreError('ETAG_CONFLICT', '文件内容已变化', {
     currentEtag,
@@ -191,6 +246,14 @@ function conflict(expectedEtag, currentEtag, bytes, incoming) {
   });
 }
 
+/**
+ * @param {string} file
+ * @param {any} incoming
+ * @param {string | null | undefined} expectedEtag
+ * @param {((draft: any) => any) | undefined} mutator
+ * @param {boolean} [compare]
+ * @param {{ targetVersion?: string | number, maxBackups?: number }} [options]
+ */
 async function save(
   file,
   incoming,
@@ -252,19 +315,35 @@ async function save(
   });
 }
 
+/**
+ * @param {string} file
+ * @param {any} data
+ * @param {{ expectedEtag?: string | null, targetVersion?: string | number, maxBackups?: number }} [options]
+ */
 export function write(file, data, { expectedEtag, targetVersion = SCHEMA_VERSION, maxBackups = DEFAULT_MAX_SCHEMA_BACKUPS } = {}) {
   return save(file, data, expectedEtag, undefined, true, { targetVersion, maxBackups });
 }
 
+/**
+ * @param {string} file
+ * @param {(draft: any) => any} mutator
+ * @param {{ expectedEtag?: string | null, targetVersion?: string | number, maxBackups?: number }} [options]
+ */
 export function patch(file, mutator, { expectedEtag, targetVersion = SCHEMA_VERSION, maxBackups = DEFAULT_MAX_SCHEMA_BACKUPS } = {}) {
   if (typeof mutator !== 'function') throw new TypeError('mutator 必须是函数');
   return save(file, undefined, expectedEtag, mutator, true, { targetVersion, maxBackups });
 }
 
+/** @param {unknown} value */
 function object(value) {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
+/**
+ * @param {any} target
+ * @param {any} changes
+ * @returns {any}
+ */
 function merge(target, changes) {
   if (!object(changes)) return changes;
   const entries = new Map(Object.entries(object(target) ? target : {}));
@@ -275,6 +354,10 @@ function merge(target, changes) {
   return Object.fromEntries(entries);
 }
 
+/**
+ * @param {string} file
+ * @param {Record<string, any>} nodeChanges
+ */
 export function mergePatchLayout(file, nodeChanges) {
   if (!object(nodeChanges)) throw new TypeError('布局补丁必须是以节点 ID 为键的对象');
   return save(file, undefined, undefined, layout => {

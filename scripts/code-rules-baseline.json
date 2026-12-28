@@ -1,6 +1,7 @@
 {
   "maxTestLines": 800,
   "deepImports": [],
+  "circularDeps": [],
   "oversizedTests": {
     "packages/canvas/test/review/inline-review.test.mjs": 822,
     "packages/mcp/test/agent-registration.test.mjs": 1159,

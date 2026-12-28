@@ -225,3 +225,28 @@ test('checkAddedDiffRules：拦截 4 类增量违规（只扫新增 + 行），�
   assert.deepEqual(checkAddedDiffRules(okDiff), []);
   assert.deepEqual(checkAddedDiffRules(''), []);
 });
+
+test('反向拦截 5：Tarjan SCC 拦截包内循环依赖 + 同构边界锁拦截浏览器端导入 @miyoo/schema 根入口或 fs 子路径', async () => {
+  const bad = await withTempRepo({
+    'scripts/code-rules-baseline.json': emptyBaseline,
+    'packages/canvas/package.json': { name: '@miyoo/canvas', dependencies: { '@miyoo/schema': '0.1.0' } },
+    'packages/server/package.json': { name: '@miyoo/server', dependencies: { '@miyoo/schema': '0.1.0' } },
+    'packages/server/src/a.mjs': "import { b } from './b.mjs';\nexport const a = b + 1;\n",
+    'packages/server/src/b.mjs': "import { a } from './a.mjs';\nexport const b = a + 1;\n",
+    'packages/canvas/src/bad-root-schema.mjs': "import { validate } from '@miyoo/schema';\nexport { validate };\n",
+    'packages/server/src/bridge/bad-store-schema.js': "import { read } from '@miyoo/schema/store';\nexport { read };\n",
+  }, dir => codeRuleViolations(dir));
+
+  assert.ok(
+    bad.some(e => e.includes('[循环依赖]') && e.includes('packages/server/src/a.mjs') && e.includes('packages/server/src/b.mjs')),
+    JSON.stringify(bad),
+  );
+  assert.ok(
+    bad.some(e => e.includes('[同构边界]') && e.includes('packages/canvas/src/bad-root-schema.mjs') && e.includes('@miyoo/schema')),
+    JSON.stringify(bad),
+  );
+  assert.ok(
+    bad.some(e => e.includes('[同构边界]') && e.includes('packages/server/src/bridge/bad-store-schema.js') && e.includes('@miyoo/schema/store')),
+    JSON.stringify(bad),
+  );
+});

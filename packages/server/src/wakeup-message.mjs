@@ -7,13 +7,13 @@ import {
 import { buildGenericCoordinatorRules } from './bot-lifecycle.mjs';
 import { sanitizeCapabilityIds } from './changes-prompt.mjs';
 import { isAvailableBot, resolveBotRoutingTarget } from './host-bots.mjs';
+import { resolveHostAdapter } from './host-wakeup-adapter.mjs';
 import {
-  expectedOrcaAgentId,
   resolveAuthoritativeBinding,
   resolveBatchBinding,
-  resolveHostAdapter,
-} from './host-wakeup.mjs';
+} from './host-wakeup-bindings.mjs';
 import { normalizeOrcaSessionId } from './orca-workspace.mjs';
+import { expectedOrcaAgentId } from './runtime-utils.mjs';
 
 export const MAX_WAKEUP_ENVELOPE_CHARS = 6000;
 

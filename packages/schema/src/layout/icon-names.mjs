@@ -16,4 +16,5 @@ export const iconNames = Object.freeze([
 
 export const defaultTabIcon = 'LayoutGrid';
 export const iconNameSet = new Set(iconNames);
+/** @param {unknown} name */
 export const resolveTabIcon = name => (typeof name === 'string' && iconNameSet.has(name) ? name : defaultTabIcon);

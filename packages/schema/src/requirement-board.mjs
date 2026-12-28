@@ -27,10 +27,16 @@ const MAX_CHART_ITEMS = 40;
 const MAX_DETAIL_ROWS = 120;
 const MAX_DETAIL_ROW_KEYS = 20;
 
+/** @param {unknown} value @returns {value is Record<string, any>} */
 function isPlainObject(value) {
   return Boolean(value && typeof value === 'object' && !Array.isArray(value));
 }
 
+/**
+ * @param {unknown} raw
+ * @param {number} maxLength
+ * @param {{ multiline?: boolean }} [options]
+ */
 function cleanText(raw, maxLength, { multiline = false } = {}) {
   if (typeof raw !== 'string') return '';
   const stripped = raw
@@ -40,11 +46,20 @@ function cleanText(raw, maxLength, { multiline = false } = {}) {
   return stripped.slice(0, maxLength);
 }
 
+/**
+ * @param {unknown} raw
+ * @param {number} maxLength
+ * @param {{ multiline?: boolean }} [options]
+ */
 function cleanOptionalText(raw, maxLength, options) {
   const value = cleanText(raw, maxLength, options);
   return value || undefined;
 }
 
+/**
+ * @param {unknown} raw
+ * @param {string} fallback
+ */
 function cleanId(raw, fallback) {
   const cleaned = cleanText(raw, 80)
     .toLowerCase()
@@ -53,6 +68,12 @@ function cleanId(raw, fallback) {
   return cleaned || fallback;
 }
 
+/**
+ * @template T
+ * @param {unknown} raw
+ * @param {T} fallback
+ * @returns {string | T}
+ */
 function cleanIsoDate(raw, fallback) {
   if (typeof raw === 'string') {
     const trimmed = raw.trim();
@@ -64,11 +85,20 @@ function cleanIsoDate(raw, fallback) {
   return fallback;
 }
 
+/**
+ * @param {unknown} raw
+ * @param {readonly string[]} allowed
+ * @param {string | undefined} [fallback]
+ */
 function cleanEnum(raw, allowed, fallback = undefined) {
   if (typeof raw === 'string' && allowed.includes(raw)) return raw;
   return fallback;
 }
 
+/**
+ * @param {unknown} raw
+ * @param {number | undefined} [fallback]
+ */
 function cleanFiniteNumber(raw, fallback = undefined) {
   if (typeof raw === 'number' && Number.isFinite(raw)) return raw;
   if (typeof raw === 'string' && raw.trim() !== '') {
@@ -78,6 +108,7 @@ function cleanFiniteNumber(raw, fallback = undefined) {
   return fallback;
 }
 
+/** @param {unknown} raw */
 function cleanMetricValue(raw) {
   if (typeof raw === 'number' && Number.isFinite(raw)) return raw;
   if (typeof raw === 'string') {
@@ -89,6 +120,7 @@ function cleanMetricValue(raw) {
 
 /**
  * 校验并清洗外部参考链接：仅允许 http/https，禁止嵌入账号密码或控制字符。
+ * @param {unknown} raw
  */
 export function sanitizeHttpUrl(raw) {
   if (typeof raw !== 'string') return null;
@@ -109,11 +141,16 @@ export function sanitizeHttpUrl(raw) {
 export function createEmptyMetricsDoc() {
   return {
     schemaVersion: REQUIREMENT_BOARD_SCHEMA_VERSION,
-    updatedAt: null,
-    snapshots: [],
+    updatedAt: /** @type {string | null} */ (null),
+    snapshots: /** @type {any[]} */ ([]),
   };
 }
 
+/**
+ * @param {any} raw
+ * @param {number} index
+ * @param {string[]} [errors]
+ */
 function normalizeScopeItem(raw, index, errors) {
   if (!isPlainObject(raw)) {
     errors?.push(`overview.scopeItems[${index}] 必须是对象`);
@@ -124,6 +161,7 @@ function normalizeScopeItem(raw, index, errors) {
     errors?.push(`overview.scopeItems[${index}].title 不能为空`);
     return null;
   }
+  /** @type {Record<string, any>} */
   const item = {
     id: cleanId(raw.id, `scope-${index + 1}`),
     title,
@@ -141,6 +179,11 @@ function normalizeScopeItem(raw, index, errors) {
   return item;
 }
 
+/**
+ * @param {any} raw
+ * @param {number} index
+ * @param {string[]} [errors]
+ */
 function normalizeTrackingItem(raw, index, errors) {
   if (!isPlainObject(raw)) {
     errors?.push(`tracking[${index}] 必须是对象`);
@@ -151,6 +194,7 @@ function normalizeTrackingItem(raw, index, errors) {
     errors?.push(`tracking[${index}].event 不能为空`);
     return null;
   }
+  /** @type {Record<string, any>} */
   const item = {
     id: cleanId(raw.id, `track-${index + 1}`),
     event,
@@ -163,6 +207,11 @@ function normalizeTrackingItem(raw, index, errors) {
   return item;
 }
 
+/**
+ * @param {any} raw
+ * @param {number} index
+ * @param {string[]} [errors]
+ */
 function normalizeReferenceItem(raw, index, errors) {
   if (!isPlainObject(raw)) {
     errors?.push(`references[${index}] 必须是对象`);
@@ -174,6 +223,7 @@ function normalizeReferenceItem(raw, index, errors) {
     return null;
   }
   const title = cleanText(raw.title, 160) || safeUrl;
+  /** @type {Record<string, any>} */
   const item = {
     id: cleanId(raw.id, `ref-${index + 1}`),
     title,
@@ -184,6 +234,7 @@ function normalizeReferenceItem(raw, index, errors) {
   return item;
 }
 
+/** @param {any[]} items */
 function dedupeById(items) {
   const seen = new Set();
   const result = [];
@@ -201,7 +252,13 @@ function dedupeById(items) {
   return result;
 }
 
+/**
+ * @param {any} raw
+ * @param {{ now?: () => string, strict?: boolean }} [options]
+ * @returns {any}
+ */
 export function normalizeRequirementBoard(raw, { now = () => new Date().toISOString(), strict = false } = {}) {
+  /** @type {string[]} */
   const errors = [];
   if (!isPlainObject(raw)) {
     return strict
@@ -216,11 +273,12 @@ export function normalizeRequirementBoard(raw, { now = () => new Date().toISOStr
   }
   const rawOverview = isPlainObject(raw.overview) ? raw.overview : {};
   const goals = Array.isArray(rawOverview.goals)
-    ? rawOverview.goals.slice(0, MAX_GOALS).map(item => cleanText(item, 300)).filter(Boolean)
+    ? rawOverview.goals.slice(0, MAX_GOALS).map(/** @param {any} item */ item => cleanText(item, 300)).filter(Boolean)
     : [];
   const scopeItems = Array.isArray(rawOverview.scopeItems)
-    ? dedupeById(rawOverview.scopeItems.slice(0, MAX_SCOPE_ITEMS).map((item, idx) => normalizeScopeItem(item, idx, errors)))
+    ? dedupeById(rawOverview.scopeItems.slice(0, MAX_SCOPE_ITEMS).map(/** @param {any} item @param {number} idx */ (item, idx) => normalizeScopeItem(item, idx, errors)))
     : [];
+  /** @type {Record<string, any>} */
   const overview = {
     summary: cleanText(rawOverview.summary, 500, { multiline: true }),
     background: cleanText(rawOverview.background, 4000, { multiline: true }),
@@ -231,12 +289,13 @@ export function normalizeRequirementBoard(raw, { now = () => new Date().toISOStr
   if (notes) overview.notes = notes;
 
   const tracking = Array.isArray(raw.tracking)
-    ? dedupeById(raw.tracking.slice(0, MAX_TRACKING).map((item, idx) => normalizeTrackingItem(item, idx, errors)))
+    ? dedupeById(raw.tracking.slice(0, MAX_TRACKING).map(/** @param {any} item @param {number} idx */ (item, idx) => normalizeTrackingItem(item, idx, errors)))
     : [];
   const references = Array.isArray(raw.references)
-    ? dedupeById(raw.references.slice(0, MAX_REFERENCES).map((item, idx) => normalizeReferenceItem(item, idx, errors)))
+    ? dedupeById(raw.references.slice(0, MAX_REFERENCES).map(/** @param {any} item @param {number} idx */ (item, idx) => normalizeReferenceItem(item, idx, errors)))
     : [];
 
+  /** @type {Record<string, any>} */
   const doc = {
     schemaVersion: REQUIREMENT_BOARD_SCHEMA_VERSION,
     updatedAt: cleanIsoDate(raw.updatedAt, now()),
@@ -256,15 +315,25 @@ export function normalizeRequirementBoard(raw, { now = () => new Date().toISOStr
   return doc;
 }
 
+/**
+ * @param {any} raw
+ * @param {{ now?: () => string }} [options]
+ */
 export function validateRequirementBoard(raw, options = {}) {
   return normalizeRequirementBoard(raw, { ...options, strict: true });
 }
 
+/**
+ * @param {any} existing
+ * @param {any} patch
+ * @param {{ now?: () => string }} [options]
+ */
 export function mergeRequirementBoard(existing, patch, { now = () => new Date().toISOString() } = {}) {
   const base = isPlainObject(existing) ? existing : {};
   const incoming = isPlainObject(patch) ? patch : {};
   const baseOverview = isPlainObject(base.overview) ? base.overview : {};
   const incomingOverview = isPlainObject(incoming.overview) ? incoming.overview : {};
+  /** @type {Record<string, any>} */
   const merged = {
     ...base,
     ...incoming,
@@ -286,6 +355,11 @@ export function mergeRequirementBoard(existing, patch, { now = () => new Date().
   return merged;
 }
 
+/**
+ * @param {any} raw
+ * @param {number} index
+ * @param {string[]} [errors]
+ */
 function normalizeKpi(raw, index, errors) {
   if (!isPlainObject(raw)) {
     errors?.push(`kpis[${index}] 必须是对象`);
@@ -296,6 +370,7 @@ function normalizeKpi(raw, index, errors) {
     errors?.push(`kpis[${index}].label 不能为空`);
     return null;
   }
+  /** @type {Record<string, any>} */
   const kpi = {
     id: cleanId(raw.id, `kpi-${index + 1}`),
     label,
@@ -317,11 +392,13 @@ function normalizeKpi(raw, index, errors) {
   return kpi;
 }
 
+/** @param {any} rawRows */
 function normalizeDetailRows(rawRows) {
   if (!Array.isArray(rawRows)) return undefined;
   const rows = [];
   for (const rawRow of rawRows.slice(0, MAX_DETAIL_ROWS)) {
     if (!isPlainObject(rawRow)) continue;
+    /** @type {Record<string, string | number>} */
     const cleanRow = {};
     let count = 0;
     for (const [key, value] of Object.entries(rawRow)) {
@@ -342,6 +419,11 @@ function normalizeDetailRows(rawRows) {
   return rows.length > 0 ? rows : undefined;
 }
 
+/**
+ * @param {any} raw
+ * @param {number} index
+ * @param {string[]} [errors]
+ */
 function normalizeChart(raw, index, errors) {
   if (!isPlainObject(raw)) {
     errors?.push(`charts[${index}] 必须是对象`);
@@ -357,6 +439,7 @@ function normalizeChart(raw, index, errors) {
     errors?.push(`charts[${index}].kind 必须是 ${CHART_KINDS.join(' / ')}`);
     return null;
   }
+  /** @type {Record<string, any>} */
   const chart = {
     id: cleanId(raw.id, `chart-${index + 1}`),
     title,
@@ -376,6 +459,7 @@ function normalizeChart(raw, index, errors) {
       const values = Array.isArray(series.values)
         ? series.values.slice(0, MAX_CATEGORIES).map(v => cleanFiniteNumber(v, 0))
         : [];
+      /** @type {Record<string, any>} */
       const out = { name, values };
       const tone = cleanEnum(series.tone, CHART_TONES);
       if (tone) out.tone = tone;
@@ -388,6 +472,7 @@ function normalizeChart(raw, index, errors) {
       const label = cleanText(item.label, 80);
       const value = cleanFiniteNumber(item.value);
       if (!label || value === undefined) return null;
+      /** @type {Record<string, any>} */
       const out = { label, value };
       const share = cleanFiniteNumber(item.share);
       if (share !== undefined) out.share = share;
@@ -403,7 +488,13 @@ function normalizeChart(raw, index, errors) {
   return chart;
 }
 
+/**
+ * @param {any} raw
+ * @param {{ now?: () => string, strict?: boolean }} [options]
+ * @returns {any}
+ */
 export function normalizeMetricsSnapshot(raw, { now = () => new Date().toISOString(), strict = false } = {}) {
+  /** @type {string[]} */
   const errors = [];
   if (!isPlainObject(raw)) {
     return strict ? { ok: false, data: null, errors: ['指标快照必须是对象'] } : null;
@@ -418,11 +509,12 @@ export function normalizeMetricsSnapshot(raw, { now = () => new Date().toISOStri
     return strict ? { ok: false, data: null, errors } : null;
   }
   const kpis = Array.isArray(raw.kpis)
-    ? dedupeById(raw.kpis.slice(0, MAX_KPIS).map((item, idx) => normalizeKpi(item, idx, errors)))
+    ? dedupeById(raw.kpis.slice(0, MAX_KPIS).map(/** @param {any} item @param {number} idx */ (item, idx) => normalizeKpi(item, idx, errors)))
     : [];
   const charts = Array.isArray(raw.charts)
-    ? dedupeById(raw.charts.slice(0, MAX_CHARTS).map((item, idx) => normalizeChart(item, idx, errors)))
+    ? dedupeById(raw.charts.slice(0, MAX_CHARTS).map(/** @param {any} item @param {number} idx */ (item, idx) => normalizeChart(item, idx, errors)))
     : [];
+  /** @type {Record<string, any>} */
   const snapshot = {
     id,
     label,
@@ -444,24 +536,31 @@ export function normalizeMetricsSnapshot(raw, { now = () => new Date().toISOStri
   return snapshot;
 }
 
+/**
+ * @param {any} raw
+ * @param {{ now?: () => string, strict?: boolean }} [options]
+ * @returns {any}
+ */
 export function normalizeMetricsSnapshotsDoc(raw, { now = () => new Date().toISOString(), strict = false } = {}) {
   if (!isPlainObject(raw)) {
     return strict
       ? { ok: false, data: null, errors: ['指标快照文件必须是 JSON 对象'] }
       : createEmptyMetricsDoc();
   }
+  /** @type {string[]} */
   const errors = [];
   const rawList = Array.isArray(raw.snapshots) ? raw.snapshots : [];
   if (strict && !Array.isArray(raw.snapshots)) {
     return { ok: false, data: null, errors: ['snapshots 必须是数组'] };
   }
+  /** @type {any[]} */
   const snapshots = [];
   const seen = new Set();
   for (const [idx, item] of rawList.slice(0, MAX_SNAPSHOTS).entries()) {
     const res = normalizeMetricsSnapshot(item, { now, strict: true });
     if (!res.ok) {
       if (strict) {
-        errors.push(...res.errors.map(err => `snapshots[${idx}]: ${err}`));
+        errors.push(...res.errors.map(/** @param {string} err */ err => `snapshots[${idx}]: ${err}`));
       }
       continue;
     }
@@ -484,16 +583,25 @@ export function normalizeMetricsSnapshotsDoc(raw, { now = () => new Date().toISO
   return doc;
 }
 
+/**
+ * @param {any} raw
+ * @param {{ now?: () => string }} [options]
+ */
 export function validateMetricsSnapshotsDoc(raw, options = {}) {
   return normalizeMetricsSnapshotsDoc(raw, { ...options, strict: true });
 }
 
+/**
+ * @param {any} existingDoc
+ * @param {any} rawSnapshot
+ * @param {{ now?: () => string }} [options]
+ */
 export function upsertMetricsSnapshotInDoc(existingDoc, rawSnapshot, { now = () => new Date().toISOString() } = {}) {
   const checked = normalizeMetricsSnapshot(rawSnapshot, { now, strict: true });
   if (!checked.ok) return checked;
   const base = normalizeMetricsSnapshotsDoc(existingDoc, { now, strict: false });
   const nextSnapshots = [...base.snapshots];
-  const existingIdx = nextSnapshots.findIndex(item => item.id === checked.data.id);
+  const existingIdx = nextSnapshots.findIndex(/** @param {any} item */ item => item.id === checked.data.id);
   if (existingIdx >= 0) {
     nextSnapshots[existingIdx] = checked.data;
   } else {

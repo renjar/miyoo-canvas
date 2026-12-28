@@ -5,6 +5,7 @@
  * 安全区格式：[top, right, bottom, left]（竖屏 insetsPortrait / 横屏 insetsLandscape）。
  */
 
+/** @type {Record<string, any>} */
 export const devicePresets = {
   phone: {
     w: 390, h: 844, kind: 'phone', category: 'mobile', label: '手机', listed: false,
@@ -117,32 +118,50 @@ export const deviceCategoryLabels = {
   pc: 'PC',
 };
 
+/** @param {any} device */
 export function isCustomDevice(device) {
   return Boolean(device && typeof device === 'object' && !device.category && !device.kind);
 }
 
+/**
+ * @param {any} scene
+ * @param {any} [defaults]
+ */
 export function isCustomDeviceBoard(scene, defaults = null) {
   const rawDevice = scene?.device !== undefined ? scene.device : defaults?.device;
   return isCustomDevice(rawDevice);
 }
 
+/**
+ * @param {any} device
+ * @param {Record<string, any>} [customDevices]
+ * @param {boolean} [hasDraftSize]
+ */
 export function deviceSelectorCategory(device, customDevices = {}, hasDraftSize = false) {
   if (hasDraftSize || isCustomDevice(device)) return 'custom';
   return categoryForDevice(device, customDevices);
 }
 
+/** @param {string} category */
 export function defaultDeviceForCategory(category) {
   const match = Object.entries(devicePresets).find(([, preset]) => preset.category === category && preset.defaultForCategory);
   return match?.[0] ?? (category === 'pc' ? 'desktop' : category === 'tablet' ? 'ipad-air-11' : 'iphone-14');
 }
 
+/** @param {string} category */
 export function listedPresetsForCategory(category) {
   return Object.entries(devicePresets).filter(([, preset]) => preset.category === category && preset.listed !== false);
 }
 
+/** @type {Record<string, number>} */
 const radiusRatio = { phone: 0.13, tablet: 0.023, pc: 0.012, none: 0.02 };
 
+/**
+ * @param {any} device
+ * @param {Record<string, any>} [customDevices]
+ */
 export function categoryForDevice(device, customDevices = {}) {
+  /** @param {any} value */
   const resolve = value => {
     if (typeof value === 'object' && value) return value;
     if (Object.hasOwn(devicePresets, value)) return devicePresets[value];
@@ -162,7 +181,14 @@ export function categoryForDevice(device, customDevices = {}) {
   return 'mobile';
 }
 
+/**
+ * @param {any} scene
+ * @param {any} [layout]
+ * @param {any} [defaults]
+ * @param {Record<string, any>} [devices]
+ */
 export function deviceGeometry(scene, layout, defaults, devices) {
+  /** @param {any} value */
   function resolve(value) {
     if (typeof value === 'object' && value) return value;
     if (Object.hasOwn(devicePresets, value)) return devicePresets[value];
@@ -226,6 +252,8 @@ export function deviceGeometry(scene, layout, defaults, devices) {
 /**
  * 合并画布全局默认与当前场景默认：当前场景默认优先于全局默认。
  * 若当前场景默认显式覆盖了设备但未指定方向，不沿用全局默认中针对另一设备的横竖屏设置。
+ * @param {any} canvasDefaults
+ * @param {any} sceneDefaults
  */
 export function resolveEffectiveDefaults(canvasDefaults, sceneDefaults) {
   if (!sceneDefaults || typeof sceneDefaults !== 'object') return canvasDefaults ?? undefined;
@@ -239,11 +267,13 @@ export function resolveEffectiveDefaults(canvasDefaults, sceneDefaults) {
 
 /**
  * 查找画板所属的顶层场景分组（跳过 page 与 section 容器）。
+ * @param {any} board
+ * @param {any} canvas
  */
 export function resolveBoardSceneGroup(board, canvas) {
   if (!board?.parent || !canvas) return null;
-  const pagesById = new Map((canvas.pages ?? []).map(item => [item?.id, item]));
-  const groupsById = new Map((canvas.groups ?? []).map(item => [item?.id, item]));
+  const pagesById = new Map((canvas.pages ?? []).map(/** @param {any} item */ item => [item?.id, item]));
+  const groupsById = new Map((canvas.groups ?? []).map(/** @param {any} item */ item => [item?.id, item]));
   const visited = new Set();
   let currentId = board.parent;
   while (currentId && !visited.has(currentId)) {
@@ -266,6 +296,8 @@ export function resolveBoardSceneGroup(board, canvas) {
 
 /**
  * 解析单个画板生效的默认配置（优先级：当前场景默认 > 画布全局默认）。
+ * @param {any} board
+ * @param {any} canvas
  */
 export function resolveBoardDefaults(board, canvas) {
   const sceneGroup = resolveBoardSceneGroup(board, canvas);
@@ -274,6 +306,9 @@ export function resolveBoardDefaults(board, canvas) {
 
 /**
  * 解析画板的最终渲染宽高（与 deviceGeometry 保持唯一口径）。
+ * @param {any} board
+ * @param {any} canvas
+ * @param {any} [profile]
  */
 export function resolveBoardSize(board, canvas, profile) {
   const geometry = deviceGeometry(board ?? {}, undefined, resolveBoardDefaults(board, canvas), profile?.devices ?? {});

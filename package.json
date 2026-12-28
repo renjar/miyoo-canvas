@@ -33,9 +33,13 @@
     "check:provenance": "node packages/canvas/check-provenance.mjs",
     "check:file-size": "node scripts/check-file-size.mjs",
     "check:code-rules": "node scripts/check-code-rules.mjs",
-    "lint": "node scripts/check-node-version.mjs && npm run check:conventions && npm run check:docs && npm run test:docs && npm run check:provenance && npm run check:file-size && npm run check:code-rules && node scripts/check-design-truth.mjs && node packages/canvas/audit/ui-boundary.mjs && node scripts/check-test-discovery.mjs && node scripts/mcp-guide.mjs",
+    "check:types": "node scripts/check-typecheck.mjs",
+    "check:ast": "node scripts/check-ast-lint.mjs",
+    "check:coverage": "node scripts/check-coverage.mjs",
+    "lint": "node scripts/check-node-version.mjs && npm run check:conventions && npm run check:docs && npm run test:docs && npm run check:provenance && npm run check:file-size && npm run check:code-rules && node scripts/check-design-truth.mjs && node packages/canvas/audit/ui-boundary.mjs && node scripts/check-test-discovery.mjs && node scripts/mcp-guide.mjs && node scripts/generate-schema-types.mjs --check && npm run check:types && npm run check:ast",
     "workflow": "node scripts/workflow.mjs",
     "generate:guide": "node scripts/mcp-guide.mjs --write",
+    "generate:types": "node scripts/generate-schema-types.mjs --write",
     "release:bump": "node scripts/release-bump.mjs",
     "release:branch": "node scripts/release-branch.mjs",
     "release:publish": "node scripts/check-node-version.mjs && node scripts/release-publish.mjs",
@@ -43,7 +47,12 @@
   },
   "devDependencies": {
     "@astryxdesign/cli": "0.7.28",
-    "@astryxdesign/theme-stone": "0.7.28"
+    "@astryxdesign/theme-stone": "0.7.28",
+    "@types/node": "22.13.17",
+    "@types/react": "19.2.18",
+    "@types/react-dom": "19.2.7",
+    "oxlint": "1.100.0",
+    "typescript": "5.9.3"
   },
   "overrides": {
     "linkedom": {

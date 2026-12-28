@@ -4,6 +4,7 @@
  */
 
 import { normalizeElementAnchor, sanitizeSourceRef } from '@miyoo/schema/element-anchor';
+import { clamp01 as sharedClamp01 } from '../canvas/shared-utils.mjs';
 import {
   DEFAULT_LOGICAL_VIEWPORT_WIDTH,
   DEFAULT_MINIAPP_DESIGN_WIDTH,
@@ -147,10 +148,7 @@ function buildFallbackSelector(node) {
   return node.nodeId;
 }
 
-function clamp01(value) {
-  if (!Number.isFinite(value)) return 0;
-  return Math.max(0, Math.min(1, value));
-}
+const clamp01 = value => sharedClamp01(value, 0);
 
 function normalizeSourceRefRecord(sourceRef) {
   if (!sourceRef) return null;

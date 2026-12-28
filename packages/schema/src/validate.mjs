@@ -44,32 +44,51 @@ export {
   validateDocument,
 };
 
+/**
+ * @typedef {import('./schema-types.d.mts').CanvasDocument} CanvasDocument
+ * @typedef {import('./schema-types.d.mts').OverridesDocument} OverridesDocument
+ * @typedef {import('./schema-types.d.mts').DocumentSchemaMap} DocumentSchemaMap
+ * @typedef {import('./validate-schema.mjs').IssueLevel} IssueLevel
+ * @typedef {import('./validate-schema.mjs').ValidationIssue} ValidationIssue
+ */
+
 const devices = new Set(Object.keys(devicePresets));
 const loopback = new Set(['localhost', '127.0.0.1', '[::1]']);
 const overrideKeys = ['source', 'status', 'theme', 'device', 'context'];
 
+/** @param {string} value */
 function absoluteOnAnyPlatform(value) {
   return path.posix.isAbsolute(value) || path.win32.isAbsolute(value) || /^[a-z]:/i.test(value);
 }
 
+/**
+ * @param {string} base
+ * @param {string} target
+ */
 function within(base, target) {
   const relative = path.relative(base, target);
   return relative !== '' && relative !== '..' && !relative.startsWith('..' + path.sep) && !path.isAbsolute(relative);
 }
 
+/** @param {string} value */
 function pathSegments(value) {
   return value.replaceAll('\\', '/');
 }
 
+/** @param {any} source */
 function sourceIsRelativeUrl(source) {
   return isProxiedServiceSource(source);
 }
 
+/**
+ * @param {any} canvas
+ * @param {any} overrides
+ */
 export function applyOverrides(canvas, overrides) {
   if (!canvas.scenes || !overrides?.scenes) return canvas;
   return {
     ...canvas,
-    scenes: canvas.scenes.map(scene => {
+    scenes: canvas.scenes.map(/** @param {any} scene */ scene => {
       if (!Object.hasOwn(overrides.scenes, scene.id)) return scene;
       const change = overrides.scenes[scene.id];
       const selected = Object.fromEntries(overrideKeys.filter(key => Object.hasOwn(change, key)).map(key => [key, change[key]]));
@@ -79,15 +98,26 @@ export function applyOverrides(canvas, overrides) {
   };
 }
 
+/**
+ * @param {Partial<Record<keyof DocumentSchemaMap, unknown>>} project
+ * @param {{ origin?: 'repo' | 'local', allowNonLoopback?: boolean, profileDir?: string, descDir?: string, realpath?: (p: string) => Promise<string> }} [options]
+ * @returns {Promise<ValidationIssue[]>}
+ */
 export async function validate(project, {
   origin = 'repo', allowNonLoopback = false, profileDir = '.', descDir = '.', realpath,
 } = {}) {
   if (origin !== 'local' && origin !== 'repo') throw new TypeError('origin 必须是 local 或 repo');
+  /** @type {ValidationIssue[]} */
   const issues = [];
+  /** @type {(level: IssueLevel, at: string, code: string, message: string) => number} */
   const report = (level, at, code, message) => issues.push(issue(level, at, code, message));
+  /** @type {(at: string, code: string, message: string) => number} */
   const error = (...details) => report('error', ...details);
+  /** @type {(at: string, code: string, message: string) => number} */
   const warning = (...details) => report('warning', ...details);
+  /** @type {Array<{ base: string, target: string, at: string }>} */
   const tasks = [];
+  /** @type {Record<string, any>} */
   const valid = {};
 
   for (const name of DOCUMENT_NAMES) {
@@ -111,6 +141,11 @@ export async function validate(project, {
   const services = new Map();
   const origins = new Set();
 
+  /**
+   * @param {string} field
+   * @param {unknown} value
+   * @param {string} at
+   */
   function enumValue(field, value, at) {
     if (value === undefined) return;
     const effective = effectiveEnum(field, value);
@@ -119,6 +154,10 @@ export async function validate(project, {
     }
   }
 
+  /**
+   * @param {string} value
+   * @param {string} at
+   */
   function registerOrigin(value, at) {
     const url = httpUrl(value);
     if (!url || url.origin !== value) {
@@ -140,14 +179,14 @@ export async function validate(project, {
       if (services.has(service.id)) error(at + '/id', 'ID_DUPLICATE', '服务 ID 重复');
       services.set(service.id, service);
       registerOrigin(service.origin, at + '/origin');
-      (service.aliases ?? []).forEach((alias, number) => registerOrigin(alias, at + '/aliases/' + number));
+      (service.aliases ?? []).forEach(/** @param {any} alias @param {number} number */ (alias, number) => registerOrigin(alias, at + '/aliases/' + number));
       if (service.proxy === false) {
         warning(at + '/proxy', 'DIRECT_LOSES_LAX_COOKIES', '跨站直连可能无法携带 SameSite=Lax Cookie');
       }
       enumValue('themeVia', service.themeVia, at + '/themeVia');
       enumValue('service.safeAreaMode', service.safeAreaMode, at + '/safeAreaMode');
       enumValue('writes.mode', service.writes?.mode, at + '/writes/mode');
-      (service.writes?.allow ?? []).forEach((rule, number) => enumValue('writes.match', rule.match, at + '/writes/allow/' + number + '/match'));
+      (service.writes?.allow ?? []).forEach(/** @param {any} rule @param {number} number */ (rule, number) => enumValue('writes.match', rule.match, at + '/writes/allow/' + number + '/match'));
     }
     if (Object.hasOwn(profile, 'agentBindings') && Object.hasOwn(profile, 'x-agent-bindings')) {
       error('/profile.json/agentBindings', 'AGENT_BINDINGS_CONFLICT', '本机 profile.json 禁止同时配置 agentBindings 与 x-agent-bindings');
@@ -173,6 +212,10 @@ export async function validate(project, {
   }
 
   const ids = new Map();
+  /**
+   * @param {any} context
+   * @param {string} at
+   */
   function checkContext(context, at) {
     if (!context || typeof context !== 'object') return;
     enumValue('context.orientation', context.orientation, at + '/orientation');
@@ -202,7 +245,7 @@ export async function validate(project, {
 
   if (canvas) {
     for (const type of ['groups', 'pages', 'scenes', 'links', 'elements']) {
-      (canvas[type] ?? []).forEach(({ id }, index) => {
+      (canvas[type] ?? []).forEach(/** @param {any} entry @param {number} index */ ({ id }, index) => {
         if (ids.has(id)) error('/canvas.json/' + type + '/' + index + '/id', 'ID_DUPLICATE', '内容 ID 重复');
         else ids.set(id, type);
       });
@@ -214,18 +257,35 @@ export async function validate(project, {
     }
   }
 
+  /**
+   * @param {string | undefined} id
+   * @param {string} at
+   * @param {string[]} types
+   * @param {string} [wrongTypeCode]
+   */
   function contentRef(id, at, types, wrongTypeCode = 'REF_DANGLING') {
     if (id === undefined) return;
     if (!ids.has(id)) error(at, 'REF_DANGLING', '引用的 ID 不存在');
     else if (!types.includes(ids.get(id))) error(at, wrongTypeCode, '引用目标的类型不符');
   }
 
+  /**
+   * @param {unknown} value
+   * @param {string} at
+   */
   function devicePreset(value, at) {
     if (typeof value === 'string' && !devices.has(value) && !Object.hasOwn(profile?.devices ?? {}, value) && profile) {
       warning(at, 'DEVICE_PRESET_UNKNOWN', '设备预设未登记，回退为默认设备');
     }
   }
 
+  /**
+   * @param {string | undefined} value
+   * @param {string} at
+   * @param {string} base
+   * @param {boolean} permitsUrl
+   * @param {boolean} [resolveFile]
+   */
   function asset(value, at, base, permitsUrl, resolveFile = true) {
     if (value === undefined) return;
     if (permitsUrl && /^https?:/i.test(value)) {
@@ -248,6 +308,10 @@ export async function validate(project, {
   const imageBase = path.resolve(descDir);
   const codeBase = path.resolve(profileDir, profile?.codeRoot ?? '.');
 
+  /**
+   * @param {any} source
+   * @param {string} at
+   */
   function checkSource(source, at) {
     if (!source) return;
     enumValue('source.kind', source.kind, at + '/kind');
@@ -306,17 +370,23 @@ export async function validate(project, {
     }
   }
 
+  /** @param {any} scene */
   function isUnproxiedUrl(scene) {
     const source = scene.source;
     const service = sourceIsRelativeUrl(source) ? services.get(source.service) : undefined;
     return !sourceIsRelativeUrl(source) || (profile && (!service || service.proxy === false));
   }
 
+  /** @param {any} scene */
   function isDirectOrUnbridgedUrl(scene) {
     return scene.embed?.bridge === false || isUnproxiedUrl(scene);
   }
 
   const identityIds = new Set();
+  /**
+   * @param {any} scene
+   * @param {string} at
+   */
   function checkSceneScenarioData(scene, at) {
     if (!scene.data || typeof scene.data !== 'object') return;
     const identityId = typeof scene.data.identity === 'string' && scene.data.identity ? scene.data.identity : null;
@@ -336,17 +406,26 @@ export async function validate(project, {
   }
 
   const canvasServiceContainers = new Map();
+  /** @param {string} serviceId */
   const effectiveServiceContainer = serviceId => {
     const localService = services.get(serviceId);
     return (localService && Object.hasOwn(localService, 'container') && localService.container !== undefined)
       ? localService.container : (canvasServiceContainers.get(serviceId) ?? null);
   };
+  /**
+   * @param {any} scene
+   * @param {string} at
+   */
   function checkAppHostBridge(scene, at) {
     const host = scene.context?.host;
     if (typeof host === 'string' && host.startsWith('app-') && scene.source?.kind === 'url' && isDirectOrUnbridgedUrl(scene)) {
       warning(at + '/context/host', 'APP_HOST_WITHOUT_BRIDGE', 'App 宿主上下文（app-*）需要画布代理注入桥，直连或无桥模式无法向页面注入原生容器与安全区能力');
     }
   }
+  /**
+   * @param {any} scene
+   * @param {string} at
+   */
   function checkAppContainerConfigured(scene, at) {
     if (scene.source?.kind !== 'url' || !scene.source.service || !boardDeclaresAppContext(scene.context)) return;
     if (!profile || !services.has(scene.source.service) || effectiveServiceContainer(scene.source.service)) return;
@@ -391,7 +470,7 @@ export async function validate(project, {
         }
       }
     }
-    const groupsById = new Map((canvas.groups ?? []).map(group => [group.id, group]));
+    const groupsById = new Map((canvas.groups ?? []).map(/** @param {any} group */ group => [group.id, group]));
     for (const [index, group] of (canvas.groups ?? []).entries()) {
       const at = '/canvas.json/groups/' + index;
       enumValue('group.kind', group.kind, at + '/kind');
@@ -439,7 +518,7 @@ export async function validate(project, {
       checkAppHostBridge(scene, at);
       checkAppContainerConfigured(scene, at);
       asset(scene.poster, at + '/poster', imageBase, true);
-      (scene.code ?? []).forEach((location, number) => {
+      (scene.code ?? []).forEach(/** @param {any} location @param {number} number */ (location, number) => {
         asset(location.path, at + '/code/' + number + '/path', codeBase, false, Boolean(profile));
       });
     }
@@ -460,6 +539,10 @@ export async function validate(project, {
       }
     }
 
+    /**
+     * @param {string | undefined} id
+     * @param {string} at
+     */
     function layoutRef(id, at) {
       if (id !== undefined && (!ids.has(id) || ids.get(id) === 'links')) {
         warning(at, 'LAYOUT_KEY_DANGLING', '布局引用的节点不存在');
@@ -532,7 +615,7 @@ export async function validate(project, {
       checkFields(overlay.source, schemas.canvas.$defs.source, schemas.canvas, at + '/source', report);
     }
     if ((overlay.source || overlay.context) && ids.get(id) === 'scenes') {
-      const scene = canvas.scenes.find(item => item.id === id);
+      const scene = canvas.scenes.find(/** @param {any} item */ item => item.id === id);
       const mergedContext = overlay.context ? { ...scene.context, ...overlay.context } : scene.context;
       const merged = { ...scene, ...(overlay.source && { source: overlay.source }), context: mergedContext };
       if (overlay.source) checkSceneScenarioData(merged, at);
@@ -543,28 +626,28 @@ export async function validate(project, {
 
   const filesystemIssues = await Promise.all(tasks.map(async ({ base, target, at }) => {
     try {
-      const basePath = await realpath(base);
+      const basePath = await /** @type {(p: string) => Promise<string>} */ (realpath)(base);
       let candidate = target;
       while (candidate !== base) {
         try {
-          const resolved = await realpath(candidate);
+          const resolved = await /** @type {(p: string) => Promise<string>} */ (realpath)(candidate);
           if (!within(basePath, resolved) && (candidate === target || resolved !== basePath)) {
             return issue('error', at, 'PATH_ESCAPES_BASE', '实际文件路径越出基目录');
           }
           if (candidate === target) return undefined;
           break;
-        } catch (failure) {
+        } catch (/** @type {any} */ failure) {
           if (failure.code !== 'ENOENT' && failure.code !== 'ENOTDIR') throw failure;
           candidate = path.dirname(candidate);
         }
       }
       return issue('warning', at, 'PATH_MISSING', '路径尚无可解析的文件');
-    } catch (failure) {
+    } catch (/** @type {any} */ failure) {
       if (failure.code === 'ENOENT' || failure.code === 'ENOTDIR') {
         return issue('warning', at, 'PATH_MISSING', '路径尚无可解析的文件');
       }
       return issue('error', at, 'PATH_CHECK_FAILED', '无法验证实际文件路径');
     }
   }));
-  return issues.concat(filesystemIssues.filter(Boolean));
+  return issues.concat(/** @type {ValidationIssue[]} */ (filesystemIssues.filter(Boolean)));
 }

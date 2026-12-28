@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
+import { createBoardSnapshotController } from '../../src/board/snapshot-controller.mjs';
 import {
   LOCAL_SNAPSHOT_STALE_MS,
   PUBLIC_SNAPSHOT_STALE_MS,
@@ -11,7 +12,6 @@ import {
   buildPersistentSnapshotId,
   canAdoptHydratedSnapshot,
   clearProjectPersistentSnapshots,
-  createBoardSnapshotController,
   createSnapshotStore,
   isSnapshotStale,
 } from '../../src/board/snapshot-store.mjs';

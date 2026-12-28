@@ -5,14 +5,8 @@ import {
   REFERENCE_KIND_LABELS,
   groupTrackingByStatus,
   safeReferenceUrl,
+  toDotVariant,
 } from './requirement-board-model.mjs';
-
-function toDotVariant(tone) {
-  if (tone === 'info') return 'accent';
-  if (tone === 'danger') return 'error';
-  if (tone === 'success' || tone === 'warning') return tone;
-  return 'neutral';
-}
 
 function TrackingItemRow({ item }) {
   const [expanded, setExpanded] = useState(false);

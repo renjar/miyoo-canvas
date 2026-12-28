@@ -15,17 +15,11 @@ import {
   hasRequirementBoardContent,
   resolveActiveBoardTab,
   resolveRequirementBoardTabs,
+  toDotVariant,
 } from './requirement-board-model.mjs';
 import { RequirementBoardOverview } from './requirement-board-overview';
 import { RequirementBoardTracking } from './requirement-board-tracking';
 import '../ui/requirement-board.css';
-
-function toDotVariant(tone) {
-  if (tone === 'info') return 'accent';
-  if (tone === 'danger') return 'error';
-  if (tone === 'success' || tone === 'warning') return tone;
-  return 'neutral';
-}
 
 /**
  * 需求看板主面板：有数直看、空态引导、模块快捷切换（概览 / 数据看板 / 埋点与资料）、AI 更新与轻量编辑。

@@ -1,5 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import net from 'node:net';
+import { readJsonBody } from './runtime-utils.mjs';
 
 const maxPreviews = 64;
 const maxBytes = 16 * 1024;
@@ -160,24 +161,14 @@ export function createPreviewHub(broadcast = () => {}, options = {}) {
   };
 }
 
-async function readBody(request) {
-  if (!/^application\/json(?:\s*;\s*charset\s*=\s*(?:utf-8|"utf-8"))?$/i.test(request.headers['content-type'] ?? '')) {
-    throw new PreviewError(415, '请求体必须是 application/json');
-  }
-  const tooLarge = () => new PreviewError(413, '预览请求体超过 16 KiB');
-  if (Number(request.headers['content-length']) > maxBytes) throw tooLarge();
-  const chunks = [];
-  let length = 0;
-  for await (const chunk of request.iterator({ destroyOnReturn: false })) {
-    length += chunk.length;
-    if (length > maxBytes) throw tooLarge();
-    chunks.push(chunk);
-  }
-  try {
-    return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks)));
-  } catch {
-    throw new PreviewError(400, '请求体不是有效的 UTF-8 JSON');
-  }
+function readBody(request) {
+  return readJsonBody(request, {
+    maxBytes,
+    requireJsonContentType: true,
+    tooLargeMessage: '预览请求体超过 16 KiB',
+    invalidJsonStatus: 400,
+    onError: (status, message) => new PreviewError(status, message),
+  });
 }
 
 export async function handlePreviews(hub, request, pathname, { origin, host, load }) {

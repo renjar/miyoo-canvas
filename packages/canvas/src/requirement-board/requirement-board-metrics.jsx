@@ -2,14 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { SegmentedControl, SegmentedControlItem, StatusDot } from '../ui/controls';
 import { DataChart } from '../ui/data-charts';
 import { AnimatePresence, MOTION_DURATION, MOTION_EASE, motion, useReducedMotion } from '../ui/motion';
-import { KPI_STATUS_LABELS, formatKpiValue, formatShortTime } from './requirement-board-model.mjs';
-
-function toDotVariant(tone) {
-  if (tone === 'info') return 'accent';
-  if (tone === 'danger') return 'error';
-  if (tone === 'success' || tone === 'warning') return tone;
-  return 'neutral';
-}
+import { KPI_STATUS_LABELS, formatKpiValue, formatShortTime, toDotVariant } from './requirement-board-model.mjs';
 
 function KpiCard({ kpi }) {
   const [expanded, setExpanded] = useState(false);

@@ -10,10 +10,12 @@ import {
   UNGROUPED_ID,
 } from './constants.mjs';
 
+/** @param {unknown} value */
 const finite = value => typeof value === 'number' && Number.isFinite(value);
 
 /**
  * 判断场景图节点是否为可交互的画布 Section 容器（仅 `kind === 'section'`，排除场景分组与 `:ungrouped` 等虚拟节点）。
+ * @param {any} item
  */
 export function isSectionGroup(item) {
   return Boolean(
@@ -30,6 +32,8 @@ export function isSectionGroup(item) {
  * 计算一组画板加 Section 内边距后的最小包围盒；空列表返回 null。
  * - `includeHeading = true`（默认，兼容旧版无显式尺寸 Section）：顶边额外计入 44px 画板标题带；
  * - `includeHeading = false`（显式 Section 统一口径）：画板本体四边均距 Section 边 100px（44px 标题带落在上边距内）。
+ * @param {any[]} boards
+ * @param {{ includeHeading?: boolean }} [options]
  */
 export function sectionContentBounds(boards, { includeHeading = true } = {}) {
   if (!Array.isArray(boards) || boards.length === 0) return null;
@@ -56,6 +60,8 @@ export function sectionContentBounds(boards, { includeHeading = true } = {}) {
 
 /**
  * 合并两个矩形为最小外接矩形。
+ * @param {any} a
+ * @param {any} b
  */
 export function unionRects(a, b) {
   if (!a) return b ? { x: b.x, y: b.y, w: b.w, h: b.h } : null;
@@ -69,6 +75,8 @@ export function unionRects(a, b) {
 
 /**
  * 判断两个矩形是否相交（含边界接触）。
+ * @param {any} a
+ * @param {any} b
  */
 export function rectsIntersect(a, b) {
   if (!a || !b) return false;
@@ -83,6 +91,8 @@ export function rectsIntersect(a, b) {
 /**
  * 检测自由框选绘制 Section 时应自动纳入该分组的画板：
  * 手绘矩形只要碰到画板（矩形相交，含边界接触）即命中，不再要求包住画板中心或 ≥ 50% 面积。
+ * @param {any[]} boards
+ * @param {any} sectionRect
  */
 export function boardsCapturedBySectionRect(boards, sectionRect) {
   if (!Array.isArray(boards) || !sectionRect || !(sectionRect.w > 0) || !(sectionRect.h > 0)) return [];
@@ -102,9 +112,13 @@ export function boardsCapturedBySectionRect(boards, sectionRect) {
  * - `eligible`: 尚未归属任何 Section、可归入新分组的画板；
  * - `blocked`: 已在其他 Section 内、禁止静默抢板的画板；
  * - `blockedSectionIds`: 被阻塞画板所属的去重 Section ID 列表。
+ * @param {any[]} boards
+ * @param {any} sectionRect
+ * @param {{ model?: any, sectionOf?: ((id: string) => string | null) | null }} [options]
  */
 export function classifySectionDrawCapture(boards, sectionRect, { model = null, sectionOf = null } = {}) {
   const touched = boardsCapturedBySectionRect(boards, sectionRect);
+  /** @type {(id: string) => string | null} */
   const resolveSection = typeof sectionOf === 'function'
     ? sectionOf
     : (id => model?.sectionOf?.(id) ?? null);
@@ -133,6 +147,9 @@ export function classifySectionDrawCapture(boards, sectionRect, { model = null, 
  * - 空框按手绘最小尺寸 `SECTION_DRAW_MIN_WIDTH × SECTION_DRAW_MIN_HEIGHT` 保底；
  * - 命中画板时画板原地不动，外框按原始手绘框与命中画板包围盒取并集（不提前套用空框最小尺寸保底）；
  * - `contentOnly: true`（混合碰板）时仅包裹命中画板包围盒。
+ * @param {any} worldRect
+ * @param {any[]} [capturedBoards]
+ * @param {{ minW?: number, minH?: number, contentOnly?: boolean }} [options]
  */
 export function resolveDrawnSectionFrame(
   worldRect,
@@ -158,7 +175,7 @@ export function resolveDrawnSectionFrame(
       w: Math.max(0, Math.round(worldRect.w)),
       h: Math.max(0, Math.round(worldRect.h)),
     };
-    const merged = unionRects(rawFrame, content);
+    const merged = /** @type {{ x: number, y: number, w: number, h: number }} */ (unionRects(rawFrame, content));
     return {
       x: Math.round(merged.x),
       y: Math.round(merged.y),
@@ -177,6 +194,7 @@ export function resolveDrawnSectionFrame(
 /**
  * 手绘 Section 松手落盘统一规划纯函数：
  * 直接使用原始手绘矩形 `worldRect` 进行碰板分类，返回最终落盘框 `frame`、将被归入的 `captured` 画板以及已在其他分组内的 `blocked` 画板。
+ * @param {{ boards?: any[], worldRect?: any, model?: any, sectionOf?: ((id: string) => string | null) | null, minW?: number, minH?: number }} [options]
  */
 export function planSectionDrawPreview({
   boards = [],
@@ -206,8 +224,10 @@ export function planSectionDrawPreview({
 
 /**
  * 解析待编组画板在当前视图下的分组父场景归属。
+ * @param {{ boardIds?: string[], model?: any, activeSceneId?: string | null }} [options]
  */
 export function resolveGroupParentForBoards({ boardIds = [], model = null, activeSceneId = null } = {}) {
+  /** @param {any} id */
   const isRealScene = id => Boolean(
     typeof id === 'string' && id && !id.startsWith(':') && !model?.sections?.has?.(id),
   );
@@ -242,6 +262,9 @@ export function resolveGroupParentForBoards({ boardIds = [], model = null, activ
 
 /**
  * 命中检测：按画板中心点判断所属目标 Section（重叠时优先面积最小者）；不在任何 Section 内返回 null（未分组）。
+ * @param {any} boardRect
+ * @param {any} sections
+ * @param {string | null} [excludeId]
  */
 export function findContainingSection(boardRect, sections, excludeId = null) {
   if (!boardRect || !sections) return null;
@@ -267,6 +290,9 @@ export function findContainingSection(boardRect, sections, excludeId = null) {
 
 /**
  * 合并 Section 拖动/缩放预览到渲染场景（支持单/多 Section 实时平移及其全部后代画板，连线同步跟随）。
+ * @param {any} scene
+ * @param {any} sectionPreview
+ * @param {any} model
  */
 export function mergeSectionPreview(scene, sectionPreview, model) {
   if (!sectionPreview) return scene;
@@ -284,6 +310,7 @@ export function mergeSectionPreview(scene, sectionPreview, model) {
           : id
             ? new Set([id])
             : new Set();
+  /** @param {string} captionId */
   const frameOf = captionId => {
     if (framesById instanceof Map) return framesById.get(captionId) ?? null;
     if (framesById && typeof framesById === 'object' && Object.hasOwn(framesById, captionId)) {
@@ -291,8 +318,9 @@ export function mergeSectionPreview(scene, sectionPreview, model) {
     }
     return captionId === id ? frame : null;
   };
+  /** @param {string} nodeId */
   const inSection = nodeId => movedSet.has(model?.sectionOf ? model.sectionOf(nodeId) : model?.groupOf?.(nodeId));
-  const captions = (scene.captions ?? []).map(caption => {
+  const captions = (scene.captions ?? []).map(/** @param {any} caption */ caption => {
     const nextFrame = frameOf(caption.id);
     if (nextFrame) {
       return { ...caption, frame: { ...caption.frame, ...nextFrame } };
@@ -306,7 +334,7 @@ export function mergeSectionPreview(scene, sectionPreview, model) {
     return caption;
   });
   const boards = (dx || dy)
-    ? (scene.boards ?? []).map(board => (inSection(board.id)
+    ? (scene.boards ?? []).map(/** @param {any} board */ board => (inSection(board.id)
         ? { ...board, x: board.x + dx, y: board.y + dy }
         : board))
     : scene.boards;
@@ -315,6 +343,8 @@ export function mergeSectionPreview(scene, sectionPreview, model) {
 
 /**
  * 生成符合 schema ID 规则（`^[a-z][a-z0-9_-]{1,63}$`）且不与现有 ID 冲突的 Section ID。
+ * @param {Iterable<string>} [existingIds]
+ * @param {string} [prefix]
  */
 export function createSectionId(existingIds = new Set(), prefix = 'section') {
   const taken = existingIds instanceof Set ? existingIds : new Set(existingIds);
@@ -330,6 +360,7 @@ export function createSectionId(existingIds = new Set(), prefix = 'section') {
 
 /**
  * 生成不重复的默认分组标题（如「新分组」「新分组 2」）。
+ * @param {any[]} [groups]
  */
 export function nextSectionTitle(groups = []) {
   const titles = new Set((groups ?? []).map(group => String(group?.title ?? '').trim()).filter(Boolean));

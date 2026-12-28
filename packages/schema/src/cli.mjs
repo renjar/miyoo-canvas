@@ -7,27 +7,34 @@ if (!projectArg || projectArg.startsWith('--') || extra.length || (flag !== unde
   console.error('用法：node packages/schema/src/cli.mjs <描述目录> [--profile <可信本机配置目录>]');
   process.exitCode = 1;
 } else {
+  /** @type {Array<{ level: string, path: string, code: string, message: string }>} */
   const issues = [];
   const projectDir = path.resolve(projectArg);
   let descDir = projectDir;
   const profileDir = profileArg && path.resolve(profileArg);
 
+  /** @param {string} file */
   async function exists(file) {
     try {
       await lstat(file);
       return true;
-    } catch (error) {
+    } catch (/** @type {any} */ error) {
       if (error.code === 'ENOENT' || error.code === 'ENOTDIR') return false;
       throw error;
     }
   }
 
+  /**
+   * @param {string} dir
+   * @param {string} name
+   * @param {boolean} [optional]
+   */
   async function readJson(dir, name, optional = false) {
     const at = '/' + name + '.json';
     try {
       const bytes = await readFile(path.join(dir, name + '.json'));
       return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
-    } catch (error) {
+    } catch (/** @type {any} */ error) {
       if (optional && error.code === 'ENOENT') return undefined;
       const invalid = error.code === 'ERR_ENCODING_INVALID_ENCODED_DATA';
       issues.push({
