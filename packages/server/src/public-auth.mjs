@@ -521,8 +521,13 @@ async function readAuthTokenFromBody(request) {
 }
 
 /**
+ * @typedef {{ handled: true } | { handled: false, session: any, unauthenticatedShell?: boolean, releaseSse?: (() => void) | null }} PublicAuthResult
+ */
+
+/**
  * 公网评审模式项目级鉴权、口令换 Cookie、能力门控与速率限制统一入口。
  * @param {{ request: any, response: any, slug: string, title?: string, subpath: string, rawSearch: string, projectConfig: any, globalSecret?: string | null, cookieDomain?: string | null, syncToken?: string | null, origin: string, secure?: boolean, routeDecision: any, rateLimiter: any, trustProxy?: boolean, onLogout?: ((visitorKey: string, session: any) => any) | null, send: any, json: any }} opts
+ * @returns {Promise<PublicAuthResult>}
  */
 export async function handlePublicAuthRequest({
   request,
@@ -743,6 +748,7 @@ export async function handlePublicAuthRequest({
 /**
  * 组合项目路由 Default-Deny 白名单与公网双口令鉴权/限流守卫。
  * @param {any} params
+ * @returns {Promise<PublicAuthResult>}
  */
 export async function enforcePublicProjectAccess(params) {
   const routeDecision = checkPublicProjectRoute(params.request.method, params.subpath);
