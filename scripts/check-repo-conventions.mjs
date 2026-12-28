@@ -5,7 +5,7 @@ import { IGNORED_SYSTEM_FILES, sha256File, walkFiles as walkFilesBase } from './
 import { isValidSemver, WORKSPACE_DIRS } from './release-bump.mjs';
 
 const defaultRoot = fileURLToPath(new URL('../', import.meta.url));
-const kebabFilePattern = /^[a-z0-9]+(?:-[a-z0-9]+)*(?:\.(?:mjs|js|jsx|ts|tsx|css|json|html|svg|mp4|woff2?|ttf|test\.mjs|check\.ts|schema\.json|d\.ts))?$/;
+const kebabFilePattern = /^[a-z0-9]+(?:-[a-z0-9]+)*(?:\.(?:mjs|js|jsx|ts|tsx|css|json|html|svg|mp4|woff2?|ttf|test\.mjs|check\.ts|schema\.json|d\.ts|d\.mts))?$/;
 const headerPattern = /^X-Miyoo-(?:[A-Z][a-z0-9]*)(?:-[A-Z][a-z0-9]*)*$/;
 const channelPattern = /^miyoo-[a-z0-9-]+\/\d+$/;
 const apiRoutePattern = /^\/api\/[a-z][a-z0-9-]*(?:\/[a-z0-9-]+)*\/?$/;

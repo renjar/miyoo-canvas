@@ -43,7 +43,12 @@
   },
   "devDependencies": {
     "@astryxdesign/cli": "0.7.28",
-    "@astryxdesign/theme-stone": "0.7.28"
+    "@astryxdesign/theme-stone": "0.7.28",
+    "@types/node": "22.13.17",
+    "@types/react": "19.2.18",
+    "@types/react-dom": "19.2.7",
+    "oxlint": "1.100.0",
+    "typescript": "5.9.3"
   },
   "overrides": {
     "linkedom": {
