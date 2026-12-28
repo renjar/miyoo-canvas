@@ -1,5 +1,12 @@
 import { BRIDGE_PAGE_TYPES } from '@miyoo/schema/bridge-messages';
-import { isForbiddenPrototypeKey } from '@miyoo/schema/container';
+import {
+  MAX_NATIVE_PARAM_KEYS,
+  MAX_NATIVE_PARAM_VALUE_LENGTH,
+  isForbiddenPrototypeKey,
+  isValidNativePresentation,
+  isValidNativeRoute,
+  isValidNativeScheme,
+} from '@miyoo/schema/container';
 import { createLegacyBridgeSync } from './container-legacy.js';
 import { createSafeAreaWaiter } from './safe-area-wait.js';
 import { createStatusSampler, isElementNode } from './status-sampler.js';
@@ -199,6 +206,96 @@ export function installContainerModule(ctx) {
     }
     return false;
   }
+  const pickSafePath = (data, path) => {
+    if (typeof path !== 'string' || !path) return undefined;
+    const segments = path.split('.');
+    let node = data;
+    for (const seg of segments) {
+      if (!seg || isForbiddenPrototypeKey(seg) || !node || typeof node !== 'object') return undefined;
+      if (!Object.hasOwn(node, seg)) return undefined;
+      node = node[seg];
+    }
+    return node;
+  };
+  const interpolateNativeTemplate = (template, data, { encodeValues = false } = {}) => {
+    if (typeof template !== 'string') return '';
+    return template.replace(/\$\{([A-Za-z0-9_.-]+)\}/g, (_, expr) => {
+      const value = pickSafePath(data, expr);
+      if (value === undefined || value === null) return '';
+      const str = typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean' ? String(value) : '';
+      return encodeValues ? encodeURIComponent(str) : str;
+    });
+  };
+  const extractOpenNativePayload = (spec, data) => {
+    const rawParams = {};
+    let paramCount = 0;
+    const addParam = (key, value) => {
+      if (paramCount >= MAX_NATIVE_PARAM_KEYS || !key || isForbiddenPrototypeKey(key)) return;
+      if (typeof value === 'string') {
+        if (/[\r\n\0]/.test(value)) return;
+        rawParams[key] = value.slice(0, MAX_NATIVE_PARAM_VALUE_LENGTH);
+      } else if ((typeof value === 'number' && Number.isFinite(value)) || typeof value === 'boolean') {
+        rawParams[key] = value;
+      } else {
+        return;
+      }
+      paramCount += 1;
+    };
+    if (spec?.params && typeof spec.params === 'object' && !Array.isArray(spec.params)) {
+      for (const [key, value] of Object.entries(spec.params)) {
+        addParam(key, typeof value === 'string' ? interpolateNativeTemplate(value, data) : value);
+      }
+    }
+    if (spec?.paramPaths && typeof spec.paramPaths === 'object' && !Array.isArray(spec.paramPaths)) {
+      for (const [key, pathExpr] of Object.entries(spec.paramPaths)) {
+        if (typeof pathExpr === 'string' && pathExpr) addParam(key, pickSafePath(data, pathExpr));
+      }
+    }
+
+    let route = '';
+    if (typeof spec?.routePath === 'string' && spec.routePath) {
+      const fromData = pickSafePath(data, spec.routePath);
+      if (typeof fromData === 'string' && fromData.trim()) route = fromData.trim();
+    }
+    if (!route && typeof spec?.route === 'string' && spec.route.trim()) {
+      route = interpolateNativeTemplate(spec.route.trim(), data, { encodeValues: false }).trim();
+    }
+    if (route && !isValidNativeRoute(route)) return null;
+
+    let scheme = '';
+    if (typeof spec?.schemePath === 'string' && spec.schemePath) {
+      const fromData = pickSafePath(data, spec.schemePath);
+      if (typeof fromData === 'string' && fromData.trim()) scheme = fromData.trim();
+    }
+    if (!scheme && typeof spec?.scheme === 'string' && spec.scheme.trim()) {
+      scheme = interpolateNativeTemplate(spec.scheme.trim(), data, { encodeValues: true }).trim();
+    }
+    if (scheme && !isValidNativeScheme(scheme)) return null;
+
+    const targetBoardId = typeof spec?.targetBoardId === 'string' && spec.targetBoardId.trim()
+      ? spec.targetBoardId.trim().slice(0, 128) : '';
+    const targetTitle = typeof spec?.targetTitle === 'string' && spec.targetTitle.trim()
+      ? spec.targetTitle.trim().slice(0, 128) : '';
+    if (!route && !scheme && !targetBoardId && !targetTitle) return null;
+
+    const rawPlatform = typeof spec?.platform === 'string' && spec.platform.trim()
+      ? spec.platform.trim().toLowerCase()
+      : (typeof containerVars.clientType === 'string' ? containerVars.clientType.trim().toLowerCase() : '');
+    const platform = rawPlatform === 'ios' || rawPlatform === 'android' || rawPlatform === 'harmony' ? rawPlatform : '';
+    const presentation = isValidNativePresentation(spec?.presentation) ? spec.presentation : '';
+    const label = typeof spec?.label === 'string' && spec.label.trim() ? spec.label.trim().slice(0, 80) : '';
+
+    return {
+      ...(route ? { route } : {}),
+      ...(scheme ? { scheme } : {}),
+      ...(paramCount > 0 ? { params: rawParams } : {}),
+      ...(platform ? { platform } : {}),
+      ...(presentation ? { presentation } : {}),
+      ...(targetBoardId ? { targetBoardId } : {}),
+      ...(targetTitle ? { targetTitle } : {}),
+      ...(label ? { label } : {}),
+    };
+  };
   function runNativeAction(spec, data) {
     const action = spec?.action;
     if (action === 'back') {
@@ -223,6 +320,17 @@ export function installContainerModule(ctx) {
         }
       }
       location.href = target;
+      return true;
+    }
+    if (action === 'openNative') {
+      const payload = extractOpenNativePayload(spec, data);
+      const traceLabel = (payload?.targetTitle || payload?.label || payload?.route || payload?.scheme || spec?.label || spec?.route || spec?.scheme || 'openNative');
+      if (!payload) {
+        traceNative('openNative', traceLabel, false);
+        return false;
+      }
+      ctx.signal(BRIDGE_PAGE_TYPES.OPEN_NATIVE, payload);
+      traceNative('openNative', traceLabel, true);
       return true;
     }
     return action === 'none';
@@ -288,12 +396,12 @@ export function installContainerModule(ctx) {
         const spec = handler?.methods && Object.hasOwn(handler.methods, method) ? handler.methods[method] : null;
         let result = null;
         if (spec) {
-          if (spec.action) runNativeAction(spec, data);
+          const actionOk = spec.action ? runNativeAction(spec, data) : true;
           if (spec.response !== undefined) {
             const value = fillTemplate(spec.response);
             result = spec.as === 'string' && typeof value !== 'string' ? JSON.stringify(value) : value;
           }
-          traceNative('callHandler', String(method), true);
+          traceNative('callHandler', String(method), actionOk !== false);
         } else {
           traceNative('callHandler', handler ? String(method) : String(name), false);
         }

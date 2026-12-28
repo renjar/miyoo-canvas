@@ -3,6 +3,7 @@ import { hitTestUiNodeTree, normalizeUiNodeTree } from '@miyoo/schema/ui-node-tr
 import { analyzeMiniAppCapsuleCollisions, buildMiniAppSandboxEnv } from './miniapp-sandbox.mjs';
 import { loadProjectMocks } from './mock-engine.mjs';
 import { createMockGateway } from './mock-gateway.mjs';
+import { sanitizeNativeParams, sanitizeOverrideRoute, sanitizeOverrideScheme } from './native-live-helpers.mjs';
 import { createNativeLiveSessionManager } from './native-live-session.mjs';
 import { createNativeSurfaceRegistry } from './native-surfaces.mjs';
 import { isPlainObject } from './runtime-utils.mjs';
@@ -500,8 +501,30 @@ export async function handleSurfaceProjectRoutes(request, subpath, ctx = {}) {
             const loaded = typeof rt?.load === 'function' ? await rt.load().catch(() => null) : null;
             const { board, service, device } = findBoardContext(loaded, boardId);
             if (!board) return bad(404, 'BOARD_NOT_FOUND', `未找到画板: ${boardId}`);
+            let overrideRoute;
+            if (body.overrideRoute !== undefined && body.overrideRoute !== null && body.overrideRoute !== '') {
+              overrideRoute = sanitizeOverrideRoute(body.overrideRoute);
+              if (!overrideRoute) return bad(400, 'INVALID_OVERRIDE_ROUTE', 'overrideRoute 格式非法或包含危险字符');
+            }
+            let overrideScheme;
+            if (body.overrideScheme !== undefined && body.overrideScheme !== null && body.overrideScheme !== '') {
+              overrideScheme = sanitizeOverrideScheme(body.overrideScheme);
+              if (!overrideScheme) return bad(400, 'INVALID_OVERRIDE_SCHEME', 'overrideScheme 格式非法或包含危险协议');
+            }
+            let params;
+            if (body.params !== undefined && body.params !== null) {
+              if (!isPlainObject(body.params)) return bad(400, 'INVALID_PARAMS', 'params 必须为 JSON 对象');
+              params = sanitizeNativeParams(body.params) ?? undefined;
+            }
             const surface = nativeSurfaces.describeBoard(board, { service, device });
-            const res = await nativeLive.attach({ board, viewport: surface?.viewport, forceReload: Boolean(body.forceReload) });
+            const res = await nativeLive.attach({
+              board,
+              viewport: surface?.viewport,
+              forceReload: Boolean(body.forceReload),
+              ...(overrideRoute ? { overrideRoute } : {}),
+              ...(overrideScheme ? { overrideScheme } : {}),
+              ...(params ? { params } : {}),
+            });
             return { status: 200, body: res };
           }
           if (action === 'prewarm') {

@@ -6,6 +6,7 @@ import { createContainerHandshakeGuard, createIframeReloader } from './container
 import { markPointerModality } from '../workspace/preferences.mjs';
 import { createFrameAnchorController } from '../canvas/canvas-anchor-store.mjs';
 import { attachContextMenuExpandableElement } from '../flow/expand-board-model.mjs';
+import { sanitizeOpenNativeMessage } from './native-live-model.mjs';
 
 const channel = BRIDGE_CHANNEL;
 const CANVAS_ZOOM_MIN_FACTOR = 0.25;
@@ -334,6 +335,9 @@ export function connect(iframe, source, boardId, changed, onStatus, onLinkAnchor
       onStackEvent?.({ type: BRIDGE_PAGE_TYPES.POP_PAGE });
     } else if (data.type === BRIDGE_PAGE_TYPES.BACK_BOUNDARY) {
       onStackEvent?.({ type: BRIDGE_PAGE_TYPES.BACK_BOUNDARY });
+    } else if (data.type === BRIDGE_PAGE_TYPES.OPEN_NATIVE) {
+      const payload = sanitizeOpenNativeMessage(data);
+      if (payload) options?.onOpenNative?.(payload);
     } else if (data.type === BRIDGE_PAGE_TYPES.LINK_ANCHORS) {
       const next = normalizeLinkAnchors(data.anchors); if (next) { linkAnchors = next; onLinkAnchors?.(); }
     } else if (data.type === BRIDGE_PAGE_TYPES.SNAPSHOT_DIRTY && Number.isSafeInteger(data.revision) && data.revision > 0 &&

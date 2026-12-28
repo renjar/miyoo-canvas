@@ -11,6 +11,7 @@ export const SURFACE_KINDS = Object.freeze(['web', 'miniapp', 'native-app', 'ima
 export const SOURCE_KINDS = Object.freeze(['url', 'miniapp', 'native-app', 'image', 'placeholder']);
 export const SURFACE_UNITS = Object.freeze(['px', 'rpx', 'pt', 'dp', 'vp']);
 export const NATIVE_PLATFORMS = Object.freeze(['ios', 'android', 'harmony']);
+export const NATIVE_PRESENTATIONS = Object.freeze(['page', 'sheet', 'modal']);
 
 export const DEFAULT_MINIAPP_DESIGN_WIDTH = 750;
 export const DEFAULT_LOGICAL_VIEWPORT_WIDTH = 375;
@@ -315,6 +316,9 @@ export function normalizeBoardSurface(board, options = {}) {
       : null,
     scheme: kind === 'native-app' && typeof rawSource.scheme === 'string' && rawSource.scheme.trim()
       ? rawSource.scheme.trim()
+      : null,
+    presentation: kind === 'native-app' && NATIVE_PRESENTATIONS.includes(rawSource.presentation)
+      ? rawSource.presentation
       : null,
     snapshotSrc,
     uiTree,

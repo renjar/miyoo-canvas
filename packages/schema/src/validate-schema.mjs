@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import Ajv2020 from 'ajv/dist/2020.js';
 import { parseJson, pointerPart } from './json.mjs';
 import { isValidLoggedInCookieName, isValidServiceLoginPath } from './service-login.mjs';
+import { isValidNativeRoute, isValidNativeScheme } from './container.mjs';
 
 export const SCHEMA_VERSION = 'miyoo/0';
 export const DOCUMENT_NAMES = Object.freeze(['profile', 'canvas', 'layout', 'annotations', 'overrides', 'changes']);
@@ -61,6 +62,8 @@ ajv.addFormat('miyoo-service-path', isValidServicePath);
 ajv.addFormat('miyoo-bridge-url', isValidBridgeUrl);
 ajv.addFormat('miyoo-service-login-path', isValidServiceLoginPath);
 ajv.addFormat('miyoo-logged-in-cookie', isValidLoggedInCookieName);
+ajv.addFormat('miyoo-native-route', isValidNativeRoute);
+ajv.addFormat('miyoo-native-scheme', isValidNativeScheme);
 
 function readSchema(name) {
   for (const dir of ['../schema/', './schema/']) {

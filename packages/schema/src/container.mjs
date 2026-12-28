@@ -1,14 +1,59 @@
 import { deviceGeometry } from './layout/devices.mjs';
 import {
   DEFAULT_MINIAPP_CAPSULE,
+  NATIVE_PRESENTATIONS,
   normalizeBoardSurface,
   normalizeNativePlatform,
   surfaceUnitForBoard,
 } from './surface-model.mjs';
 
+export { NATIVE_PRESENTATIONS };
+
 export const CONTAINER_MATCH_VALUES = Object.freeze(['all', 'explicit-app']);
 export const FORBIDDEN_PROTOTYPE_KEYS = Object.freeze(new Set(['__proto__', 'constructor', 'prototype']));
 export const BUILTIN_CONTAINER_TEMPLATE_VARS = Object.freeze(new Set(['top', 'right', 'bottom', 'left']));
+export const MAX_NATIVE_ROUTE_LENGTH = 512;
+export const MAX_NATIVE_SCHEME_LENGTH = 1024;
+export const MAX_NATIVE_PARAM_KEYS = 32;
+export const MAX_NATIVE_PARAM_VALUE_LENGTH = 512;
+
+const DANGEROUS_NATIVE_SCHEME_RE = /^(?:javascript|vbscript|data|file|blob|about|chrome|devtools):/i;
+const NATIVE_DISALLOWED_CHARS_RE = /[\s\p{Cc}\\"'`<>|;]/u;
+const NATIVE_SCHEME_SYNTAX_RE = /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\/\S+$/;
+const NATIVE_PRESENTATION_SET = new Set(NATIVE_PRESENTATIONS);
+
+export function isValidNativePresentation(value) {
+  return typeof value === 'string' && NATIVE_PRESENTATION_SET.has(value);
+}
+
+/**
+ * 校验原生页面路由（route）合法性：限制长度、禁控制字符/空白/引号/管道/分号、禁前导 `-` 与危险协议。
+ */
+export function isValidNativeRoute(value) {
+  if (typeof value !== 'string') return false;
+  if (value.length === 0 || value.length > MAX_NATIVE_ROUTE_LENGTH) return false;
+  if (value.startsWith('-') || value.startsWith('//') || value.includes('://')) return false;
+  if (NATIVE_DISALLOWED_CHARS_RE.test(value)) return false;
+  if (DANGEROUS_NATIVE_SCHEME_RE.test(value)) return false;
+  return true;
+}
+
+/**
+ * 校验原生 Deep Link Scheme 合法性：限制长度与协议格式，严禁危险协议与控制/注入字符。
+ */
+export function isValidNativeScheme(value) {
+  if (typeof value !== 'string') return false;
+  if (value.length === 0 || value.length > MAX_NATIVE_SCHEME_LENGTH) return false;
+  if (value.startsWith('-')) return false;
+  if (NATIVE_DISALLOWED_CHARS_RE.test(value)) return false;
+  if (DANGEROUS_NATIVE_SCHEME_RE.test(value)) return false;
+  return NATIVE_SCHEME_SYNTAX_RE.test(value);
+}
+
+function hasForbiddenPathSegment(pathValue) {
+  if (typeof pathValue !== 'string' || !pathValue) return false;
+  return pathValue.split('.').some(seg => isForbiddenPrototypeKey(seg));
+}
 
 export const PLATFORM_DEFAULT_SAFE_AREAS = Object.freeze({
   ios: Object.freeze({
@@ -67,6 +112,46 @@ export function findContainerPrototypePollution(container, at = '') {
     for (const [label, pointer, val] of namedProps) {
       if (isForbiddenPrototypeKey(val)) {
         hits.push({ path: pointer, code: 'PROTOTYPE_POLLUTION_FORBIDDEN', message: `容器桥 ${label} 禁止使用原型链保留名：${val}` });
+      }
+    }
+    const checkSpecPaths = (spec, specAt) => {
+      if (!spec || typeof spec !== 'object' || Array.isArray(spec)) return;
+      for (const field of ['urlPath', 'routePath', 'schemePath']) {
+        if (hasForbiddenPathSegment(spec[field])) {
+          hits.push({ path: `${specAt}/${field}`, code: 'PROTOTYPE_POLLUTION_FORBIDDEN', message: `容器桥 ${field} 禁止包含原型链保留键：${spec[field]}` });
+        }
+      }
+      if (spec.paramPaths && typeof spec.paramPaths === 'object' && !Array.isArray(spec.paramPaths)) {
+        for (const [paramKey, paramPath] of Object.entries(spec.paramPaths)) {
+          if (hasForbiddenPathSegment(paramPath)) {
+            hits.push({
+              path: `${specAt}/paramPaths/${paramKey.replaceAll('~', '~0').replaceAll('/', '~1')}`,
+              code: 'PROTOTYPE_POLLUTION_FORBIDDEN',
+              message: `容器桥 paramPaths.${paramKey} 禁止包含原型链保留键：${paramPath}`,
+            });
+          }
+        }
+      }
+    };
+    if (bridge.handlers && typeof bridge.handlers === 'object' && !Array.isArray(bridge.handlers)) {
+      for (const [handlerName, handler] of Object.entries(bridge.handlers)) {
+        if (hasForbiddenPathSegment(handler?.methodPath)) {
+          hits.push({
+            path: `${at}/bridge/handlers/${handlerName.replaceAll('~', '~0').replaceAll('/', '~1')}/methodPath`,
+            code: 'PROTOTYPE_POLLUTION_FORBIDDEN',
+            message: `容器桥 methodPath 禁止包含原型链保留键：${handler.methodPath}`,
+          });
+        }
+        if (handler?.methods && typeof handler.methods === 'object' && !Array.isArray(handler.methods)) {
+          for (const [methodName, spec] of Object.entries(handler.methods)) {
+            checkSpecPaths(spec, `${at}/bridge/handlers/${handlerName.replaceAll('~', '~0').replaceAll('/', '~1')}/methods/${methodName.replaceAll('~', '~0').replaceAll('/', '~1')}`);
+          }
+        }
+      }
+    }
+    if (bridge.legacy?.calls && typeof bridge.legacy.calls === 'object' && !Array.isArray(bridge.legacy.calls)) {
+      for (const [callKey, spec] of Object.entries(bridge.legacy.calls)) {
+        checkSpecPaths(spec, `${at}/bridge/legacy/calls/${callKey.replaceAll('~', '~0').replaceAll('/', '~1')}`);
       }
     }
   }

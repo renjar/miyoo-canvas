@@ -6,11 +6,13 @@ import {
   NATIVE_BURST_MS,
   NATIVE_BURST_POLL_MS,
   NATIVE_IDLE_POLL_MS,
+  NATIVE_LIVE_LAUNCH_EVENT,
   NATIVE_LIVE_RELOAD_EVENT,
   NATIVE_LIVE_TREE_UPDATED_EVENT,
   NATIVE_PHASE_POLL_MS,
   NATIVE_SIM_CHANGED_EVENT,
   classifyPointerGesture,
+  consumePendingNativeLaunch,
   createLiveFrameCache,
   createMjpegChunkParser,
   formatNativeLiveOverlayCopy,
@@ -81,6 +83,7 @@ export function NativeLiveContainer({
   const queuedFrameRef = useRef(null);
   const hasPaintedRef = useRef(false);
   const forceReloadNextRef = useRef(false);
+  const pendingLaunchRef = useRef(null);
   const prevAttachPhaseRef = useRef(attachPhase);
 
   const liveActive = shouldActivateNativeLive({ board, selected, visible, mode, isPublicReview });
@@ -90,6 +93,19 @@ export function NativeLiveContainer({
   useEffect(() => {
     if (typeof window === 'undefined' || typeof window.addEventListener !== 'function') return undefined;
     const myPlatform = board?.source?.platform ? String(board.source.platform).toLowerCase() : '';
+    const onLaunch = event => {
+      if (event?.detail?.boardId !== board.id) return;
+      const d = event.detail;
+      pendingLaunchRef.current = {
+        ...(d.overrideRoute ? { overrideRoute: d.overrideRoute } : {}),
+        ...(d.overrideScheme ? { overrideScheme: d.overrideScheme } : {}),
+        ...(d.params && typeof d.params === 'object' ? { params: d.params } : {}),
+        ...(d.presentation ? { presentation: d.presentation } : {}),
+      };
+      if (!liveActive) return;
+      forceReloadNextRef.current = true;
+      setRetryNonce(n => n + 1);
+    };
     const onReload = event => {
       if (event?.detail?.boardId !== board.id || !liveActive) return;
       event.detail.handled = true;
@@ -113,10 +129,12 @@ export function NativeLiveContainer({
       setAttachPhaseMessage('');
       setAttachError('');
     };
+    window.addEventListener(NATIVE_LIVE_LAUNCH_EVENT, onLaunch);
     window.addEventListener(NATIVE_LIVE_RELOAD_EVENT, onReload);
     window.addEventListener(NATIVE_LIVE_TREE_UPDATED_EVENT, onTreeUpdated);
     window.addEventListener(NATIVE_SIM_CHANGED_EVENT, onSimChanged);
     return () => {
+      window.removeEventListener(NATIVE_LIVE_LAUNCH_EVENT, onLaunch);
       window.removeEventListener(NATIVE_LIVE_RELOAD_EVENT, onReload);
       window.removeEventListener(NATIVE_LIVE_TREE_UPDATED_EVENT, onTreeUpdated);
       window.removeEventListener(NATIVE_SIM_CHANGED_EVENT, onSimChanged);
@@ -329,11 +347,20 @@ export function NativeLiveContainer({
     setAttachDeviceName('');
     setAttachError('');
     markBurst();
-    const forceReload = forceReloadNextRef.current;
+    const pendingLaunch = pendingLaunchRef.current ?? consumePendingNativeLaunch(board.id);
+    pendingLaunchRef.current = null;
+    const forceReload = forceReloadNextRef.current || Boolean(pendingLaunch);
     forceReloadNextRef.current = false;
     phaseTimer = setTimeout(pollAttachPhase, 250);
     void postNativeLive(
-      { action: 'attach', boardId: board.id, ...(forceReload ? { forceReload: true } : {}) },
+      {
+        action: 'attach',
+        boardId: board.id,
+        ...(forceReload ? { forceReload: true } : {}),
+        ...(pendingLaunch?.overrideRoute ? { overrideRoute: pendingLaunch.overrideRoute } : {}),
+        ...(pendingLaunch?.overrideScheme ? { overrideScheme: pendingLaunch.overrideScheme } : {}),
+        ...(pendingLaunch?.params ? { params: pendingLaunch.params } : {}),
+      },
       { signal: controller.signal },
     )
       .then(async res => {

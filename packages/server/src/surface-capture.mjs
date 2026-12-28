@@ -4,6 +4,7 @@ import { lstat, mkdir, readFile, realpath, rm, writeFile } from 'node:fs/promise
 import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
+import { isValidNativePresentation } from '@miyoo/schema/container';
 import {
   MINIAPP_LOCAL_SERVICE_ID,
   MINIAPP_RUNTIME_PACKAGE,
@@ -295,6 +296,7 @@ export async function captureIosSimulatorSurface({
   route = '/',
   bundleId,
   scheme,
+  presentation,
   launchArgs,
   uiTree,
   contentHash = false,
@@ -335,6 +337,7 @@ export async function captureIosSimulatorSurface({
   const safeLaunchArgs = Array.isArray(launchArgs)
     ? launchArgs.filter(v => typeof v === 'string' && v.trim() && !/[\r\n\0]/.test(v)).slice(0, 16)
     : [];
+  const validPresentation = isValidNativePresentation(presentation) ? presentation : null;
   return {
     device: matched.device,
     source: {
@@ -343,6 +346,7 @@ export async function captureIosSimulatorSurface({
       route: route || '/',
       ...(bundleId ? { bundleId } : {}),
       ...(scheme ? { scheme } : {}),
+      ...(validPresentation ? { presentation: validPresentation } : {}),
       snapshotSrc: asset.snapshotSrc,
       liveAttach: {
         mode: 'simulator',
@@ -357,6 +361,7 @@ export async function captureIosSimulatorSurface({
       platform: 'ios',
       deviceId: target.id,
       deviceName: target.name,
+      ...(validPresentation ? { presentation: validPresentation } : {}),
       snapshotSrc: asset.snapshotSrc,
       pixelWidth: asset.pixelWidth,
       pixelHeight: asset.pixelHeight,
@@ -377,6 +382,7 @@ export async function captureAndroidAdbSurface({
   route,
   appId,
   scheme,
+  presentation,
   launchArgs,
   uiTree,
   contentHash = false,
@@ -434,6 +440,7 @@ export async function captureAndroidAdbSurface({
   const safeLaunchArgs = Array.isArray(launchArgs)
     ? launchArgs.filter(v => typeof v === 'string' && v.trim() && !/[\r\n\0]/.test(v)).slice(0, 16)
     : [];
+  const validPresentation = isValidNativePresentation(presentation) ? presentation : null;
   return {
     device: matched.device,
     source: {
@@ -442,6 +449,7 @@ export async function captureAndroidAdbSurface({
       route: detectedRoute || '/',
       ...(detectedAppId ? { appId: detectedAppId } : {}),
       ...(scheme ? { scheme } : {}),
+      ...(validPresentation ? { presentation: validPresentation } : {}),
       snapshotSrc: asset.snapshotSrc,
       liveAttach: {
         mode: 'emulator',
@@ -456,6 +464,7 @@ export async function captureAndroidAdbSurface({
       platform: 'android',
       deviceId: target.id,
       deviceName: target.name,
+      ...(validPresentation ? { presentation: validPresentation } : {}),
       snapshotSrc: asset.snapshotSrc,
       pixelWidth: asset.pixelWidth,
       pixelHeight: asset.pixelHeight,
@@ -477,6 +486,7 @@ export async function captureHarmonyHdcSurface({
   route = '/',
   appId,
   scheme,
+  presentation,
   launchArgs,
   uiTree,
   contentHash = false,
@@ -525,6 +535,7 @@ export async function captureHarmonyHdcSurface({
   const safeLaunchArgs = Array.isArray(launchArgs)
     ? launchArgs.filter(v => typeof v === 'string' && v.trim() && !/[\r\n\0]/.test(v)).slice(0, 16)
     : [];
+  const validPresentation = isValidNativePresentation(presentation) ? presentation : null;
   return {
     device: matched.device,
     source: {
@@ -533,6 +544,7 @@ export async function captureHarmonyHdcSurface({
       route: route || '/',
       ...(appId ? { appId } : {}),
       ...(scheme ? { scheme } : {}),
+      ...(validPresentation ? { presentation: validPresentation } : {}),
       snapshotSrc: asset.snapshotSrc,
       liveAttach: {
         mode: 'previewer',
@@ -547,6 +559,7 @@ export async function captureHarmonyHdcSurface({
       platform: 'harmony',
       deviceId: target.id,
       deviceName: target.name,
+      ...(validPresentation ? { presentation: validPresentation } : {}),
       snapshotSrc: asset.snapshotSrc,
       pixelWidth: asset.pixelWidth,
       pixelHeight: asset.pixelHeight,
