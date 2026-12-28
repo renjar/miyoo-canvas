@@ -385,22 +385,79 @@ test('boardElementRect 与 buildAnchorLead 生成板内正交圆角引线，垂�
   }
 });
 
-test('[业务] chooseAnchorSide 优先朝向目标，超阈值选更短侧，anchor.side 可强制指定', () => {
+test('[业务] chooseAnchorSide 按转弯最少优先选出口侧，禁止反向 U 型兜圈', () => {
   const source = { id: 's', x: 0, y: 600, w: 390, h: 844 };
   const targetAbove = { id: 't', x: 300, y: 0, w: 390, h: 500 };
   const smallNearTopRight = { left: 260, top: 260, right: 360, bottom: 304, w: 100, h: 44 };
   const wideNearRight = { left: 24, top: 380, right: 366, bottom: 428, w: 342, h: 48 };
 
+  // exitSide = 'top' 时选 top（0 弯）
+  const pickedTop = chooseAnchorSide({ elemRect: smallNearTopRight, board: source, target: targetAbove, exitSide: 'top', back: false });
+  assert.equal(pickedTop.side, 'top');
+  assert.equal(pickedTop.lead.corners.length, 0);
+
+  // 未显式传 exitSide（默认 right）时，严格按转弯最少选 right（0 弯）而非 top（1 弯）
   const pickedSmall = chooseAnchorSide({ elemRect: smallNearTopRight, board: source, target: targetAbove, back: false });
-  assert.equal(pickedSmall.side, 'top');
+  assert.equal(pickedSmall.side, 'right');
+  assert.equal(pickedSmall.lead.corners.length, 0);
   const minSmall = Math.min(...pickedSmall.candidates.map(c => c.lead.length));
   assert.ok(pickedSmall.lead.length <= minSmall + anchorSideThreshold);
 
   const pickedWide = chooseAnchorSide({ elemRect: wideNearRight, board: source, target: targetAbove, back: false });
   assert.equal(pickedWide.side, 'right');
+  assert.equal(pickedWide.lead.corners.length, 0);
 
-  const forcedLeft = chooseAnchorSide({ elemRect: smallNearTopRight, board: source, target: targetAbove, preferredSide: 'left', back: false });
-  assert.equal(forcedLeft.side, 'left');
+  // 与 exitSide 垂直（多 1 弯 < 2 且非反向）的显式 preferredSide 仍被尊重
+  const forcedTop = chooseAnchorSide({ elemRect: smallNearTopRight, board: source, target: targetAbove, preferredSide: 'top', exitSide: 'right', back: false });
+  assert.equal(forcedTop.side, 'top');
+
+  // 与 exitSide 180° 反向（多 >= 2 弯）的 preferredSide 自动纠偏为最小转弯最优侧
+  const correctedLeft = chooseAnchorSide({ elemRect: smallNearTopRight, board: source, target: targetAbove, preferredSide: 'left', exitSide: 'right', back: false });
+  assert.equal(correctedLeft.side, 'right');
+  assert.equal(correctedLeft.lead.corners.length, 0);
+});
+
+test('[回归] 转弯最少优先：左下角元素连右下目标、顶部走廊纠偏 U 型绕行与标题净空', () => {
+  // 场景 1：左下角元素连向右下角目标（|dy| > |dx|，exitSide = 'right'），必须选 right（0 弯）而非 bottom（1+ 弯）
+  const leftBoard = { id: 'l', x: 0, y: 0, w: 390, h: 844 };
+  const rightLowerTarget = { id: 'r', x: 520, y: 1200, w: 390, h: 844 };
+  const bottomLeftElem = { left: 20, top: 720, right: 120, bottom: 764, w: 100, h: 44 };
+  const diagPick = chooseAnchorSide({
+    elemRect: bottomLeftElem,
+    board: leftBoard,
+    target: rightLowerTarget,
+    exitSide: 'right',
+    back: false,
+  });
+  assert.equal(diagPick.side, 'right');
+  assert.equal(diagPick.lead.corners.length, 0);
+
+  // 场景 2：画板走 exitSide = 'top' 时，即使传入冲突的 preferredSide: 'bottom' 也自动纠偏选 top（0 弯）
+  const topExitPick = chooseAnchorSide({
+    elemRect: bottomLeftElem,
+    board: leftBoard,
+    target: rightLowerTarget,
+    preferredSide: 'bottom',
+    exitSide: 'top',
+    back: false,
+  });
+  assert.equal(topExitPick.side, 'top');
+  assert.equal(topExitPick.lead.corners.length, 0);
+
+  // 场景 3：顶部走廊绕行连线 y 坐标高于画板标题区域（44px 标题带以上留出清晰净空不压标题）
+  const a = board('a', 0, 200, 200, 300);
+  const mid = board('mid', 320, 200, 200, 300);
+  const c = board('c', 640, 200, 200, 300);
+  // 下方再放一块板迫使绕行选顶部走廊
+  const blockerBelow = board('below', 320, 520, 200, 300);
+  const [topRouted] = routeAllEdges([a, mid, c, blockerBelow], [{ id: 'e-top', from: 'a', to: 'c' }]);
+  assert.equal(topRouted.corridor, 'top');
+  const titleTop = Math.min(a.y, mid.y, c.y) - 44;
+  const corridorSegmentY = Math.min(...topRouted.route.polyline.map(p => p.y));
+  assert.ok(
+    corridorSegmentY <= titleTop - 44,
+    `顶部走廊 y=${corridorSegmentY} 须高于标题带顶部 ${titleTop} 至少 44px 净空`,
+  );
 });
 
 test('多条锚点引线端口间距 >= 16px，未解析锚点回退板边', () => {

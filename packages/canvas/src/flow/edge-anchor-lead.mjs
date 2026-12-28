@@ -8,6 +8,7 @@ import {
 
 const LEAD_CORNER_RADIUS = 14;
 const ANCHOR_SIDES = ['top', 'right', 'bottom', 'left'];
+const OPPOSITE_SIDE = { top: 'bottom', bottom: 'top', left: 'right', right: 'left' };
 export const anchorSideThreshold = 100;
 
 export function boardElementRect(board, measurement) {
@@ -159,20 +160,43 @@ export function buildAnchorLead({ elemRect, side, portY, portX, exitSide, board,
 }
 
 export function chooseAnchorSide({ elemRect, board, target, preferredSide, back, exitSide, threshold = anchorSideThreshold }) {
-  if (ANCHOR_SIDES.includes(preferredSide)) {
-    const lead = buildAnchorLead({ elemRect, side: preferredSide, board, back, exitSide });
-    return { side: preferredSide, lead, towardSide: preferredSide };
-  }
+  const resolvedExit = exitSide ?? (back ? 'left' : 'right');
   const ex = board.x + (elemRect.left + elemRect.right) / 2;
   const ey = board.y + (elemRect.top + elemRect.bottom) / 2;
   const tx = target.x + target.w / 2, ty = target.y + target.h / 2;
   const dx = tx - ex, dy = ty - ey;
-  const towardSide = (exitSide === 'top' || exitSide === 'bottom')
-    ? exitSide
+  const towardSide = (resolvedExit === 'top' || resolvedExit === 'bottom')
+    ? resolvedExit
     : (Math.abs(dx) >= Math.abs(dy) ? (dx >= 0 ? 'right' : 'left') : (dy >= 0 ? 'bottom' : 'top'));
-  const candidates = ANCHOR_SIDES.map(side => ({ side, lead: buildAnchorLead({ elemRect, side, board, back, exitSide }) }));
-  const shortest = candidates.reduce((best, item) => (item.lead.length < best.lead.length ? item : best));
-  const preferred = candidates.find(item => item.side === towardSide);
-  const chosen = preferred.lead.length <= shortest.lead.length + threshold ? preferred : shortest;
+
+  const candidates = ANCHOR_SIDES.map(side => ({
+    side,
+    lead: buildAnchorLead({ elemRect, side, board, back, exitSide: resolvedExit }),
+  }));
+
+  // 严格按「转弯最少优先」排序：转弯数 -> 与出口侧一致 -> 朝向目标 -> 引线长度
+  const sorted = [...candidates].sort((a, b) => {
+    const bendDiff = a.lead.corners.length - b.lead.corners.length;
+    if (bendDiff !== 0) return bendDiff;
+    const aExit = a.side === resolvedExit ? 0 : 1;
+    const bExit = b.side === resolvedExit ? 0 : 1;
+    if (aExit !== bExit) return aExit - bExit;
+    const aToward = a.side === towardSide ? 0 : 1;
+    const bToward = b.side === towardSide ? 0 : 1;
+    if (aToward !== bToward) return aToward - bToward;
+    return a.lead.length - b.lead.length;
+  });
+
+  const best = sorted[0];
+  let chosen = best;
+  if (ANCHOR_SIDES.includes(preferredSide)) {
+    const pref = candidates.find(item => item.side === preferredSide);
+    const extraBends = pref.lead.corners.length - best.lead.corners.length;
+    // 仅当显式 preferredSide 不会比最优侧多出 >= 2 个折返弯且不与出口侧 180° 反向时才尊重
+    if (pref && extraBends < 2 && preferredSide !== OPPOSITE_SIDE[resolvedExit]) {
+      chosen = pref;
+    }
+  }
+  void threshold;
   return { side: chosen.side, lead: chosen.lead, towardSide, candidates };
 }

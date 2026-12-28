@@ -50,6 +50,7 @@ export {
 
 const CLEARANCE = DEFAULT_CLEARANCE;
 const CORRIDOR_MARGIN = 34;
+const TOP_CORRIDOR_MARGIN = 52;
 const LANE_SPACING = 22;
 const PORT_SPACING = 24;
 const MIN_PORT_SPACING = 16;
@@ -68,14 +69,17 @@ function makeExcludePair(idA, idB) {
   return idA === idB ? new Set([idA]) : new Set([idA, idB]);
 }
 
-function horizontalGapClear(source, target, ctx) {
+function horizontalGapClear(source, target, ctx, elemRect = null) {
   const forward = target.x >= source.x + source.w;
   const backward = source.x >= target.x + target.w;
   if (!forward && !backward) return false;
   const left = forward ? source.x + source.w : target.x + target.w;
   const right = forward ? target.x : source.x;
   if (right - left < 16) return false;
-  const start = point(forward ? source.x + source.w : source.x, source.y + source.h / 2);
+  const startY = elemRect
+    ? source.y + (elemRect.top + elemRect.bottom) / 2
+    : source.y + source.h / 2;
+  const start = point(forward ? source.x + source.w : source.x, startY);
   const end = point(forward ? target.x : target.x + target.w, target.y + target.h / 2);
   const excludeIds = makeExcludePair(source.id, target.id);
   for (const frac of [0.5, 0.35, 0.65, 0.25, 0.75]) {
@@ -129,12 +133,13 @@ function evaluateHorizontalCorridors(source, target, ctx, elemRect = null) {
   const tx = target.x + target.w / 2;
 
   const findClearY = dir => {
-    let y = dir === 'top' ? minTop - CORRIDOR_MARGIN : maxBot + CORRIDOR_MARGIN;
+    const margin = dir === 'top' ? TOP_CORRIDOR_MARGIN : CORRIDOR_MARGIN;
+    let y = dir === 'top' ? minTop - margin : maxBot + margin;
     for (let guard = 0; guard < 12; guard++) {
       const hit = firstSegmentHitInSpatialIndex(ctx.index, point(sx, y), point(tx, y), CLEARANCE, excludeIds);
       if (!hit) break;
       const box = boardBounds(hit, CLEARANCE);
-      y = dir === 'top' ? box.top - CORRIDOR_MARGIN : box.bottom + CORRIDOR_MARGIN;
+      y = dir === 'top' ? box.top - margin : box.bottom + margin;
     }
     const startPt = point(sx, dir === 'top' ? source.y : source.y + source.h);
     const endPt = point(tx, dir === 'top' ? target.y : target.y + target.h);
@@ -153,7 +158,7 @@ function pickBoardSides(source, target, ctx, { elemRect = null, preferCorridor =
     return { sourceSide: 'right', targetSide: 'top', back: false, corridor: 'self' };
   }
   const hasOthers = ctx.boards.length > 2;
-  const horizClear = !hasOthers || horizontalGapClear(source, target, ctx);
+  const horizClear = !hasOthers || horizontalGapClear(source, target, ctx, elemRect);
   const back = target.x + target.w / 2 < source.x + source.w / 2;
 
   const horizGap = target.x >= source.x + source.w
@@ -491,7 +496,7 @@ function makeRoute(polyline, mode, targetDir, radius = CORNER_RADIUS) {
 
 function selfRoute(start, end, source, targetDir) {
   const lead = 36;
-  const topY = source.y - TITLE_BAND - CORRIDOR_MARGIN;
+  const topY = source.y - TITLE_BAND - TOP_CORRIDOR_MARGIN;
   const exit = point(start.x + lead, start.y);
   return makeRoute([start, exit, point(exit.x, topY), point(end.x, topY), end], 'self', targetDir);
 }
@@ -508,14 +513,14 @@ export function previewEdge({ from, to, edge, start, end, source, target, back, 
   const targetDir = point(-sideNormals[tSide].x, -sideNormals[tSide].y);
   if (isSelf && source) {
     const lead = 36;
-    const topY = source.y - TITLE_BAND - CORRIDOR_MARGIN;
+    const topY = source.y - TITLE_BAND - TOP_CORRIDOR_MARGIN;
     return makeRoute([start, point(start.x + lead, start.y), point(start.x + lead, topY), point(end.x, topY), end], 'preview', targetDir);
   }
   let poly;
   if (corridor === 'top' || (sSide === 'top' && tSide === 'top')) {
     const y = Number.isFinite(corridorY)
       ? corridorY
-      : Math.min(source ? source.y - TITLE_BAND : start.y - TITLE_BAND, target ? target.y - TITLE_BAND : end.y - TITLE_BAND) - CORRIDOR_MARGIN;
+      : Math.min(source ? source.y - TITLE_BAND : start.y - TITLE_BAND, target ? target.y - TITLE_BAND : end.y - TITLE_BAND) - TOP_CORRIDOR_MARGIN;
     poly = [start, point(start.x, y), point(end.x, y), end];
   } else if (corridor === 'bottom' || (sSide === 'bottom' && tSide === 'bottom')) {
     const y = Number.isFinite(corridorY)
@@ -551,7 +556,7 @@ function routeEdgeWithContext(params, ctx) {
     const baseY = Number.isFinite(corridorY)
       ? corridorY
       : (dir === 'top'
-          ? Math.min(source.y - TITLE_BAND, target.y - TITLE_BAND) - CORRIDOR_MARGIN
+          ? Math.min(source.y - TITLE_BAND, target.y - TITLE_BAND) - TOP_CORRIDOR_MARGIN
           : Math.max(source.y + source.h, target.y + target.h) + CORRIDOR_MARGIN);
     const poly = [start, point(start.x, baseY), point(end.x, baseY), end];
     if (!polylineHitsSpatialIndex(ctx.index, poly, CLEARANCE, { excludeIds })) return makeRoute(poly, 'corridor', targetDir);
