@@ -17,8 +17,7 @@
     "packages/server/test/public-review-auth.test.mjs": 806,
     "packages/server/test/public-review-security.test.mjs": 1302,
     "packages/server/test/scenarios.test.mjs": 936,
-    "packages/server/test/voice-summarize.test.mjs": 849,
-    "scripts/workflow.test.mjs": 2714
+    "packages/server/test/voice-summarize.test.mjs": 849
   },
   "sourceReadTests": [
     "packages/canvas/test/agents/agent-launch.test.mjs",
