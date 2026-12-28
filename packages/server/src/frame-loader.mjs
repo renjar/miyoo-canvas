@@ -2,13 +2,11 @@
 // 代理在原文档最前面运行此函数，不依赖编辑器、load 或父页 init。
 // 该函数会被序列化注入浏览器执行，仅引用浏览器全局对象。
 export function startFrameLoader() {
-  const win = /** @type {any} */ (globalThis);
-  const { document, parent, top, location, MutationObserver, addEventListener } = win;
-  const script = document.currentScript;
-  const { miyooCanvasOrigin: canvas, miyooFrame: nonce } = script.dataset;
+  const script = /** @type {HTMLScriptElement} */ (document.currentScript);
+  const { miyooCanvasOrigin: canvas, miyooFrame: nonce } = /** @type {{ miyooCanvasOrigin: string, miyooFrame?: string, miyooLoadFailed?: string }} */ (script.dataset);
   const channel = 'miyoo-bridge/1';
-  const origin = win.origin;
-  if (!nonce || origin === 'null' || parent === win) return;
+  const origin = window.origin;
+  if (!nonce || origin === 'null' || parent === window) return;
 
   // 逐段验证真实的同源窗口链。中间文档可以没有任何脚本，但不能跨过异源、沙箱或已移除的帧。
   /** @param {any} source */
@@ -37,8 +35,8 @@ export function startFrameLoader() {
   }
 
   document.documentElement.setAttribute('data-miyoo-loader', '');
-  const direct = parent === win;
-  const board = direct ? win : boardWindow(win);
+  const direct = parent === top;
+  const board = direct ? window : boardWindow(window);
   const target = direct ? parent : board;
   const targetOrigin = direct ? canvas : origin;
   if (!direct) {
@@ -54,7 +52,7 @@ export function startFrameLoader() {
     const data = event.data;
     if (event.origin !== origin || data?.channel !== channel || data.type !== 'nested-release' ||
         typeof data.nonce !== 'string' || !/^[a-f0-9]{36}$/.test(data.nonce) ||
-        event.source === win || boardWindow(event.source) !== win) return;
+        event.source === window || boardWindow(event.source) !== window) return;
     parent.postMessage({ channel, type: 'nested-release', nonce: data.nonce }, canvas);
   });
 

@@ -46,8 +46,6 @@ export function resolveSnapshotTtlMs(value = process.env.MIYOO_SNAPSHOT_TTL_MS) 
 // 逐文档绑定及 CSP，未确认上下文或跳转到别处时不产图。此函数在快照浏览器执行。
 /** @param {{ origin: string, slug?: string, id: string, url: string, bridgeOrigin: string, width: number, height: number, theme: string, themeVia?: string, params: string[], deviceSafeArea?: any, isPc?: boolean }} opts */
 export function mountAppEntry({ origin, slug, id, url, bridgeOrigin, width, height, theme, themeVia, params, deviceSafeArea, isPc }) {
-  const win = /** @type {any} */ (globalThis);
-  const { document, location } = win;
   const entry = new URL(url);
   if (location.origin !== origin || (slug && location.pathname !== '/' + encodeURIComponent(slug) + '/') ||
       entry.origin !== bridgeOrigin || !document.getElementById('workspace')) return false;
@@ -59,7 +57,7 @@ export function mountAppEntry({ origin, slug, id, url, bridgeOrigin, width, heig
   const handledNonces = new Set();
   /** @type {Promise<boolean> | null | undefined} */
   let confirmation;
-  win.addEventListener('message', async (/** @type {any} */ event) => {
+  window.addEventListener('message', async (/** @type {any} */ event) => {
     const msg = event.data;
     if (event.source !== frame.contentWindow || event.origin !== bridgeOrigin || msg?.channel !== channel) return;
     if (msg.type === 'board-request' || msg.type === 'nested-release') {
@@ -74,7 +72,7 @@ export function mountAppEntry({ origin, slug, id, url, bridgeOrigin, width, heig
       } }).then(response => response.status === 204, () => false);
       if (!nested) {
         confirmation = reply;
-        win.miyooSnapshotReady = undefined;
+        window.miyooSnapshotReady = undefined;
       }
     } else if (msg.type === 'hello' && msg.sandboxed === false) {
       const initialSafeArea = deviceSafeArea ? {
@@ -86,13 +84,13 @@ export function mountAppEntry({ origin, slug, id, url, bridgeOrigin, width, heig
         hasStackParent: false,
         themeParam: '',
       } : null;
-      frame.contentWindow?.postMessage({
+      /** @type {Window} */ (frame.contentWindow).postMessage({
         channel, frameId, token, type: 'init',
         ...(initialSafeArea ? { initialSafeArea } : {}),
       }, bridgeOrigin);
     } else if (msg.frameId === frameId && msg.token === token && msg.type === 'pagehide') {
       confirmation = null;
-      win.miyooSnapshotReady = false;
+      window.miyooSnapshotReady = false;
     } else if (msg.frameId === frameId && msg.token === token && msg.type === 'state') {
       const pending = confirmation;
       const confirmed = await pending;
@@ -100,12 +98,12 @@ export function mountAppEntry({ origin, slug, id, url, bridgeOrigin, width, heig
       const state = msg.state;
       const actual = new URL(state.url);
       for (const key of params) if (!entry.searchParams.has(key)) actual.searchParams.delete(key);
-      win.miyooSnapshotReady = confirmed && !state.loadFailed && !state.sandboxed &&
+      window.miyooSnapshotReady = confirmed && !state.loadFailed && !state.sandboxed &&
         actual.origin === entry.origin && actual.pathname === entry.pathname && actual.hash === entry.hash &&
         actual.searchParams.toString() === entry.searchParams.toString() &&
         state.viewport?.w === width && state.viewport?.h === height;
-      if (win.miyooSnapshotReady && themeVia === 'bridge') {
-        frame.contentWindow?.postMessage({ channel, frameId, token, type: 'request',
+      if (window.miyooSnapshotReady && themeVia === 'bridge') {
+        /** @type {Window} */ (frame.contentWindow).postMessage({ channel, frameId, token, type: 'request',
           id: 'theme', cmd: 'setTheme', payload: { theme } }, bridgeOrigin);
       }
     }
