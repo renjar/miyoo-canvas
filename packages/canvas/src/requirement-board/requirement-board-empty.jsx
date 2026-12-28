@@ -291,6 +291,7 @@ export function RequirementBoardEmpty({
             <Button
               size="sm"
               variant="ghost"
+              className="req-board-generating-cancel"
               data-testid="req-generating-cancel"
               label="返回输入"
               onClick={handleCancelGenerating}
@@ -354,7 +355,7 @@ export function RequirementBoardEmpty({
 
             {!isPublicReview && canCollaborateAgent && (
               <>
-                <div className="empty-canvas-chat-composer ui-glass" data-testid="req-board-empty-composer">
+                <div className="empty-canvas-chat-composer ui-glass req-board-empty-composer" data-testid="req-board-empty-composer">
                   <CompanionCapsule
                     text={text}
                     onChangeText={next => { setText(next); if (submitError) setSubmitError(null); }}
@@ -438,6 +439,7 @@ export function RequirementBoardEmpty({
                   <Button
                     size="sm"
                     variant="secondary"
+                    className="req-board-empty-chip"
                     isDisabled={submitting}
                     data-testid="req-empty-chip-overview"
                     label="从项目需求文档生成需求概览"
@@ -446,6 +448,7 @@ export function RequirementBoardEmpty({
                   <Button
                     size="sm"
                     variant="secondary"
+                    className="req-board-empty-chip"
                     isDisabled={submitting}
                     data-testid="req-empty-chip-metrics"
                     label="拉取迭代基线与数据对比"
