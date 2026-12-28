@@ -1,5 +1,7 @@
+// @ts-check
 import { lstat } from 'node:fs/promises';
 import path from 'node:path';
+import { formatErrorMessage, ignoreExpectedError, isExpectedErrorCode } from '@miyoo/schema/errors';
 import {
   canvasOriginFor,
   cleanRecentProjects,
@@ -11,26 +13,61 @@ import {
 } from '@miyoo/server/control';
 import { DEFAULT_SERVER_PORT, miyooHome, profileDirFor, projectIdFor, resolveProjectLocation } from '@miyoo/server/project-location';
 import { RUNTIME_VERSION } from '@miyoo/server/version';
+import { logPluginError } from './plugin-log.mjs';
 import { PLUGIN_ROOT } from './runtime-dropper.mjs';
 import { formatStatusBarState } from './update-helper.mjs';
 
 export const SERVER_PORT = DEFAULT_SERVER_PORT;
+const MISSING_PATH_CODES = /** @type {const} */ (['ENOENT', 'ENOTDIR']);
 
+/**
+ * @typedef {{
+ *   workspaceId: string,
+ *   branch?: string,
+ *   displayName?: string,
+ *   path: string | null,
+ * }} ActiveWorkspace
+ */
+
+/**
+ * @param {string} projectRoot
+ * @param {string | undefined} miyooHomeDir
+ * @returns {Promise<string | null>}
+ */
 async function resolveProfileIfPresent(projectRoot, miyooHomeDir) {
   const projectId = projectIdFor(projectRoot);
   const profileDir = profileDirFor(projectId, miyooHomeDir);
-  const entry = await lstat(path.join(profileDir, 'profile.json')).catch(() => null);
+  const entry = await ignoreExpectedError(
+    () => lstat(path.join(profileDir, 'profile.json')),
+    MISSING_PATH_CODES,
+    null,
+  );
   return entry?.isFile() ? profileDir : null;
 }
 
+/**
+ * @param {string | null | undefined} candidateProfileDir
+ * @param {string} projectRoot
+ * @param {string | undefined} miyooHomeDir
+ * @returns {Promise<string | null>}
+ */
 async function resolveEffectiveProfile(candidateProfileDir, projectRoot, miyooHomeDir) {
   if (candidateProfileDir) {
-    const entry = await lstat(path.join(candidateProfileDir, 'profile.json')).catch(() => null);
+    const entry = await ignoreExpectedError(
+      () => lstat(path.join(candidateProfileDir, 'profile.json')),
+      MISSING_PATH_CODES,
+      null,
+    );
     if (entry?.isFile()) return candidateProfileDir;
   }
   return resolveProfileIfPresent(projectRoot, miyooHomeDir);
 }
 
+/**
+ * @param {string} pluginRoot
+ * @param {string | undefined} miyooHomeDir
+ * @returns {Promise<{ projectDir: string, profileDir: string | null } | null>}
+ */
 async function resolveRecentRealProject(pluginRoot, miyooHomeDir) {
   const recent = await readRecentProjects({ miyooHomeDir });
   for (const item of recent.projects) {
@@ -45,40 +82,71 @@ async function resolveRecentRealProject(pluginRoot, miyooHomeDir) {
   return null;
 }
 
+/**
+ * @param {string} projectRoot
+ * @returns {Promise<boolean>}
+ */
 async function hasCanvasProject(projectRoot) {
-  const entry = await lstat(path.join(projectRoot, 'canvas', 'canvas.json')).catch(() => null);
+  const entry = await ignoreExpectedError(
+    () => lstat(path.join(projectRoot, 'canvas', 'canvas.json')),
+    MISSING_PATH_CODES,
+    null,
+  );
   return Boolean(entry?.isFile());
 }
 
+/**
+ * @param {any} orca
+ * @returns {Promise<ActiveWorkspace | null>}
+ */
 export async function readActiveWorkspace(orca) {
+  if (typeof orca?.host?.call !== 'function') return null;
   try {
     const ctx = await orca.host.call('workspace.readContext', {});
     if (!ctx?.workspaceId) return null;
-    const listed = await orca.host.call('workspace.list', {}).catch(() => null);
-    const match = listed?.workspaces?.find(ws => ws.id === ctx.workspaceId);
+    const listed = await orca.host.call('workspace.list', {}).catch((/** @type {unknown} */ error) => {
+      logPluginError('读取工作区列表失败', error);
+      return null;
+    });
+    const match = Array.isArray(listed?.workspaces)
+      ? listed.workspaces.find((/** @type {any} */ ws) => ws.id === ctx.workspaceId)
+      : undefined;
     return {
       workspaceId: ctx.workspaceId,
       branch: ctx.branch,
       displayName: ctx.displayName,
       path: match && (!match.hostId || match.hostId === 'local') ? match.path : null,
     };
-  } catch {
+  } catch (error) {
+    logPluginError('读取当前工作区上下文失败', error);
     return null;
   }
 }
 
-export async function resolveInitialTarget(orca, pluginRoot, port = SERVER_PORT, miyooHomeDir) {
+/**
+ * @param {any} orca
+ * @param {string} pluginRoot
+ * @param {number} [port]
+ * @param {string | undefined} [miyooHomeDir]
+ * @returns {Promise<{ projectDir: string, profileDir: string | null, workspace: ActiveWorkspace | null, isExample: boolean } | null>}
+ */
+export async function resolveInitialTarget(orca, pluginRoot, port = SERVER_PORT, miyooHomeDir = undefined) {
   try {
     await cleanRecentProjects({ miyooHomeDir, pluginRoot });
   } catch (error) {
-    const message = `清理项目登记表失败，已跳过继续启动: ${error?.message ?? error}`;
+    const message = `清理项目登记表失败，已跳过继续启动: ${formatErrorMessage(error)}`;
     orca?.log?.(message);
     console.warn(`[miyoo-worker] ${message}`);
   }
   const origin = canvasOriginFor(port);
   const ws = await readActiveWorkspace(orca);
   if (ws?.path) {
-    const location = await resolveProjectLocation(ws.path).catch(() => null);
+    const location = await resolveProjectLocation(ws.path).catch((/** @type {unknown} */ error) => {
+      if (!isExpectedErrorCode(error, MISSING_PATH_CODES)) {
+        logPluginError('解析工作区项目路径失败', error);
+      }
+      return null;
+    });
     if (location?.root && await hasCanvasProject(location.root)) {
       return {
         projectDir: location.root,
@@ -156,6 +224,16 @@ export async function resolveInitialTarget(orca, pluginRoot, port = SERVER_PORT,
 
 /**
  * 为插件侧创建限定在单一 MIYOO_HOME 与单一端口（默认 47631）的服务控制器。
+ * @param {{
+ *   orca?: any,
+ *   pluginRoot?: string,
+ *   port?: number,
+ *   serverScript?: string,
+ *   canvasDist?: string,
+ *   expectedVersion?: string,
+ *   extraEnv?: Record<string, string>,
+ *   getUpdateState?: (() => { latestVersion?: string | null, hasUpdate?: boolean }) | null,
+ * }} [options]
  */
 export function createServerController({
   orca = null,
@@ -168,7 +246,7 @@ export function createServerController({
   getUpdateState = null,
 } = {}) {
   const origin = canvasOriginFor(port);
-  const scopedHome = extraEnv.MIYOO_HOME ? path.resolve(extraEnv.MIYOO_HOME) : miyooHome();
+  const scopedHome = extraEnv.MIYOO_HOME ? path.resolve(extraEnv.MIYOO_HOME) : miyooHome(undefined);
   const scopedEnv = { MIYOO_HOME: scopedHome, ...extraEnv };
 
   async function ensureServerRunning() {
@@ -177,6 +255,8 @@ export function createServerController({
     return ensureProjectServer({
       projectDir: target.projectDir,
       profileDir: target.profileDir,
+      slug: undefined,
+      title: undefined,
       port,
       serverScript,
       canvasDist,
@@ -214,7 +294,7 @@ export function createServerController({
       try {
         await orca.host.call('statusBar.update', bar);
       } catch (error) {
-        orca.log?.(`statusBar.update failed: ${error?.message ?? error}`);
+        orca.log?.(`statusBar.update failed: ${formatErrorMessage(error)}`);
       }
     }
     return status;

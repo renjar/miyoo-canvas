@@ -1,5 +1,8 @@
+// @ts-check
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
+import { isExpectedErrorCode } from '@miyoo/schema/errors';
+import { logPluginError } from './plugin-log.mjs';
 
 const VERSION_HEADER_RE = /^##\s+\[?v?(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)\]?(?:\s*(?:-\s*([^\s]+)|[（(]\s*([^）)]+?)\s*[）)]))?\s*$/;
 const SUB_HEADING_RE = /^###\s+(.+?)\s*$/;
@@ -10,7 +13,17 @@ const FEATURE_PREFIX_RE = /^(?:新增|支持|升级|合并|重构|统一|分离|
 const UPGRADE_TIP_RE = /^(?:升级提示|升级须知)[：:]/;
 
 /**
+ * @typedef {'features' | 'fixes' | 'upgradeTips'} ChangelogBucket
+ * @typedef {{ bucket: ChangelogBucket, text: string }} ClassifiedChangelogItem
+ * @typedef {{ features: string[], fixes: string[], upgradeTips: string[] }} CategorizedReleaseNotes
+ * @typedef {CategorizedReleaseNotes & { version: string, date: string | null }} ChangelogEntry
+ */
+
+/**
  * 将单条更新说明按语义归类为 features（新增功能）、fixes（优化与修复）或 upgradeTips（升级提示）。
+ * @param {unknown} text
+ * @param {'features' | 'fixes' | null} [sectionHint]
+ * @returns {ClassifiedChangelogItem | null}
  */
 export function classifyChangelogItem(text, sectionHint = null) {
   const cleaned = String(text ?? '').trim();
@@ -33,6 +46,10 @@ export function classifyChangelogItem(text, sectionHint = null) {
   return { bucket: 'features', text: cleaned };
 }
 
+/**
+ * @param {unknown} heading
+ * @returns {'features' | 'fixes' | null}
+ */
 function detectSectionHint(heading) {
   const normalized = String(heading ?? '').trim();
   if (/(?:修复|优化|改进|bug|fix)/i.test(normalized)) return 'fixes';
@@ -42,14 +59,20 @@ function detectSectionHint(heading) {
 
 /**
  * 将单版本正文（如 GitHub Release body）归类为「新增功能」「优化与修复」「升级提示」。
+ * @param {unknown} markdown
+ * @returns {CategorizedReleaseNotes}
  */
 export function categorizeReleaseNotes(markdown) {
   if (typeof markdown !== 'string' || !markdown.trim()) {
     return { features: [], fixes: [], upgradeTips: [] };
   }
+  /** @type {string[]} */
   const features = [];
+  /** @type {string[]} */
   const fixes = [];
+  /** @type {string[]} */
   const upgradeTips = [];
+  /** @type {'features' | 'fixes' | null} */
   let sectionHint = null;
 
   for (const rawLine of markdown.split(/\r?\n/)) {
@@ -73,11 +96,16 @@ export function categorizeReleaseNotes(markdown) {
 
 /**
  * 解析 CHANGELOG.md，返回按文档顺序排列的版本条目列表。
+ * @param {unknown} markdown
+ * @returns {ChangelogEntry[]}
  */
 export function parseChangelogEntries(markdown) {
   if (typeof markdown !== 'string' || !markdown.trim()) return [];
+  /** @type {ChangelogEntry[]} */
   const entries = [];
+  /** @type {{ version: string, date: string | null, lines: string[] } | null} */
   let current = null;
+  /** @type {'features' | 'fixes' | null} */
   let sectionHint = null;
 
   const flush = () => {
@@ -117,6 +145,9 @@ export function parseChangelogEntries(markdown) {
 
 /**
  * 从插件根目录读取并解析 CHANGELOG.md。
+ * @param {string} pluginRoot
+ * @param {string} currentVersion
+ * @returns {Promise<{ current: ChangelogEntry | null, history: ChangelogEntry[] }>}
  */
 export async function loadPluginChangelog(pluginRoot, currentVersion) {
   try {
@@ -125,7 +156,10 @@ export async function loadPluginChangelog(pluginRoot, currentVersion) {
     const current = entries.find(item => item.version === currentVersion) ?? entries[0] ?? null;
     const history = entries.filter(item => item !== current);
     return { current, history };
-  } catch {
+  } catch (error) {
+    if (!isExpectedErrorCode(error, ['ENOENT', 'ENOTDIR'])) {
+      logPluginError('读取 CHANGELOG.md 失败', error);
+    }
     return { current: null, history: [] };
   }
 }

@@ -1,3 +1,6 @@
+// @ts-check
+import { formatErrorMessage } from '@miyoo/schema/errors';
+
 export const GITHUB_REPO = 'zhoujieh/miyoo-canvas';
 export const GITHUB_RELEASE_URL = `https://api.github.com/repos/${GITHUB_REPO}/releases/latest`;
 export const GITHUB_REPO_GIT_URL = `https://github.com/${GITHUB_REPO}.git`;
@@ -10,6 +13,20 @@ export const REMOTE_CHECK_TIMEOUT_MS = 8000;
 export const RECEIPT_RUNNING_TIMEOUT_MS = 3 * 60 * 1000;
 export const RECEIPT_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 
+/**
+ * @typedef {{
+ *   major: number,
+ *   minor: number,
+ *   patch: number,
+ *   prerelease: string[],
+ *   version: string,
+ * }} ParsedSemver
+ */
+
+/**
+ * @param {unknown} pluginKey
+ * @returns {boolean}
+ */
 export function isLegacyPluginKey(pluginKey) {
   if (typeof pluginKey !== 'string') return false;
   const trimmed = pluginKey.trim();
@@ -18,6 +35,10 @@ export function isLegacyPluginKey(pluginKey) {
     || trimmed.endsWith(`.${LEGACY_PLUGIN_ID}`);
 }
 
+/**
+ * @param {string} [pluginKey]
+ * @returns {string}
+ */
 function legacyMigrationCommand(pluginKey = LEGACY_DEFAULT_PLUGIN_KEY) {
   const legacyKey = typeof pluginKey === 'string' && pluginKey.trim() ? pluginKey.trim() : LEGACY_DEFAULT_PLUGIN_KEY;
   return legacyKey.startsWith('local.')
@@ -25,6 +46,10 @@ function legacyMigrationCommand(pluginKey = LEGACY_DEFAULT_PLUGIN_KEY) {
     : `orca plugin install ${GITHUB_REPO} && orca plugin remove ${legacyKey}`;
 }
 
+/**
+ * @param {string} [pluginKey]
+ * @returns {string}
+ */
 export function formatLegacyPluginMigrationMessage(pluginKey = LEGACY_DEFAULT_PLUGIN_KEY) {
   const legacyKey = typeof pluginKey === 'string' && pluginKey.trim() ? pluginKey.trim() : LEGACY_DEFAULT_PLUGIN_KEY;
   const cmd = legacyMigrationCommand(legacyKey);
@@ -34,6 +59,10 @@ export function formatLegacyPluginMigrationMessage(pluginKey = LEGACY_DEFAULT_PL
   return `检测到旧版插件 ID（${legacyKey}），插件已更名为 ${PLUGIN_ID}（仓库 ${GITHUB_REPO}），已有 ~/.miyoo/projects/ 项目数据不受影响。${action}`;
 }
 
+/**
+ * @param {string} pluginKey
+ * @param {{ fromVersion?: string | null, targetVersion?: string | null }} [options]
+ */
 export function buildLegacyPluginMigrationReceipt(pluginKey, { fromVersion = null, targetVersion = null } = {}) {
   const legacyKey = typeof pluginKey === 'string' && pluginKey.trim() ? pluginKey.trim() : LEGACY_DEFAULT_PLUGIN_KEY;
   return {
@@ -49,7 +78,10 @@ export function buildLegacyPluginMigrationReceipt(pluginKey, { fromVersion = nul
   };
 }
 
-export function resolveUpdatePrecheck({ pluginKey, isDev = false, fromVersion = null, targetVersion = null } = {}) {
+/**
+ * @param {{ pluginKey?: string, isDev?: boolean, fromVersion?: string | null, targetVersion?: string | null }} [options]
+ */
+export function resolveUpdatePrecheck({ pluginKey = '', isDev = false, fromVersion = null, targetVersion = null } = {}) {
   if (isDev) {
     return {
       ok: false,
@@ -69,6 +101,8 @@ const SEMVER_RE = /^[vV]?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+([0-9A-Za
 
 /**
  * 解析标准 SemVer 字符串（允许可选 `v`/`V` 前缀）。
+ * @param {unknown} input
+ * @returns {ParsedSemver | null}
  */
 export function parseSemver(input) {
   if (typeof input !== 'string') return null;
@@ -93,6 +127,9 @@ export function parseSemver(input) {
 
 /**
  * 按 SemVer 规则比较两个版本号：a > b 返回 1，a < b 返回 -1，相等返回 0。
+ * @param {string | ParsedSemver | null | undefined} a
+ * @param {string | ParsedSemver | null | undefined} b
+ * @returns {number}
  */
 export function compareSemver(a, b) {
   const pa = typeof a === 'string' ? parseSemver(a) : a;
@@ -134,6 +171,9 @@ export function compareSemver(a, b) {
 
 /**
  * 判断远端版本是否严格高于当前已安装版本。
+ * @param {unknown} latest
+ * @param {unknown} current
+ * @returns {boolean}
  */
 export function isNewerVersion(latest, current) {
   const parsedLatest = parseSemver(latest);
@@ -144,6 +184,7 @@ export function isNewerVersion(latest, current) {
 
 /**
  * 解析 GitHub Releases `/releases/latest` 响应体。
+ * @param {any} payload
  */
 export function parseGithubReleasePayload(payload) {
   if (!payload || typeof payload !== 'object') return null;
@@ -168,9 +209,11 @@ export function parseGithubReleasePayload(payload) {
 
 /**
  * 解析 `git ls-remote --tags` 输出并选取最大 SemVer `vX.Y.Z` Tag。
+ * @param {unknown} stdout
  */
 export function parseLsRemoteTags(stdout) {
   if (typeof stdout !== 'string' || !stdout.trim()) return null;
+  /** @type {{ parsed: ParsedSemver, version: string, tag: string, notes: string, url: string, publishedAt: string | null, source: string } | null} */
   let best = null;
   for (const line of stdout.split(/\r?\n/)) {
     const match = /refs\/tags\/(v?\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)(?:\^\{\})?\s*$/.exec(line.trim());
@@ -199,15 +242,36 @@ export function parseLsRemoteTags(stdout) {
 /**
  * 异步检测远端最新版本：优先请求 GitHub Releases API，失败时回退 `git ls-remote --tags`。
  * 断网、超时或限流时静默降级返回 `{ ok: false }`，绝不抛出异常。
+ * @param {{
+ *   currentVersion?: string,
+ *   fetchImpl?: typeof globalThis.fetch,
+ *   execImpl?: (cmd: string, args: string[], opts: Record<string, any>) => Promise<any>,
+ *   timeoutMs?: number,
+ *   releaseUrl?: string,
+ *   gitUrl?: string,
+ * }} [options]
+ * @returns {Promise<{
+ *   ok: boolean,
+ *   version?: string,
+ *   tag?: string,
+ *   notes?: string,
+ *   url?: string,
+ *   publishedAt?: string | null,
+ *   source?: string,
+ *   hasUpdate?: boolean,
+ *   error?: string,
+ *   checkedAt: number,
+ * }>}
  */
 export async function checkRemoteLatestVersion({
   currentVersion = '0.0.0',
   fetchImpl = globalThis.fetch,
-  execImpl,
+  execImpl = undefined,
   timeoutMs = REMOTE_CHECK_TIMEOUT_MS,
   releaseUrl = GITHUB_RELEASE_URL,
   gitUrl = GITHUB_REPO_GIT_URL,
 } = {}) {
+  /** @type {string | null} */
   let releaseError = null;
   if (typeof fetchImpl === 'function') {
     try {
@@ -235,7 +299,7 @@ export async function checkRemoteLatestVersion({
         releaseError = `http_${response?.status ?? 'error'}`;
       }
     } catch (error) {
-      releaseError = error?.message ?? String(error);
+      releaseError = formatErrorMessage(error);
     }
   }
 
@@ -264,7 +328,7 @@ export async function checkRemoteLatestVersion({
     } catch (error) {
       return {
         ok: false,
-        error: error?.message ?? releaseError ?? 'check_failed',
+        error: formatErrorMessage(error, releaseError ?? 'check_failed'),
         checkedAt: Date.now(),
       };
     }
@@ -279,6 +343,14 @@ export async function checkRemoteLatestVersion({
 
 /**
  * 格式化 Orca 底栏状态栏项（`statusBar.update`）。
+ * @param {{
+ *   status?: any,
+ *   port?: number,
+ *   label?: string,
+ *   currentVersion?: string,
+ *   latestVersion?: string | null,
+ *   hasUpdate?: boolean,
+ * }} [options]
  */
 export function formatStatusBarState({
   status,
@@ -321,6 +393,9 @@ export function formatStatusBarState({
 /**
  * 从 `orca plugin list --json` 输出中提取目标插件条目；优先匹配 `preferredKey`，
  * 其次匹配新版 `miyoo-canvas`，未命中时兼容识别旧版 `miyoo-ux-canvas`。
+ * @param {unknown} stdout
+ * @param {string | { preferredKey?: string | null, pluginId?: string, legacyPluginId?: string | null }} [options]
+ * @returns {Record<string, any> | null}
  */
 export function parseOrcaPluginList(stdout, options = {}) {
   if (typeof stdout !== 'string' || !stdout.trim()) return null;
@@ -355,6 +430,15 @@ export function parseOrcaPluginList(stdout, options = {}) {
 
 /**
  * 收敛并过滤更新回执：超时运行态转为失败，过期或已被更新版本覆盖的历史回执自动隐藏。
+ * @param {any} receipt
+ * @param {{
+ *   currentVersion?: string | null,
+ *   hasUpdate?: boolean,
+ *   now?: number,
+ *   runningTimeoutMs?: number,
+ *   maxAgeMs?: number,
+ * }} [options]
+ * @returns {Record<string, any> | null}
  */
 export function normalizeUpdateReceipt(
   receipt,
@@ -410,8 +494,10 @@ export function normalizeUpdateReceipt(
 
 /**
  * 解析 `orca plugin update <key> --json` 的执行结果，重点识别 exit 3 授权拦截。
+ * @param {{ code?: number, stdout?: string, stderr?: string, pluginKey?: string }} [options]
  */
 export function parseOrcaUpdateOutput({ code = 0, stdout = '', stderr = '', pluginKey = DEFAULT_PLUGIN_KEY } = {}) {
+  /** @type {any} */
   let json = null;
   const trimmedOut = String(stdout ?? '').trim();
   if (trimmedOut) {

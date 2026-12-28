@@ -1,3 +1,4 @@
+// @ts-check
 import { agentId, boardId, tool } from './common.mjs';
 
 export const askUserTools = [
@@ -38,6 +39,11 @@ export const askUserTools = [
   ),
 ];
 
+/**
+ * @param {string} toolName
+ * @param {Record<string, any>} args
+ * @param {import('../mcp-types.mjs').McpToolContext} ctx
+ */
 export async function handleAskUserTool(toolName, args, ctx) {
   if (toolName !== 'miyoo_ask_user') {
     throw new Error('未知拍板工具：' + toolName);

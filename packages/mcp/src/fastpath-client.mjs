@@ -1,5 +1,7 @@
+// @ts-check
 import { localRequest } from '@miyoo/server/control';
 import { resolvePreviewAuthHeaders } from './project-routing.mjs';
+import { logMcpStderr } from './stderr-log.mjs';
 import { resolveBoundSlug } from './tools/common.mjs';
 
 /**
@@ -7,6 +9,10 @@ import { resolveBoundSlug } from './tools/common.mjs';
  * - 2xx 返回 `{ hit: true, data }`；
  * - 服务端离线、不可达或旧版未实现（404/405）返回 `{ hit: false, reason }` 以便无感回退文件直写；
  * - 参数/校验/冲突错误（400/409/422）直接抛出，避免静默双写。
+ * @param {Record<string, any>} payload
+ * @param {Record<string, any> | null | undefined} ctx
+ * @param {boolean} [retried]
+ * @returns {Promise<{ hit: true, data: any } | { hit: false, reason: string }>}
  */
 export async function callMcpFastpath(payload, ctx, retried = false) {
   if (!ctx?.origin || !ctx?.project) {
@@ -14,7 +20,10 @@ export async function callMcpFastpath(payload, ctx, retried = false) {
   }
   try {
     if (ctx.registeredAgentId && !ctx.getLeaseToken?.() && ctx.ensureRegistered) {
-      await ctx.ensureRegistered().catch(() => false);
+      await ctx.ensureRegistered().catch((/** @type {unknown} */ err) => {
+        logMcpStderr('fastpath 注册续期失败', err);
+        return false;
+      });
     }
     const slug = await resolveBoundSlug({
       project: ctx.project,
@@ -28,7 +37,7 @@ export async function callMcpFastpath(payload, ctx, retried = false) {
       leaseToken: ctx.getLeaseToken?.() ?? null,
       baseHeaders: { 'Content-Type': 'application/json' },
     });
-    const res = await localRequest(ctx.origin.href, '/' + encodeURIComponent(slug) + '/api/mcp-fastpath', {
+    const res = await /** @type {any} */ (localRequest)(ctx.origin.href, '/' + encodeURIComponent(slug) + '/api/mcp-fastpath', {
       method: 'POST',
       headers: authHeaders,
       body: JSON.stringify(payload),
@@ -38,7 +47,11 @@ export async function callMcpFastpath(payload, ctx, retried = false) {
     if (res.status === 404 || res.status === 405) return { hit: false, reason: 'unsupported' };
     if (res.status === 403) {
       if (!retried && ctx.registeredAgentId && ctx.ensureRegistered) {
-        if (await ctx.ensureRegistered(true).catch(() => false)) {
+        const refreshed = await ctx.ensureRegistered(true).catch((/** @type {unknown} */ err) => {
+          logMcpStderr('fastpath 强制重注册失败', err);
+          return false;
+        });
+        if (refreshed) {
           return callMcpFastpath(payload, ctx, true);
         }
       }
@@ -47,12 +60,15 @@ export async function callMcpFastpath(payload, ctx, retried = false) {
     if (res.status >= 200 && res.status < 300) {
       return { hit: true, data: res.json };
     }
-    const err = new Error(res.json?.message ?? `MCP 直通返回 HTTP ${res.status}`);
+    const err = /** @type {Error & { code?: string, status?: number }} */ (
+      new Error(res.json?.message ?? `MCP 直通返回 HTTP ${res.status}`)
+    );
     err.code = res.json?.code ?? 'FASTPATH_ERROR';
     err.status = res.status;
     throw err;
   } catch (error) {
-    if (error?.status >= 400 && error?.status < 500 && error?.status !== 404 && error?.status !== 405) {
+    const status = /** @type {{ status?: unknown } | null} */ (error && typeof error === 'object' ? error : null)?.status;
+    if (typeof status === 'number' && status >= 400 && status < 500 && status !== 404 && status !== 405) {
       throw error;
     }
     return { hit: false, reason: 'offline' };

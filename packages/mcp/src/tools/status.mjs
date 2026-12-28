@@ -1,10 +1,13 @@
+// @ts-check
 import { lstat, readFile, realpath } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { read, validate } from '@miyoo/schema';
 import { canvasOriginFor, fetchServerStatus, pidAlive, samePath } from '@miyoo/server/control';
 import { DEFAULT_SERVER_PORT, isBroadSystemOrHomeDir, isValidSlug, lockFilePath, projectIdFor, resolveProjectLocation, within } from '@miyoo/server/project-location';
+import { ignoreExpectedError, isExpectedErrorCode } from '@miyoo/schema/errors';
 import { initProject } from '../init-project.mjs';
+import { logMcpStderr } from '../stderr-log.mjs';
 import {
   agentId,
   boardId,
@@ -24,26 +27,37 @@ import {
 export const DEFAULT_DEV_PORT = 47632;
 export { isBroadSystemOrHomeDir };
 
+const MISSING_PATH_CODES = /** @type {const} */ (['ENOENT', 'ENOTDIR']);
+
+/** @param {string} dir */
 async function hasProjectBoundary(dir) {
   const checks = await Promise.all([
-    lstat(path.join(dir, '.git')).then(s => s.isDirectory() || s.isFile()).catch(() => false),
-    lstat(path.join(dir, 'package.json')).then(s => s.isFile()).catch(() => false),
-    lstat(path.join(dir, 'canvas')).then(s => s.isDirectory()).catch(() => false),
+    ignoreExpectedError(() => lstat(path.join(dir, '.git')).then(s => s.isDirectory() || s.isFile()), MISSING_PATH_CODES, false),
+    ignoreExpectedError(() => lstat(path.join(dir, 'package.json')).then(s => s.isFile()), MISSING_PATH_CODES, false),
+    ignoreExpectedError(() => lstat(path.join(dir, 'canvas')).then(s => s.isDirectory()), MISSING_PATH_CODES, false),
   ]);
   return checks.some(Boolean);
 }
 
-/** 仅当目录非宽泛/家目录且自身具备项目边界（.git / package.json / canvas/）时，才允许作为祖先匹配托管子项目。 */
+/**
+ * 仅当目录非宽泛/家目录且自身具备项目边界（.git / package.json / canvas/）时，才允许作为祖先匹配托管子项目。
+ * @param {string} inputDir
+ * @param {string} [homeDir]
+ */
 export async function canMatchManagedSubproject(inputDir, homeDir = os.homedir()) {
   if (await isBroadSystemOrHomeDir(inputDir, homeDir)) return false;
-  const dirReal = await realpath(path.resolve(inputDir)).catch(() => path.resolve(inputDir));
+  const dirReal = await ignoreExpectedError(() => realpath(path.resolve(inputDir)), MISSING_PATH_CODES, path.resolve(inputDir));
   return hasProjectBoundary(dirReal);
 }
 
+/** @param {string} filePath */
 async function readDevLock(filePath) {
   try {
     return JSON.parse(await readFile(filePath, 'utf8'));
-  } catch {
+  } catch (error) {
+    if (!isExpectedErrorCode(error, MISSING_PATH_CODES)) {
+      logMcpStderr('读取开发预览锁文件失败', error);
+    }
     return null;
   }
 }
@@ -54,6 +68,21 @@ async function readDevLock(filePath) {
  * 2) 未传时仅当未隔离 MIYOO_HOME（或已指向 ~/.miyoo-dev）且 ~/.miyoo-dev 开发预览 47632
  *    正在托管当前项目真实路径时，自动发现并连向 47632；
  * 3) 普通未开启开发预览的项目一律保持走默认安装端口 47631，不误连。
+ */
+/**
+ * @param {{
+ *   server?: string | null,
+ *   miyooPort?: string | number,
+ *   miyooHome?: string,
+ *   profile?: string,
+ *   project?: string,
+ *   homeDir?: string,
+ *   devPort?: number,
+ *   installedPort?: number,
+ *   fetchStatus?: any,
+ *   readLockFile?: (filePath: string) => Promise<any>,
+ *   isPidAlive?: (pid: number) => boolean,
+ * }} [options]
  */
 export async function resolveMcpServerTarget({
   server,
@@ -108,12 +137,15 @@ export async function resolveMcpServerTarget({
     const lockAlive = devLock && (!Number.isInteger(devLock.pid) || isPidAlive(devLock.pid));
     if (lockPortOk && lockAlive) {
       const devOrigin = canvasOriginFor(devPort);
-      const status = await fetchStatus(devOrigin).catch(() => null);
+      const status = await fetchStatus(devOrigin).catch((/** @type {unknown} */ err) => { logMcpStderr('探测开发预览服务状态失败', err); return null; });
       if (status?.ok && status.port === devPort) {
-        const location = await resolveProjectLocation(project).catch(() => ({
-          root: path.resolve(project),
-          inputDir: path.resolve(project),
-        }));
+        const location = await resolveProjectLocation(project).catch((/** @type {unknown} */ err) => {
+          logMcpStderr('解析当前项目位置失败，回退绝对路径', err);
+          return {
+            root: path.resolve(project),
+            inputDir: path.resolve(project),
+          };
+        });
         const candidates = [
           ...(status.projectDir ? [{ projectDir: status.projectDir, profileDir: status.profileDir ?? null }] : []),
           ...(Array.isArray(status.projects) ? status.projects : []),
@@ -137,11 +169,12 @@ export async function resolveMcpServerTarget({
         // 仅检查 location.inputDir 而非 worktree 共享的 location.root，避免独立 worktree 误连主仓预览；
         // 且严格要求 inputDir 既不是家目录/系统宽泛目录，也自身具备项目仓库边界（.git / package.json / canvas/），
         // 防止共享进程在 $HOME、/ 等宽泛目录启动时误命中无关子项目的 47632 开发预览。
-        const inputDirReal = await realpath(location.inputDir).catch(() => path.resolve(location.inputDir));
+        const inputDirReal = await ignoreExpectedError(() => realpath(location.inputDir), ['ENOENT', 'ENOTDIR'], path.resolve(location.inputDir));
         if (await canMatchManagedSubproject(inputDirReal, homeDir)) {
+          /** @param {any} item */
           const matchSubdirCandidate = async item => {
             if (!item?.projectDir) return null;
-            const projectReal = await realpath(item.projectDir).catch(() => path.resolve(item.projectDir));
+            const projectReal = await ignoreExpectedError(() => realpath(item.projectDir), ['ENOENT', 'ENOTDIR'], path.resolve(item.projectDir));
             if (!within(inputDirReal, projectReal)) return null;
             return {
               projectReal,
@@ -199,22 +232,25 @@ export async function resolveMcpServerTarget({
   };
 }
 
+/** @param {{ devOnly?: boolean, target?: any }} [options] */
 export function shouldAutoRegisterAgent({ devOnly = false, target } = {}) {
   if (!devOnly) return true;
   return Boolean(target?.reason) && target.reason !== 'default-installed';
 }
 
+/** @param {{ project: string, origin: URL, profile?: string, miyooHomeDir?: string }} params */
 async function getStatus({ project, origin, profile, miyooHomeDir }) {
-  const location = await resolveProjectLocation(project);
+  const location = await /** @type {any} */ (resolveProjectLocation)(project);
   const projectId = projectIdFor(location.root);
   const profileDir = resolveEffectiveProfileDir(location.root, profile, miyooHomeDir);
   const descDir = path.join(location.root, 'canvas');
 
+  /** @param {string} file */
   const readOpt = async file => {
     try { return (await read(file)).data; }
     catch (error) {
-      if (error.code === 'ENOENT') return { missing: true };
-      return { error: error.message };
+      if (isExpectedErrorCode(error, 'ENOENT')) return { missing: true };
+      return { error: error instanceof Error ? error.message : String(error) };
     }
   };
   const [canvasRes, layoutRes, annotationsRes, profileRes, overridesRes, serverStatus] = await Promise.all([
@@ -227,6 +263,7 @@ async function getStatus({ project, origin, profile, miyooHomeDir }) {
   ]);
 
   const diagnostics = [];
+  /** @type {Record<string, any>} */
   const docInput = {};
   for (const [docName, res] of [
     ['canvas', canvasRes], ['layout', layoutRes], ['annotations', annotationsRes],
@@ -429,6 +466,11 @@ export const statusTools = [
 ];
 
 /** Dispatch status, guide, init, presence, and preview MCP tools. */
+/**
+ * @param {string} toolName
+ * @param {Record<string, any>} args
+ * @param {import('../mcp-types.mjs').McpToolContext} ctx
+ */
 export async function handleStatusTool(toolName, args, ctx) {
   if (toolName === 'miyoo_guide') return ctx.loadGuideText();
   if (toolName === 'miyoo_set_presence') return ctx.enqueuePresence(() => ctx.report(args));

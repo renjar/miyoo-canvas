@@ -1,13 +1,25 @@
+// @ts-check
 import { execFile } from 'node:child_process';
 import { mkdir, rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { disposeQuietly, formatErrorMessage } from '@miyoo/schema/errors';
 import { resolveSafeCwd } from '@miyoo/server/runtime-utils';
+import { logPluginError } from './plugin-log.mjs';
 import { formatLegacyPluginMigrationMessage, isLegacyPluginKey, parseOrcaUpdateOutput } from './update-helper.mjs';
 
 const ORCA_FALLBACK = '/Applications/Orca.app/Contents/Resources/bin/orca';
 
+/**
+ * @typedef {{ pluginKey?: string, receiptPath?: string, fromVersion?: string, targetVersion?: string }} UpdateRunnerArgs
+ */
+
+/**
+ * @param {string[]} argv
+ * @returns {UpdateRunnerArgs}
+ */
 function parseArgs(argv) {
+  /** @type {UpdateRunnerArgs} */
   const out = {};
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
@@ -19,6 +31,12 @@ function parseArgs(argv) {
   return out;
 }
 
+/**
+ * @param {string} cmd
+ * @param {string} pluginKey
+ * @param {{ cwd?: string, execFileImpl?: typeof execFile }} [options]
+ * @returns {Promise<{ enoent: boolean, code: number, stdout: string, stderr: string }>}
+ */
 function execOrcaUpdate(cmd, pluginKey, { cwd, execFileImpl = execFile } = {}) {
   const safeCwd = resolveSafeCwd(cwd);
   const execOpts = {
@@ -43,6 +61,11 @@ function execOrcaUpdate(cmd, pluginKey, { cwd, execFileImpl = execFile } = {}) {
   });
 }
 
+/**
+ * @param {string} receiptPath
+ * @param {Record<string, unknown>} payload
+ * @returns {Promise<void>}
+ */
 async function writeReceiptAtomic(receiptPath, payload) {
   const dir = path.dirname(receiptPath);
   await mkdir(dir, { recursive: true });
@@ -51,6 +74,17 @@ async function writeReceiptAtomic(receiptPath, payload) {
   await rename(tmpPath, receiptPath);
 }
 
+/**
+ * @param {{
+ *   pluginKey: string,
+ *   receiptPath?: string,
+ *   fromVersion?: string | null,
+ *   targetVersion?: string | null,
+ *   cwd?: string,
+ *   execFileImpl?: typeof execFile,
+ * }} params
+ * @returns {Promise<Record<string, unknown>>}
+ */
 export async function runDetachedUpdate({ pluginKey, receiptPath, fromVersion = null, targetVersion = null, cwd, execFileImpl = execFile }) {
   let execResult = await execOrcaUpdate('orca', pluginKey, { cwd, execFileImpl });
   if (execResult.enoent) {
@@ -88,19 +122,25 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
   if (!args.pluginKey || !args.receiptPath) {
     process.exitCode = 1;
   } else {
+    const pluginKey = args.pluginKey;
+    const receiptPath = args.receiptPath;
     try {
-      await runDetachedUpdate(args);
+      await runDetachedUpdate({ ...args, pluginKey, receiptPath });
     } catch (error) {
-      await writeReceiptAtomic(args.receiptPath, {
-        ok: false,
-        status: 'failed',
-        code: 'runner_exception',
-        message: error?.message ?? String(error),
-        pluginKey: args.pluginKey,
-        fromVersion: args.fromVersion ?? null,
-        targetVersion: args.targetVersion ?? null,
-        finishedAt: Date.now(),
-      }).catch(() => {});
+      logPluginError('后台更新任务异常', error);
+      await disposeQuietly(
+        () => writeReceiptAtomic(receiptPath, {
+          ok: false,
+          status: 'failed',
+          code: 'runner_exception',
+          message: formatErrorMessage(error),
+          pluginKey,
+          fromVersion: args.fromVersion ?? null,
+          targetVersion: args.targetVersion ?? null,
+          finishedAt: Date.now(),
+        }),
+        (err) => logPluginError('写入更新异常回执失败', err),
+      );
       process.exitCode = 1;
     }
   }

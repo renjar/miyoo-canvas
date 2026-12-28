@@ -1,6 +1,8 @@
+// @ts-check
 import { lstat, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { patch, read, validate, validateDocument, write } from '@miyoo/schema';
+import { ignoreExpectedError } from '@miyoo/schema/errors';
 import { recordLayoutWriteJournal } from '@miyoo/server/layout-guard';
 import { pinUnplacedBoardsInLayout, resolveSafeJournalDir } from './board-plan.mjs';
 import {
@@ -28,24 +30,34 @@ export const removeTool = tool(
   ['id'],
 );
 
+/**
+ * @param {any} file
+ * @param {Record<string, any>} args
+ * @param {string | undefined} profileOpt
+ * @param {string | undefined} miyooHomeDir
+ * @param {((data: any) => void) | null} [onRemoved]
+ */
 export async function removeTarget(file, args, profileOpt, miyooHomeDir, onRemoved = null) {
   const { id, targetType, cascade = false } = args;
   const canvasFile = await file('canvas');
   const layoutFile = await file('layout');
   const { profile } = await readOptionalProfile(file.projectRoot, profileOpt, miyooHomeDir);
   const journalDir = await resolveSafeJournalDir(file.projectRoot, profileOpt, miyooHomeDir);
+  /** @type {Record<string, string>} */
   const typeMap = { board: 'scenes', link: 'links', group: 'groups', page: 'pages' };
   const expectedCollection = targetType ? typeMap[targetType] : null;
+  /** @type {string | undefined} */
   let removedKind;
+  /** @type {Set<string>} */
   let removedNodeIds = new Set();
 
   const writtenCanvas = await retryConflict(async () => {
     const { data: priorCanvas, etag } = await read(canvasFile);
     removedNodeIds = new Set();
-    return patch(canvasFile, async canvas => {
+    return patch(canvasFile, async (/** @type {any} */ canvas) => {
       checkDiagnostics(validateDocument('canvas', canvas));
       const collections = expectedCollection ? [expectedCollection] : ['scenes', 'links', 'pages', 'groups'];
-      removedKind = collections.find(col => (canvas[col] ?? []).some(item => item.id === id));
+      removedKind = collections.find(col => (canvas[col] ?? []).some((/** @type {any} */ item) => item.id === id));
       if (!removedKind) {
         throw new Error('找不到要删除的目标：' + id);
       }
@@ -53,14 +65,14 @@ export async function removeTarget(file, args, profileOpt, miyooHomeDir, onRemov
         throw new Error('删除分组需显式传入 cascade: true 确认，默认拒绝');
       }
       if (removedKind === 'links') {
-        canvas.links = (canvas.links ?? []).filter(item => item.id !== id);
+        canvas.links = (canvas.links ?? []).filter((/** @type {any} */ item) => item.id !== id);
       } else if (removedKind === 'scenes') {
         removedNodeIds.add(id);
-        canvas.scenes = (canvas.scenes ?? []).filter(item => item.id !== id);
-        canvas.links = (canvas.links ?? []).filter(item => item.from !== id && item.to !== id);
+        canvas.scenes = (canvas.scenes ?? []).filter((/** @type {any} */ item) => item.id !== id);
+        canvas.links = (canvas.links ?? []).filter((/** @type {any} */ item) => item.from !== id && item.to !== id);
       } else {
-        const childPages = (canvas.pages ?? []).filter(item => item.parent === id);
-        const childScenes = (canvas.scenes ?? []).filter(item => item.parent === id);
+        const childPages = (canvas.pages ?? []).filter((/** @type {any} */ item) => item.parent === id);
+        const childScenes = (canvas.scenes ?? []).filter((/** @type {any} */ item) => item.parent === id);
         if (removedKind === 'pages' && (childPages.length || childScenes.length) && cascade !== true) {
           throw new Error('该页面下存在子节点，删除需显式传入 cascade: true 确认');
         }
@@ -75,13 +87,13 @@ export async function removeTarget(file, args, profileOpt, miyooHomeDir, onRemov
             }
           }
         }
-        canvas.groups = (canvas.groups ?? []).filter(item => !removedNodeIds.has(item.id));
-        canvas.pages = (canvas.pages ?? []).filter(item => !removedNodeIds.has(item.id));
-        canvas.scenes = (canvas.scenes ?? []).filter(item => !removedNodeIds.has(item.id));
-        canvas.links = (canvas.links ?? []).filter(item => !removedNodeIds.has(item.from) && !removedNodeIds.has(item.to));
+        canvas.groups = (canvas.groups ?? []).filter((/** @type {any} */ item) => !removedNodeIds.has(item.id));
+        canvas.pages = (canvas.pages ?? []).filter((/** @type {any} */ item) => !removedNodeIds.has(item.id));
+        canvas.scenes = (canvas.scenes ?? []).filter((/** @type {any} */ item) => !removedNodeIds.has(item.id));
+        canvas.links = (canvas.links ?? []).filter((/** @type {any} */ item) => !removedNodeIds.has(item.from) && !removedNodeIds.has(item.to));
       }
       checkDiagnostics(await validate({ canvas }, { descDir: path.dirname(canvasFile), realpath }));
-      await pinUnplacedBoardsInLayout({
+      await /** @type {any} */ (pinUnplacedBoardsInLayout)({
         canvas: priorCanvas,
         layoutFile,
         profile,
@@ -93,7 +105,7 @@ export async function removeTarget(file, args, profileOpt, miyooHomeDir, onRemov
 
   if (removedNodeIds.size) {
     await retryConflict(async () => {
-      const entry = await lstat(layoutFile).catch(() => null);
+      const entry = await ignoreExpectedError(() => lstat(layoutFile), ['ENOENT', 'ENOTDIR'], null);
       if (!entry) return;
       const { data, etag } = await read(layoutFile);
       let changed = false;

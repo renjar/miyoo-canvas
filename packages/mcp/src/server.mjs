@@ -1,13 +1,16 @@
 #!/usr/bin/env node
+// @ts-check
 import { realpath, stat } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { parseArgs } from 'node:util';
+import { disposeQuietly, formatErrorMessage, ignoreExpectedError } from '@miyoo/schema/errors';
 import { localRequest } from '@miyoo/server/control';
 import { sanitizeDisplayName } from '@miyoo/server/presence';
 import { RUNTIME_VERSION } from '@miyoo/server/version';
 import { isMainEntry } from '@miyoo/server/runtime-utils';
+import { logMcpStderr } from './stderr-log.mjs';
 import {
   checkArguments,
   MAX_STDIN_LINE_BYTES,
@@ -57,6 +60,23 @@ export {
 };
 
 /** Assemble all MCP tool handlers bound to a project workspace and server origin. */
+/**
+ * @param {{
+ *   project: string,
+ *   server: string,
+ *   profile?: string,
+ *   miyooHomeDir?: string,
+ *   agentId?: string,
+ *   sessionId?: string,
+ *   serverScript?: string,
+ *   canvasDist?: string,
+ *   getClientDisplayName?: (() => string | null) | null,
+ *   getClientType?: (() => string | null) | null,
+ *   getLeaseToken?: (() => string | null) | null,
+ *   ensureRegistered?: ((force?: boolean) => Promise<boolean>) | null,
+ *   queueState?: Record<string, any> | null,
+ * }} options
+ */
 export function createCanvasTools({
   project,
   server,
@@ -79,22 +99,30 @@ export function createCanvasTools({
   const trustedCaller = resolveTrustedCaller({ agentId: trustedAgentId, sessionId: trustedSessionId });
   const registeredAgentId = resolveRegisteredAgentId(trustedCaller);
   const origin = validateServerOrigin(server);
+  /** @param {() => Promise<any>} task */
   function enqueuePresence(task) {
     const next = queues.pendingPresence.then(task, task);
-    queues.pendingPresence = next.catch(() => {});
+    queues.pendingPresence = Promise.resolve(disposeQuietly(next));
     return next;
   }
+  /** @template T
+   * @param {() => Promise<T>} task
+   * @returns {Promise<T>} */
   function runSerializedWrite(task) {
     const writing = queues.pendingWrite.then(task);
-    queues.pendingWrite = writing.catch(() => {});
+    queues.pendingWrite = Promise.resolve(disposeQuietly(writing));
     return writing;
   }
   function waitForPendingWrite() {
     return queues.pendingWrite;
   }
+  /** @param {any} agent
+   * @param {boolean} [remove]
+   * @param {boolean} [retried]
+   * @returns {Promise<any>} */
   async function report(agent, remove = false, retried = false) {
     if (registeredAgentId && !getLeaseToken?.() && ensureRegistered) {
-      await ensureRegistered().catch(() => false);
+      await ensureRegistered().catch((/** @type {unknown} */ err) => { logMcpStderr('report 前置注册续期失败', err); return false; });
     }
     const effectiveAgentId = registeredAgentId ?? agent.agentId;
     const leaseToken = getLeaseToken?.() ?? null;
@@ -119,7 +147,7 @@ export function createCanvasTools({
       signal: AbortSignal.timeout(2000),
     });
     if (response.status === 403 && !retried && registeredAgentId && ensureRegistered) {
-      if (await ensureRegistered(true).catch(() => false)) {
+      if (await ensureRegistered(true).catch((/** @type {unknown} */ err) => { logMcpStderr('report 强制重注册失败', err); return false; })) {
         return report(agent, remove, true);
       }
     }
@@ -127,13 +155,17 @@ export function createCanvasTools({
     if (!response.ok) throw new Error(result.message ?? '光标服务返回 HTTP ' + response.status);
     return result;
   }
+  /** @param {string} pathname
+   * @param {Record<string, any>} [options]
+   * @param {boolean} [retried]
+   * @returns {Promise<any>} */
   async function requestPreviews(pathname, options = {}, retried = false) {
-    if (registeredAgentId && !getLeaseToken?.() && ensureRegistered) await ensureRegistered().catch(() => false);
+    if (registeredAgentId && !getLeaseToken?.() && ensureRegistered) await ensureRegistered().catch((/** @type {unknown} */ err) => { logMcpStderr('requestPreviews 前置注册续期失败', err); return false; });
     const headers = await resolvePreviewAuthHeaders({ origin, miyooHomeDir, leaseToken: getLeaseToken?.() ?? null, baseHeaders: options?.headers });
     const slug = await resolveBoundSlug({ project, origin, profile, miyooHomeDir });
-    const res = await localRequest(origin.href, '/' + encodeURIComponent(slug) + pathname, headers ? { ...options, headers } : options);
+    const res = await /** @type {any} */ (localRequest)(origin.href, '/' + encodeURIComponent(slug) + pathname, headers ? { ...options, headers } : options);
     if (!res) throw new Error('画布服务未运行或无法连接：' + origin.origin);
-    if (res.status === 403 && !retried && registeredAgentId && ensureRegistered && await ensureRegistered(true).catch(() => false)) return requestPreviews(pathname, options, true);
+    if (res.status === 403 && !retried && registeredAgentId && ensureRegistered && await ensureRegistered(true).catch((/** @type {unknown} */ err) => { logMcpStderr('requestPreviews 强制重注册失败', err); return false; })) return requestPreviews(pathname, options, true);
     if (res.status < 200 || res.status >= 300) throw new Error(res.json?.message ?? '预览服务返回 HTTP ' + res.status);
     return res.json ?? {};
   }
@@ -162,6 +194,8 @@ export function createCanvasTools({
     noAutoRelayBoards: queues.noAutoRelayBoards,
   };
 
+  /** @param {string} toolName
+   * @param {Record<string, any>} [args] */
   return async function call(toolName, args = {}) {
     const entry = toolRegistry.get(toolName);
     if (!entry) throw new Error('未知工具：' + toolName);
@@ -177,6 +211,35 @@ const DEFAULT_ROOTS_TIMEOUT_MS = 1500;
 const DEFAULT_TARGET_CACHE_TTL_MS = 1500;
 
 /** Start the stdio JSON-RPC MCP server loop and agent heartbeat lifecycle. */
+/**
+ * @param {{
+ *   input: any,
+ *   output: any,
+ *   project?: string | null,
+ *   explicitProject?: string | null,
+ *   fallbackProject?: string | null,
+ *   server?: string | null,
+ *   explicitServer?: string | null,
+ *   miyooPort?: string | number,
+ *   miyooHome?: string,
+ *   profile?: string,
+ *   miyooHomeDir?: string,
+ *   agentId?: string,
+ *   sessionId?: string,
+ *   serverScript?: string,
+ *   canvasDist?: string,
+ *   maxLineBytes?: number,
+ *   heartbeatMs?: number,
+ *   agentTtlMs?: number,
+ *   autoRegister?: boolean,
+ *   devOnly?: boolean,
+ *   homeDir?: string,
+ *   dynamicTarget?: boolean,
+ *   targetResolverOptions?: Record<string, any> | null,
+ *   rootsRequestTimeoutMs?: number,
+ *   targetCacheTtlMs?: number,
+ * }} options
+ */
 export function serve({
   input,
   output,
@@ -224,13 +287,17 @@ export function serve({
   }
 
   const trustedCaller = resolveTrustedCaller({ agentId: trustedAgentId, sessionId: trustedSessionId });
+  /** @type {string | null} */
   let clientType = null;
+  /** @type {ReturnType<typeof setInterval> | null} */
   let heartbeatTimer = null;
   let closed = false;
   let clientSupportsRoots = false;
   let rootsLoaded = false;
+  /** @type {string[]} */
   let sessionRoots = [];
   let rootsGeneration = 0;
+  /** @type {Promise<string[]> | null} */
   let pendingRootsRefresh = null;
   const runners = new Map();
   const queuesByTarget = new Map();
@@ -257,6 +324,7 @@ export function serve({
     isHeartbeatActive: () => Boolean(heartbeatTimer),
   });
 
+  /** @param {any} resolved */
   function getOrCreateToolRunner(resolved) {
     const targetKey = targetKeyOf(resolved);
     const runnerKey = JSON.stringify([resolved.project, targetKey]);
@@ -288,6 +356,8 @@ export function serve({
     return runner;
   }
 
+  /** @param {string | null} callProject
+   * @param {{ allowRootsFetch?: boolean }} [options] */
   async function resolveActiveProject(callProject, { allowRootsFetch = true } = {}) {
     if (callProject) return { project: callProject, source: 'arg' };
     if (clientSupportsRoots) {
@@ -308,9 +378,9 @@ export function serve({
 
   async function syncActiveProjectRegistration({ allowRootsFetch = false } = {}) {
     if (!trustedCaller || !heartbeatTimer || closed) return false;
-    const active = await resolveActiveProject(null, { allowRootsFetch }).catch(() => null);
+    const active = await resolveActiveProject(null, { allowRootsFetch }).catch((/** @type {unknown} */ err) => { logMcpStderr('解析当前激活项目失败', err); return null; });
     if (!active?.project) return false;
-    const resolved = await resolveTargetForProject(active.project).catch(() => null);
+    const resolved = await resolveTargetForProject(active.project).catch((/** @type {unknown} */ err) => { logMcpStderr('解析当前项目目标服务失败', err); return null; });
     return resolved ? regManager.registerResolved(resolved) : false;
   }
 
@@ -319,6 +389,7 @@ export function serve({
     if (!force && rootsLoaded && !pendingRootsRefresh) return sessionRoots;
     if (pendingRootsRefresh && !force) return pendingRootsRefresh;
     const gen = ++rootsGeneration;
+    /** @type {Promise<string[]>} */
     const task = (async () => {
       try {
         const result = await transport.sendServerRequest('roots/list');
@@ -329,9 +400,9 @@ export function serve({
         for (const item of rawRoots) {
           const dir = parseFileUriToDir(item?.uri);
           if (!dir) continue;
-          const dirStat = await stat(dir).catch(() => null);
+          const dirStat = await ignoreExpectedError(() => stat(dir), ['ENOENT', 'ENOTDIR'], null);
           if (!dirStat?.isDirectory()) continue;
-          const dirReal = await realpath(dir).catch(() => dir);
+          const dirReal = await ignoreExpectedError(() => realpath(dir), ['ENOENT', 'ENOTDIR'], dir);
           if (seen.has(dirReal)) continue;
           seen.add(dirReal);
           parsed.push(dirReal);
@@ -340,21 +411,25 @@ export function serve({
         rootsLoaded = true;
         void syncActiveProjectRegistration({ allowRootsFetch: false });
         return sessionRoots;
-      } catch {
+      } catch (error) {
+        logMcpStderr('刷新 MCP roots 失败', error);
         if (gen === rootsGeneration) rootsLoaded = true;
         return sessionRoots;
       } finally {
-        if (pendingRootsRefresh === task) pendingRootsRefresh = null;
+        if (pendingRootsRefresh && gen === rootsGeneration) pendingRootsRefresh = null;
       }
     })();
     pendingRootsRefresh = task;
     return task;
   }
 
+  /** @param {string} toolName
+   * @param {any} rawArgs */
   async function dispatchToolCall(toolName, rawArgs) {
-    if (!toolRegistry.has(toolName)) throw new Error('未知工具：' + toolName);
+    const entry = toolRegistry.get(toolName);
+    if (!entry) throw new Error('未知工具：' + toolName);
     if (PROJECTLESS_TOOLS.has(toolName)) {
-      checkArguments(toolRegistry.get(toolName).spec.inputSchema, rawArgs);
+      checkArguments(entry.spec.inputSchema, rawArgs);
       return loadGuideText();
     }
     const { callProject, forwardedArgs } = await extractCallProject(toolName, rawArgs, {
@@ -364,7 +439,9 @@ export function serve({
     const active = await resolveActiveProject(callProject);
     if (!active.project) {
       if (toolName === 'miyoo_status') {
-        checkArguments(toolRegistry.get(toolName).spec.inputSchema, forwardedArgs);
+        const statusEntry = toolRegistry.get(toolName);
+        if (!statusEntry) throw new Error('未知工具：' + toolName);
+        checkArguments(statusEntry.spec.inputSchema, forwardedArgs);
         return {
           ok: false, needsProject: true, code: 'PROJECT_NOT_SPECIFIED',
           message: buildMissingProjectMessage(active), cwd: active.fallbackDir ?? null,
@@ -456,7 +533,8 @@ export function serve({
             const text = typeof result === 'string' ? result : JSON.stringify(result);
             return transport.send({ id, result: { content: [{ type: 'text', text }] } });
           } catch (failure) {
-            if (failure?.code === 'BATCH_PAYLOAD_CHANGED') {
+            const errObj = /** @type {any} */ (failure);
+            if (errObj?.code === 'BATCH_PAYLOAD_CHANGED') {
               return transport.send({
                 id,
                 result: {
@@ -464,14 +542,14 @@ export function serve({
                   content: [{
                     type: 'text',
                     text: JSON.stringify({
-                      code: failure.code, message: failure.message,
-                      batchId: failure.batchId ?? null, payloadHash: failure.payloadHash ?? null, items: failure.items ?? [],
+                      code: errObj.code, message: errObj.message,
+                      batchId: errObj.batchId ?? null, payloadHash: errObj.payloadHash ?? null, items: errObj.items ?? [],
                     }),
                   }],
                 },
               });
             }
-            return transport.send({ id, result: { isError: true, content: [{ type: 'text', text: failure.message }] } });
+            return transport.send({ id, result: { isError: true, content: [{ type: 'text', text: formatErrorMessage(failure) }] } });
           }
         case 'prompts/list':
           return transport.send({ id, result: { prompts } });
@@ -480,7 +558,7 @@ export function serve({
           try {
             return transport.send({ id, result: renderPrompt(params.name, object(params.arguments) ? params.arguments : {}) });
           } catch (failure) {
-            return transport.error(id, failure.rpcCode ?? -32602, failure.message);
+            return transport.error(id, /** @type {any} */ (failure)?.rpcCode ?? -32602, formatErrorMessage(failure));
           }
         default:
           return transport.error(id, -32601, 'Method not found');
@@ -524,18 +602,19 @@ if (isMainEntry(import.meta.url)) {
       dynamicTarget: true,
     });
     let exiting = false;
+    /** @param {NodeJS.Signals} signal */
     const shutdownOnSignal = signal => {
       if (exiting) return;
       exiting = true;
       void Promise.race([
-        Promise.resolve(instance.close()).catch(() => {}),
+        Promise.resolve(disposeQuietly(() => instance.close(), (err) => logMcpStderr('关闭 MCP 服务失败', err))),
         delay(400),
       ]).finally(() => process.exit(signal === 'SIGINT' ? 130 : 143));
     };
     process.once('SIGINT', () => shutdownOnSignal('SIGINT'));
     process.once('SIGTERM', () => shutdownOnSignal('SIGTERM'));
   })().catch(error => {
-    console.error(error.message);
+    logMcpStderr('MCP 服务启动失败', formatErrorMessage(error));
     process.exitCode = 1;
   });
 }

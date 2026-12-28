@@ -1,5 +1,7 @@
+// @ts-check
 import path from 'node:path';
 import { resolveProjectLocation } from '@miyoo/server/project-location';
+import { logMcpStderr } from '../stderr-log.mjs';
 import {
   autoPrepareSurface,
   cleanupSurfaceResources,
@@ -26,25 +28,31 @@ export const surfaceDoctorTools = [
   ),
 ];
 
+/**
+ * @param {string} toolName
+ * @param {Record<string, any>} args
+ * @param {import('../mcp-types.mjs').McpToolContext} ctx
+ */
 export async function handleSurfaceDoctorTool(toolName, args, ctx) {
   if (toolName !== 'miyoo_doctor') throw new Error('未知工具：' + toolName);
 
   if (args.action === 'diagnose') {
     let projectRoot = null;
+    /** @type {string | null} */
     let effectiveCodeRoot = null;
     if (ctx.project) {
-      const location = await resolveProjectLocation(ctx.project).catch(() => null);
+      const location = await /** @type {any} */ (resolveProjectLocation)(ctx.project).catch((/** @type {unknown} */ err) => { logMcpStderr('环境体检解析项目路径失败', err); return null; });
       projectRoot = location?.root ?? null;
       if (projectRoot) {
         const { profileDir, profile } = await readOptionalProfile(projectRoot, ctx.profile, ctx.miyooHomeDir);
         const hasExplicitCodeRoot = Boolean(profileDir && typeof profile?.codeRoot === 'string' && profile.codeRoot.trim());
-        effectiveCodeRoot = hasExplicitCodeRoot ? path.resolve(profileDir, profile.codeRoot) : projectRoot;
+        effectiveCodeRoot = hasExplicitCodeRoot && profileDir && profile ? path.resolve(profileDir, profile.codeRoot) : projectRoot;
       }
     }
     const detected = effectiveCodeRoot
-      ? await detectProjectSurfaces(effectiveCodeRoot).catch(() => ({ surfaces: [], evidence: {} }))
-      : { surfaces: [], evidence: {} };
-    const report = await diagnoseSurfaceEnvironment({
+      ? await detectProjectSurfaces(effectiveCodeRoot).catch((/** @type {unknown} */ err) => { logMcpStderr('环境体检扫描端型失败', err); return { surfaces: /** @type {string[]} */ ([]), evidence: {} }; })
+      : { surfaces: /** @type {string[]} */ ([]), evidence: {} };
+    const report = await /** @type {any} */ (diagnoseSurfaceEnvironment)({
       projectDir: effectiveCodeRoot,
       detectedSurfaces: detected.surfaces,
       miniappDir: args.miniappDir,
@@ -60,7 +68,7 @@ export async function handleSurfaceDoctorTool(toolName, args, ctx) {
     if (args.surface !== 'ios' && args.surface !== 'android') {
       throw new Error('auto_prepare 需要指定 surface 为 "ios" 或 "android"');
     }
-    return autoPrepareSurface({
+    return /** @type {any} */ (autoPrepareSurface)({
       surface: args.surface,
       deviceId: args.deviceId,
     });
@@ -70,7 +78,7 @@ export async function handleSurfaceDoctorTool(toolName, args, ctx) {
     if (!args.toolId) {
       throw new Error('install_tool 需要指定 toolId（ios_idb / android_platform_tools / cocoapods）');
     }
-    return installHostToolWithConsent({
+    return /** @type {any} */ (installHostToolWithConsent)({
       toolId: args.toolId,
       confirm: args.confirm === true,
       planHash: args.planHash ?? '',
@@ -78,7 +86,7 @@ export async function handleSurfaceDoctorTool(toolName, args, ctx) {
   }
 
   if (args.action === 'cleanup_resources') {
-    return cleanupSurfaceResources({
+    return /** @type {any} */ (cleanupSurfaceResources)({
       surface: args.surface || 'all',
       deviceId: args.deviceId,
     });
