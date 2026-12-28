@@ -1,0 +1,31 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "plugins": ["react", "unicorn", "import"],
+  "categories": {
+    "correctness": "off"
+  },
+  "ignorePatterns": [
+    "dist/**",
+    "packages/*/dist/**",
+    "node_modules/**",
+    ".artifacts/**",
+    "apps/site/**"
+  ],
+  "rules": {
+    "no-const-assign": "error",
+    "no-dupe-keys": "error",
+    "no-dupe-class-members": "error",
+    "no-unreachable": "error",
+    "no-debugger": "error",
+    "valid-typeof": "error",
+    "no-self-assign": "error",
+    "react/rules-of-hooks": "error",
+    "no-empty": "warn",
+    "no-unused-vars": ["warn", {
+      "varsIgnorePattern": "^(?:React|_)",
+      "argsIgnorePattern": "^_",
+      "caughtErrorsIgnorePattern": "^_"
+    }],
+    "react/exhaustive-deps": "warn"
+  }
+}

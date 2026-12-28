@@ -1,0 +1,538 @@
+{
+  "version": 1,
+  "description": "Oxlint AST 与静默吞错单向棘轮基线：只降不增，新文件上限为 0",
+  "totals": {
+    "silent-promise-catch": 475,
+    "no-unused-vars": 65,
+    "react/exhaustive-deps": 45,
+    "no-empty": 27
+  },
+  "files": {
+    "packages/canvas/src/agents/agent-catalog-adapter.mjs": {
+      "silent-promise-catch": 5
+    },
+    "packages/canvas/src/agents/agent-cursors.jsx": {
+      "no-unused-vars": 1,
+      "silent-promise-catch": 1
+    },
+    "packages/canvas/src/agents/agent-picker-popover.jsx": {
+      "react/exhaustive-deps": 1,
+      "silent-promise-catch": 1
+    },
+    "packages/canvas/src/agents/agent-session-manager.jsx": {
+      "silent-promise-catch": 4
+    },
+    "packages/canvas/src/agents/agent-status-pill.jsx": {
+      "silent-promise-catch": 1
+    },
+    "packages/canvas/src/agents/companion-session-card.jsx": {
+      "no-unused-vars": 7
+    },
+    "packages/canvas/src/agents/companion-stream-store.mjs": {
+      "silent-promise-catch": 3
+    },
+    "packages/canvas/src/board/board-bridge-connect.mjs": {
+      "silent-promise-catch": 2
+    },
+    "packages/canvas/src/board/board-bridge-hooks.mjs": {
+      "silent-promise-catch": 1
+    },
+    "packages/canvas/src/board/board-bridge.jsx": {
+      "react/exhaustive-deps": 1,
+      "silent-promise-catch": 3
+    },
+    "packages/canvas/src/board/board-context.jsx": {
+      "no-unused-vars": 2,
+      "silent-promise-catch": 7
+    },
+    "packages/canvas/src/board/board-live-content.jsx": {
+      "react/exhaustive-deps": 2,
+      "silent-promise-catch": 2
+    },
+    "packages/canvas/src/board/board-open-url.mjs": {
+      "no-empty": 1
+    },
+    "packages/canvas/src/board/curtain-reveal.jsx": {
+      "react/exhaustive-deps": 1
+    },
+    "packages/canvas/src/board/device-frame.jsx": {
+      "no-unused-vars": 1
+    },
+    "packages/canvas/src/board/direct-board-connect.mjs": {
+      "silent-promise-catch": 1
+    },
+    "packages/canvas/src/board/native-live-container.jsx": {
+      "silent-promise-catch": 4
+    },
+    "packages/canvas/src/board/route-recovery.mjs": {
+      "silent-promise-catch": 1
+    },
+    "packages/canvas/src/board/snapshot-controller.mjs": {
+      "silent-promise-catch": 7
+    },
+    "packages/canvas/src/canvas/canvas-data.jsx": {
+      "silent-promise-catch": 2
+    },
+    "packages/canvas/src/canvas/canvas-guides.jsx": {
+      "react/exhaustive-deps": 2
+    },
+    "packages/canvas/src/canvas/canvas-toolbar.jsx": {
+      "no-unused-vars": 1
+    },
+    "packages/canvas/src/canvas/canvas.jsx": {
+      "no-unused-vars": 5,
+      "react/exhaustive-deps": 3,
+      "silent-promise-catch": 1
+    },
+    "packages/canvas/src/canvas/dual-write.mjs": {
+      "silent-promise-catch": 2
+    },
+    "packages/canvas/src/canvas/free-element-dom.mjs": {
+      "react/exhaustive-deps": 1,
+      "silent-promise-catch": 1
+    },
+    "packages/canvas/src/canvas/layout-save-queue.mjs": {
+      "silent-promise-catch": 1
+    },
+    "packages/canvas/src/canvas/section-history.mjs": {
+      "no-unused-vars": 1
+    },
+    "packages/canvas/src/canvas/use-canvas-runtime.jsx": {
+      "no-unused-vars": 1
+    },
+    "packages/canvas/src/canvas/use-canvas-viewport-input.jsx": {
+      "react/exhaustive-deps": 1,
+      "silent-promise-catch": 1
+    },
+    "packages/canvas/src/canvas/use-free-elements.jsx": {
+      "no-unused-vars": 1
+    },
+    "packages/canvas/src/flow/flow-adapter.jsx": {
+      "no-unused-vars": 1
+    },
+    "packages/canvas/src/flow/link-anchors.jsx": {
+      "react/exhaustive-deps": 1
+    },
+    "packages/canvas/src/flow/use-flow-links.jsx": {
+      "silent-promise-catch": 1
+    },
+    "packages/canvas/src/history/history-engine.mjs": {
+      "silent-promise-catch": 1
+    },
+    "packages/canvas/src/history/use-canvas-history.jsx": {
+      "silent-promise-catch": 2
+    },
+    "packages/canvas/src/inspector/canvas-inspector-controls.jsx": {
+      "react/exhaustive-deps": 2
+    },
+    "packages/canvas/src/inspector/change-sheet-projection.mjs": {
+      "no-unused-vars": 1
+    },
+    "packages/canvas/src/inspector/draft-playback.mjs": {
+      "silent-promise-catch": 2
+    },
+    "packages/canvas/src/inspector/style-draft-helpers.mjs": {
+      "silent-promise-catch": 2
+    },
+    "packages/canvas/src/inspector/style-drafts.jsx": {
+      "react/exhaustive-deps": 10,
+      "silent-promise-catch": 5
+    },
+    "packages/canvas/src/inspector/unified-change-sheet.jsx": {
+      "no-unused-vars": 1
+    },
+    "packages/canvas/src/inspector/use-change-sheet-actions.mjs": {
+      "silent-promise-catch": 8
+    },
+    "packages/canvas/src/inspector/use-change-sheet.jsx": {
+      "silent-promise-catch": 2
+    },
+    "packages/canvas/src/lib/request-json.mjs": {
+      "no-unused-vars": 1,
+      "silent-promise-catch": 2
+    },
+    "packages/canvas/src/requirement-board/register-requirement-board.jsx": {
+      "no-unused-vars": 1
+    },
+    "packages/canvas/src/requirement-board/requirement-board-metrics.jsx": {
+      "react/exhaustive-deps": 1
+    },
+    "packages/canvas/src/requirement-board/use-requirement-board-workspace.jsx": {
+      "react/exhaustive-deps": 1
+    },
+    "packages/canvas/src/review/canvas-review.jsx": {
+      "react/exhaustive-deps": 4,
+      "silent-promise-catch": 1
+    },
+    "packages/canvas/src/review/comment-components.jsx": {
+      "no-unused-vars": 5
+    },
+    "packages/canvas/src/review/inline-review.jsx": {
+      "no-unused-vars": 1,
+      "react/exhaustive-deps": 3
+    },
+    "packages/canvas/src/review/use-voice-comment.jsx": {
+      "react/exhaustive-deps": 2,
+      "silent-promise-catch": 1
+    },
+    "packages/canvas/src/review/use-voice-inline-session.jsx": {
+      "silent-promise-catch": 1
+    },
+    "packages/canvas/src/review/voice-audio.mjs": {
+      "silent-promise-catch": 2
+    },
+    "packages/canvas/src/review/voice-browser-stt-worker.mjs": {
+      "silent-promise-catch": 1
+    },
+    "packages/canvas/src/review/voice-browser-stt.mjs": {
+      "silent-promise-catch": 1
+    },
+    "packages/canvas/src/review/voice-companion-model.mjs": {
+      "silent-promise-catch": 1
+    },
+    "packages/canvas/src/review/voice-local-stream-client.mjs": {
+      "silent-promise-catch": 4
+    },
+    "packages/canvas/src/ui/controls.jsx": {
+      "no-unused-vars": 2
+    },
+    "packages/canvas/src/ui/icons.jsx": {
+      "silent-promise-catch": 1
+    },
+    "packages/canvas/src/ui/motion/index.jsx": {
+      "react/exhaustive-deps": 1
+    },
+    "packages/canvas/src/workspace.jsx": {
+      "no-unused-vars": 4,
+      "react/exhaustive-deps": 4,
+      "silent-promise-catch": 2
+    },
+    "packages/canvas/src/workspace/global-settings-menu.jsx": {
+      "react/exhaustive-deps": 2,
+      "silent-promise-catch": 2
+    },
+    "packages/canvas/src/workspace/global-settings-runtime.mjs": {
+      "silent-promise-catch": 5
+    },
+    "packages/canvas/src/workspace/project-list.jsx": {
+      "silent-promise-catch": 1
+    },
+    "packages/canvas/src/workspace/scene-icon-picker.jsx": {
+      "silent-promise-catch": 2
+    },
+    "packages/canvas/src/workspace/scene-nav.jsx": {
+      "react/exhaustive-deps": 1
+    },
+    "packages/canvas/src/workspace/service-login-modal.jsx": {
+      "silent-promise-catch": 2
+    },
+    "packages/canvas/src/workspace/status-bar.jsx": {
+      "silent-promise-catch": 2
+    },
+    "packages/canvas/src/workspace/use-agent-selection.jsx": {
+      "silent-promise-catch": 3
+    },
+    "packages/canvas/src/workspace/use-board-refresh.jsx": {
+      "silent-promise-catch": 3
+    },
+    "packages/canvas/src/workspace/use-scene-navigation.jsx": {
+      "react/exhaustive-deps": 1
+    },
+    "packages/canvas/src/workspace/use-selection-mode.jsx": {
+      "no-unused-vars": 3,
+      "silent-promise-catch": 1
+    },
+    "packages/canvas/src/workspace/workspace-change-sheet.jsx": {
+      "silent-promise-catch": 1
+    },
+    "packages/canvas/src/workspace/workspace-inspector.jsx": {
+      "no-unused-vars": 9
+    },
+    "packages/mcp/src/fastpath-client.mjs": {
+      "silent-promise-catch": 2
+    },
+    "packages/mcp/src/init-project.mjs": {
+      "no-unused-vars": 1,
+      "silent-promise-catch": 7
+    },
+    "packages/mcp/src/project-routing.mjs": {
+      "silent-promise-catch": 8
+    },
+    "packages/mcp/src/server.mjs": {
+      "silent-promise-catch": 10
+    },
+    "packages/mcp/src/tools/batch.mjs": {
+      "silent-promise-catch": 1
+    },
+    "packages/mcp/src/tools/board-plan.mjs": {
+      "silent-promise-catch": 3
+    },
+    "packages/mcp/src/tools/boards.mjs": {
+      "silent-promise-catch": 2
+    },
+    "packages/mcp/src/tools/changes.mjs": {
+      "silent-promise-catch": 3
+    },
+    "packages/mcp/src/tools/common.mjs": {
+      "no-unused-vars": 1
+    },
+    "packages/mcp/src/tools/feedback.mjs": {
+      "silent-promise-catch": 2
+    },
+    "packages/mcp/src/tools/links.mjs": {
+      "silent-promise-catch": 1
+    },
+    "packages/mcp/src/tools/remove-target.mjs": {
+      "silent-promise-catch": 1
+    },
+    "packages/mcp/src/tools/scenarios.mjs": {
+      "no-unused-vars": 1,
+      "silent-promise-catch": 2
+    },
+    "packages/mcp/src/tools/services.mjs": {
+      "silent-promise-catch": 2
+    },
+    "packages/mcp/src/tools/status.mjs": {
+      "silent-promise-catch": 4
+    },
+    "packages/mcp/src/tools/surface-capture-tool.mjs": {
+      "silent-promise-catch": 4
+    },
+    "packages/mcp/src/tools/surface-doctor-tool.mjs": {
+      "silent-promise-catch": 1
+    },
+    "packages/plugin/src/main.mjs": {
+      "silent-promise-catch": 6
+    },
+    "packages/plugin/src/runtime-dropper.mjs": {
+      "silent-promise-catch": 15
+    },
+    "packages/plugin/src/server-controller.mjs": {
+      "silent-promise-catch": 5
+    },
+    "packages/plugin/src/update-runner.mjs": {
+      "silent-promise-catch": 1
+    },
+    "packages/schema/src/layout/avoidance.mjs": {
+      "no-unused-vars": 1
+    },
+    "packages/schema/src/layout/tidy.mjs": {
+      "no-unused-vars": 1
+    },
+    "packages/schema/src/schema-backup.mjs": {
+      "silent-promise-catch": 1
+    },
+    "packages/schema/src/snapshot-css.mjs": {
+      "silent-promise-catch": 1
+    },
+    "packages/server/src/agent-capabilities.mjs": {
+      "silent-promise-catch": 5
+    },
+    "packages/server/src/agent-launch-api.mjs": {
+      "silent-promise-catch": 3
+    },
+    "packages/server/src/agent-sessions-api.mjs": {
+      "no-empty": 1,
+      "no-unused-vars": 1,
+      "silent-promise-catch": 4
+    },
+    "packages/server/src/agent-sessions.mjs": {
+      "no-unused-vars": 2
+    },
+    "packages/server/src/agents-bots-api.mjs": {
+      "silent-promise-catch": 3
+    },
+    "packages/server/src/agents.mjs": {
+      "no-unused-vars": 1,
+      "silent-promise-catch": 3
+    },
+    "packages/server/src/assets.mjs": {
+      "silent-promise-catch": 1
+    },
+    "packages/server/src/board-snapshots.mjs": {
+      "silent-promise-catch": 2
+    },
+    "packages/server/src/bot-checkpoint.mjs": {
+      "silent-promise-catch": 5
+    },
+    "packages/server/src/bot-lifecycle.mjs": {
+      "silent-promise-catch": 9
+    },
+    "packages/server/src/bridge/anchors.js": {
+      "no-empty": 3,
+      "no-unused-vars": 1
+    },
+    "packages/server/src/bridge/login-monitor.js": {
+      "silent-promise-catch": 2
+    },
+    "packages/server/src/bridge/measure.js": {
+      "no-empty": 2
+    },
+    "packages/server/src/bridge/messaging.js": {
+      "no-unused-vars": 1
+    },
+    "packages/server/src/bridge/snapshot-assets.js": {
+      "silent-promise-catch": 2
+    },
+    "packages/server/src/bridge/snapshot.js": {
+      "silent-promise-catch": 4
+    },
+    "packages/server/src/bridge/styles.js": {
+      "no-empty": 2
+    },
+    "packages/server/src/changes-delivery-retry.mjs": {
+      "silent-promise-catch": 3
+    },
+    "packages/server/src/changes-delivery-settle.mjs": {
+      "silent-promise-catch": 7
+    },
+    "packages/server/src/changes-delivery.mjs": {
+      "silent-promise-catch": 14
+    },
+    "packages/server/src/changes-http.mjs": {
+      "silent-promise-catch": 1
+    },
+    "packages/server/src/changes-mcp.mjs": {
+      "no-empty": 4,
+      "silent-promise-catch": 10
+    },
+    "packages/server/src/changes-prompt.mjs": {
+      "silent-promise-catch": 1
+    },
+    "packages/server/src/changes-recovery.mjs": {
+      "no-empty": 1,
+      "silent-promise-catch": 2
+    },
+    "packages/server/src/changes-store.mjs": {
+      "silent-promise-catch": 1
+    },
+    "packages/server/src/changes.mjs": {
+      "silent-promise-catch": 7
+    },
+    "packages/server/src/control-process.mjs": {
+      "silent-promise-catch": 2
+    },
+    "packages/server/src/control-registry.mjs": {
+      "silent-promise-catch": 16
+    },
+    "packages/server/src/control.mjs": {
+      "silent-promise-catch": 9
+    },
+    "packages/server/src/docs-browser-engine.mjs": {
+      "silent-promise-catch": 7
+    },
+    "packages/server/src/docs-browser-routes.mjs": {
+      "silent-promise-catch": 1
+    },
+    "packages/server/src/edits-annotations.mjs": {
+      "no-unused-vars": 1
+    },
+    "packages/server/src/host-bots.mjs": {
+      "no-unused-vars": 1,
+      "silent-promise-catch": 9
+    },
+    "packages/server/src/layout-guard.mjs": {
+      "silent-promise-catch": 2
+    },
+    "packages/server/src/mcp-fastpath.mjs": {
+      "silent-promise-catch": 4
+    },
+    "packages/server/src/miniapp-runtime.mjs": {
+      "silent-promise-catch": 6
+    },
+    "packages/server/src/mock-engine.mjs": {
+      "silent-promise-catch": 2
+    },
+    "packages/server/src/native-live-session.mjs": {
+      "silent-promise-catch": 12
+    },
+    "packages/server/src/orca-direct-queue.mjs": {
+      "no-empty": 5,
+      "silent-promise-catch": 8
+    },
+    "packages/server/src/orca-direct.mjs": {
+      "no-empty": 4,
+      "no-unused-vars": 1,
+      "silent-promise-catch": 18
+    },
+    "packages/server/src/orca-launch.mjs": {
+      "silent-promise-catch": 5
+    },
+    "packages/server/src/orca-presence-observer.mjs": {
+      "no-empty": 1
+    },
+    "packages/server/src/orca-workspace.mjs": {
+      "silent-promise-catch": 1
+    },
+    "packages/server/src/presence.mjs": {
+      "no-empty": 3
+    },
+    "packages/server/src/project-icon.mjs": {
+      "silent-promise-catch": 1
+    },
+    "packages/server/src/project-location.mjs": {
+      "silent-promise-catch": 4
+    },
+    "packages/server/src/project.mjs": {
+      "silent-promise-catch": 1
+    },
+    "packages/server/src/proxy-html-inject.mjs": {
+      "silent-promise-catch": 1
+    },
+    "packages/server/src/public-admin.mjs": {
+      "silent-promise-catch": 2
+    },
+    "packages/server/src/public-host.mjs": {
+      "silent-promise-catch": 1
+    },
+    "packages/server/src/requirement-board-api.mjs": {
+      "silent-promise-catch": 1
+    },
+    "packages/server/src/review-media.mjs": {
+      "silent-promise-catch": 2
+    },
+    "packages/server/src/runtime-state-engine.mjs": {
+      "silent-promise-catch": 4
+    },
+    "packages/server/src/runtime-utils.mjs": {
+      "silent-promise-catch": 1
+    },
+    "packages/server/src/scenarios-api.mjs": {
+      "no-unused-vars": 1
+    },
+    "packages/server/src/server-events.mjs": {
+      "silent-promise-catch": 2
+    },
+    "packages/server/src/server-project-routes.mjs": {
+      "silent-promise-catch": 4
+    },
+    "packages/server/src/server-registry.mjs": {
+      "silent-promise-catch": 9
+    },
+    "packages/server/src/server-surfaces-routes.mjs": {
+      "no-unused-vars": 1,
+      "silent-promise-catch": 7
+    },
+    "packages/server/src/server.mjs": {
+      "silent-promise-catch": 7
+    },
+    "packages/server/src/surface-capture.mjs": {
+      "silent-promise-catch": 11
+    },
+    "packages/server/src/surface-doctor-plans.mjs": {
+      "silent-promise-catch": 6
+    },
+    "packages/server/src/surface-doctor.mjs": {
+      "silent-promise-catch": 17
+    },
+    "packages/server/src/thread-store.mjs": {
+      "silent-promise-catch": 4
+    },
+    "packages/server/src/voice-browser-stt.mjs": {
+      "silent-promise-catch": 1
+    },
+    "packages/server/src/voice-runtime-manager.mjs": {
+      "silent-promise-catch": 3
+    }
+  }
+}

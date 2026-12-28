@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "tolerance": 0.5,
+  "description": "核心包覆盖率防跌基线（行/分支覆盖率，0.5% 容差，只升不降）",
+  "packages": {
+    "@miyoo/schema": {
+      "lines": 91.07,
+      "branches": 70.79
+    },
+    "@miyoo/server": {
+      "lines": 84.53,
+      "branches": 72.43
+    },
+    "@miyoo/mcp": {
+      "lines": 93.38,
+      "branches": 76.66
+    }
+  }
+}

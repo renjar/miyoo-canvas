@@ -1,0 +1,23 @@
+{
+  "extends": "../../tsconfig.browser.json",
+  "compilerOptions": {
+    "composite": true,
+    "checkJs": false,
+    "jsx": "react-jsx",
+    "rootDir": "src",
+    "outDir": "../../.artifacts/types/canvas",
+    "tsBuildInfoFile": "../../.artifacts/types/canvas/tsconfig.tsbuildinfo"
+  },
+  "include": [
+    "src/**/*.mjs",
+    "src/**/*.js",
+    "src/**/*.jsx",
+    "src/**/*.ts",
+    "src/**/*.tsx",
+    "src/**/*.d.ts",
+    "src/**/*.d.mts"
+  ],
+  "references": [
+    { "path": "../schema" }
+  ]
+}

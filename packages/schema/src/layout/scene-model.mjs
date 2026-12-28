@@ -24,6 +24,12 @@ import {
 
 export const overviewId = OVERVIEW_ID;
 
+/**
+ * @param {any[]} items
+ * @param {number} [ox]
+ * @param {number} [oy]
+ * @param {any[]} [out]
+ */
 function collectLocalBoards(items, ox = 0, oy = 0, out = []) {
   for (const item of items ?? []) {
     const x = ox + (item.x ?? 0);
@@ -37,6 +43,10 @@ function collectLocalBoards(items, ox = 0, oy = 0, out = []) {
   return out;
 }
 
+/**
+ * @param {any} entry
+ * @param {boolean} vertical
+ */
 function spanOf(entry, vertical) {
   if (isSectionGroup(entry)) {
     return {
@@ -48,6 +58,11 @@ function spanOf(entry, vertical) {
   return { isSection: false, offset: 0, size: vertical ? entry.h : entry.w };
 }
 
+/**
+ * @param {any} canvas
+ * @param {any} [layout]
+ * @param {Record<string, any>} [devices]
+ */
 export function createSceneModel(canvas, layout, devices) {
   const children = new Map();
   const boards = new Map();
@@ -58,9 +73,10 @@ export function createSceneModel(canvas, layout, devices) {
   const groupOf = new Map();
   const sectionOf = new Map();
   const positions = layout?.nodes ?? {};
+  /** @param {any} item */
   const titleOf = item => item.title ?? item.id;
 
-  for (const [type, nodes] of [['group', canvas?.groups], ['page', canvas?.pages], ['board', canvas?.scenes]]) {
+  for (const [type, nodes] of /** @type {Array<[string, any[] | undefined]>} */ ([['group', canvas?.groups], ['page', canvas?.pages], ['board', canvas?.scenes]])) {
     for (const item of nodes ?? []) {
       const siblings = children.get(item.parent) ?? [];
       siblings.push({ ...item, type, title: titleOf(item) });
@@ -68,6 +84,15 @@ export function createSceneModel(canvas, layout, devices) {
     }
   }
 
+  /**
+   * @param {any[]} items
+   * @param {string} [kind]
+   * @param {boolean} [root]
+   * @param {boolean} [stack]
+   * @param {any} [containerBox]
+   * @param {any} [inheritedDefaults]
+   * @returns {{ items: any[], w: number, h: number }}
+   */
   function arrange(items, kind = 'flow', root = false, stack = false, containerBox = null, inheritedDefaults = canvas?.defaults) {
     const vertical = root || kind === 'state' || stack;
     const spacing = root || vertical ? 400 : DEFAULT_FLOW_GAP;
@@ -151,6 +176,7 @@ export function createSceneModel(canvas, layout, devices) {
       } else {
         // 缺省位置按数组顺序，仅避开已手工指定的非 Section 节点，不受任何 Section 影响。
         const leadGap = cursorEnd === null ? 0 : spacing;
+        /** @type {number} */
         let desiredOuter = cursorEnd === null ? itemSpan.offset : cursorEnd + leadGap;
         for (const existing of nonSectionPlacedItems) {
           const exSpan = spanOf(existing, vertical);
@@ -188,6 +214,7 @@ export function createSceneModel(canvas, layout, devices) {
       for (const item of unplacedSections) {
         const itemSpan = spanOf(item, vertical);
         const leadGap = sectionCursorEnd === null ? 0 : SECTION_GAP;
+        /** @type {number} */
         let desiredOuter = sectionCursorEnd === null ? itemSpan.offset : sectionCursorEnd + leadGap;
         for (const existing of sectionObstacles) {
           const exSpan = spanOf(existing, vertical);
@@ -214,6 +241,15 @@ export function createSceneModel(canvas, layout, devices) {
     return { items: measured, w, h };
   }
 
+  /**
+   * @param {any[]} items
+   * @param {number} x
+   * @param {number} y
+   * @param {string} group
+   * @param {boolean} [hiddenInOverview]
+   * @param {string | null} [currentSection]
+   * @returns {any[]}
+   */
   function flatten(items, x, y, group, hiddenInOverview = false, currentSection = null) {
     const entries = [];
     for (const item of items) {
@@ -250,8 +286,8 @@ export function createSceneModel(canvas, layout, devices) {
   }
 
   const root = children.get(undefined) ?? [];
-  const other = root.filter(item => item.type !== 'group');
-  const groups = root.filter(item => item.type === 'group');
+  const other = root.filter(/** @param {any} item */ item => item.type !== 'group');
+  const groups = root.filter(/** @param {any} item */ item => item.type === 'group');
   const topLevel = arrange(groups, 'flow', true).items;
   if (other.length) {
     // `:ungrouped` 始终锚定固定世界坐标原点 (0, 0)，消除动态原点与子板/外部分组的循环依赖。
@@ -315,17 +351,20 @@ export function createSceneModel(canvas, layout, devices) {
   }
   const overview = topLevel.flatMap(group => [
     ...(isSectionGroup(group) ? [sections.get(group.id)] : []),
-    ...(group.placed?.collapsed ? [] : graph.get(group.id).filter(item => item.id !== group.id && !item.hiddenInOverview)),
+    ...(group.placed?.collapsed ? [] : graph.get(group.id).filter(/** @param {any} item */ item => item.id !== group.id && !item.hiddenInOverview)),
   ]);
   graph.set(OVERVIEW_ID, overview);
+  /** @type {Record<string, string>} */
   const EXPLICIT_CATEGORY_TITLES = {
     flow: '用户使用场景',
     state: '交互状态展示',
   };
+  /** @type {Record<string, string>} */
   const CATEGORY_TITLE_TO_KIND = {
     用户使用场景: 'flow',
     交互状态展示: 'state',
   };
+  /** @param {any} group */
   const explicitCategoryOf = group => {
     if (typeof group?.category === 'string' && group.category.trim()) {
       const title = group.category.trim();
@@ -337,8 +376,10 @@ export function createSceneModel(canvas, layout, devices) {
     }
     return null;
   };
+  /** @param {any} group */
   const isNavGroup = group => group.id !== UNGROUPED_ID && group.kind !== 'section' && group.nav !== false;
   const navGroups = topLevel.filter(isNavGroup);
+  /** @param {any} group */
   const navItem = group => ({
     id: group.id,
     title: group.title,
@@ -347,12 +388,19 @@ export function createSceneModel(canvas, layout, devices) {
     navIcon: group.navIcon,
   });
 
+  /** @type {any[]} */
   const navigation = [];
   if (navGroups.length) {
     const hasAnyExplicitCategory = navGroups.some(group => typeof group?.category === 'string' && group.category.trim());
+    /** @type {any[]} */
     const orderedBuckets = [];
     const bucketById = new Map();
     const categorizedIds = new Set();
+    /**
+     * @param {string} id
+     * @param {string | null} title
+     * @param {boolean} flat
+     */
     const ensureBucket = (id, title, flat) => {
       if (!bucketById.has(id)) {
         const bucket = { id, title, flat, items: [] };
@@ -388,18 +436,21 @@ export function createSceneModel(canvas, layout, devices) {
 
   return {
     navigation, boards, pages, sections, groups: groupsMap, elements,
+    /** @param {string} id */
     groupOf: id => groupOf.get(id),
+    /** @param {string} id */
     sectionOf: id => sectionOf.get(id),
     initialGroup,
+    /** @param {string} id */
     scene(id) {
       const items = graph.get(id) ?? [];
-      const sceneBoards = items.filter(item => item.type === 'board');
-      const ids = new Set(sceneBoards.map(item => item.id));
+      const sceneBoards = items.filter(/** @param {any} item */ item => item.type === 'board');
+      const ids = new Set(sceneBoards.map(/** @param {any} item */ item => item.id));
       // 自由元素在 layout.nodes 中一律保存世界坐标；scene 决定其归属的场景视图，
       // 未指定 scene 的自由元素仅在总览视图（:overview）汇聚展示，不串入具体或新建场景。
       const sceneElements = [...elements.values()].filter(element =>
         id === OVERVIEW_ID || element.scene === id);
-      const edges = (canvas?.links ?? []).filter(link => {
+      const edges = (canvas?.links ?? []).filter(/** @param {any} link */ link => {
         if (!ids.has(link.from) || !ids.has(link.to)) return false;
         // 不渲染跨不同 Section（kind === 'section'）的连线；原始 canvas.json 数据保持不动。
         const fromSection = sectionOf.get(link.from);
@@ -417,7 +468,7 @@ export function createSceneModel(canvas, layout, devices) {
       return {
         id,
         boards: sceneBoards,
-        captions: items.filter(item => item.type !== 'board'),
+        captions: items.filter(/** @param {any} item */ item => item.type !== 'board'),
         elements: sceneElements,
         edges,
       };
@@ -427,6 +478,9 @@ export function createSceneModel(canvas, layout, devices) {
 
 /**
  * 将世界坐标换算为目标画板所属父容器（Section / 场景 / Page / 未分组）的局部坐标。
+ * @param {any} model
+ * @param {any} board
+ * @param {{ x: number, y: number }} position
  */
 export function boardLocalPosition(model, board, position) {
   const group = model.groupOf(board.id);
@@ -437,13 +491,14 @@ export function boardLocalPosition(model, board, position) {
   const parent = model.groups?.get(parentId)
     ?? model.pages?.get(parentId)
     ?? model.sections?.get(parentId)
-    ?? model.scene(group).captions.find(caption => caption.id === parentId)
-    ?? model.scene(OVERVIEW_ID).captions.find(caption => caption.id === parentId);
+    ?? model.scene(group).captions.find(/** @param {any} caption */ caption => caption.id === parentId)
+    ?? model.scene(OVERVIEW_ID).captions.find(/** @param {any} caption */ caption => caption.id === parentId);
   return { x: position.x - (parent?.x ?? 0), y: position.y - (parent?.y ?? 0) };
 }
 
 /**
  * 为新增或迁移父容器的画板计算容器内自动落位（前后端与 MCP 共享同一套容器语义）。
+ * @param {{ boardId?: string, parent?: string | null, after?: string | null, row?: number | null, branchOf?: string | null, rowIndexById?: any, branchIndex?: number | null, maxBoardsPerRow?: number, w: number, h: number, canvas?: any, layout?: any, profile?: any, devices?: Record<string, any>, colGap?: number, rowGap?: number, headingHeight?: number }} params
  */
 export function computeAutoPosition({
   boardId,
@@ -467,7 +522,7 @@ export function computeAutoPosition({
   const normalizedParent = parent ?? undefined;
   const filteredCanvas = {
     ...(canvas ?? {}),
-    scenes: (canvas?.scenes ?? []).filter(scene => scene.id !== boardId),
+    scenes: (canvas?.scenes ?? []).filter(/** @param {any} scene */ scene => scene.id !== boardId),
   };
   const resolvedDevices = devices ?? profile?.devices ?? {};
   const model = createSceneModel(filteredCanvas, layout ?? {}, resolvedDevices);

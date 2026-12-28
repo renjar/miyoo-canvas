@@ -11,6 +11,8 @@ export const DEFAULT_MAX_SCHEMA_BACKUPS = 2;
  * - "miyoo/<n>" (e.g. "miyoo/0", "miyoo/1")
  * - semver string "x.y" / "x.y.z" (optional leading "v")
  * - non-negative integer
+ * @param {unknown} value
+ * @returns {{ family: 'numeric' | 'miyoo' | 'semver', parts: number[], tag: string } | null}
  */
 export function parseSchemaVersion(value) {
   if (typeof value === 'number' && Number.isInteger(value) && value >= 0) {
@@ -39,6 +41,9 @@ export function parseSchemaVersion(value) {
 /**
  * Compare two schema versions.
  * Returns -1 if a < b, 0 if equal, 1 if a > b, or null if incompatible/invalid.
+ * @param {unknown} a
+ * @param {unknown} b
+ * @returns {-1 | 0 | 1 | null}
  */
 export function compareSchemaVersions(a, b) {
   const pa = parseSchemaVersion(a);
@@ -54,6 +59,7 @@ export function compareSchemaVersions(a, b) {
   return 0;
 }
 
+/** @param {string} tag */
 function backupTagToVersion(tag) {
   const miyooMatch = /^miyoo-(\d+)$/.exec(tag);
   if (miyooMatch) return `miyoo/${miyooMatch[1]}`;
@@ -61,19 +67,24 @@ function backupTagToVersion(tag) {
   return tag;
 }
 
+/** @param {string} file */
 async function unlinkIfPresent(file) {
   try {
     await unlink(file);
-  } catch (error) {
+  } catch (/** @type {any} */ error) {
     if (error.code !== 'ENOENT') throw error;
   }
 }
 
+/**
+ * @param {string} file
+ * @returns {Promise<{ reason: 'missing' | 'not-regular-file', rawBytes?: undefined, mode?: undefined } | { reason?: undefined, rawBytes: Buffer, mode: number }>}
+ */
 async function readRegularFileNoFollow(file) {
   let info;
   try {
     info = await lstat(file);
-  } catch (error) {
+  } catch (/** @type {any} */ error) {
     if (error.code === 'ENOENT') return { reason: 'missing' };
     throw error;
   }
@@ -85,7 +96,7 @@ async function readRegularFileNoFollow(file) {
   let handle;
   try {
     handle = await open(file, flags);
-  } catch (error) {
+  } catch (/** @type {any} */ error) {
     if (error.code === 'ENOENT') return { reason: 'missing' };
     if (error.code === 'ELOOP') return { reason: 'not-regular-file' };
     throw error;
@@ -100,10 +111,15 @@ async function readRegularFileNoFollow(file) {
   }
 }
 
+/**
+ * @param {string} file
+ * @param {number} maxBackups
+ * @returns {Promise<string[]>}
+ */
 async function pruneOldBackups(file, maxBackups) {
   const dir = path.dirname(file);
   const prefix = `${path.basename(file)}.bak.v`;
-  const entries = await readdir(dir).catch(() => []);
+  const entries = await readdir(dir).catch(() => /** @type {string[]} */ ([]));
   const backups = [];
   for (const name of entries) {
     if (!name.startsWith(prefix)) continue;
@@ -137,6 +153,8 @@ async function pruneOldBackups(file, maxBackups) {
  * - Rejects symlinks / non-regular files via `lstat` + `O_NOFOLLOW`.
  * - Publishes via `link(tempPath, backupPath)` to eliminate TOCTOU overwrite races.
  * - Retains at most `maxBackups` (default 2) most recent regular backup files.
+ * @param {string} file
+ * @param {{ targetVersion?: string | number, maxBackups?: number }} [options]
  */
 export async function backupBeforeSchemaUpgrade(
   file,
@@ -163,7 +181,7 @@ export async function backupBeforeSchemaUpgrade(
     return { backedUp: false, reason: 'not-upgrade', oldVersion, targetVersion };
   }
 
-  const parsedOld = parseSchemaVersion(oldVersion);
+  const parsedOld = /** @type {{ family: 'numeric' | 'miyoo' | 'semver', parts: number[], tag: string }} */ (parseSchemaVersion(oldVersion));
   const backupPath = `${file}.bak.v${parsedOld.tag}`;
   const tempPath = path.join(path.dirname(file), `.miyoo-bak-${randomUUID()}.tmp`);
 
@@ -177,7 +195,7 @@ export async function backupBeforeSchemaUpgrade(
     }
     try {
       await link(tempPath, backupPath);
-    } catch (error) {
+    } catch (/** @type {any} */ error) {
       if (error.code === 'EEXIST') {
         return { backedUp: false, reason: 'exists', backupPath, oldVersion, targetVersion, pruned: [] };
       }

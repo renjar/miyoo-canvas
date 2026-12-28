@@ -94,6 +94,7 @@ export const BRIDGE_INSPECTION_EVENTS = Object.freeze({
 
 export const BRIDGE_VIEWPORT_FIT_VALUES = Object.freeze(['cover', 'contain', 'auto']);
 
+/** @param {unknown} value */
 export function normalizeViewportFit(value) {
   if (typeof value !== 'string') return 'auto';
   const normalized = value.trim().toLowerCase();
@@ -108,6 +109,11 @@ export const BRIDGE_ENVELOPE_FIELDS = Object.freeze([
   'token',
 ]);
 
+/**
+ * @template T
+ * @param {T} value
+ * @returns {T}
+ */
 function deepFreeze(value) {
   if (!value || typeof value !== 'object') return value;
   for (const prop of Object.values(value)) deepFreeze(prop);
@@ -568,12 +574,20 @@ export const BRIDGE_MESSAGE_CATALOG = deepFreeze({
   },
 });
 
+/** @type {Set<string>} */
 const hostTypeSet = new Set(Object.values(BRIDGE_HOST_TYPES));
+/** @type {Set<string>} */
 const pageTypeSet = new Set(Object.values(BRIDGE_PAGE_TYPES));
+/** @type {Set<string>} */
 const commandSet = new Set(Object.values(BRIDGE_COMMANDS));
+/** @type {Set<string>} */
 const inspectionEventSet = new Set(Object.values(BRIDGE_INSPECTION_EVENTS));
 
+/** @param {string} type */
 export const isKnownBridgeHostType = type => hostTypeSet.has(type);
+/** @param {string} type */
 export const isKnownBridgePageType = type => pageTypeSet.has(type);
+/** @param {string} cmd */
 export const isKnownBridgeCommand = cmd => commandSet.has(cmd);
+/** @param {string} type */
 export const isKnownBridgeInspectionEvent = type => inspectionEventSet.has(type);
