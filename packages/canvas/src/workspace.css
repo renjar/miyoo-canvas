@@ -315,8 +315,26 @@ html:not([data-input-modality="keyboard"]) .astryx-selector:focus-within { outli
   inline-size: 100%;
   border-inline-start: 0;
 }
-.workspace-right-pane[hidden] {
-  display: none;
+.workspace-right-pane[data-collapsed="true"] {
+  flex-basis: 0;
+  inline-size: 0;
+  min-inline-size: 0;
+  opacity: 0;
+  border-inline-start-color: transparent;
+  overflow: hidden;
+  pointer-events: none;
+}
+.workspace-right-inner {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 0;
+  min-block-size: 0;
+  inline-size: var(--workspace-right-width, 340px);
+  min-inline-size: var(--workspace-right-width, 340px);
+}
+.workspace-right-pane[data-fullscreen="true"] .workspace-right-inner {
+  inline-size: 100%;
+  min-inline-size: 0;
 }
 .workspace-right-restore {
   position: absolute;

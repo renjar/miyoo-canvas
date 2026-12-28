@@ -79,7 +79,8 @@ export function WorkspaceRightPane({
       data-collapsed={collapsed ? 'true' : undefined}
       data-resizing={resizing ? 'true' : undefined}
       data-testid="workspace-right-pane"
-      hidden={collapsed || undefined}
+      aria-hidden={collapsed || undefined}
+      inert={collapsed || undefined}
       style={fullscreen ? undefined : { '--workspace-right-width': `${width}px` }}
     >
       {!fullscreen && (
@@ -102,7 +103,8 @@ export function WorkspaceRightPane({
           }}
         />
       )}
-      <div className="workspace-right-header" data-testid="workspace-right-header">
+      <div className="workspace-right-inner">
+        <div className="workspace-right-header" data-testid="workspace-right-header">
         <div className="workspace-right-tabs-strip">
           <TabList
             value={activeTab.id}
@@ -209,6 +211,7 @@ export function WorkspaceRightPane({
             </section>
           );
         })}
+      </div>
       </div>
     </aside>
   );

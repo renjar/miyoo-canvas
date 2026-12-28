@@ -83,6 +83,8 @@ export function useRequirementBoardWorkspace({
             sceneId={c.current?.id ?? null}
             sceneTitle={c.current?.title ?? ''}
             storage={s.storage}
+            voice={c.voice ?? null}
+            promptVoiceResult={c.promptVoiceResult ?? null}
             selectedBot={c.selectedBot}
             onSelectBot={c.onSelectBot}
             onSelectSession={c.onSelectSession}
