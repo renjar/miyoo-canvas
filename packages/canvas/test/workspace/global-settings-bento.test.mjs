@@ -105,25 +105,28 @@ describe('全局设置单层面板、快捷键编排、渲染隔离与语音运�
     assert.doesNotMatch(closedHtml, /global-settings-nav-appearance/);
     assert.equal(fetchBotsCalls, 0, '关闭态绝不触发 Bot 列表拉取');
 
-    // 打开态单层原生悬浮面板：含 dialog ARIA、轻遮罩、3 列主题预览卡与 3 列 Aa 字阶卡
-    const openHtml = renderToStaticMarkup(React.createElement(mod.GlobalSettingsDrawerBody, {
-      drawerId: 'settings-test-id',
-      open: true,
-      onClose: () => {},
-      onExited: () => {},
-      triggerLabel: '全局设置',
-      profile: { name: '阿杰', avatar: { kind: 'preset', id: 'p1' } },
-      serverMode: 'local',
-      appVersion: '0.15.0',
+    // 外观与画布分组（浅色 vs 深色）：3 列主题预览卡、3 列 Aa 字阶卡、浅色禁深炭、深色含 6 档深色预设、个人语音 API 零冗余来源说明
+    const lightSectionsHtml = renderToStaticMarkup(React.createElement(function LightSections() {
+      const items = mod.useGlobalSettingsSections({ serverMode: 'local', themeModeOverride: 'light' });
+      return React.createElement('div', null, items.map(item => React.createElement('div', { key: item.id }, item.content)));
     }));
-    assert.match(openHtml, /class="global-settings-overlay"[^>]*data-state="open"/);
-    assert.match(openHtml, /data-testid="global-settings-backdrop"/);
-    assert.match(openHtml, /role="dialog"[^>]*aria-modal="true"[^>]*aria-label="全局设置"/);
-    assert.match(openHtml, /data-testid="global-settings-theme"/);
-    assert.match(openHtml, /data-theme-option="system"[\s\S]*data-theme-option="light"[\s\S]*data-theme-option="dark"/);
-    assert.match(openHtml, /data-testid="global-settings-font-size"/);
-    assert.match(openHtml, /data-font-size-option="standard"[\s\S]*>Aa<[\s\S]*data-font-size-option="large"[\s\S]*>Aa<[\s\S]*data-font-size-option="xlarge"[\s\S]*>Aa</);
-    assert.doesNotMatch(openHtml, /astryx-segmented-control/, '外观与画布分类不再使用 SegmentedControl 切换主题或字号');
+    assert.match(lightSectionsHtml, /data-testid="global-settings-theme"/);
+    assert.match(lightSectionsHtml, /aria-label="跟随系统"[^>]*data-theme-option="system"[\s\S]*aria-label="浅色"[^>]*data-theme-option="light"[\s\S]*aria-label="深色"[^>]*data-theme-option="dark"/);
+    assert.doesNotMatch(lightSectionsHtml, />(?:跟随系统|浅色|深色|标准|大号|超大|默认|极简|柔灰|暖灰|冷灰)</, '外观与画布图形选项不展示冗余文字，仅保留 aria-label 与 title');
+    assert.match(lightSectionsHtml, /data-testid="global-settings-font-size"/);
+    assert.match(lightSectionsHtml, /aria-label="标准"[^>]*data-font-size-option="standard"[\s\S]*>Aa<[\s\S]*aria-label="大号"[^>]*data-font-size-option="large"[\s\S]*>Aa<[\s\S]*aria-label="超大"[^>]*data-font-size-option="xlarge"[\s\S]*>Aa</);
+    assert.doesNotMatch(lightSectionsHtml, /ui-choice-card/, '外观与画布图形项不再多包一层 ChoiceCard 套娃框');
+    assert.doesNotMatch(lightSectionsHtml, /global-settings-option-check/, '图形选中态统一用外框选择，不再叠加圆圈勾选角标');
+    assert.match(lightSectionsHtml, /class="global-settings-row"/, '设置项采用左右布局（左选项名 + 右控件）');
+    assert.doesNotMatch(lightSectionsHtml, /data-bg="charcoal"/, '浅色模式严禁出现深炭画布背景选项');
+    assert.doesNotMatch(lightSectionsHtml, /global-settings-voice-source/, '个人语音 API 不再展示顶部冗余长来源说明');
+    assert.doesNotMatch(lightSectionsHtml, /astryx-segmented-control/, '外观与画布分类不再使用 SegmentedControl 切换主题或字号');
+
+    const darkSectionsHtml = renderToStaticMarkup(React.createElement(function DarkSections() {
+      const items = mod.useGlobalSettingsSections({ serverMode: 'local', themeModeOverride: 'dark' });
+      return React.createElement('div', null, items.map(item => React.createElement('div', { key: item.id }, item.content)));
+    }));
+    assert.match(darkSectionsHtml, /data-bg="charcoal"/, '深色模式包含深炭等深色背景预设');
   });
 
   test('[业务] ShortcutGroupsList：复用单一快捷键真相源并按能力门控过滤', async () => {
@@ -335,60 +338,45 @@ describe('全局设置单层面板、快捷键编排、渲染隔离与语音运�
     assert.equal(prefStore.getSnapshot().localVoiceEnabled, false);
     assert.equal(createPreferencesStore(fakeBrowser).getSnapshot().localVoiceEnabled, false);
 
-    // 3) 4 个 Tab（含快捷键页）结构一致性：统一使用 .global-settings-group / .global-settings-group-title / .global-settings-card
-    const baseProps = {
-      drawerId: 'settings-consistency-test',
-      open: true,
-      onClose: () => {},
-      onExited: () => {},
-      triggerLabel: '全局设置',
-      profile: { name: '阿杰', avatar: { kind: 'preset', id: 'p1' } },
-      serverMode: 'local',
-      appVersion: '0.15.0',
+    // 3) 深炭画布切回浅色模式自动回退到浅色默认背景
+    const darkBrowser = {
+      document: { documentElement: { dataset: { theme: 'dark' } } },
+      localStorage: {
+        getItem: key => storageMap.get(key) ?? null,
+        setItem: (key, val) => storageMap.set(key, String(val)),
+        removeItem: key => storageMap.delete(key),
+      },
     };
+    const themeAwarePref = createPreferencesStore(darkBrowser);
+    themeAwarePref.setCanvasBg('charcoal');
+    assert.equal(themeAwarePref.getSnapshot().canvasBg, 'charcoal');
+    darkBrowser.document.documentElement.dataset.theme = 'light';
+    themeAwarePref.reconcileThemeMode('light');
+    assert.equal(themeAwarePref.getSnapshot().canvasBg, 'default', '切回浅色模式时深炭画布背景必须自动回退为 default');
+    assert.equal(darkBrowser.document.documentElement.dataset.canvasBg, 'default');
 
-    for (const tabId of ['appearance', 'ai-voice', 'shortcuts', 'profile']) {
-      const html = renderToStaticMarkup(React.createElement(mod.GlobalSettingsDrawerBody, {
-        ...baseProps,
-        initialCategory: tabId,
-      }));
-      assert.match(html, /class="global-settings-group"/, `${tabId} 页必须使用统一 SettingsGroup`);
-      assert.match(html, /class="global-settings-group-title"/, `${tabId} 页必须使用统一组标题`);
-      assert.match(html, /class="global-settings-card/, `${tabId} 页必须使用统一分组卡片`);
-      assert.doesNotMatch(html, /ui-section-header/, `${tabId} 页不得混入 SectionHeader`);
-    }
+    // 4) SettingsGroup 复用底座 ui-settings-group 原语，语音开关按序排布且无多余按钮
+    const groupHtml = renderToStaticMarkup(React.createElement(mod.SettingsGroup, {
+      title: '外观',
+      groupId: 'appearance-display',
+    }, React.createElement('span', null, '测试内容')));
+    assert.match(groupHtml, /class="ui-settings-group global-settings-group"/);
+    assert.match(groupHtml, /class="ui-settings-group-title"/);
+    assert.match(groupHtml, /class="ui-settings-group-card"/);
+    assert.doesNotMatch(groupHtml, /ui-section-header/);
 
-    // 4) 外观与画布页：仅 2 张分组卡（外观 / 画布），画布色块按钮内置弱化标签、无外层套壳
-    const appearanceHtml = renderToStaticMarkup(React.createElement(mod.GlobalSettingsDrawerBody, {
-      ...baseProps,
-      initialCategory: 'appearance',
+    const aiSectionsHtml = renderToStaticMarkup(React.createElement(function AiSections() {
+      const items = mod.useGlobalSettingsSections({ serverMode: 'local' });
+      return React.createElement('div', null, items.filter(i => i.categoryId === 'ai-voice').map(item => React.createElement('div', { key: item.id }, item.content)));
     }));
-    const appearanceCards = appearanceHtml.match(/class="global-settings-card(?:\s|")/g) ?? [];
-    assert.equal(appearanceCards.length, 2, '外观与画布页仅包含「外观」「画布」2 张统一分组卡');
-    assert.match(appearanceHtml, /data-bg="charcoal"[^>]*data-canvas-bg-swatch="charcoal"[^>]*class="global-settings-bg-swatch"/);
-    assert.match(appearanceHtml, /class="global-settings-bg-swatch-label"/);
-    assert.doesNotMatch(appearanceHtml, /global-settings-bg-preview/, '画布背景不再套外层小卡片');
-
-    // 5) AI 与语音页：语音输入合并单卡且 4 个开关按序排布，彻底删除 SegmentedControl 与立即准备按钮
-    const aiVoiceHtml = renderToStaticMarkup(React.createElement(mod.GlobalSettingsDrawerBody, {
-      ...baseProps,
-      initialCategory: 'ai-voice',
-    }));
-    assert.doesNotMatch(aiVoiceHtml, /astryx-segmented-control/, '默认使用语音评论不再使用分段条');
-    assert.doesNotMatch(aiVoiceHtml, /global-settings-voice-runtime-action/, '本地实时语音不再使用右侧立即准备按钮');
-    const localVoiceIdx = aiVoiceHtml.indexOf('data-testid="global-settings-local-voice"');
-    const defaultVoiceIdx = aiVoiceHtml.indexOf('data-testid="global-settings-comment-input"');
-    const autoPolishIdx = aiVoiceHtml.indexOf('data-testid="global-settings-voice-auto-polish"');
-    const autoStructureIdx = aiVoiceHtml.indexOf('data-testid="global-settings-voice-auto-structure"');
-    assert.ok(localVoiceIdx > 0 && defaultVoiceIdx > localVoiceIdx && autoPolishIdx > defaultVoiceIdx && autoStructureIdx > autoPolishIdx,
-      '语音输入分组内 4 个开关应严格按 本地实时语音 → 默认使用语音评论 → 自动顺句润色 → 语音后自动整理修改单 排布');
-
-    // 6) 全局设置改为左侧中型面板，支持透传 --global-settings-left 锚定到左栏右侧边缘
-    const anchoredHtml = renderToStaticMarkup(React.createElement(mod.GlobalSettingsDrawerBody, {
-      ...baseProps,
-      leftOffset: 228,
-    }));
-    assert.match(anchoredHtml, /--global-settings-left:228px/, '设置面板应按左栏宽度注入 --global-settings-left 锚点变量');
+    assert.doesNotMatch(aiSectionsHtml, /astryx-segmented-control/, '默认使用语音评论不再使用分段条');
+    assert.doesNotMatch(aiSectionsHtml, /global-settings-voice-runtime-action/, '本地实时语音不再使用右侧立即准备按钮');
+    assert.doesNotMatch(aiSectionsHtml, /global-settings-voice-source/, '个人语音 API 不再展示冗余长来源说明');
+    const defaultVoiceIdx = aiSectionsHtml.indexOf('data-testid="global-settings-comment-input"');
+    const autoPolishIdx = aiSectionsHtml.indexOf('data-testid="global-settings-voice-auto-polish"');
+    const autoStructureIdx = aiSectionsHtml.indexOf('data-testid="global-settings-voice-auto-structure"');
+    assert.ok(defaultVoiceIdx > 0 && autoPolishIdx > defaultVoiceIdx && autoStructureIdx > autoPolishIdx,
+      '语音输入开关应按序排布');
   });
 
   test('[回归] 全局设置本地实时语音标题行点击转发至真实 Switch input，且 Portal 外层容器 stopPropagation 会拦截受控 Switch', async () => {

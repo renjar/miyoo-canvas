@@ -3,6 +3,7 @@
   --colors-surface: #FFFFFF;
   --workspace-shell-bg: var(--colors-canvas);
   --workspace-stage-bg: color-mix(in srgb, var(--colors-surface) 78%, var(--colors-canvas) 22%);
+  --workspace-card-border: color-mix(in srgb, var(--colors-text) 10%, transparent);
   --fill-hover: rgb(120 120 128 / 7%);
   --fill-selected: rgb(120 120 128 / 14%);
   --fill-control: rgb(120 120 128 / 18%);
@@ -85,8 +86,47 @@
   --flow-arrival-start: color-mix(in srgb, var(--colors-inspect) 76%, var(--colors-review));
   --flow-arrival-mid: color-mix(in srgb, var(--colors-review) 72%, var(--colors-inspect));
   --flow-arrival-end: color-mix(in srgb, var(--colors-inspect) 68%, var(--colors-danger));
+  --aurora-rainbow-1: #0DC1FD;
+  --aurora-rainbow-2: #D915EF;
+  --aurora-rainbow-3: #FF3F2E;
+  --miyoo-ring-expanded-opacity: 0.34;
+  --miyoo-ring-expanded-hover-opacity: 0.56;
+  --miyoo-ring-expanded-working-opacity: 0.82;
+  --miyoo-ring-expanded-needs-you-opacity: 0.85;
+  --miyoo-ring-expanded-done-opacity: 0.55;
+  --miyoo-ring-expanded-error-opacity: 0.78;
+  --miyoo-ring-offline-opacity: 0.45;
+  --companion-pill-bg: radial-gradient(
+    circle at 30% 24%,
+    color-mix(in srgb, var(--colors-white) 96%, var(--colors-inspect) 4%) 0%,
+    color-mix(in srgb, var(--colors-surface) 92%, var(--colors-review) 8%) 68%,
+    color-mix(in srgb, var(--colors-surface) 86%, var(--colors-inspect) 14%) 100%
+  );
+  --companion-pill-shadow:
+    inset 0 1px 1px color-mix(in srgb, var(--colors-white) 86%, transparent),
+    0 0 0 1px color-mix(in srgb, var(--colors-inspect) 18%, transparent),
+    0 6px 18px color-mix(in srgb, var(--colors-inspect) 18%, transparent),
+    0 2px 8px color-mix(in srgb, var(--colors-review) 14%, transparent),
+    0 2px 6px var(--glass-shadow-popup);
+  --companion-pill-hover-shadow:
+    inset 0 1px 1.5px color-mix(in srgb, var(--colors-white) 92%, transparent),
+    0 0 0 1px color-mix(in srgb, var(--colors-inspect) 34%, transparent),
+    0 8px 24px color-mix(in srgb, var(--colors-inspect) 28%, transparent),
+    0 3px 12px color-mix(in srgb, var(--colors-review) 22%, transparent),
+    0 3px 8px var(--glass-shadow-popup);
+  --companion-pill-btn-hover: color-mix(in srgb, var(--colors-inspect) 6%, transparent);
+  --miyoo-avatar-g1: #ECE6DF;
+  --miyoo-avatar-g2: #D6CEC5;
+  --miyoo-avatar-g3: #A398A6;
+  --miyoo-avatar-g4: #6E6275;
+  --miyoo-avatar-g5: #3D3342;
+  --miyoo-avatar-hole: #FAF8F5;
 
   --ui-font-scale: 1;
+  --font-weight-regular: 400;
+  --font-weight-medium: 500;
+  --font-weight-semibold: 600;
+  --font-weight-bold: 700;
   --typography-family: -apple-system, 'PingFang SC', 'SF Pro Text', 'Helvetica Neue', sans-serif;
   --typography-mono-family: ui-monospace, 'SF Mono', Menlo, monospace;
   --typography-panel-title: 600 15px/22px var(--typography-family);
@@ -102,6 +142,19 @@
   --typography-micro: 500 10px/14px var(--typography-family);
   --typography-caption-letter-spacing: .02em;
   --typography-mono-sm: 400 11px/14px var(--typography-mono-family);
+  --typography-font-sample-standard: 600 14px/1 var(--typography-family);
+  --typography-font-sample-large: 600 20px/1 var(--typography-family);
+  --typography-font-sample-xlarge: 600 28px/1 var(--typography-family);
+  --typography-page-title: 600 20px/28px var(--typography-family);
+  --free-text-small-size: 0.85em;
+  --free-text-h1-size: 1.6em;
+  --free-text-h2-size: 1.35em;
+  --free-text-h3-size: 1.15em;
+  --free-text-h4-size: 1.05em;
+  --free-text-h5-size: 1em;
+  --free-text-code-size: 0.9em;
+  --free-text-pre-size: 0.88em;
+  --free-text-table-size: 0.95em;
 
   --rounded-sm: 4px;
   --rounded-md: 8px;
@@ -198,6 +251,7 @@
   --typography-caption: 500 12.65px/16.1px var(--typography-family);
   --typography-micro: 500 11.5px/16.1px var(--typography-family);
   --typography-mono-sm: 400 12.65px/16.1px var(--typography-mono-family);
+  --typography-page-title: 600 23px/32.2px var(--typography-family);
 }
 
 :root[data-font-size="xlarge"] {
@@ -215,6 +269,7 @@
   --typography-caption: 500 14.3px/18.2px var(--typography-family);
   --typography-micro: 500 13px/18.2px var(--typography-family);
   --typography-mono-sm: 400 14.3px/18.2px var(--typography-mono-family);
+  --typography-page-title: 600 26px/36.4px var(--typography-family);
 }
 
 :root[data-theme="dark"] {
@@ -222,6 +277,7 @@
   --colors-surface: #1A1A1D;
   --workspace-shell-bg: var(--colors-canvas);
   --workspace-stage-bg: color-mix(in srgb, var(--colors-surface) 68%, var(--colors-canvas) 32%);
+  --workspace-card-border: color-mix(in srgb, var(--colors-text) 9%, transparent);
   --fill-hover: rgb(120 120 128 / 14%);
   --fill-selected: rgb(120 120 128 / 24%);
   --fill-control: rgb(120 120 128 / 28%);
@@ -267,6 +323,38 @@
   --glass-shadow-popup: rgb(0 0 0 / 32%);
   --pin-elevation: 0 0 0 1px rgb(0 0 0 / 32%), 0 3px 8px rgb(0 0 0 / 38%), 0 8px 20px rgb(0 0 0 / 28%);
   --settings-backdrop: color-mix(in srgb, var(--colors-black) 24%, transparent);
+  --miyoo-ring-expanded-opacity: 0.42;
+  --miyoo-ring-expanded-hover-opacity: 0.64;
+  --miyoo-ring-expanded-working-opacity: 0.88;
+  --miyoo-ring-expanded-needs-you-opacity: 0.90;
+  --miyoo-ring-expanded-done-opacity: 0.62;
+  --miyoo-ring-expanded-error-opacity: 0.84;
+  --miyoo-ring-offline-opacity: 0.36;
+  --companion-pill-bg: radial-gradient(
+    circle at 32% 24%,
+    color-mix(in srgb, var(--colors-inspect) 24%, var(--colors-surface)) 0%,
+    color-mix(in srgb, var(--colors-review) 14%, var(--colors-surface)) 58%,
+    color-mix(in srgb, var(--colors-surface) 92%, var(--colors-black)) 100%
+  );
+  --companion-pill-shadow:
+    inset 0 1px 1px color-mix(in srgb, var(--colors-white) 16%, transparent),
+    0 0 0 1px color-mix(in srgb, var(--colors-inspect) 34%, transparent),
+    0 0 22px color-mix(in srgb, var(--colors-inspect) 34%, transparent),
+    0 4px 16px color-mix(in srgb, var(--colors-review) 24%, transparent),
+    0 6px 18px color-mix(in srgb, var(--colors-black) 48%, transparent);
+  --companion-pill-hover-shadow:
+    inset 0 1px 1.5px color-mix(in srgb, var(--colors-white) 24%, transparent),
+    0 0 0 1px color-mix(in srgb, var(--colors-inspect) 52%, transparent),
+    0 0 28px color-mix(in srgb, var(--colors-inspect) 48%, transparent),
+    0 4px 20px color-mix(in srgb, var(--colors-review) 34%, transparent),
+    0 8px 24px color-mix(in srgb, var(--colors-black) 56%, transparent);
+  --companion-pill-btn-hover: color-mix(in srgb, var(--colors-white) 6%, transparent);
+  --miyoo-avatar-g1: #2C2432;
+  --miyoo-avatar-g2: #3D3342;
+  --miyoo-avatar-g3: #6E6275;
+  --miyoo-avatar-g4: #A398A6;
+  --miyoo-avatar-g5: #EAE4DC;
+  --miyoo-avatar-hole: #221C26;
 }
 
 :root[data-canvas-bg="pure"] {
@@ -278,32 +366,32 @@
   --canvas-dot: #27272A;
 }
 :root[data-canvas-bg="soft"] {
-  --canvas-bg: #E5E7EB;
-  --canvas-dot: #CBD0D6;
+  --canvas-bg: #E4E6EB;
+  --canvas-dot: #C9CED6;
 }
 :root[data-theme="dark"][data-canvas-bg="soft"] {
-  --canvas-bg: #18181C;
-  --canvas-dot: #32323A;
+  --canvas-bg: #22242B;
+  --canvas-dot: #3A3D48;
 }
 :root[data-canvas-bg="warm"] {
-  --canvas-bg: #F3EFE8;
-  --canvas-dot: #DDD6CB;
+  --canvas-bg: #F2EDE4;
+  --canvas-dot: #DCD4C6;
 }
 :root[data-theme="dark"][data-canvas-bg="warm"] {
-  --canvas-bg: #1C1917;
-  --canvas-dot: #36302C;
+  --canvas-bg: #2A231E;
+  --canvas-dot: #453B33;
 }
 :root[data-canvas-bg="cool"] {
-  --canvas-bg: #E8EEF5;
-  --canvas-dot: #CFD8E3;
+  --canvas-bg: #E6EEF7;
+  --canvas-dot: #CBD7E5;
 }
 :root[data-theme="dark"][data-canvas-bg="cool"] {
-  --canvas-bg: #141923;
-  --canvas-dot: #2B3445;
+  --canvas-bg: #182334;
+  --canvas-dot: #2E405C;
 }
 :root[data-canvas-bg="charcoal"] {
-  --canvas-bg: #27272A;
-  --canvas-dot: #3F3F46;
+  --canvas-bg: #343640;
+  --canvas-dot: #4C4F5C;
   --canvas-text: #F4F4F5;
   --canvas-text-secondary: #A8A8B3;
   --canvas-text-tertiary: #8E8E99;
@@ -318,8 +406,8 @@
   --flow-link-label-bg: #7E32DB;
 }
 :root[data-theme="dark"][data-canvas-bg="charcoal"] {
-  --canvas-bg: #27272A;
-  --canvas-dot: #3F3F46;
+  --canvas-bg: #343640;
+  --canvas-dot: #4C4F5C;
   --canvas-text: #F4F4F5;
   --canvas-highlight: #B684FF;
   --flow-link-color: #9352F5;
@@ -327,77 +415,101 @@
 }
 
 [data-canvas-bg-swatch="default"] {
-  --canvas-swatch: #F2F2F4;
+  --canvas-swatch: #F0F0F3;
+  --canvas-swatch-dot: #C9C9D2;
   --canvas-swatch-label: rgb(24 24 27 / 58%);
   --canvas-swatch-label-active: rgb(24 24 27 / 90%);
-  --canvas-swatch-ring: rgb(24 24 27 / 24%);
+  --canvas-swatch-ring: rgb(24 24 27 / 9%);
 }
 [data-canvas-bg-swatch="pure"] {
   --canvas-swatch: #FFFFFF;
+  --canvas-swatch-dot: #CECED7;
   --canvas-swatch-label: rgb(24 24 27 / 58%);
   --canvas-swatch-label-active: rgb(24 24 27 / 90%);
-  --canvas-swatch-ring: rgb(24 24 27 / 24%);
+  --canvas-swatch-ring: rgb(24 24 27 / 10%);
 }
 [data-canvas-bg-swatch="soft"] {
-  --canvas-swatch: #E5E7EB;
+  --canvas-swatch: #E2E5EB;
+  --canvas-swatch-dot: #BBC1CD;
   --canvas-swatch-label: rgb(24 24 27 / 58%);
   --canvas-swatch-label-active: rgb(24 24 27 / 90%);
-  --canvas-swatch-ring: rgb(24 24 27 / 24%);
+  --canvas-swatch-ring: rgb(24 24 27 / 9%);
 }
 [data-canvas-bg-swatch="warm"] {
-  --canvas-swatch: #F3EFE8;
+  --canvas-swatch: #F2ECE1;
+  --canvas-swatch-dot: #D1C6B4;
   --canvas-swatch-label: rgb(24 24 27 / 58%);
   --canvas-swatch-label-active: rgb(24 24 27 / 90%);
-  --canvas-swatch-ring: rgb(24 24 27 / 24%);
+  --canvas-swatch-ring: rgb(24 24 27 / 9%);
 }
 [data-canvas-bg-swatch="cool"] {
-  --canvas-swatch: #E8EEF5;
+  --canvas-swatch: #E4EDF7;
+  --canvas-swatch-dot: #BDCCE0;
   --canvas-swatch-label: rgb(24 24 27 / 58%);
   --canvas-swatch-label-active: rgb(24 24 27 / 90%);
-  --canvas-swatch-ring: rgb(24 24 27 / 24%);
+  --canvas-swatch-ring: rgb(24 24 27 / 9%);
 }
 [data-canvas-bg-swatch="charcoal"] {
-  --canvas-swatch: #27272A;
+  --canvas-swatch: #3A3D48;
+  --canvas-swatch-dot: #585D6E;
   --canvas-swatch-label: rgb(244 244 245 / 72%);
   --canvas-swatch-label-active: rgb(244 244 245 / 95%);
-  --canvas-swatch-ring: rgb(244 244 245 / 34%);
+  --canvas-swatch-ring: rgb(255 255 255 / 12%);
 }
 
 :root[data-theme="dark"] [data-canvas-bg-swatch="default"] {
-  --canvas-swatch: #0E0E10;
+  --canvas-swatch: #141418;
+  --canvas-swatch-dot: #34343E;
   --canvas-swatch-label: rgb(244 244 245 / 68%);
   --canvas-swatch-label-active: rgb(244 244 245 / 95%);
-  --canvas-swatch-ring: rgb(244 244 245 / 32%);
+  --canvas-swatch-ring: rgb(255 255 255 / 10%);
 }
 :root[data-theme="dark"] [data-canvas-bg-swatch="pure"] {
-  --canvas-swatch: #09090B;
+  --canvas-swatch: #08080A;
+  --canvas-swatch-dot: #2A2A32;
   --canvas-swatch-label: rgb(244 244 245 / 68%);
   --canvas-swatch-label-active: rgb(244 244 245 / 95%);
-  --canvas-swatch-ring: rgb(244 244 245 / 32%);
+  --canvas-swatch-ring: rgb(255 255 255 / 10%);
 }
 :root[data-theme="dark"] [data-canvas-bg-swatch="soft"] {
-  --canvas-swatch: #18181C;
+  --canvas-swatch: #2C2F38;
+  --canvas-swatch-dot: #4A4F5E;
   --canvas-swatch-label: rgb(244 244 245 / 68%);
   --canvas-swatch-label-active: rgb(244 244 245 / 95%);
-  --canvas-swatch-ring: rgb(244 244 245 / 32%);
+  --canvas-swatch-ring: rgb(255 255 255 / 10%);
 }
 :root[data-theme="dark"] [data-canvas-bg-swatch="warm"] {
-  --canvas-swatch: #1C1917;
+  --canvas-swatch: #2E2620;
+  --canvas-swatch-dot: #4F4339;
   --canvas-swatch-label: rgb(244 244 245 / 68%);
   --canvas-swatch-label-active: rgb(244 244 245 / 95%);
-  --canvas-swatch-ring: rgb(244 244 245 / 32%);
+  --canvas-swatch-ring: rgb(255 255 255 / 10%);
 }
 :root[data-theme="dark"] [data-canvas-bg-swatch="cool"] {
-  --canvas-swatch: #141923;
+  --canvas-swatch: #1A273A;
+  --canvas-swatch-dot: #374E70;
   --canvas-swatch-label: rgb(244 244 245 / 68%);
   --canvas-swatch-label-active: rgb(244 244 245 / 95%);
-  --canvas-swatch-ring: rgb(244 244 245 / 32%);
+  --canvas-swatch-ring: rgb(255 255 255 / 10%);
 }
 :root[data-theme="dark"] [data-canvas-bg-swatch="charcoal"] {
-  --canvas-swatch: #27272A;
+  --canvas-swatch: #3A3D48;
+  --canvas-swatch-dot: #585D6E;
   --canvas-swatch-label: rgb(244 244 245 / 72%);
   --canvas-swatch-label-active: rgb(244 244 245 / 95%);
-  --canvas-swatch-ring: rgb(244 244 245 / 34%);
+  --canvas-swatch-ring: rgb(255 255 255 / 12%);
+}
+
+/* 修复 @zhoujieh/miyoo-design@0.3.1 canvas-semantic.css 将 --text-body-leading 设为 px 导致 Astryx TextInput calc(size * leading) 失效的问题：恢复无单位行高倍率 */
+:root,
+[data-astryx-theme="canvas"],
+[data-astryx-theme="canvas"][data-theme="light"],
+[data-font-size="large"],
+:root[data-font-size="large"] [data-astryx-theme="canvas"],
+[data-font-size="xlarge"],
+:root[data-font-size="xlarge"] [data-astryx-theme="canvas"] {
+  --text-body-leading: 1.5385;
+  --text-label-leading: 1.3333;
 }
 
 @supports not ((backdrop-filter: blur(24px)) or (-webkit-backdrop-filter: blur(24px))) {

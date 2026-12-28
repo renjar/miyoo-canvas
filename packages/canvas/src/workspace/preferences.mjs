@@ -1,4 +1,4 @@
-import { canvasBgIds } from './canvas-background.mjs';
+import { canvasBgIds, resolveCanvasBgForMode } from './canvas-background.mjs';
 
 const fontSizeStorageKey = 'miyoo-font-size';
 const canvasBgStorageKey = 'miyoo-canvas-bg';
@@ -142,8 +142,24 @@ export function createPreferencesStore(browser) {
       apply();
     },
     setCanvasBg(next) {
-      if (!canvasBgIds.includes(next) || canvasBg === next) return;
-      canvasBg = next;
+      if (!canvasBgIds.includes(next)) return;
+      const activeMode = browser.document?.documentElement?.dataset?.theme;
+      const resolved = activeMode === 'light' || activeMode === 'dark'
+        ? resolveCanvasBgForMode(next, activeMode)
+        : next;
+      if (canvasBg === resolved) return;
+      canvasBg = resolved;
+      try {
+        browser.localStorage.setItem(canvasBgStorageKey, canvasBg);
+      } catch {
+        // 仍然在当前会话应用选择。
+      }
+      apply();
+    },
+    reconcileThemeMode(mode) {
+      const resolved = resolveCanvasBgForMode(canvasBg, mode === 'dark' ? 'dark' : 'light');
+      if (resolved === canvasBg) return;
+      canvasBg = resolved;
       try {
         browser.localStorage.setItem(canvasBgStorageKey, canvasBg);
       } catch {

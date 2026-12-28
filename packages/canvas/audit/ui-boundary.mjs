@@ -131,89 +131,47 @@ function capsuleNestingViolations(source, relative) {
 }
 // 存量 .astryx-* 内部类名覆盖精确基线（只减不增；未登记的任何 CSS 文件上限为 0）。
 export const astryxSelectorBaseline = Object.freeze({
-  'flow/flow-links.css': 1,
-  'review/review-inline.css': 1,
   'ui/icons.css': 5,
   'ui/motion/motion.css': 45,
-  'ui/shell.css': 70,
-  'workspace.css': 17,
+  'ui/shell.css': 41,
+  'workspace.css': 4,
 });
 
 // L1：存量 ui/ CSS 视觉外观/颜色字面量/过渡与 keyframes 棘轮基线（只减不增；新文件上限为 0）。
 export const uiStyleBaseline = Object.freeze({
-  'ui/agent-presence.css': 77,
+  'ui/agent-presence.css': 73,
   'ui/branched-menu.css': 21,
-  'ui/companion-entry.css': 46,
+  'ui/companion-entry.css': 37,
   'ui/companion-session-card.css': 21,
   'ui/miyoo-status-ring.css': 11,
   'ui/motion/motion.css': 7,
   'ui/primitives.css': 5,
   'ui/service-login.css': 2,
-  'ui/shell.css': 127,
+  'ui/shell.css': 110,
   'ui/slash-command-menu.css': 3,
   'ui/spotlight-guide.css': 4,
-  'ui/voice-pill.css': 24,
+  'ui/voice-pill.css': 22,
 });
 
-// L2：存量字阶违规（裸 font-size/em/rem/calc、font 简写字号、裸数字 font-weight、硬编码 font-family）棘轮基线。
-export const fontTokenBaseline = Object.freeze({
-  'inspector/unified-change-sheet.css': 1,
-  'review/review-inline.css': 1,
-  'ui/agent-presence.css': 21,
-  'ui/branched-menu.css': 6,
-  'ui/companion-entry.css': 8,
-  'ui/companion-session-card.css': 3,
-  'ui/shell.css': 12,
-  'ui/slash-command-menu.css': 1,
-  'ui/voice-pill.css': 7,
-  'workspace.css': 17,
-});
+// L2：存量字阶违规（裸 font-size/em/rem/calc、font 简写字号、裸数字 font-weight、硬编码 font-family）棘轮基线（已清零）。
+export const fontTokenBaseline = Object.freeze({});
 
-// L3a：存量局部暗色主题补丁（[data-theme="dark"] / .dark）棘轮基线（tokens.css 外新文件上限为 0）。
-export const darkThemePatchBaseline = Object.freeze({
-  'ui/agent-presence.css': 1,
-  'ui/companion-entry.css': 11,
-  'ui/companion-session-card.css': 14,
-  'ui/miyoo-status-ring.css': 7,
-  'workspace.css': 1,
-});
+// L3a：存量局部暗色主题补丁（[data-theme="dark"] / .dark）棘轮基线（已清零）。
+export const darkThemePatchBaseline = Object.freeze({});
 
-// L3b：存量双套 Token 混用（--color-* 与 --colors-*、--radius-* 与 --rounded-*、--font-size-base 与 --typography-*）棘轮基线。
-export const dualTokenBaseline = Object.freeze({
-  'ui/agent-presence.css': 1,
-  'ui/shell.css': 2,
-  'workspace.css': 2,
-});
+// L3b：存量双套 Token 混用（--color-* 与 --colors-*、--radius-* 与 --rounded-*、--font-size-base 与 --typography-*）棘轮基线（已清零）。
+export const dualTokenBaseline = Object.freeze({});
 
-// L4a：存量 !important 棘轮基线（全仓 CSS 新文件上限为 0）。
-export const importantBaseline = Object.freeze({
-  'ui/agent-presence.css': 1,
-  'ui/branched-menu.css': 1,
-  'ui/miyoo-status-ring.css': 2,
-  'ui/motion/motion.css': 1,
-  'workspace.css': 7,
-});
+// L4a：存量 !important 棘轮基线（已清零）。
+export const importantBaseline = Object.freeze({});
 
-// L4b：存量可见 border 盒框与硬分割线棘轮基线（tokens.css 与仿真/选区白名单外新文件上限为 0）。
+// L4b：存量可见 border 盒框与硬分割线棘轮基线（仅保留画布几何缩放角标/Section 与自由文本 Markdown 引用/表格 4 处合理例外）。
 export const visibleBorderBaseline = Object.freeze({
-  'ui/agent-presence.css': 10,
-  'ui/branched-menu.css': 1,
-  'ui/companion-entry.css': 1,
-  'ui/motion/motion.css': 1,
-  'ui/primitives.css': 1,
-  'ui/service-login.css': 1,
-  'ui/shell.css': 5,
-  'ui/voice-pill.css': 1,
-  'workspace.css': 10,
+  'workspace.css': 4,
 });
 
-// L5：存量未包裹 MiYooProvider/OverlayPortal 的裸 createPortal 调用棘轮基线（新文件上限为 0）。
-export const rawPortalBaseline = Object.freeze({
-  'agents/slash-command-menu.jsx': 1,
-  'workspace/global-settings-menu.jsx': 1,
-  'workspace/scene-nav.jsx': 1,
-  'workspace/workspace-left-nav.jsx': 1,
-});
+// L5：存量未包裹 MiYooProvider/OverlayPortal 的裸 createPortal 调用棘轮基线（已清零）。
+export const rawPortalBaseline = Object.freeze({});
 
 function checkRatchet(errors, { count, baseline, relative, label }) {
   const limit = Object.hasOwn(baseline, relative) ? baseline[relative] : 0;

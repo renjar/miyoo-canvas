@@ -6,8 +6,9 @@ import { flushSync } from 'react-dom';
 import { ContextMenu } from '../ui/controls';
 import { contextKind } from '../canvas/canvas-guides.mjs';
 import { composingEvent } from '../review/review-tools';
-import { CANVAS_BG_PRESETS } from '../workspace/canvas-background.mjs';
+import { getCanvasBgPresetsForMode, resolveCanvasBgForMode } from '../workspace/canvas-background.mjs';
 import { preferencesStore } from '../workspace/preferences.mjs';
+import { themeStore } from '../workspace/theme.mjs';
 import { consumeContextMenuExpandableElement } from '../flow/expand-board-model.mjs';
 import { useBridgeUpdates } from './board-bridge';
 import { openBoardInNewTab, resolveBoardOpenUrl } from './board-open-url.mjs';
@@ -17,6 +18,9 @@ import { buildScenarioDataPatch } from './board-scenario-section';
 const subscribePreferences = listener => (preferencesStore ? preferencesStore.subscribe(listener) : () => {});
 const getCanvasBg = () => (preferencesStore ? preferencesStore.getSnapshot().canvasBg : 'default');
 const getServerCanvasBg = () => 'default';
+const subscribeTheme = listener => (themeStore ? themeStore.subscribe(listener) : () => {});
+const getThemeMode = () => (themeStore ? themeStore.getSnapshot().mode : 'light');
+const getServerThemeMode = () => 'light';
 
 function joinMenuGroups(groups) {
   const nonEmpty = groups.filter(group => Array.isArray(group) && group.length > 0);
@@ -35,6 +39,7 @@ export function buildBoardContextItems({
   openUrl,
   guides,
   canvasBg,
+  themeMode = 'light',
   refreshingScene = false,
   onRefreshScene,
   onOpenExternal = null,
@@ -253,11 +258,11 @@ export function buildBoardContextItems({
           id: 'canvas-background',
           label: '画布背景',
           icon: 'Palette',
-          items: CANVAS_BG_PRESETS.map(preset => ({
+          items: getCanvasBgPresetsForMode(themeMode).map(preset => ({
             id: 'canvas-bg-' + preset.id,
             label: preset.label,
             icon: <span className="canvas-bg-swatch" data-canvas-bg-swatch={preset.id} aria-hidden="true" />,
-            endContent: canvasBg === preset.id ? <Glyph name="Check" /> : undefined,
+            endContent: resolveCanvasBgForMode(canvasBg, themeMode) === preset.id ? <Glyph name="Check" /> : undefined,
             onClick: () => setCanvasBg(preset.id),
           })),
         },
@@ -298,6 +303,7 @@ export function BoardContext({
 }) {
   const [menu, setMenu] = useState(null);
   const canvasBg = useSyncExternalStore(subscribePreferences, getCanvasBg, getServerCanvasBg);
+  const themeMode = useSyncExternalStore(subscribeTheme, getThemeMode, getServerThemeMode);
   useBridgeUpdates(bridges);
   useEffect(() => {
     const plane = area.current;
@@ -386,6 +392,7 @@ export function BoardContext({
     openUrl,
     guides,
     canvasBg,
+    themeMode,
     refreshingScene,
     onRefreshScene,
     onOpenExternal,

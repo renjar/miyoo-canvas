@@ -38,7 +38,7 @@
   min-block-size: 0;
   padding: 0;
   overflow: hidden;
-  border-top: 1px solid var(--edge-weak);
+  border-top: 0;
   background: var(--colors-surface);
 }
 

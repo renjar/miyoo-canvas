@@ -93,11 +93,17 @@
   padding-inline: var(--spacing-xs);
   background: var(--colors-primary);
   color: var(--colors-on-primary);
-  font: var(--typography-caption);
-  font-size: calc(10px * var(--ui-font-scale, 1));
+  font: var(--typography-micro);
   line-height: 1;
   justify-content: center;
   pointer-events: none;
+}
+
+.inspector-shared-count {
+  font: var(--typography-caption);
+  font-variant-numeric: tabular-nums;
+  color: var(--colors-text-tertiary);
+  padding-inline: var(--spacing-xs);
 }
 
 .change-sheet-popover-layer {
