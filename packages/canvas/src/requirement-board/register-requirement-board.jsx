@@ -48,7 +48,6 @@ export function createRequirementBoardSlotEntry({
     render: ({ collapsed }) => (
       <RequirementBoardNavEntry
         collapsed={collapsed}
-        active={active}
         isPublicReview={isPublicReview}
         onOpen={onOpen}
         onHide={isPublicReview ? null : onHide}

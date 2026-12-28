@@ -10,9 +10,11 @@ test('[业务] 工作台左右侧边栏渲染 ChevronsLeft/ChevronsRight 极简�
   const { WorkspaceRightPane } = await loadBundledModule('src/workspace/workspace-right-pane.jsx', { shimReactDom: true, jsx: 'automatic' });
   const { WorkspaceShell } = await loadBundledModule('src/workspace/workspace-shell.jsx', { shimReactDom: true, jsx: 'automatic' });
 
-  // 1) icons 注册表包含 ChevronsLeft / ChevronsRight 静态组件
+  // 1) icons 注册表包含 ChevronsLeft / ChevronsRight / Minimize2 / Maximize2 静态组件
   assert.ok(icons.ChevronsLeft, 'icons 应注册 ChevronsLeft');
   assert.ok(icons.ChevronsRight, 'icons 应注册 ChevronsRight');
+  assert.ok(icons.Maximize2, 'icons 应注册 Maximize2');
+  assert.ok(icons.Minimize2, 'icons 应注册 Minimize2');
 
   // 2) 左侧栏展开态 / 收起态：统一 header 结构与同一头像节点，且图标在 ChevronsLeft / ChevronsRight 间切换
   const leftExpanded = renderToStaticMarkup(React.createElement(WorkspaceLeftNav, {
@@ -42,6 +44,16 @@ test('[业务] 工作台左右侧边栏渲染 ChevronsLeft/ChevronsRight 极简�
   }));
   assert.match(rightHtml, /data-testid="right-pane-collapse-btn"[\s\S]*?lucide-chevrons-right/);
   assert.doesNotMatch(rightHtml, /lucide-panel-right-close/);
+  assert.match(rightHtml, /data-testid="right-pane-fullscreen-btn"[\s\S]*?lucide-maximize-2/);
+
+  const rightFullscreenHtml = renderToStaticMarkup(React.createElement(WorkspaceRightPane, {
+    tabs: [{ id: 'tab-1', kind: 'inspector', title: '属性' }],
+    activeTabId: 'tab-1',
+    fullscreen: true,
+    onToggleFullscreen: () => {},
+  }));
+  assert.match(rightFullscreenHtml, /data-testid="right-pane-fullscreen-btn"[\s\S]*?lucide-minimize-2/);
+  assert.doesNotMatch(rightFullscreenHtml, /lucide-panel-right/);
 
   // 4) 右侧收起后右上角恢复入口挂载 .ui-glass 并使用 ChevronsLeft
   const baseLayout = {
@@ -98,4 +110,21 @@ test('[业务] 工作台左右侧边栏渲染 ChevronsLeft/ChevronsRight 极简�
   }));
   assert.match(shellFullscreen, /workspace-fullscreen-restore-btn ui-glass/);
   assert.match(shellFullscreen, /workspace-fullscreen-restore-btn ui-glass[\s\S]*?lucide-chevrons-right/);
+
+  // 6) 左栏上半部分分割线类名
+  const leftWithQuick = renderToStaticMarkup(React.createElement(WorkspaceLeftNav, {
+    title: '微购相册',
+    onCreateScene: () => {},
+    collapsed: false,
+  }));
+  assert.match(leftWithQuick, /class="ui-divider astryx-divider workspace-left-quick-divider"/);
+
+  // 7) 需求看板入口仅作快捷动作，不展示选中态
+  const { RequirementBoardNavEntry } = await loadBundledModule('src/requirement-board/requirement-board-entry.jsx', { shimReactDom: true, jsx: 'automatic' });
+  const reqEntryHtml = renderToStaticMarkup(React.createElement(RequirementBoardNavEntry, {
+    collapsed: false,
+    active: true,
+    onOpen: () => {},
+  }));
+  assert.doesNotMatch(reqEntryHtml, /aria-current="page"|data-selected="true"/);
 });

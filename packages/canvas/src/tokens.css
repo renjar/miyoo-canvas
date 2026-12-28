@@ -145,6 +145,8 @@
   --tool-button-size: 32px;
   --tool-icon-size: 20px;
   --tool-icon-stroke: 1.5;
+  --workspace-icon-btn-size: var(--size-element-sm);
+  --workspace-icon-glyph-size: calc(15px * var(--ui-font-scale, 1));
   --field-height: 28px;
   --divider-height: 1px;
   --edge-label-max-width: 96px;

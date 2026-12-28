@@ -8,7 +8,6 @@ import { REQUIREMENT_BOARD_TITLE } from './requirement-board-model.mjs';
  */
 export function RequirementBoardNavEntry({
   collapsed = false,
-  active = false,
   isPublicReview = false,
   onOpen,
   onHide,
@@ -17,7 +16,6 @@ export function RequirementBoardNavEntry({
     <SideNavItem
       className={['req-board-entry', collapsed && 'req-board-entry-rail'].filter(Boolean).join(' ')}
       data-testid="left-nav-requirement-board-btn"
-      isSelected={active}
       icon={<Glyph name="FileText" size={16} />}
       label={REQUIREMENT_BOARD_TITLE}
       onClick={() => onOpen?.()}

@@ -459,7 +459,7 @@ test('[业务] 侧边栏自适应大字体：standard / large / xlarge 默认宽
   }, React.createElement('div', null, '场景')));
   assert.match(expandedHtml, /--workspace-left-width:calc\(240px \* var\(--ui-font-scale, 1\)\)/);
   assert.match(expandedHtml, /data-testid="left-nav-new-btn"/);
-  assert.match(expandedHtml, /class="ui-divider astryx-divider"/);
+  assert.match(expandedHtml, /class="ui-divider astryx-divider workspace-left-quick-divider"/);
   assert.match(expandedHtml, /role="separator"/);
 
   const railHtml = renderToStaticMarkup(React.createElement(WorkspaceLeftNav, {

@@ -1900,6 +1900,16 @@ html[data-input-modality="keyboard"] .workspace-status-voice:focus-visible {
 .workspace-fullscreen-restore {
   transition: opacity var(--motion-fast) var(--ease-out);
 }
+.ui-icon-button.workspace-right-add-btn,
+.ui-icon-button.workspace-right-collapse-btn,
+.ui-icon-button.workspace-right-fullscreen-btn,
+.ui-icon-button.workspace-right-restore-btn {
+  inline-size: var(--workspace-icon-btn-size);
+  min-inline-size: var(--workspace-icon-btn-size);
+  block-size: var(--workspace-icon-btn-size);
+  min-block-size: var(--workspace-icon-btn-size);
+  padding: 0;
+}
 .ui-icon-button.workspace-right-restore-btn.ui-glass,
 .ui-icon-button.workspace-right-restore-btn.ui-glass[data-variant="ghost"],
 .workspace-fullscreen-restore-btn.ui-glass {

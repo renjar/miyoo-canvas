@@ -372,20 +372,13 @@ export function WorkspaceLeftNav({
         )}
         {hasTopSlot && <LeftTopSlot registry={leftTopSlotRegistry} collapsed={collapsed} isPublicReview={isPublicReview} />}
       </SideNavSection>
-      <Divider />
+      <Divider className="workspace-left-quick-divider" />
     </>
   ) : null;
 
   const collapseLabel = collapsed ? '展开侧边栏' : '收起侧边栏';
   const footerIconsNode = (
     <div className="workspace-left-footer-icons" data-collapsed={collapsed || undefined} data-testid="left-nav-footer-icons">
-      {!isPublicReview && (
-        <div className="workspace-left-footer-group">
-          {globalSettings}
-          {serviceLogin}
-          <ThemeToggle />
-        </div>
-      )}
       <div className="workspace-left-footer-collapse">
         <Tooltip content={collapseLabel} placement={collapsed ? 'after' : 'above'} alignment="center" hasHoverIndication={false}>
           <SideNavCollapseButton
@@ -393,10 +386,19 @@ export function WorkspaceLeftNav({
             label={collapseLabel}
             size="sm"
           >
-            <Glyph name={collapsed ? 'ChevronsRight' : 'ChevronsLeft'} size={16} />
+            <Glyph name={collapsed ? 'ChevronsRight' : 'ChevronsLeft'} />
           </SideNavCollapseButton>
         </Tooltip>
       </div>
+      {!isPublicReview && (
+        <div className="workspace-left-footer-group">
+          <ThemeToggle />
+          {serviceLogin}
+          {globalSettings && (
+            <div className="workspace-left-footer-avatar">{globalSettings}</div>
+          )}
+        </div>
+      )}
     </div>
   );
 
