@@ -668,7 +668,7 @@ export function GlobalSettingsDrawerBody({
     <SettingsSheet id={drawerId} open={open} onClose={onClose} onExited={onExited}
       anchorRef={anchorRef}
       placement="top-start" offset={8} viewportPadding={12} width={620}
-      maxHeight="min(calc(460px * var(--ui-font-scale, 1)), calc(100dvh - 32px))"
+      maxHeight="min(calc(540px * var(--ui-font-scale, 1)), calc(100dvh - 32px))"
       title={triggerLabel} closeLabel="关闭" navLabel="设置分类" nav={navNode} theme={canvasTheme} mode={themeMode}
       className="global-settings-panel" data-testid="global-settings-panel">
       <div ref={tabpanelRef} role="tabpanel" aria-label={currentCategory.label} className="global-settings-tabpanel">
