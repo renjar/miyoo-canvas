@@ -1,0 +1,325 @@
+// @ts-check
+/**
+ * 项目内协作、Agent、多端 Surface、场景与运维子路由器处理器。
+ */
+
+import { handleAgentsBotsRoute } from './agents-bots-api.mjs';
+import { handleChangesRequest } from './changes.mjs';
+import { handleConnectProxyRequest } from './connect-proxy.mjs';
+import { handleLayoutGuardRoute } from './layout-guard.mjs';
+import { handleMcpFastpath } from './mcp-fastpath.mjs';
+import { createMockGateway } from './mock-gateway.mjs';
+import { createNativeSurfaceRegistry } from './native-surfaces.mjs';
+import { handlePresence } from './presence.mjs';
+import { handlePreviews } from './previews.mjs';
+import { ROUTE_PASS_THROUGH } from './project-routes-registry.mjs';
+import { handleRequirementBoardRoute } from './requirement-board-api.mjs';
+import { handleScenariosRequest, matchScenariosRoute } from './scenarios-api.mjs';
+import { handleSurfaceProjectRoutes } from './server-surfaces-routes.mjs';
+import {
+  handleV14ProjectRoute,
+  readJsonBodyLimited as readJsonBody,
+  readOptionalJsonFile as readOptionalJson,
+} from './v14-routes.mjs';
+
+/**
+ * @typedef {import('./project-routes-registry.mjs').ProjectRouteContext} ProjectRouteContext
+ * @typedef {import('./project-routes-registry.mjs').ProjectRouteHandler} ProjectRouteHandler
+ */
+
+const surfaceServicesByRt = new WeakMap();
+
+/**
+ * @param {any} rt
+ * @param {any} [sharedNativeLive]
+ */
+function getOrCreateSurfaceServices(rt, sharedNativeLive = null) {
+  let services = surfaceServicesByRt.get(rt);
+  if (!services) {
+    services = {
+      nativeSurfaces: createNativeSurfaceRegistry(),
+      nativeLive: sharedNativeLive,
+      mockGateway: createMockGateway(),
+    };
+    surfaceServicesByRt.set(rt, services);
+  }
+  return services;
+}
+
+/**
+ * 统一委托 `handleRequirementBoardRoute`。
+ * @param {ProjectRouteContext} ctx
+ */
+async function handleRequirementBoard(ctx) {
+  const { request, response, meta, rt, subpath, origin, deps } = ctx;
+  /** @type {any} */
+  const result = await handleRequirementBoardRoute(request, /** @type {any} */ ({
+    subpath,
+    origin,
+    descDir: rt.descDir,
+    isPublicReview: deps.network.isPublicReview,
+    verifyPageToken: rt.verifyPageToken,
+    verifyControlToken: (/** @type {any} */ token) => deps.security.validControlToken(token, deps.security.controlToken),
+    readJson: readJsonBody,
+    knownDirs: [meta.projectDir, deps.runtime.resolveEffectiveProfileDir(meta)].filter(Boolean),
+    onUpdated: (/** @type {any} */ payload) => rt.events.emitRequirementBoard?.(payload),
+  }));
+  if (!result) return ROUTE_PASS_THROUGH;
+  return deps.http.json(response, result.status, result.body, result.headers);
+}
+
+/**
+ * 统一委托 `handleV14ProjectRoute`。
+ * @param {ProjectRouteContext} ctx
+ */
+async function handleV14(ctx) {
+  const { request, response, meta, rt, subpath, origin, deps } = ctx;
+  /** @type {any} */
+  const v14Result = await handleV14ProjectRoute(request, subpath, /** @type {any} */ ({
+    origin,
+    meta,
+    rt,
+    profileDir: deps.runtime.resolveEffectiveProfileDir(meta),
+    isPublicReview: deps.network.isPublicReview,
+    readJsonBody,
+    verifyControlToken: (/** @type {any} */ token) => deps.security.validControlToken(token, deps.security.controlToken),
+  }));
+  if (!v14Result) return ROUTE_PASS_THROUGH;
+  return deps.http.json(response, v14Result.status, v14Result.body, v14Result.headers);
+}
+
+/**
+ * 统一委托 `handleSurfaceProjectRoutes`。
+ * @param {ProjectRouteContext} ctx
+ */
+async function handleSurfaces(ctx) {
+  const { request, response, meta, rt, subpath, origin, deps, shared } = ctx;
+  const surfaceServices = getOrCreateSurfaceServices(rt, shared.sharedNativeLive);
+  const surfaceResult = await handleSurfaceProjectRoutes(request, subpath, {
+    origin,
+    meta,
+    rt,
+    profileDir: deps.runtime.resolveEffectiveProfileDir(meta),
+    isPublicReview: deps.network.isPublicReview,
+    readJsonBody,
+    verifyControlToken: (/** @type {any} */ token) => deps.security.validControlToken(token, deps.security.controlToken),
+    verifyAgentToken: (/** @type {any} */ token) => Boolean(typeof token === 'string' && token && rt.events.agents.getByLeaseToken(token)),
+    nativeSurfaces: surfaceServices.nativeSurfaces,
+    nativeLive: surfaceServices.nativeLive,
+    mockGateway: surfaceServices.mockGateway,
+  });
+  if (!surfaceResult) return ROUTE_PASS_THROUGH;
+  if (typeof surfaceResult.stream === 'function') {
+    return await surfaceResult.stream(response, request);
+  }
+  return surfaceResult.raw
+    ? deps.http.send(response, surfaceResult.status, surfaceResult.body, surfaceResult.headers)
+    : deps.http.json(response, surfaceResult.status, surfaceResult.body, surfaceResult.headers);
+}
+
+/**
+ * 构建协作、场景与多端 Surface 路由处理器映射表（按声明式注册表 id 索引）。
+ * @returns {Record<string, ProjectRouteHandler>}
+ */
+export function createCollabRouteHandlers() {
+  return {
+    presence: async ctx => {
+      const { request, response, rt, subpath, origin, deps } = ctx;
+      const leaseToken = request.headers['x-miyoo-agent-token'];
+      const tokenAgent = leaseToken !== undefined ? rt.events.agents.getByLeaseToken(leaseToken) : null;
+      if (leaseToken !== undefined && !tokenAgent) {
+        return deps.http.json(response, 403, { message: 'Agent 租约令牌缺失或无效' });
+      }
+      const { status, body, headers } = await handlePresence(rt.events.presence, request, subpath, origin, /** @type {any} */ ({
+        overrideAgentId: tokenAgent?.agentId ?? null,
+        defaultName: tokenAgent?.name ?? null,
+        defaultColor: tokenAgent?.color ?? null,
+        defaultAgentType: tokenAgent?.agentType ?? null,
+        isProtectedAgentId: (/** @type {string} */ id) => Boolean(rt.events.agents.getRoutingCandidate(id)),
+      }));
+      if (status === 200 && request.method === 'POST' && body?.agent?.agentId) {
+        rt.events.agents.recordActivity(body.agent.agentId, {
+          boardId: body.agent.boardId ?? null,
+          sceneId: body.agent.sceneId ?? null,
+        });
+      }
+      return deps.http.json(response, status, body, headers);
+    },
+
+    'agents-bots': async ctx => {
+      const { request, response, meta, rt, subpath, origin, deps } = ctx;
+      /** @type {any} */
+      const botsRes = await handleAgentsBotsRoute(request, subpath, origin, /** @type {any} */ ({
+        projectDir: meta.projectDir,
+        profileDir: deps.runtime.resolveEffectiveProfileDir(meta),
+        projectId: meta.projectId,
+        hostAdapter: deps.services.hostAdapter,
+        isPublicReview: deps.network.isPublicReview,
+        verifyPageToken: rt.verifyPageToken,
+      }));
+      if (!botsRes) return ROUTE_PASS_THROUGH;
+      return botsRes.raw
+        ? deps.http.send(response, botsRes.status, botsRes.body, botsRes.headers)
+        : deps.http.json(response, botsRes.status, botsRes.body, botsRes.headers);
+    },
+
+    agents: async ctx => {
+      const { status, body, headers } = await ctx.rt.events.sessionsBridge.handleAgentsRoute(
+        ctx.request,
+        ctx.subpath,
+        ctx.origin,
+        { verifyPageToken: ctx.rt.verifyPageToken, readOptionalJson },
+      );
+      return ctx.deps.http.json(ctx.response, status, body, headers);
+    },
+
+    previews: async ctx => {
+      const { status, body, headers } = await handlePreviews(ctx.rt.events.previews, ctx.request, ctx.subpath, {
+        origin: ctx.origin,
+        host: ctx.deps.runtime.getHost(),
+        load: ctx.rt.load,
+      });
+      return ctx.deps.http.json(ctx.response, status, body, headers);
+    },
+
+    changes: async ctx => {
+      const { request, response, meta, rt, subpath, origin, deps } = ctx;
+      const presenceById = new Map(
+        rt.events.presence.snapshot().agents.map((/** @type {any} */ agent) => [agent.agentId, agent]),
+      );
+      try {
+        await rt.events.sessionsBridge.reloadDoc();
+      } catch { /* 会话快照重载失败时沿用当前内存路由表 */ }
+      const connectedAgents = rt.events.sessionsBridge.listRoutingCandidates().map((/** @type {any} */ entry) => {
+        const live = presenceById.get(entry.agentId);
+        return {
+          ...entry,
+          working: Boolean(live && live.action !== 'idle'),
+          workingBoardId: live?.boardId ?? null,
+          workingSceneId: live?.sceneId ?? null,
+        };
+      });
+      /** @type {any} */
+      const changesRes = await handleChangesRequest(request, /** @type {any} */ ({
+        pathname: subpath,
+        origin,
+        projectDir: meta.projectDir,
+        profileDir: deps.runtime.resolveEffectiveProfileDir(meta),
+        hostAdapter: deps.services.hostAdapter,
+        directManager: deps.services.directManager,
+        serverInstanceId: deps.runtime.serverInstanceId,
+        verifyPageToken: rt.verifyPageToken,
+        onMutated: rt.events.notifyChangesUpdated,
+        onDirectSettled: (/** @type {{ sessionId?: string }} */ { sessionId } = {}) => rt.events.sessionsBridge.clearLaunching(sessionId),
+        hasActiveSseClients: () => rt.events.clientCount() > 0,
+        onObserverUpdate: rt.events.emitThreadStream,
+        onSessionReplaced: () => {
+          void Promise.resolve(rt.events.sessionsBridge?.reloadDoc?.()).catch(error => {
+            if (error) console.warn('[miyoo-server] sessions reloadDoc failed:', error.message ?? error);
+          });
+        },
+        media: rt.media,
+        connectedAgents,
+        presenceHub: rt.events.presence,
+        askUserHub: rt.events.askUser,
+        miyooHomeDir: deps.runtime.capturedMiyooHome,
+      }));
+      return deps.http.json(response, changesRes.status, changesRes.body, changesRes.headers);
+    },
+
+    'requirement-board': handleRequirementBoard,
+    'requirement-board-metrics': handleRequirementBoard,
+
+    'connect-proxy': async ctx => {
+      const { request, response, meta, rt, subpath, origin, deps } = ctx;
+      const result = await handleConnectProxyRequest(request, {
+        subpath,
+        origin,
+        meta,
+        profileDir: deps.runtime.resolveEffectiveProfileDir(meta),
+        miyooHomeDir: deps.runtime.capturedMiyooHome,
+        verifyPageToken: rt.verifyPageToken,
+        loadRuntime: rt.load,
+        onMutated: rt.events.notifyChangesUpdated,
+      });
+      if (!result) return ROUTE_PASS_THROUGH;
+      return deps.http.json(response, result.status, result.body, result.headers);
+    },
+
+    scenarios: async ctx => {
+      const { request, response, meta, rt, subpath, origin, deps } = ctx;
+      if (!matchScenariosRoute(subpath)) return ROUTE_PASS_THROUGH;
+      /** @type {any} */
+      const result = await handleScenariosRequest(request, /** @type {any} */ ({
+        subpath,
+        origin,
+        meta,
+        descDir: rt.descDir,
+        profileDir: deps.runtime.resolveEffectiveProfileDir(meta),
+        miyooHomeDir: deps.runtime.capturedMiyooHome,
+        identityStore: rt.identityStore,
+        traffic: rt.traffic,
+        verifyPageToken: rt.verifyPageToken,
+        readJson: readJsonBody,
+        load: rt.load,
+        onMutated: rt.events.notifyChangesUpdated,
+      }));
+      if (!result) return ROUTE_PASS_THROUGH;
+      return deps.http.json(response, result.status, result.body, result.headers);
+    },
+
+    'v14-ask-user': handleV14,
+    'v14-threads': handleV14,
+    'v14-agent-capabilities': handleV14,
+
+    'miniapp-runtime': async ctx => {
+      const { request, response, meta, rt, subpath, origin, deps, shared } = ctx;
+      if (deps.network.isPublicReview || !shared.sharedMiniappRuntime) {
+        return deps.http.json(response, 403, { ok: false, code: 'PUBLIC_ROUTE_FORBIDDEN', message: '公网评审模式禁止访问本地小程序运行时接口' });
+      }
+      const miniappResult = await shared.sharedMiniappRuntime.handleRoute(request, subpath, {
+        origin,
+        meta,
+        rt,
+        profileDir: deps.runtime.resolveEffectiveProfileDir(meta),
+        isPublicReview: deps.network.isPublicReview,
+        readJsonBody,
+        verifyControlToken: (/** @type {any} */ token) => deps.security.validControlToken(token, deps.security.controlToken),
+        verifyAgentToken: (/** @type {any} */ token) => Boolean(typeof token === 'string' && token && rt.events.agents.getByLeaseToken(token)),
+      });
+      if (!miniappResult) return ROUTE_PASS_THROUGH;
+      return deps.http.json(response, miniappResult.status, miniappResult.body, miniappResult.headers);
+    },
+
+    'surfaces-native-surfaces': handleSurfaces,
+    'surfaces-miniapp-sandbox': handleSurfaces,
+    'surfaces-local': handleSurfaces,
+
+    'layout-guard': async ctx => {
+      const layoutGuardResult = await handleLayoutGuardRoute(ctx.request, {
+        subpath: ctx.subpath,
+        origin: ctx.origin,
+        layoutGuard: ctx.rt.events.layoutGuard,
+        onRestored: ctx.rt.events.notifyChangesUpdated,
+      });
+      if (!layoutGuardResult) return ROUTE_PASS_THROUGH;
+      return ctx.deps.http.json(ctx.response, layoutGuardResult.status, layoutGuardResult.body, layoutGuardResult.headers);
+    },
+
+    'mcp-fastpath': async ctx => {
+      const { request, response, meta, rt, origin, deps } = ctx;
+      /** @type {any} */
+      const fastpathResult = await handleMcpFastpath(request, /** @type {any} */ ({
+        origin,
+        meta,
+        rt,
+        profileDir: deps.runtime.resolveEffectiveProfileDir(meta),
+        isPublicReview: deps.network.isPublicReview,
+        readJsonBody,
+        verifyControlToken: (/** @type {any} */ token) => deps.security.validControlToken(token, deps.security.controlToken),
+        verifyAgentToken: (/** @type {any} */ token) => rt.events.agents.getByLeaseToken(token),
+      }));
+      return deps.http.json(response, fastpathResult.status, fastpathResult.body, fastpathResult.headers);
+    },
+  };
+}
