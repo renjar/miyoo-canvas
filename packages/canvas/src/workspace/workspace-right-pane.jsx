@@ -181,7 +181,7 @@ export function WorkspaceRightPane({
                 className="workspace-right-collapse-btn"
                 data-testid="right-pane-collapse-btn"
                 label="收起分屏"
-                icon={<Glyph name="PanelRightClose" size={14} />}
+                icon={<Glyph name="ChevronsRight" size={14} />}
                 onClick={() => onToggleCollapsed?.()}
               />
             </Tooltip>

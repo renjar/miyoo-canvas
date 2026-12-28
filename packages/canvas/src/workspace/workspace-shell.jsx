@@ -162,10 +162,10 @@ export function WorkspaceShell({
                 <IconButton
                   size="sm"
                   variant="ghost"
-                  className="workspace-right-restore-btn"
+                  className="workspace-right-restore-btn ui-glass"
                   data-testid="workspace-right-restore-btn"
                   label="展开分屏"
-                  icon={<Glyph name="PanelRightOpen" size={15} />}
+                  icon={<Glyph name="ChevronsLeft" size={15} />}
                   onClick={() => layout.setRightCollapsed?.(false)}
                 />
               </Tooltip>
@@ -209,8 +209,8 @@ export function WorkspaceShell({
             <ToolButton
               size={16}
               label="退出全屏画布"
-              icon="PanelLeftOpen"
-              className="workspace-fullscreen-restore-btn"
+              icon="ChevronsRight"
+              className="workspace-fullscreen-restore-btn ui-glass"
               onClick={layout.exitCanvasFullscreen}
             />
           </div>

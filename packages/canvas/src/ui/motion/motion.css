@@ -690,6 +690,12 @@ dialog:is(.ui-dialog, .ui-drawer):not([open])::backdrop {
 .workspace-left-shell[data-resizing="true"] {
   transition: none;
 }
+.workspace-left-header-title {
+  transition:
+    opacity var(--motion-fast) var(--ease-out),
+    max-inline-size var(--motion-base) var(--ease-out),
+    padding-inline-start var(--motion-base) var(--ease-out);
+}
 .workspace-right-pane {
   transition:
     flex-basis var(--motion-base) var(--ease-out),
@@ -711,6 +717,7 @@ dialog:is(.ui-dialog, .ui-drawer):not([open])::backdrop {
 }
 @media (prefers-reduced-motion: reduce) {
   .workspace-left-shell,
+  .workspace-left-header-title,
   .workspace-right-pane,
   .workspace-right-restore {
     transition: none;

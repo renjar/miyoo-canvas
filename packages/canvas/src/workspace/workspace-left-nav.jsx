@@ -6,7 +6,6 @@ import {
   IconButton,
   SideNav,
   SideNavCollapseButton,
-  SideNavHeading,
   SideNavItem,
   SideNavSection,
   Tooltip,
@@ -202,7 +201,7 @@ function CollapsedSceneRail({ activeSceneTitle = '场景', children }) {
 /**
  * 项目图标渲染：支持 url / asset / emoji，加载失败或无图标时自动回退干净的圆角首字徽标。
  */
-export function ProjectIconBadge({ title = '', projectIcon = null, rail = false }) {
+export function ProjectIconBadge({ title = '', projectIcon = null }) {
   const [failedSrc, setFailedSrc] = useState(null);
   const rawSrc = (projectIcon?.kind === 'url' || projectIcon?.kind === 'asset')
     ? (typeof projectIcon.url === 'string' && projectIcon.url.trim()
@@ -210,14 +209,12 @@ export function ProjectIconBadge({ title = '', projectIcon = null, rail = false 
       : (projectIcon.kind === 'asset' ? projectUrl('/api/project-icon') : null))
     : null;
   const showImage = Boolean(rawSrc && failedSrc !== rawSrc);
-  const sizeClass = rail ? 'workspace-left-project-icon--rail' : '';
-  const badgeSizeClass = rail ? 'workspace-left-project-badge--rail' : '';
 
   if (showImage) {
     return (
       <img
-        className={['workspace-left-project-icon', sizeClass].filter(Boolean).join(' ')}
-        data-testid={rail ? 'left-nav-project-icon-rail' : 'left-nav-project-icon'}
+        className="workspace-left-project-icon"
+        data-testid="left-nav-project-icon"
         src={rawSrc}
         alt=""
         aria-hidden="true"
@@ -230,9 +227,9 @@ export function ProjectIconBadge({ title = '', projectIcon = null, rail = false 
   if (projectIcon?.kind === 'emoji' && typeof projectIcon.value === 'string' && projectIcon.value.trim()) {
     return (
       <span
-        className={['workspace-left-project-badge', badgeSizeClass].filter(Boolean).join(' ')}
+        className="workspace-left-project-badge"
         data-kind="emoji"
-        data-testid={rail ? 'left-nav-project-icon-rail' : 'left-nav-project-icon'}
+        data-testid="left-nav-project-icon"
         aria-hidden="true"
       >
         {projectIcon.value.trim()}
@@ -242,9 +239,9 @@ export function ProjectIconBadge({ title = '', projectIcon = null, rail = false 
   const initial = typeof title === 'string' && title.trim() ? title.trim().slice(0, 1) : '?';
   return (
     <span
-      className={['workspace-left-project-badge', badgeSizeClass].filter(Boolean).join(' ')}
+      className="workspace-left-project-badge"
       data-kind="initial"
-      data-testid={rail ? 'left-nav-project-badge-rail' : 'left-nav-project-badge'}
+      data-testid="left-nav-project-badge"
       aria-hidden="true"
     >
       {initial}
@@ -328,22 +325,24 @@ export function WorkspaceLeftNav({
     hasButton: false,
   };
 
-  const headerNode = collapsed
-    ? (
-      <div className="workspace-left-header workspace-left-header--rail" data-testid="left-nav-header">
-        <span className="workspace-left-title-rail" title={title} aria-label={title}>
-          <ProjectIconBadge title={title} projectIcon={projectIcon} rail />
-        </span>
-      </div>
-    )
-    : (
-      <div className="workspace-left-header" data-testid="left-nav-header">
-        <SideNavHeading
-          heading={title}
-          icon={<ProjectIconBadge title={title} projectIcon={projectIcon} />}
-        />
-      </div>
-    );
+  const headerNode = (
+    <div
+      className="workspace-left-header"
+      data-collapsed={collapsed ? 'true' : undefined}
+      data-testid="left-nav-header"
+    >
+      <span className="workspace-left-project-anchor" title={title} aria-label={title}>
+        <ProjectIconBadge title={title} projectIcon={projectIcon} />
+      </span>
+      <span
+        className="workspace-left-header-title"
+        title={title}
+        aria-hidden={collapsed || undefined}
+      >
+        {title}
+      </span>
+    </div>
+  );
 
   const topEntries = leftTopSlotRegistry?.entries?.() ?? [];
   const hasTopSlot = isPublicReview
@@ -394,7 +393,7 @@ export function WorkspaceLeftNav({
             label={collapseLabel}
             size="sm"
           >
-            <Glyph name="PanelLeft" size={16} />
+            <Glyph name={collapsed ? 'ChevronsRight' : 'ChevronsLeft'} size={16} />
           </SideNavCollapseButton>
         </Tooltip>
       </div>
