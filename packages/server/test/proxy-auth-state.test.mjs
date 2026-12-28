@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 import test from 'node:test';
 import { SCHEMA_VERSION } from '@miyoo/schema';
-import { installLoginMonitor } from '../src/bridge/login-monitor.js';
+import { createLoginMonitor } from '../src/bridge/login-monitor.js';
 import { loadCloudConfig } from '../src/cloud-config.mjs';
 import { proxyRequest, proxyRuntime } from '../src/proxy.mjs';
 import {
@@ -327,13 +327,10 @@ test('[业务] login-monitor：readyState 为 complete 晚挂载时 → 立即�
   globalThis.fetch = fakeWin.fetch;
   globalThis.history = {};
 
-  installLoginMonitor({
-    canvasOrigin: 'https://canvas.example.com',
-    later: () => 0,
-    unlater: () => {},
-    binding: undefined,
-    loadError: null,
-  });
+  createLoginMonitor(
+    { later: () => 0, unlater: () => {}, loadError: null },
+    { canvasOrigin: 'https://canvas.example.com', binding: undefined },
+  );
   await authStatePosted;
 
   assert.deepEqual(fetched, ['/__miyoo/auth-state']);

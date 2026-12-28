@@ -75,7 +75,7 @@ export async function handleDocsBrowserRoute(request, subpath, {
     return { status: 403, body: PUBLIC_FORBIDDEN_BODY };
   }
 
-  const originErr = verifySameOriginAndPageToken(request, origin, {
+  const originErr = verifySameOriginAndPageToken(request, /** @type {string} */ (origin), {
     verifyPageToken: /** @type {any} */ (verifyPageToken),
     requirePageToken: false,
     allowFetchSiteNone: true,

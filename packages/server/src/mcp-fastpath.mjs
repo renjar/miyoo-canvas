@@ -637,7 +637,7 @@ export async function handleMcpFastpath(request, {
   }
   if (!authedByToken) {
     if (!isLoopback(request)) return { status: 403, body: { code: 'LOCAL_ONLY_FORBIDDEN', message: '仅限本机受控调用 MCP 直通通道' } };
-    const err = verifySameOriginAndPageToken(request, origin, {
+    const err = verifySameOriginAndPageToken(request, /** @type {string} */ (origin), {
       allowFetchSiteNone: true,
       verifyPageToken: rt?.verifyPageToken,
       crossSiteMessage: '禁止跨站访问 MCP 直通通道',

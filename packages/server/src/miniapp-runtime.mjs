@@ -231,7 +231,7 @@ export async function upsertMiniappLocalService({
   }
   const projectReal = await realpath(projectDir);
   const projectId = projectIdFor(projectReal);
-  const target = profileDir ? path.resolve(profileDir) : profileDirFor(projectId, miyooHomeDir);
+  const target = profileDir ? path.resolve(profileDir) : profileDirFor(projectId, /** @type {string | undefined} */ (miyooHomeDir));
   let probe = target;
   while (true) {
     const stat = await ignoreExpectedError(() => lstat(probe), ['ENOENT'], null);

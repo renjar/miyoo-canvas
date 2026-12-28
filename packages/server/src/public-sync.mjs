@@ -1,3 +1,4 @@
+// @ts-check
 import { lstat, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { forcePublicAnnotationTrust } from '@miyoo/schema/element-anchor';
@@ -11,10 +12,14 @@ import {
 import { loadProject, within } from './project.mjs';
 
 const ETAG_HEADER_RE = /^"([a-f0-9]{64}|missing)"$/;
+/** @param {unknown} value @returns {value is Record<string, any>} */
 const isPlainObject = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 
+/** @param {any} doc */
 function collectTombstoneSets(doc) {
+  /** @type {Set<string>} */
   const deletedAnnotationIds = new Set();
+  /** @type {Set<string>} */
   const deletedReplyKeys = new Set();
   for (const entry of Array.isArray(doc?.[DELETED_ANNOTATIONS_KEY]) ? doc[DELETED_ANNOTATIONS_KEY] : []) {
     if (entry && typeof entry.id === 'string' && entry.id) deletedAnnotationIds.add(entry.id);
@@ -34,6 +39,8 @@ function collectTombstoneSets(doc) {
 /**
  * 识别远端（currentDoc）相对于待写入文档（incomingDoc）尚未被拉取的新增标注、追评与删评墓碑。
  * 若 incomingDoc 已携带对应墓碑，说明调用方明确删除该条目，不视为未拉取增量。
+ * @param {any} incomingDoc
+ * @param {any} currentDoc
  */
 export function findUnpulledAnnotations(incomingDoc, currentDoc) {
   const incomingItems = Array.isArray(incomingDoc?.items) ? incomingDoc.items : [];
@@ -45,9 +52,13 @@ export function findUnpulledAnnotations(incomingDoc, currentDoc) {
   const incomingTombstones = collectTombstoneSets(incomingDoc);
   const currentTombstones = collectTombstoneSets(currentDoc);
 
+  /** @type {string[]} */
   const missingAnnotationIds = [];
+  /** @type {Array<{ annotationId: string, replyId: string }>} */
   const missingReplies = [];
+  /** @type {string[]} */
   const missingDeletedAnnotationIds = [];
+  /** @type {Array<{ annotationId: string, replyId: string }>} */
   const missingDeletedReplies = [];
 
   for (const currentItem of currentItems) {
@@ -60,8 +71,8 @@ export function findUnpulledAnnotations(incomingDoc, currentDoc) {
     }
     const incomingReplyIds = new Set(
       (Array.isArray(incomingItem['x-replies']) ? incomingItem['x-replies'] : [])
-        .filter(reply => reply && typeof reply.id === 'string')
-        .map(reply => reply.id),
+        .filter(/** @param {any} reply */ reply => reply && typeof reply.id === 'string')
+        .map(/** @param {any} reply */ reply => reply.id),
     );
     for (const currentReply of Array.isArray(currentItem['x-replies']) ? currentItem['x-replies'] : []) {
       if (!currentReply || typeof currentReply.id !== 'string') continue;
@@ -97,6 +108,12 @@ export function findUnpulledAnnotations(incomingDoc, currentDoc) {
 }
 
 class SyncHttpError extends Error {
+  /**
+   * @param {number} status
+   * @param {string} code
+   * @param {string} message
+   * @param {Record<string, any>} [extra]
+   */
   constructor(status, code, message, extra = {}) {
     super(message);
     this.status = status;
@@ -105,6 +122,7 @@ class SyncHttpError extends Error {
   }
 }
 
+/** @param {string} descDir */
 async function safeAnnotationsFile(descDir) {
   const dir = await realpath(descDir);
   const file = path.join(dir, 'annotations.json');
@@ -118,15 +136,21 @@ async function safeAnnotationsFile(descDir) {
   return file;
 }
 
+/** @param {string} file */
 async function readAnnotationsOptional(file) {
   try {
     return await read(file);
   } catch (error) {
-    if (error.code === 'ENOENT') return null;
+    if (/** @type {any} */ (error).code === 'ENOENT') return null;
     throw error;
   }
 }
 
+/**
+ * @param {any} request
+ * @param {number} maxBytes
+ * @returns {Promise<any>}
+ */
 async function readJsonPayload(request, maxBytes) {
   const chunks = [];
   let total = 0;
@@ -145,6 +169,9 @@ async function readJsonPayload(request, maxBytes) {
 /**
  * 公网评审模式受控同步端点（GET/PUT /<slug>/api/sync/annotations）：
  * 持 store.mjs 文件锁校验 If-Match ETag（CAS）与未拉取增量，落盘后联动清理不再被引用的云端 MP4 附件并触发事件刷新。
+ * @param {any} request
+ * @param {any} response
+ * @param {{ rt: any, projectDir: string, descDir: string, profileDir?: string, maxAnnotationItems?: number, maxAnnotationBytes?: number, json: any }} options
  */
 export async function handlePublicSyncAnnotations(request, response, {
   rt,
@@ -199,7 +226,9 @@ export async function handlePublicSyncAnnotations(request, response, {
     }
 
     const result = await rt.media.transaction(async () => {
+      /** @type {any} */
       let previous = null;
+      /** @param {any} currentData */
       const prepareNext = async currentData => {
         await safeAnnotationsFile(descDir);
         previous = currentData;
@@ -220,9 +249,10 @@ export async function handlePublicSyncAnnotations(request, response, {
           data: nextDoc,
           original: baseline,
         });
+        /** @param {any} issue */
         const errorKey = issue => JSON.stringify([issue.path.split('/')[1], issue.path, issue.code]);
-        const existing = new Set(validated.previousDiagnostics.filter(i => i.level === 'error').map(errorKey));
-        const added = validated.diagnostics.filter(i => i.level === 'error' && !existing.has(errorKey(i)));
+        const existing = new Set(validated.previousDiagnostics.filter(/** @param {any} i */ i => i.level === 'error').map(errorKey));
+        const added = validated.diagnostics.filter(/** @param {any} i */ i => i.level === 'error' && !existing.has(errorKey(i)));
         if (added.length) {
           throw new SyncHttpError(422, 'VALIDATION_FAILED', '标注文档校验失败', { diagnostics: added });
         }
@@ -254,17 +284,18 @@ export async function handlePublicSyncAnnotations(request, response, {
         let etag = saved.etag;
         for (;;) {
           try {
-            await patch(file, async current => {
+            await patch(file, /** @param {any} current */ async current => {
               await safeAnnotationsFile(descDir);
               await rt.media.collect(current, previous);
             }, { expectedEtag: etag });
             break;
           } catch (error) {
-            if (error instanceof StoreError && error.code === 'ETAG_CONFLICT' && error.currentEtag) {
-              etag = error.currentEtag;
+            const currentEtag = /** @type {any} */ (error)?.currentEtag;
+            if (error instanceof StoreError && error.code === 'ETAG_CONFLICT' && currentEtag) {
+              etag = currentEtag;
               continue;
             }
-            console.error('同步清理未引用视频失败:', error?.message ?? error);
+            console.error('同步清理未引用视频失败:', /** @type {any} */ (error)?.message ?? error);
             break;
           }
         }
@@ -292,10 +323,10 @@ export async function handlePublicSyncAnnotations(request, response, {
         ok: false,
         code: 'ETAG_CONFLICT',
         message: '远端标注在推送期间已发生变化，请先执行 scripts/pull-feedback.mjs 拉取合并后再推送',
-        currentEtag: error.currentEtag ?? null,
+        currentEtag: /** @type {any} */ (error).currentEtag ?? null,
       });
     }
-    if (error?.code === 'ENOENT') {
+    if (/** @type {any} */ (error)?.code === 'ENOENT') {
       return json(response, 409, {
         ok: false,
         code: 'ETAG_CONFLICT',

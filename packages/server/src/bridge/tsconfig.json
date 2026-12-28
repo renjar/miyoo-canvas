@@ -2,7 +2,7 @@
   "extends": "../../../../tsconfig.browser.json",
   "compilerOptions": {
     "composite": true,
-    "checkJs": false,
+    "checkJs": true,
     "alwaysStrict": false,
     "rootDir": ".",
     "outDir": "../../../../.artifacts/types/server-bridge",

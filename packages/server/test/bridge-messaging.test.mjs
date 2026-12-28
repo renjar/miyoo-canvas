@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { installMessagingModule, RAF_SETTLE_FALLBACK_MS } from '../src/bridge/messaging.js';
+import { createMessagingModule, RAF_SETTLE_FALLBACK_MS } from '../src/bridge/messaging.js';
 
 test('[代理] bridge-messaging：隐藏沙盒帧 rAF 挂起 → 定时器兜底单次上报 STATE 且唤醒后不双发（#212）', async () => {
   const savedWindow = globalThis.window;
@@ -70,7 +70,22 @@ test('[代理] bridge-messaging：隐藏沙盒帧 rAF 挂起 → 定时器兜底
       applyContainerSafeAreaUpdate: () => {},
       rewriteDomCssNode: () => {},
     };
-    installMessagingModule(ctx);
+    const messaging = createMessagingModule(ctx, ctx, {
+      container: {
+        flushNativeCalls: ctx.flushNativeCalls,
+        scheduleStatusSample: ctx.scheduleStatusSample,
+        applyContainerSafeAreaUpdate: ctx.applyContainerSafeAreaUpdate,
+        rewriteDomCssNode: ctx.rewriteDomCssNode,
+      },
+      styles: {
+        repositionSharedOutlines: ctx.repositionSharedOutlines,
+        hasStyleEntries: ctx.hasStyleEntries,
+      },
+      nested: { startNested: ctx.startNested, nestedFrames: ctx.nestedFrames },
+      anchors: { refreshLinkAnchors: ctx.refreshLinkAnchors },
+      selection: { mountSurface: ctx.mountSurface, renderOverlay: ctx.renderOverlay },
+      navigation: { publishNavigationState: ctx.publishNavigationState },
+    });
 
     const onMessage = listeners.get('message');
     await onMessage({
@@ -102,7 +117,7 @@ test('[代理] bridge-messaging：隐藏沙盒帧 rAF 挂起 → 定时器兜底
 
     // 后续隐藏态下 updatePage() -> publish() 同样在 rAF 挂起时由兜底定时器单次送达。
     route = '/?state=error-no-permission';
-    ctx.updatePage();
+    messaging.updatePage();
     assert.equal(posted.filter(m => m.type === 'state').length, 1);
     const pubTimer = [...timers.values()].find(t => t.ms === RAF_SETTLE_FALLBACK_MS);
     assert.ok(pubTimer);
@@ -183,26 +198,33 @@ test('[代理] bridge-messaging：html 与 body 均透明时上报 transparentBa
       nestedFrames: new Map(),
       binding: { frameId: 'f-bg', token: 'tok-bg' },
     };
-    installMessagingModule(ctx);
+    const messaging = createMessagingModule(ctx, ctx, {
+      container: { flushNativeCalls: ctx.flushNativeCalls, scheduleStatusSample: ctx.scheduleStatusSample },
+      styles: { repositionSharedOutlines: ctx.repositionSharedOutlines, hasStyleEntries: ctx.hasStyleEntries },
+      nested: { nestedFrames: ctx.nestedFrames },
+      anchors: { refreshLinkAnchors: ctx.refreshLinkAnchors },
+      selection: { mountSurface: ctx.mountSurface, renderOverlay: ctx.renderOverlay },
+      navigation: { publishNavigationState: ctx.publishNavigationState },
+    });
 
     const flush = () => {
       const entry = [...timers.values()].find(t => t.ms === RAF_SETTLE_FALLBACK_MS);
       entry?.fn();
     };
 
-    ctx.updatePage();
+    messaging.updatePage();
     flush();
     assert.equal(posted.at(-1).state.transparentBackground, true);
 
     route = '/t2';
     bodyStyle = { backgroundColor: 'rgb(18, 18, 20)', backgroundImage: 'none' };
-    ctx.updatePage();
+    messaging.updatePage();
     flush();
     assert.equal(posted.at(-1).state.transparentBackground, undefined);
 
     route = '/t3';
     bodyStyle = { backgroundColor: 'rgba(0, 0, 0, 0)', backgroundImage: 'linear-gradient(#000, #111)' };
-    ctx.updatePage();
+    messaging.updatePage();
     flush();
     assert.equal(posted.at(-1).state.transparentBackground, undefined);
   } finally {
@@ -215,7 +237,7 @@ test('[代理] bridge-messaging：html 与 body 均透明时上报 transparentBa
 });
 
 test('[代理] bridge-selection：iframe 内非输入态纯 Tab 拦截并转发 toggle-panels，输入态/Shift+Tab/模态框放行（#216）', async () => {
-  const { installSelectionModule } = await import('../src/bridge/selection.js');
+  const { createSelectionModule } = await import('../src/bridge/selection.js');
   const savedWindow = globalThis.window;
   const savedDoc = globalThis.document;
   const savedCancelRaf = globalThis.cancelAnimationFrame;
@@ -257,7 +279,12 @@ test('[代理] bridge-selection：iframe 内非输入态纯 Tab 拦截并转发 
       clearSharedOutlines: () => {},
       setSpaceOverlay: () => {},
     };
-    installSelectionModule(ctx);
+    createSelectionModule(ctx, ctx, {
+      signal: ctx.signal,
+      clearSharedOutlines: ctx.clearSharedOutlines,
+      getNestedFrames: () => ctx.nestedFrames,
+      nestedPost: () => {},
+    });
 
     const makeEv = (key, { tag = 'DIV', type = '', role = '', expanded = '', shiftKey = false, isComposing = false } = {}) => {
       let prevented = false;
@@ -400,7 +427,22 @@ test('[代理] bridge-messaging：收敛 MutationObserver 过滤无效 character
       rewriteDomCssNode: () => { rewriteCalls += 1; },
       notifySnapshotMutations: () => { notifyCalls += 1; },
     };
-    installMessagingModule(ctx);
+    createMessagingModule(ctx, ctx, {
+      container: {
+        flushNativeCalls: ctx.flushNativeCalls,
+        scheduleStatusSample: ctx.scheduleStatusSample,
+        rewriteDomCssNode: ctx.rewriteDomCssNode,
+      },
+      styles: {
+        repositionSharedOutlines: ctx.repositionSharedOutlines,
+        hasStyleEntries: ctx.hasStyleEntries,
+      },
+      snapshot: { notifySnapshotMutations: ctx.notifySnapshotMutations },
+      nested: { startNested: ctx.startNested, nestedFrames: ctx.nestedFrames },
+      anchors: { refreshLinkAnchors: ctx.refreshLinkAnchors },
+      selection: { mountSurface: ctx.mountSurface, renderOverlay: ctx.renderOverlay },
+      navigation: { publishNavigationState: ctx.publishNavigationState },
+    });
     assert.equal(observers.length, 1);
     const { opts } = observers[0].observed[0];
     assert.equal(opts.characterData, false);

@@ -1,6 +1,8 @@
+// @ts-check
 import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { disposeQuietly } from '@miyoo/schema/errors';
 import {
   METRICS_SNAPSHOTS_FILENAME,
   REQUIREMENT_BOARD_FILENAME,
@@ -16,8 +18,10 @@ import { scrubHostPaths, verifySameOriginAndPageToken } from './security-gateway
 
 const MAX_BOARD_BODY_BYTES = 512 * 1024;
 const MAX_METRICS_BODY_BYTES = 1024 * 1024;
+/** @type {string[]} */
 const PUBLIC_HOST_PATH_DIRS = [];
 
+/** @param {string} descDir */
 function resolveBoardFiles(descDir) {
   return {
     boardFile: path.join(descDir, REQUIREMENT_BOARD_FILENAME),
@@ -25,15 +29,17 @@ function resolveBoardFiles(descDir) {
   };
 }
 
+/** @param {string} filePath @returns {Promise<any>} */
 async function readJsonIfExists(filePath) {
   try {
     return JSON.parse(await readFile(filePath, 'utf8'));
   } catch (error) {
-    if (error?.code === 'ENOENT' || error instanceof SyntaxError) return null;
+    if (/** @type {any} */ (error)?.code === 'ENOENT' || error instanceof SyntaxError) return null;
     throw error;
   }
 }
 
+/** @param {string} filePath @param {any} value */
 async function atomicWriteJson(filePath, value) {
   const dir = path.dirname(filePath);
   await mkdir(dir, { recursive: true });
@@ -43,15 +49,21 @@ async function atomicWriteJson(filePath, value) {
     await writeFile(tempFile, content, 'utf8');
     await rename(tempFile, filePath);
   } catch (error) {
-    await unlink(tempFile).catch(() => {});
+    await disposeQuietly(unlink(tempFile));
     throw error;
   }
 }
 
+/**
+ * @param {any} value
+ * @param {string[]} knownDirs
+ * @returns {any}
+ */
 function scrubPublicStrings(value, knownDirs) {
   if (typeof value === 'string') return scrubHostPaths(value, knownDirs);
   if (Array.isArray(value)) return value.map(item => scrubPublicStrings(item, knownDirs));
   if (value && typeof value === 'object') {
+    /** @type {Record<string, any>} */
     const out = {};
     for (const [key, entry] of Object.entries(value)) {
       out[key] = scrubPublicStrings(entry, knownDirs);
@@ -61,6 +73,7 @@ function scrubPublicStrings(value, knownDirs) {
   return value;
 }
 
+/** @param {string} descDir */
 export async function readRequirementBoardState(descDir) {
   const { boardFile, metricsFile } = resolveBoardFiles(descDir);
   const [rawBoard, rawMetrics] = await Promise.all([
@@ -72,6 +85,11 @@ export async function readRequirementBoardState(descDir) {
   return { board, metrics };
 }
 
+/**
+ * @param {string} descDir
+ * @param {any} rawBoard
+ * @param {{ merge?: boolean, now?: () => string }} [options]
+ */
 export async function writeRequirementBoard(descDir, rawBoard, { merge = false, now } = {}) {
   const { boardFile } = resolveBoardFiles(descDir);
   let candidate = rawBoard;
@@ -85,6 +103,11 @@ export async function writeRequirementBoard(descDir, rawBoard, { merge = false, 
   return checked;
 }
 
+/**
+ * @param {string} descDir
+ * @param {any} payload
+ * @param {{ now?: () => string }} [options]
+ */
 export async function writeMetricsSnapshots(descDir, payload, { now } = {}) {
   const { metricsFile } = resolveBoardFiles(descDir);
   if (payload && typeof payload === 'object' && payload.snapshot !== undefined) {
@@ -103,10 +126,16 @@ export async function writeMetricsSnapshots(descDir, payload, { now } = {}) {
   return checked;
 }
 
+/** @param {string} subpath */
 export function matchRequirementBoardRoute(subpath) {
   return subpath === '/api/requirement-board' || subpath === '/api/requirement-board/metrics';
 }
 
+/**
+ * @param {any} request
+ * @param {string} origin
+ * @param {{ isPublicReview?: boolean, verifyPageToken?: any, verifyControlToken?: any }} options
+ */
 function authorizeWrite(request, origin, { isPublicReview, verifyPageToken, verifyControlToken }) {
   if (isPublicReview) {
     return {
@@ -129,6 +158,10 @@ function authorizeWrite(request, origin, { isPublicReview, verifyPageToken, veri
   });
 }
 
+/**
+ * @param {any} request
+ * @param {{ subpath: string, origin: string, descDir: string, isPublicReview?: boolean, verifyPageToken?: any, verifyControlToken?: any, readJson?: any, onUpdated?: any, knownDirs?: string[] }} options
+ */
 export async function handleRequirementBoardRoute(request, {
   subpath,
   origin,
@@ -158,7 +191,7 @@ export async function handleRequirementBoardRoute(request, {
     try {
       payload = await readJson(request, MAX_BOARD_BODY_BYTES);
     } catch (error) {
-      if (error?.status === 413) return { status: 413, body: { code: 'PAYLOAD_TOO_LARGE', message: '需求看板内容过大' } };
+      if (/** @type {any} */ (error)?.status === 413) return { status: 413, body: { code: 'PAYLOAD_TOO_LARGE', message: '需求看板内容过大' } };
       return { status: 400, body: { code: 'INVALID_JSON', message: '请求体不是有效 JSON' } };
     }
     const rawBoard = payload?.board && typeof payload.board === 'object' ? payload.board : payload;
@@ -177,24 +210,25 @@ export async function handleRequirementBoardRoute(request, {
     try {
       payload = await readJson(request, MAX_METRICS_BODY_BYTES);
     } catch (error) {
-      if (error?.status === 413) return { status: 413, body: { code: 'PAYLOAD_TOO_LARGE', message: '指标快照内容过大' } };
+      if (/** @type {any} */ (error)?.status === 413) return { status: 413, body: { code: 'PAYLOAD_TOO_LARGE', message: '指标快照内容过大' } };
       return { status: 400, body: { code: 'INVALID_JSON', message: '请求体不是有效 JSON' } };
     }
     const result = await writeMetricsSnapshots(descDir, payload);
     if (!result.ok) {
       return { status: 400, body: { code: 'VALIDATION_FAILED', message: result.errors.join('；'), errors: result.errors } };
     }
+    const snapshot = 'snapshot' in result ? /** @type {any} */ (result).snapshot : undefined;
     onUpdated?.({
       kind: 'metrics',
       updatedAt: result.data.updatedAt,
-      ...(result.snapshot?.id ? { snapshotId: result.snapshot.id } : {}),
+      ...(snapshot?.id ? { snapshotId: snapshot.id } : {}),
     });
     return {
       status: 200,
       body: {
         ok: true,
         metrics: result.data,
-        ...(result.snapshot ? { snapshot: result.snapshot } : {}),
+        ...(snapshot ? { snapshot } : {}),
       },
     };
   }

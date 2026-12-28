@@ -1,4 +1,6 @@
+// @ts-check
 import { createHash, randomUUID } from 'node:crypto';
+import { disposeQuietly } from '@miyoo/schema/errors';
 import { replaceSessionInRegistry } from './agent-sessions.mjs';
 import { normalizeOrcaSessionId } from './orca-workspace.mjs';
 import { isPlainObject as isObject } from './runtime-utils.mjs';
@@ -15,12 +17,14 @@ export const MAX_STORED_THREAD_TURNS = 300;
 export const MAX_RESUME_CAPSULE_CHARS = 3000; // <= ~1,000 tokens
 const SAFE_TURN_ID_RE = /^[a-zA-Z0-9._:-]{1,96}$/;
 
+/** @param {string | undefined | null} batchId */
 export function allocateBatchTurnId(batchId) {
   return `turn_${String(batchId || 'batch').replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 40)}_${randomUUID().slice(0, 6)}`;
 }
 
 const TECH_SCENE_SLUG_RE = /^(?:page|board|scene)-[a-z0-9._-]+$/i;
 
+/** @param {unknown} value @param {string | null} [sceneId] */
 function isTechnicalSceneSlug(value, sceneId = null) {
   const trimmed = String(value ?? '').trim();
   if (!trimmed) return true;
@@ -28,13 +32,14 @@ function isTechnicalSceneSlug(value, sceneId = null) {
   return TECH_SCENE_SLUG_RE.test(trimmed);
 }
 
+/** @param {{ projectDir?: any, profileDir?: any, projectId?: any, batch?: any, routing?: any, now?: any }} params */
 export async function persistInitialRunningTurn({ projectDir, profileDir, projectId, batch, routing, now }) {
   if (!profileDir || !batch?.turnId) return null;
   const frozen = Array.isArray(batch.frozenItems) ? batch.frozenItems : [];
-  const distinctScenes = new Set(frozen.map(fi => fi?.sceneId).filter(Boolean));
+  const distinctScenes = new Set(frozen.map(/** @param {any} fi */ fi => fi?.sceneId).filter(Boolean));
   const multiScene = distinctScenes.size > 1;
   const lines = frozen
-    .map(fi => {
+    .map(/** @param {any} fi */ fi => {
       if (!fi || typeof fi !== 'object') return '';
       const text = String(fi.text || fi.note || fi.comment || fi.title || fi.summary || fi.label || fi.selector || '').trim();
       if (!text) return '';
@@ -46,26 +51,31 @@ export async function persistInitialRunningTurn({ projectDir, profileDir, projec
     })
     .filter(Boolean);
   const messages = lines.length ? [{ index: 0, id: null, role: 'user', kind: 'message', text: lines.join('\n').slice(0, 4000), ts: now }] : [];
-  return saveThreadTurn({
-    projectDir,
-    profileDir,
-    projectId,
-    turn: {
-      turnId: batch.turnId,
-      batchId: batch.batchId,
-      sessionId: routing?.sessionId ?? null,
-      agentId: batch.agentId ?? routing?.agentId ?? null,
-      itemIds: frozen.map(fi => fi?.id).filter(Boolean),
-      anchorIds: frozen.map(fi => fi?.anchorId).filter(Boolean),
-      messages,
-      replyExcerpt: '',
-      status: 'running',
-      source: routing?.connectionMode === 'orca-direct' ? 'orca-direct' : 'mcp',
-      createdAt: batch.frozenAt ?? now,
-    },
-  }).catch(() => null);
+  try {
+    return await saveThreadTurn({
+      projectDir,
+      profileDir,
+      projectId,
+      turn: {
+        turnId: batch.turnId,
+        batchId: batch.batchId,
+        sessionId: routing?.sessionId ?? null,
+        agentId: batch.agentId ?? routing?.agentId ?? null,
+        itemIds: frozen.map(/** @param {any} fi */ fi => fi?.id).filter(Boolean),
+        anchorIds: frozen.map(/** @param {any} fi */ fi => fi?.anchorId).filter(Boolean),
+        messages,
+        replyExcerpt: '',
+        status: 'running',
+        source: routing?.connectionMode === 'orca-direct' ? 'orca-direct' : 'mcp',
+        createdAt: batch.frozenAt ?? now,
+      },
+    });
+  } catch {
+    return null;
+  }
 }
 
+/** @param {Record<string, any>} params */
 export async function settleFailedTurnAndNotify({
   projectDir,
   profileDir,
@@ -83,7 +93,7 @@ export async function settleFailedTurnAndNotify({
   onObserverUpdate = null,
 }) {
   if (!turnId) return;
-  await saveThreadTurn({
+  await disposeQuietly(() => saveThreadTurn({
     projectDir,
     profileDir,
     projectId,
@@ -97,7 +107,7 @@ export async function settleFailedTurnAndNotify({
       status: 'failed',
       replyExcerpt: errorMessage,
     },
-  }).catch(() => {});
+  }));
   try {
     onObserverUpdate?.({
       sceneGroupId,
@@ -124,12 +134,14 @@ const RECOVERABLE_OFFLINE_REASONS = new Set([
   'target_not_found',
 ]);
 
+/** @param {unknown} value @param {number} [maxLen] */
 function cleanInlineText(value, maxLen = 2000) {
   const cleaned = String(value ?? '').replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]+/g, ' ').replace(/\s+/g, ' ').trim();
   if (!cleaned) return '';
   return cleaned.length > maxLen ? `${cleaned.slice(0, maxLen - 1)}…` : cleaned;
 }
 
+/** @param {any} entry */
 function extractEntryText(entry) {
   if (!entry) return '';
   if (typeof entry === 'string') return entry.trim();
@@ -147,12 +159,14 @@ function extractEntryText(entry) {
   return '';
 }
 
+/** @param {string} role @param {string} kind @param {string} text */
 function fingerprintEntry(role, kind, text) {
   return createHash('sha256').update(`${role}\0${kind}\0${text}`).digest('hex').slice(0, 16);
 }
 
 /**
  * 将 `orca agent read --json` 原始载荷归一化为有序消息序列，供游标记录与增量切片归因。
+ * @param {any} payload
  */
 export function extractSessionMessages(payload) {
   if (!isObject(payload)) return [];
@@ -189,6 +203,7 @@ export function extractSessionMessages(payload) {
 
 /**
  * 计算消息序列尾部的单调游标（在 `orca agent send` 前快照为 `cursorBefore`）。
+ * @param {any[]} [messages]
  */
 export function computeMessageCursor(messages = []) {
   const list = Array.isArray(messages) ? messages : [];
@@ -203,6 +218,8 @@ export function computeMessageCursor(messages = []) {
 
 /**
  * 检查游标锚点是否在当前消息窗口内命中（供上层决定是否扩窗重读）。
+ * @param {any[]} [messages]
+ * @param {any} [cursorBefore]
  */
 export function hasCursorAnchorMatch(messages = [], cursorBefore = null) {
   const list = Array.isArray(messages) ? messages : [];
@@ -221,6 +238,8 @@ export function hasCursorAnchorMatch(messages = [], cursorBefore = null) {
 
 /**
  * 仅截取 `(cursorBefore .. latest]` 增量消息切片，确保单会话连发 A/B/C 多钉零串台。
+ * @param {any[]} [messages]
+ * @param {any} [cursorBefore]
  */
 export function sliceIncrementalMessages(messages = [], cursorBefore = null) {
   const list = Array.isArray(messages) ? messages : [];
@@ -255,6 +274,8 @@ const NOISE_KINDS = new Set(['tool', 'tool_call', 'tool_use', 'tool_result', 'sy
 
 /**
  * 仅从当前轮次增量切片 `(cursorBefore .. latest]` 中提取助手最终回复摘要。
+ * @param {any[]} [deltaMessages]
+ * @param {number} [maxLen]
  */
 export function extractTurnReplyExcerpt(deltaMessages = [], maxLen = 400) {
   const list = Array.isArray(deltaMessages) ? deltaMessages : [];
@@ -271,6 +292,7 @@ export function extractTurnReplyExcerpt(deltaMessages = [], maxLen = 400) {
 /**
  * 将单轮增量归因切片写入本机 `profileDir` 下的 `node:sqlite` WAL 运行库（亚毫秒级，绝不污染项目 `canvas/`），
  * 自动合并既有轮次字段并按上限淘汰最旧记录（默认保留最近 300 轮）。
+ * @param {{ projectDir?: any, profileDir?: any, projectId?: any, turn: any, maxTurns?: number }} params
  */
 export async function saveThreadTurn({ projectDir, profileDir, projectId = null, turn, maxTurns = MAX_STORED_THREAD_TURNS }) {
   if (!profileDir || !isObject(turn)) return null;
@@ -315,11 +337,15 @@ export async function saveThreadTurn({ projectDir, profileDir, projectId = null,
   });
 }
 
+/** @param {{ projectDir?: any, profileDir?: any, turnId: string }} params */
 export async function readThreadTurn({ projectDir, profileDir, turnId }) {
   if (!profileDir || typeof turnId !== 'string' || !SAFE_TURN_ID_RE.test(turnId) || turnId === 'index') return null;
   return getLedgerThreadTurn({ projectDir, profileDir, turnId });
 }
 
+/**
+ * @param {{ projectDir?: any, profileDir?: any, sessionId?: string | null, agentId?: string | null, sessionIds?: Iterable<string> | null, anchorId?: string | null, itemId?: string | null, limit?: number }} [params]
+ */
 export async function listThreadTurns({
   projectDir,
   profileDir,
@@ -333,6 +359,7 @@ export async function listThreadTurns({
   if (!profileDir) return [];
   const normSid = sessionId ? (normalizeOrcaSessionId(sessionId) ?? sessionId) : null;
   const cleanAgentId = typeof agentId === 'string' && agentId.trim() ? agentId.trim() : null;
+  /** @type {Set<string>} */
   const allowedSessionIds = new Set();
   if (Array.isArray(sessionIds) || sessionIds instanceof Set) {
     for (const rawSid of sessionIds) {
@@ -352,6 +379,7 @@ export async function listThreadTurns({
   });
 }
 
+/** @param {{ projectDir?: any, profileDir?: any, maxTurns?: number }} [params] */
 export async function compactOldTurns({ projectDir, profileDir, maxTurns = MAX_STORED_THREAD_TURNS } = {}) {
   if (!profileDir) return { kept: 0, evicted: 0, evictedTurnIds: [] };
   return compactLedgerThreadTurns({ projectDir, profileDir, maxTurns });
@@ -359,6 +387,7 @@ export async function compactOldTurns({ projectDir, profileDir, maxTurns = MAX_S
 
 /**
  * 构建 `<= 1,000 tokens`（上限 3,000 字符）精简续接胶囊，供 Orca 关标签页后后台静默续跑注入。
+ * @param {{ session?: any, recentTurns?: any[], pendingItems?: any[], maxChars?: number }} [params]
  */
 export function buildResumeCapsule({
   session = null,
@@ -390,6 +419,7 @@ export function buildResumeCapsule({
   return joined.length > ceiling ? `${joined.slice(0, ceiling - 1)}…` : joined;
 }
 
+/** @param {any} result */
 export function isRecoverableSessionOfflineError(result) {
   if (!result || result.ok) return false;
   const reason = String(result.reason ?? result.state ?? result.code ?? '').trim().toLowerCase();
@@ -400,8 +430,10 @@ export function isRecoverableSessionOfflineError(result) {
 
 /**
  * Orca 关标签页后台无感续跑（两步式，绝不伪造 `resume_*` requestId）：
+/**
  * 1. `launchSession({ ..., prompt: undefined, focus: false })` 仅静默建空会话并立刻刷新广播新绑定；
  * 2. 用新 `sessionId` 走标准 `adapter.sendToTarget(nextRouting, { text: combinedPrompt })` 获取真实 `requestId`。
+ * @param {Record<string, any>} [params]
  */
 export async function silentResumeOrcaSession({
   adapter,
@@ -443,29 +475,35 @@ export async function silentResumeOrcaSession({
   }
 
   const newSessionId = normalizeOrcaSessionId(launchRes.sessionId) ?? launchRes.sessionId;
-  const updatedDoc = await replaceSessionInRegistry({
-    projectDir,
-    profileDir,
-    projectId,
-    oldSessionId: oldSession.sessionId,
-    newSession: {
-      sessionId: newSessionId,
-      agentId: launchRes.agentId || undefined,
-      provider: oldSession.provider,
-      model: oldSession.model,
-      effort: oldSession.effort,
-      worktree: oldSession.worktree,
-      label: oldSession.label,
-      origin: oldSession.origin || 'canvas',
-    },
-  }).catch(() => null);
+  /** @type {any} */
+  let updatedDoc = null;
+  try {
+    updatedDoc = await replaceSessionInRegistry({
+      projectDir,
+      profileDir,
+      projectId,
+      oldSessionId: oldSession.sessionId,
+      newSession: {
+        sessionId: newSessionId,
+        agentId: launchRes.agentId || undefined,
+        provider: oldSession.provider,
+        model: oldSession.model,
+        effort: oldSession.effort,
+        worktree: oldSession.worktree,
+        label: oldSession.label,
+        origin: oldSession.origin || 'canvas',
+      },
+    });
+  } catch {
+    updatedDoc = null;
+  }
 
   const newRecord = updatedDoc?.sessions?.[newSessionId] ?? {
     sessionId: newSessionId,
     agentId: launchRes.agentId ?? null,
   };
 
-  await saveThreadTurn({
+  await disposeQuietly(() => saveThreadTurn({
     projectDir,
     profileDir,
     projectId,
@@ -479,7 +517,7 @@ export async function silentResumeOrcaSession({
       replyExcerpt: '',
       messages: [],
     },
-  }).catch(() => {});
+  }));
 
   try {
     await onSessionReplaced?.({ oldSessionId: oldSession.sessionId, newSession: newRecord, doc: updatedDoc });
@@ -505,7 +543,7 @@ export async function silentResumeOrcaSession({
       return {
         ok: false,
         reason: 'silent_resume_send_exception',
-        message: error?.message || '后台续跑新会话发送指令异常',
+        message: /** @type {any} */ (error)?.message || '后台续跑新会话发送指令异常',
         sessionId: newSessionId,
         agentId: newRecord.agentId ?? null,
         doc: updatedDoc,

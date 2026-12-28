@@ -510,7 +510,7 @@ test('[业务] #130L Figma 原生 Z 键框选放大：不与 Cmd/Ctrl+Z 冲突�
   assert.match(shellCss, /\.canvas-zoom-box\s*\{[^}]*box-shadow:\s*inset 0 0 0 1\.5px/);
 
   const { installGesturesAndKeys } = await import('../../../server/src/bridge/gestures-zoom.js');
-  const { installMessagingModule } = await import('../../../server/src/bridge/messaging.js');
+  const { createMessagingModule } = await import('../../../server/src/bridge/messaging.js');
   const { BRIDGE_PAGE_TYPES } = await import('@miyoo/schema/bridge-messages');
 
   const createBus = () => {
@@ -583,14 +583,30 @@ test('[业务] #130L Figma 原生 Z 键框选放大：不与 Cmd/Ctrl+Z 冲突�
       scheduleStatusSample: () => {},
       rewriteCssText: s => s,
     };
-    const gestures = installGesturesAndKeys(ctx, {
+    const messaging = createMessagingModule(ctx, ctx, {
+      container: {
+        applyContainerSafeAreaUpdate: ctx.applyContainerSafeAreaUpdate,
+        flushNativeCalls: ctx.flushNativeCalls,
+        scheduleStatusSample: ctx.scheduleStatusSample,
+      },
+      styles: { hasStyleEntries: ctx.hasStyleEntries },
+      selection: {
+        isSpaceKey: ctx.isSpaceKey,
+        hasPickModifier: ctx.hasPickModifier,
+        setCanvasPick: ctx.setCanvasPick,
+      },
+      navigation: { publishNavigationState: ctx.publishNavigationState },
+    });
+    const gestures = installGesturesAndKeys(ctx, ctx, {
       block: ctx.block,
+      signal: messaging.signal,
+      getNestedFrames: () => new Map(),
+      nestedPost: () => {},
       setCanvasHover: () => {},
       setCanvasPick: () => {},
       setHoveredLinkAnchor: () => {},
     });
     gestures.registerZoomAndKeyListeners();
-    installMessagingModule(ctx);
 
     const makeBridgeKey = (key, extra = {}) => {
       let prevented = false;

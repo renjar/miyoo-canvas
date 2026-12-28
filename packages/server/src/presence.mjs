@@ -1,3 +1,5 @@
+// @ts-check
+import { disposeQuietly } from '@miyoo/schema/errors';
 import {
   ANNOUNCE_WRITE_TTL_MS,
   BUILDING_LEASE_MAX_AGE_MS,
@@ -38,8 +40,13 @@ export {
 const maxAgents = 32;
 const maxBytes = 64 * 1024;
 
+/**
+ * @param {(snapshot: { agents: any[] }) => void} [broadcast]
+ */
 export function createPresenceHub(broadcast = () => {}) {
+  /** @type {Map<string, any>} */
   const agents = new Map();
+  /** @param {number} now */
   function prune(now) {
     let changed = false;
     for (const [id, agent] of agents) {
@@ -62,6 +69,7 @@ export function createPresenceHub(broadcast = () => {}) {
     }
     return { agents: list };
   };
+  /** @param {unknown} id */
   const get = id => {
     if (!validAgentId(id)) return null;
     const now = Date.now();
@@ -75,6 +83,10 @@ export function createPresenceHub(broadcast = () => {}) {
     if (prune(Date.now())) broadcast(snapshot());
   }, 1000).unref();
 
+  /**
+   * @param {unknown} id
+   * @param {{ ttlMs: number, maxLeaseAgeMs: number, onlyBuildingLease: boolean, now?: number }} opts
+   */
   function touchTargets(id, { ttlMs, maxLeaseAgeMs, onlyBuildingLease, now = Date.now() }) {
     if (!validAgentId(id)) return false;
     const existing = agents.get(id);
@@ -88,7 +100,7 @@ export function createPresenceHub(broadcast = () => {}) {
     const clampedTtl = Math.max(1000, Math.min(PRESENCE_MAX_TTL_MS, Math.round(ttlMs)));
     let renewed = false;
     if (Array.isArray(current.targets) && current.targets.length > 0) {
-      const nextTargets = current.targets.map(target => {
+      const nextTargets = current.targets.map(/** @param {any} target */ target => {
         if (!target || !isActiveTargetAction(target.action)) return target;
         if (onlyBuildingLease && target.buildingLease !== true) return target;
         if (target.buildingLease === true) {
@@ -100,7 +112,7 @@ export function createPresenceHub(broadcast = () => {}) {
         return nextExp > target.expiresAt ? { ...target, expiresAt: nextExp } : target;
       });
       if (!renewed) return false;
-      const nextExpiresAt = Math.max(...nextTargets.map(t => t.expiresAt));
+      const nextExpiresAt = Math.max(...nextTargets.map(/** @param {any} t */ t => t.expiresAt));
       agents.set(id, {
         ...current,
         targets: nextTargets,
@@ -128,6 +140,10 @@ export function createPresenceHub(broadcast = () => {}) {
   return {
     snapshot,
     get,
+    /**
+     * @param {any} input
+     * @param {{ mergeTargets?: boolean }} [opts]
+     */
     upsert(input, { mergeTargets = false } = {}) {
       const now = Date.now();
       const state = validatePresenceInput(input, now);
@@ -176,7 +192,7 @@ export function createPresenceHub(broadcast = () => {}) {
         && state.action !== 'done',
       );
       const incomingExpiresAt = hasExplicitTargets && state.targets.length > 0
-        ? Math.max(...state.targets.map(t => t.expiresAt))
+        ? Math.max(...state.targets.map(/** @param {any} t */ t => t.expiresAt))
         : now + state.ttlMs;
       const remaining = preserveChangeContext ? existing.expiresAt - now : 0;
       const effectiveTtlMs = preserveChangeContext
@@ -223,7 +239,7 @@ export function createPresenceHub(broadcast = () => {}) {
       }
 
       const targetsExpiresAt = Array.isArray(nextTargets) && nextTargets.length > 0
-        ? Math.max(...nextTargets.map(t => t.expiresAt))
+        ? Math.max(...nextTargets.map(/** @param {any} t */ t => t.expiresAt))
         : null;
       const finalExpiresAt = preserveChangeContext
         ? Math.max(now + effectiveTtlMs, targetsExpiresAt ?? 0)
@@ -231,7 +247,7 @@ export function createPresenceHub(broadcast = () => {}) {
       const finalTtlMs = Math.ceil(Math.min(PRESENCE_MAX_TTL_MS, Math.max(1000, finalExpiresAt - now)));
 
       const activeMergedTarget = shouldMergeTargets && Array.isArray(nextTargets)
-        ? [...nextTargets].reverse().find(t => t && isActiveTargetAction(t.action))
+        ? [...nextTargets].reverse().find(/** @param {any} t */ t => t && isActiveTargetAction(t.action))
         : null;
       const primaryMerged = (hydratedFromPrimary || (activeMergedTarget && !isActiveTargetAction(state.action)))
         && Array.isArray(nextTargets)
@@ -239,6 +255,7 @@ export function createPresenceHub(broadcast = () => {}) {
         ? (activeMergedTarget ?? nextTargets[0])
         : null;
 
+      /** @type {Record<string, any>} */
       const agent = preserveChangeContext
         ? {
             ...state,
@@ -267,17 +284,21 @@ export function createPresenceHub(broadcast = () => {}) {
       broadcast(snapshot());
       return agent;
     },
+    /** @param {unknown} agentId */
     touchBuildingLeases(agentId, { ttlMs = BUILDING_LEASE_TTL_MS, maxLeaseAgeMs = BUILDING_LEASE_MAX_AGE_MS, now = Date.now() } = {}) {
       return touchTargets(agentId, { ttlMs, maxLeaseAgeMs, onlyBuildingLease: true, now });
     },
+    /** @param {unknown} agentId */
     touchAgent(agentId, { ttlMs = 15_000, maxLeaseAgeMs = BUILDING_LEASE_MAX_AGE_MS, now = Date.now() } = {}) {
       return touchTargets(agentId, { ttlMs, maxLeaseAgeMs, onlyBuildingLease: false, now });
     },
+    /** @param {unknown} id */
     remove(id) {
       if (!validAgentId(id)) throw new PresenceError(422, 'Agent ID 无效');
       agents.delete(id);
       broadcast(snapshot());
     },
+    /** @param {unknown} id */
     removeIfPresent(id) {
       if (!validAgentId(id) || !agents.has(id)) return false;
       agents.delete(id);
@@ -288,6 +309,7 @@ export function createPresenceHub(broadcast = () => {}) {
   };
 }
 
+/** @param {any} request */
 function readBody(request) {
   return readJsonBody(request, {
     maxBytes,
@@ -297,6 +319,13 @@ function readBody(request) {
   });
 }
 
+/**
+ * @param {any} hub
+ * @param {any} request
+ * @param {string} pathname
+ * @param {string} origin
+ * @param {{ overrideAgentId?: string | null, defaultName?: string | null, defaultColor?: string | null, defaultAgentType?: string | null, isProtectedAgentId?: ((id: string) => boolean) | null }} [options]
+ */
 export async function handlePresence(hub, request, pathname, origin, {
   overrideAgentId = null,
   defaultName = null,
@@ -349,9 +378,16 @@ export async function handlePresence(hub, request, pathname, origin, {
   }
 }
 
+/**
+ * @param {any} hub
+ * @param {Record<string, any>} headers
+ * @param {string} boardId
+ * @param {any} [identityOverride]
+ */
 export function announceWrite(hub, headers, boardId, identityOverride = null) {
   const agentId = identityOverride?.agentId ?? headers['x-miyoo-agent'];
   if (!validAgentId(agentId) || !boardId) return;
+  /** @param {string} key */
   const header = key => {
     const value = headers['x-miyoo-agent-' + key];
     if (value === undefined) return;
@@ -376,6 +412,7 @@ export function announceWrite(hub, headers, boardId, identityOverride = null) {
   }
 }
 
+/** @param {any} item */
 function normalizeAnchorPoint(item) {
   const candidate = item?.point && typeof item.point === 'object' ? item.point : item?.anchor;
   if (!candidate || !Number.isFinite(candidate.x) || !Number.isFinite(candidate.y)) return undefined;
@@ -385,6 +422,7 @@ function normalizeAnchorPoint(item) {
   };
 }
 
+/** @param {any} item */
 function resolveItemSelector(item) {
   if (typeof item?.selector === 'string' && item.selector.trim()) return item.selector.trim().slice(0, 512);
   if (typeof item?.anchor?.selector === 'string' && item.anchor.selector.trim()) return item.anchor.selector.trim().slice(0, 512);
@@ -393,6 +431,11 @@ function resolveItemSelector(item) {
   return undefined;
 }
 
+/**
+ * @param {any} item
+ * @param {string} effectiveAction
+ * @param {number} ttlMs
+ */
 function itemToPresenceTarget(item, effectiveAction, ttlMs) {
   const boardId = item.boardId ?? item.sceneId;
   const selector = resolveItemSelector(item);
@@ -411,6 +454,7 @@ function itemToPresenceTarget(item, effectiveAction, ttlMs) {
   return { ...target, targetKey: deriveTargetKey(target) };
 }
 
+/** @param {any} item */
 function isUnfinishedItem(item) {
   return Boolean(
     item
@@ -421,6 +465,10 @@ function isUnfinishedItem(item) {
   );
 }
 
+/**
+ * @param {Record<string, any>} [params]
+ * @returns {{ mode: 'clear' } | { mode: 'active', payload: any } | { mode: 'done', payload: any }}
+ */
 export function deriveBatchPresence({
   agentId,
   name,
@@ -487,6 +535,10 @@ export function deriveBatchPresence({
   };
 }
 
+/**
+ * @param {any} hub
+ * @param {any} options
+ */
 export function applyBatchPresence(hub, options) {
   if (!hub) return null;
   const derived = deriveBatchPresence(options);
@@ -499,6 +551,8 @@ export function applyBatchPresence(hub, options) {
 
 /**
  * 清理或切换指向已完结（done / verified / superseded / replied / delivery_failed）批次或条目的僵尸 editing / thinking / queued 光效。
+ * @param {any} hub
+ * @param {any} doc
  */
 export function reconcileZombiePresence(hub, doc) {
   if (!hub || !doc || typeof hub.snapshot !== 'function') return;
@@ -506,14 +560,14 @@ export function reconcileZombiePresence(hub, doc) {
   if (!agents.length) return;
   const batches = Array.isArray(doc.batches) ? doc.batches : [];
   const items = Array.isArray(doc.items) ? doc.items : [];
-  const itemById = new Map(items.filter(Boolean).map(item => [item.id, item]));
-  const batchById = new Map(batches.filter(Boolean).map(batch => [batch.batchId, batch]));
+  const itemById = new Map(items.filter(Boolean).map(/** @param {any} item */ item => [item.id, item]));
+  const batchById = new Map(batches.filter(Boolean).map(/** @param {any} batch */ batch => [batch.batchId, batch]));
 
   for (const live of agents) {
     if (!live?.agentId) continue;
     if (live.action !== 'editing' && live.action !== 'thinking' && live.action !== 'queued') continue;
     const liveTargets = Array.isArray(live.targets) ? live.targets : [];
-    const hasItemTarget = liveTargets.some(t => Boolean(t?.itemId));
+    const hasItemTarget = liveTargets.some(/** @param {any} t */ t => Boolean(t?.itemId));
     if (!live.batchId && !live.itemId && !hasItemTarget) continue;
 
     const liveBatch = live.batchId ? batchById.get(live.batchId) : null;
@@ -525,7 +579,7 @@ export function reconcileZombiePresence(hub, doc) {
       live.itemId && (!liveItem || !isUnfinishedItem(liveItem)),
     );
     const endedTargetCount = hasItemTarget
-      ? liveTargets.filter(t => {
+      ? liveTargets.filter(/** @param {any} t */ t => {
           if (!t?.itemId) return false;
           const it = itemById.get(t.itemId);
           return !it || !isUnfinishedItem(it);
@@ -534,35 +588,33 @@ export function reconcileZombiePresence(hub, doc) {
     if (!batchEnded && !itemEnded && endedTargetCount === 0) continue;
 
     if (!batchEnded && hasItemTarget) {
-      const survivingTargets = liveTargets.filter(t => {
+      const survivingTargets = liveTargets.filter(/** @param {any} t */ t => {
         if (!t?.itemId) return true;
         const it = itemById.get(t.itemId);
         return Boolean(it && isUnfinishedItem(it));
       });
       if (survivingTargets.length > 0) {
         const primary = survivingTargets[0];
-        try {
-          hub.upsert?.({
-            agentId: live.agentId,
-            name: live.name,
-            ...(live.color ? { color: live.color } : {}),
-            ...(live.agentType ? { agentType: live.agentType } : {}),
-            ...(live.batchId ? { batchId: live.batchId } : {}),
-            ...pickTopLevelTargetFields(primary),
-            targets: survivingTargets,
-            action: live.action,
-            ttlMs: PRESENCE_MAX_TTL_MS,
-          });
-        } catch {}
+        disposeQuietly(() => hub.upsert?.({
+          agentId: live.agentId,
+          name: live.name,
+          ...(live.color ? { color: live.color } : {}),
+          ...(live.agentType ? { agentType: live.agentType } : {}),
+          ...(live.batchId ? { batchId: live.batchId } : {}),
+          ...pickTopLevelTargetFields(primary),
+          targets: survivingTargets,
+          action: live.action,
+          ttlMs: PRESENCE_MAX_TTL_MS,
+        }));
         continue;
       }
     }
 
-    const nextActive = batches.find(entry => entry?.agentId === live.agentId && entry.status === 'acked')
-      ?? batches.find(entry => entry?.agentId === live.agentId && entry.status === 'notified');
+    const nextActive = batches.find(/** @param {any} entry */ entry => entry?.agentId === live.agentId && entry.status === 'acked')
+      ?? batches.find(/** @param {any} entry */ entry => entry?.agentId === live.agentId && entry.status === 'notified');
     if (nextActive) {
       const batchItems = (nextActive.frozenItems ?? [])
-        .map(fi => itemById.get(fi.id) ?? fi)
+        .map(/** @param {any} fi */ fi => itemById.get(fi.id) ?? fi)
         .filter(Boolean);
       const derived = deriveBatchPresence({
         agentId: live.agentId,
@@ -574,10 +626,10 @@ export function reconcileZombiePresence(hub, doc) {
         action: nextActive.status === 'acked' ? 'editing' : 'thinking',
       });
       if (derived.mode === 'active') {
-        try { hub.upsert?.(derived.payload); } catch {}
+        disposeQuietly(() => hub.upsert?.(derived.payload));
         continue;
       }
     }
-    try { hub.removeIfPresent?.(live.agentId); } catch {}
+    disposeQuietly(() => hub.removeIfPresent?.(live.agentId));
   }
 }

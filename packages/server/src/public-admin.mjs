@@ -1,8 +1,10 @@
+// @ts-check
 import { createHmac, randomBytes } from 'node:crypto';
 import { readdir, rename, stat, statfs, unlink, writeFile } from 'node:fs/promises';
 import http from 'node:http';
 import https from 'node:https';
 import path from 'node:path';
+import { disposeQuietly, ignoreExpectedError } from '@miyoo/schema/errors';
 import { lookupPublicOnly, readSecureJsonFile } from './cloud-config.mjs';
 import { parseCookieCandidates } from './public-auth.mjs';
 import { renderPublicAdminHtml } from './public-admin-page.mjs';
@@ -20,18 +22,21 @@ const PROBE_CACHE_TTL_MS = 10_000;
 const RESET_TARGET_SET = new Set(['view', 'review', 'both']);
 const RESET_ROUTE_RE = /^\/api\/admin\/projects\/([^/]+)\/reset-token$/;
 
+/** @param {string} globalSecret @param {string} adminToken */
 function adminSigningKey(globalSecret, adminToken) {
   return createHmac('sha256', globalSecret)
     .update(`miyoo-public-admin:v1\0${adminToken}`, 'utf8')
     .digest();
 }
 
+/** @param {Buffer} key @param {any} payload */
 function signAdminPayload(key, payload) {
   const body = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
   const sig = createHmac('sha256', key).update(body, 'utf8').digest('base64url');
   return `${body}.${sig}`;
 }
 
+/** @param {Buffer} key @param {unknown} raw */
 function verifyAdminPayload(key, raw) {
   if (typeof raw !== 'string' || !raw) return null;
   const dot = raw.indexOf('.');
@@ -47,6 +52,7 @@ function verifyAdminPayload(key, raw) {
   }
 }
 
+/** @param {string} value @param {{ secure: boolean, ttlMs?: number }} opts */
 function buildAdminCookie(value, { secure, ttlMs = ADMIN_SESSION_TTL_MS }) {
   // 严格使用 Host-only 且 Path=/api/admin Cookie，避免代理子域或其他路径读取/携带管理员会话。
   return [
@@ -59,6 +65,7 @@ function buildAdminCookie(value, { secure, ttlMs = ADMIN_SESSION_TTL_MS }) {
   ].join('; ');
 }
 
+/** @param {{ secure: boolean }} opts */
 function buildClearAdminCookie({ secure }) {
   return [
     `${ADMIN_SESSION_COOKIE_NAME}=`,
@@ -71,6 +78,7 @@ function buildClearAdminCookie({ secure }) {
   ].join('; ');
 }
 
+/** @param {unknown} token */
 function maskToken(token) {
   if (typeof token !== 'string' || !token) return null;
   if (token.length <= 6) return '••••••';
@@ -81,11 +89,13 @@ function generateShareToken() {
   return randomBytes(18).toString('base64url');
 }
 
+/** @param {unknown} status */
 function isOpenStatus(status) {
   if (!status || status === 'open') return true;
   return status !== 'resolved' && status !== 'closed' && status !== 'verified' && status !== 'done';
 }
 
+/** @param {string} filePath */
 async function readJsonFileSafe(filePath) {
   try {
     const { readFile } = await import('node:fs/promises');
@@ -95,6 +105,7 @@ async function readJsonFileSafe(filePath) {
   }
 }
 
+/** @param {string | null | undefined} projectDir */
 async function readProjectCommentSummary(projectDir) {
   if (!projectDir) {
     return { title: null, boardCount: 0, openCommentCount: 0, totalCommentCount: 0, latestComment: null };
@@ -150,10 +161,12 @@ async function readProjectCommentSummary(projectDir) {
   };
 }
 
+/** @param {string} dirPath */
 async function scanDirectorySummary(dirPath) {
   let fileCount = 0;
   let totalBytes = 0;
   let latestMtimeMs = 0;
+  /** @param {string} current @param {number} depth */
   async function walk(current, depth) {
     if (depth > 4) return;
     let entries;
@@ -180,6 +193,7 @@ async function scanDirectorySummary(dirPath) {
   return { fileCount, totalBytes, latestMtimeMs };
 }
 
+/** @param {string | null | undefined} miyooHomeDir */
 async function readStorageSummary(miyooHomeDir) {
   if (!miyooHomeDir) {
     return { mediaFileCount: 0, mediaTotalBytes: 0, lastBackupAt: null, diskFreeBytes: null, diskTotalBytes: null };
@@ -187,7 +201,7 @@ async function readStorageSummary(miyooHomeDir) {
   const [mediaInfo, syncInfo, fsStats] = await Promise.all([
     scanDirectorySummary(path.join(miyooHomeDir, 'review-media')),
     scanDirectorySummary(path.join(miyooHomeDir, 'sync-state')),
-    statfs(miyooHomeDir).catch(() => null),
+    ignoreExpectedError(statfs(miyooHomeDir), ['ENOENT', 'ENOTDIR', 'EACCES', 'ENOSYS'], null),
   ]);
   const diskFreeBytes = fsStats ? Number(fsStats.bavail) * Number(fsStats.bsize) : null;
   const diskTotalBytes = fsStats ? Number(fsStats.blocks) * Number(fsStats.bsize) : null;
@@ -200,6 +214,7 @@ async function readStorageSummary(miyooHomeDir) {
   };
 }
 
+/** @param {any} service @returns {Promise<{ status: string, statusCode: number | null, latencyMs: number | null }>} */
 function probeRemoteUpstream(service) {
   return new Promise(resolve => {
     let parsed;
@@ -212,6 +227,7 @@ function probeRemoteUpstream(service) {
     const started = Date.now();
     const client = parsed.protocol === 'https:' ? https : http;
     let settled = false;
+    /** @param {{ status: string, statusCode: number | null, latencyMs: number | null }} result */
     const finish = result => {
       if (settled) return;
       settled = true;
@@ -242,6 +258,7 @@ function probeRemoteUpstream(service) {
   });
 }
 
+/** @param {any} request @param {number} [maxBytes] */
 async function readSmallJsonBody(request, maxBytes = 8 * 1024) {
   const contentType = String(request.headers['content-type'] ?? '').split(';')[0].trim().toLowerCase();
   if (contentType !== 'application/json') {
@@ -258,6 +275,7 @@ async function readSmallJsonBody(request, maxBytes = 8 * 1024) {
   return text ? JSON.parse(text) : {};
 }
 
+/** @param {string} origin @param {string} slug @param {any} projectConfig */
 function buildShareUrls(origin, slug, projectConfig) {
   const openUrl = `${origin}/${slug}/`;
   return {
@@ -267,6 +285,7 @@ function buildShareUrls(origin, slug, projectConfig) {
   };
 }
 
+/** @param {any} projectConfig */
 function buildTokenStatus(projectConfig) {
   return {
     hasViewToken: Boolean(projectConfig?.viewToken),
@@ -280,6 +299,7 @@ function buildTokenStatus(projectConfig) {
  * 创建公网评审台轻量后台管理路由处理器。
  * 仅在 public-review 模式且显式配置 adminToken（MIYOO_PUBLIC_ADMIN_TOKEN 或 cloud-config.json.adminToken）时启用；
  * 未配置时 canHandle 始终返回 false，完全保持原有 Default-Deny 物理拒绝行为。
+ * @param {Record<string, any>} deps
  */
 export function createPublicAdminHandler({
   network,
@@ -297,10 +317,13 @@ export function createPublicAdminHandler({
 }) {
   const enabled = Boolean(network.isPublicReview && cloudConfig.adminToken);
   const secure = network.publicProtocol === 'https';
+  /** @type {Map<string, number>} */
   const revokedSessions = new Map();
+  /** @type {Map<string, { at: number, value: any }>} */
   const probeCache = new Map();
   const persistQueue = createSerialQueue();
 
+  /** @param {string} sid @param {number} exp */
   function revokeSid(sid, exp, now = Date.now()) {
     if (!sid || !exp || exp <= now) return;
     if (revokedSessions.size >= MAX_REVOKED_ADMIN_SESSIONS) {
@@ -308,13 +331,16 @@ export function createPublicAdminHandler({
         if (v <= now) revokedSessions.delete(k);
       }
       while (revokedSessions.size >= MAX_REVOKED_ADMIN_SESSIONS) {
-        revokedSessions.delete(revokedSessions.keys().next().value);
+        const oldest = revokedSessions.keys().next().value;
+        if (oldest === undefined) break;
+        revokedSessions.delete(oldest);
       }
     }
     revokedSessions.delete(sid);
     revokedSessions.set(sid, exp);
   }
 
+  /** @param {string} sid */
   function isSidRevoked(sid, now = Date.now()) {
     const exp = revokedSessions.get(sid);
     if (exp === undefined) return false;
@@ -325,6 +351,7 @@ export function createPublicAdminHandler({
     return true;
   }
 
+  /** @param {any} request */
   function verifyAdminSession(request) {
     if (!enabled) return null;
     const candidates = parseCookieCandidates(request?.headers?.cookie, ADMIN_SESSION_COOKIE_NAME);
@@ -343,6 +370,7 @@ export function createPublicAdminHandler({
     return null;
   }
 
+  /** @param {any} request @param {string} origin @param {string} message */
   function verifySameOrigin(request, origin, message) {
     const fetchSite = request.headers['sec-fetch-site'];
     if (request.headers.origin !== origin || (fetchSite !== undefined && fetchSite !== 'same-origin')) {
@@ -351,6 +379,7 @@ export function createPublicAdminHandler({
     return null;
   }
 
+  /** @param {string} slug @param {any} service */
   async function probeUpstreamCached(slug, service) {
     if (service.upstreamType === 'static') {
       return {
@@ -381,6 +410,7 @@ export function createPublicAdminHandler({
     return value;
   }
 
+  /** @param {string} slug @param {{ viewToken?: string, reviewToken?: string }} updates */
   async function persistTokensToConfig(slug, updates) {
     const configPath = cloudConfig.configPath;
     if (!configPath) return false;
@@ -397,19 +427,21 @@ export function createPublicAdminHandler({
         await writeFile(tmpPath, JSON.stringify(next, null, 2) + '\n', { mode: 0o600 });
         await rename(tmpPath, configPath);
       } catch (error) {
-        await unlink(tmpPath).catch(() => {});
+        await disposeQuietly(unlink(tmpPath));
         throw error;
       }
     });
     return true;
   }
 
+  /** @param {string} pathname */
   function canHandle(pathname) {
     if (!enabled) return false;
     if (pathname === '/' || pathname === '/admin' || pathname === '/admin/') return true;
     return pathname === '/api/admin' || pathname.startsWith('/api/admin/');
   }
 
+  /** @param {any} request @param {any} response @param {string} pathname */
   async function handle(request, response, pathname) {
     if (!enabled) return false;
     const bound = getBoundNetwork();
@@ -451,11 +483,12 @@ export function createPublicAdminHandler({
       try {
         body = await readSmallJsonBody(request);
       } catch (error) {
-        if (error?.status === 413) {
+        const err = /** @type {any} */ (error);
+        if (err?.status === 413) {
           json(response, 413, { ok: false, message: '请求体过大' }, { Connection: 'close' });
           return true;
         }
-        if (error?.status === 415) {
+        if (err?.status === 415) {
           json(response, 415, { ok: false, code: 'CONTENT_TYPE_UNSUPPORTED', message: '仅支持 application/json' });
           return true;
         }
@@ -575,11 +608,12 @@ export function createPublicAdminHandler({
       try {
         body = await readSmallJsonBody(request);
       } catch (error) {
-        if (error?.status === 413) {
+        const err = /** @type {any} */ (error);
+        if (err?.status === 413) {
           json(response, 413, { ok: false, message: '请求体过大' }, { Connection: 'close' });
           return true;
         }
-        if (error?.status === 415) {
+        if (err?.status === 415) {
           json(response, 415, { ok: false, code: 'CONTENT_TYPE_UNSUPPORTED', message: '仅支持 application/json' });
           return true;
         }
@@ -601,6 +635,7 @@ export function createPublicAdminHandler({
         json(response, 400, { ok: false, code: 'TOKEN_NOT_CONFIGURED', message: '该项目未配置评论口令，无法重置' });
         return true;
       }
+      /** @type {{ viewToken?: string, reviewToken?: string }} */
       const updates = {};
       if ((target === 'view' || target === 'both') && hasView) updates.viewToken = generateShareToken();
       if ((target === 'review' || target === 'both') && hasReview) updates.reviewToken = generateShareToken();

@@ -1,4 +1,5 @@
-import { lstat, mkdir, readFile, realpath } from 'node:fs/promises';
+// @ts-check
+import { lstat, mkdir, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { boardNeedsIsolatedSubdomain, read, SCHEMA_VERSION, validate } from '@miyoo/schema';
 import { isProxiedServiceSource } from '@miyoo/schema/surface-model';
@@ -28,6 +29,12 @@ const RECORD_HOP_BY_HOP_HEADERS = new Set([
   'proxy-connection', 'te', 'trailer', 'transfer-encoding', 'upgrade',
 ]);
 
+/**
+ * @param {any} request
+ * @param {string} origin
+ * @param {((token: string) => boolean) | null | undefined} verifyPageToken
+ * @param {boolean} [mutating]
+ */
 function checkSameOrigin(request, origin, verifyPageToken, mutating = false) {
   const fetchSite = request.headers['sec-fetch-site'];
   if (fetchSite !== undefined && fetchSite !== 'same-origin' && fetchSite !== 'none') {
@@ -46,6 +53,7 @@ function checkSameOrigin(request, origin, verifyPageToken, mutating = false) {
   return null;
 }
 
+/** @param {{ serviceOrigin: string, method?: string, reqPath?: string, identitySession?: any, requestBody?: any, requestHeaders?: Record<string, any> }} params */
 async function fetchLoopbackEndpoint({ serviceOrigin, method = 'GET', reqPath = '/', identitySession = null, requestBody = null, requestHeaders = {} }) {
   const target = URL.parse(serviceOrigin);
   if (!target || !['http:', 'https:'].includes(target.protocol) || target.origin !== serviceOrigin || !LOOPBACK_HOSTS.has(target.hostname)) {
@@ -54,6 +62,7 @@ async function fetchLoopbackEndpoint({ serviceOrigin, method = 'GET', reqPath = 
   if (typeof reqPath !== 'string' || !reqPath.startsWith('/') || reqPath.startsWith('//') || /[\\#\r\n]/.test(reqPath)) {
     throw Object.assign(new Error('录制接口路径无效'), { status: 400 });
   }
+  /** @type {Record<string, string>} */
   const headers = { 'accept-encoding': 'identity', host: target.host };
   const rawReqHeaders = requestHeaders && typeof requestHeaders === 'object' && !Array.isArray(requestHeaders)
     ? requestHeaders
@@ -96,7 +105,7 @@ async function fetchLoopbackEndpoint({ serviceOrigin, method = 'GET', reqPath = 
     headers['content-length'] = String(payload.length);
   }
 
-  return requestLoopbackEndpoint({
+  return requestLoopbackEndpoint(/** @type {any} */ ({
     origin: serviceOrigin,
     method,
     reqPath,
@@ -108,9 +117,10 @@ async function fetchLoopbackEndpoint({ serviceOrigin, method = 'GET', reqPath = 
     sizeErrorMessage: '接口响应体积超过 2MB 录制上限',
     timeoutErrorMessage: '录制请求上游超时',
     statusOnError: true,
-  });
+  }));
 }
 
+/** @param {Record<string, any>} params */
 async function resolveSafeLocalProfileFile({ projectDir, profileDir, projectId, miyooHomeDir }) {
   const rawTargetDir = profileDir || profileDirFor(projectId, miyooHomeDir);
   const { projectReal, descReal, profileDir: targetDir, existed } = await resolveSafeLocalProfileDir(projectDir, rawTargetDir);
@@ -139,6 +149,7 @@ async function resolveSafeLocalProfileFile({ projectDir, profileDir, projectId, 
   return { profileDir: finalDirReal, profileFile: file, exists: Boolean(fileStat) };
 }
 
+/** @param {string} projectDir @param {string | null | undefined} profileDir */
 async function readLocalProfileOptional(projectDir, profileDir) {
   if (!projectDir || !profileDir) return null;
   try {
@@ -155,12 +166,14 @@ async function readLocalProfileOptional(projectDir, profileDir) {
   }
 }
 
+/** @param {Record<string, any>} params */
 async function updateLocalIdentityCredentials({ projectDir, profileDir, projectId, slug, miyooHomeDir, identityId, credentials, clear = false }) {
   const { profileDir: targetDir, profileFile, exists } = await resolveSafeLocalProfileFile({
     projectDir, profileDir, projectId, miyooHomeDir,
   });
   let savedProfile;
   if (!exists) {
+    /** @type {Record<string, any>} */
     const initial = { schema: SCHEMA_VERSION, id: projectId, ...(slug ? { slug } : {}), services: [] };
     if (!clear) {
       initial.identities = { [identityId]: credentials };
@@ -187,6 +200,7 @@ async function updateLocalIdentityCredentials({ projectDir, profileDir, projectI
   return { profileDir: targetDir, profile: savedProfile };
 }
 
+/** @param {string} subpath */
 export function matchScenariosRoute(subpath) {
   return subpath === '/api/identities' ||
     subpath.startsWith('/api/identities/') ||
@@ -196,6 +210,8 @@ export function matchScenariosRoute(subpath) {
 
 /**
  * 处理 `/<slug>/api/identities*` 与 `/<slug>/api/mocks*` 请求。
+ * @param {any} request
+ * @param {Record<string, any>} options
  */
 export async function handleScenariosRequest(request, {
   subpath,
@@ -250,7 +266,7 @@ export async function handleScenariosRequest(request, {
               if (item.id !== id && item.isDefault) delete item.isDefault;
             }
           }
-          const idx = canvas.identities.findIndex(item => item.id === id);
+          const idx = canvas.identities.findIndex(/** @param {any} item */ item => item.id === id);
           if (idx >= 0) canvas.identities[idx] = nextEntry;
           else canvas.identities.push(nextEntry);
           const issues = await validate({ canvas }, { origin: 'repo', descDir });
@@ -274,6 +290,7 @@ export async function handleScenariosRequest(request, {
       if (!isValidIdentityId(identityId)) return { status: 400, body: { ok: false, message: '身份 ID 无效' } };
       if (request.method === 'PUT') {
         const body = await readJson(request);
+        /** @type {Record<string, any>} */
         const cred = { updatedAt: new Date().toISOString() };
         if (body?.cookies !== undefined && body.cookies !== null) {
           if (typeof body.cookies !== 'string' && (typeof body.cookies !== 'object' || Array.isArray(body.cookies))) {
@@ -339,7 +356,7 @@ export async function handleScenariosRequest(request, {
       const current = await read(canvasFile);
       await patch(canvasFile, canvas => {
         if (Array.isArray(canvas.identities)) {
-          canvas.identities = canvas.identities.filter(item => item.id !== identityId);
+          canvas.identities = canvas.identities.filter(/** @param {any} item */ item => item.id !== identityId);
           if (!canvas.identities.length) delete canvas.identities;
         }
         for (const scene of canvas.scenes ?? []) {
@@ -401,6 +418,7 @@ export async function handleScenariosRequest(request, {
       const parsedReqPath = URL.parse(reqPath, 'http://localhost');
       if (!parsedReqPath) return { status: 422, body: { ok: false, message: '接口路径无效' } };
 
+      /** @type {any} */
       let loadedData = null;
       const getLoadedData = async () => {
         if (!loadedData) loadedData = await load();
@@ -421,7 +439,7 @@ export async function handleScenariosRequest(request, {
         // 未隔离画板走服务级默认子域，其代理流量以 boardId=null 记录；按画板所属 serviceId 精准回退，且严禁跨界读取其他隔离画板流量。
         if (!recorded && targetBoardId) {
           const data = await getLoadedData();
-          const board = data.canvas?.scenes?.find(item => item.id === targetBoardId);
+          const board = data.canvas?.scenes?.find(/** @param {any} item */ item => item.id === targetBoardId);
           if (board && !boardNeedsIsolatedSubdomain(board)) {
             const fallbackServiceId = explicitServiceId || (isProxiedServiceSource(board.source) ? board.source.service : null);
             if (fallbackServiceId) {
@@ -441,12 +459,12 @@ export async function handleScenariosRequest(request, {
         let serviceId = explicitServiceId;
         let identityId = typeof body.identityId === 'string' ? body.identityId : null;
         if (!serviceId && targetBoardId) {
-          const board = data.canvas?.scenes?.find(item => item.id === targetBoardId);
+          const board = data.canvas?.scenes?.find(/** @param {any} item */ item => item.id === targetBoardId);
           if (isProxiedServiceSource(board?.source)) serviceId = board.source.service;
           if (!identityId && board?.data?.identity) identityId = board.data.identity;
         }
         const profile = await readLocalProfileOptional(meta.projectDir ?? path.dirname(descDir), profileDir);
-        const service = (profile?.services ?? []).find(item => item.id === serviceId);
+        const service = (profile?.services ?? []).find(/** @param {any} item */ item => item.id === serviceId);
         if (!service?.origin) {
           return { status: 404, body: { ok: false, message: '未找到近期代理流量，且缺少已登记的服务 serviceId 供主动录制' } };
         }
@@ -466,11 +484,11 @@ export async function handleScenariosRequest(request, {
           requestBody: body.requestBody ?? null,
           requestHeaders: body.requestHeaders ?? {},
         });
-        const sanitized = sanitizeRecordedResponse({
+        const sanitized = sanitizeRecordedResponse(/** @type {any} */ ({
           status: fetched.status,
           headers: fetched.headers,
           body: fetched.bodyBuffer,
-        });
+        }));
         recorded = {
           recordedAt: new Date().toISOString(),
           method: reqMethod,
@@ -507,7 +525,7 @@ export async function handleScenariosRequest(request, {
         body: recorded.body,
       };
       const rules = existing ? [...existing.rules] : [];
-      const existingRuleIndex = rules.findIndex(item => item.id === ruleId);
+      const existingRuleIndex = rules.findIndex(/** @param {any} item */ item => item.id === ruleId);
       if (existingRuleIndex >= 0) rules[existingRuleIndex] = newRule;
       else rules.push(newRule);
 
@@ -565,13 +583,14 @@ export async function handleScenariosRequest(request, {
 
     return null;
   } catch (error) {
-    const status = Number.isInteger(error?.status) ? error.status : 500;
+    const err = /** @type {any} */ (error);
+    const status = Number.isInteger(err?.status) ? err.status : 500;
     return {
       status,
       body: {
         ok: false,
-        message: error?.message ?? '场景接口处理失败',
-        ...(error?.diagnostics ? { diagnostics: error.diagnostics } : {}),
+        message: err?.message ?? '场景接口处理失败',
+        ...(err?.diagnostics ? { diagnostics: err.diagnostics } : {}),
       },
     };
   }

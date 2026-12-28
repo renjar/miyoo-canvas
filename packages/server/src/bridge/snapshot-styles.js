@@ -1,3 +1,4 @@
+// @ts-check
 import {
   absolutizeCssUrls,
   blankNonFontCssUrls,
@@ -26,13 +27,17 @@ function documentBase() {
   }
 }
 
+/** @param {unknown} value */
 function escapeCssString(value) {
   return String(value).replace(/["\\]/g, '\\$&');
 }
 
 /**
  * 读取样式表规则文本并把 url() 相对样式表自身地址解析为绝对地址；cssRules 不可读时返回 null。
- * 不可读的嵌套 @import 保留为绝对地址的 @import，交给后续直连补全。
+ * 不可读的嵌套 `@import` 保留为绝对地址的 `@import`，交给后续直连补全。
+ * @param {any} sheet
+ * @param {number} [depth]
+ * @returns {string | null}
  */
 export function readSheetText(sheet, depth = 0) {
   let rules;
@@ -60,7 +65,9 @@ export function readSheetText(sheet, depth = 0) {
   return absolutizeCssUrls(out, base);
 }
 
+/** @param {{ unresolvedFonts: number } | null | undefined} quality */
 function collectUsedFontFamilies(quality) {
+  /** @type {Set<string>} */
   const used = new Set();
   try {
     for (const face of document.fonts ?? []) {
@@ -78,6 +85,7 @@ function collectUsedFontFamilies(quality) {
   return used;
 }
 
+/** @param {string} url */
 function isSameOrigin(url) {
   try {
     return new URL(url).origin === location.origin;
@@ -86,6 +94,7 @@ function isSameOrigin(url) {
   }
 }
 
+/** @param {string | null | undefined} url */
 function isHttpUrl(url) {
   return /^https?:\/\//i.test(url || '');
 }
@@ -95,6 +104,15 @@ function isHttpUrl(url) {
  * - 跨域读不到的样式表先 CORS 直连，失败放占位 `<style data-miyoo-ext-css>`；
  * - 仅保留页面已加载且被使用的 @font-face，字体转 data URL，失败登记字体占位；
  * - 非字体 url() 统一替换为透明像素（元素实际背景已由计算样式内联）。
+ * @param {{
+ *   origRoot: Element,
+ *   root: Element,
+ *   assets: any,
+ *   budgetMs: number,
+ *   nonce: string,
+ *   quality: { unresolvedStyles: number, unresolvedFonts: number, droppedImages?: number },
+ *   canvasOrigin?: string | null,
+ * }} opts
  */
 export async function inlineSnapshotStyles({ origRoot, root, assets, budgetMs, nonce, quality, canvasOrigin = null }) {
   const selector = 'link[rel~="stylesheet"],style';
@@ -103,18 +121,26 @@ export async function inlineSnapshotStyles({ origRoot, root, assets, budgetMs, n
   const count = Math.min(origNodes.length, cloneNodes.length);
   const base = documentBase();
   const pageOrigin = currentPageOrigin();
+  /** @param {string} url */
   const resolveExternalUrl = url => shouldProxyExternalUrl(url, base, pageOrigin, canvasOrigin);
+  /** @type {(url: string) => Promise<{ text: string, baseHref: string } | null>} */
   const fetchCssEntry = typeof assets.fetchCssEntry === 'function'
     ? url => assets.fetchCssEntry(url, budgetMs)
     : async url => {
         const css = await assets.fetchCss(url, budgetMs);
         return typeof css === 'string' ? { text: css, baseHref: url } : null;
       };
+  /** @param {string} url */
   const fetchCss = async url => {
     const entry = await fetchCssEntry(url);
     return typeof entry?.text === 'string' ? absolutizeCssUrls(entry.text, entry.baseHref || url) : null;
   };
 
+  /**
+   * @param {any} orig
+   * @param {any} clone
+   * @returns {Promise<{ clone: any, remove?: boolean, text?: string, href?: string, external?: boolean, media?: string }>}
+   */
   const loadEntry = async (orig, clone) => {
     let text = null;
     let href = '';
@@ -161,7 +187,9 @@ export async function inlineSnapshotStyles({ origRoot, root, assets, budgetMs, n
   } catch { /* adoptedStyleSheets 不可读时忽略。 */ }
 
   const used = collectUsedFontFamilies(quality);
+  /** @type {Map<string, { value: string } | null>} */
   const fontResults = new Map();
+  /** @type {Array<Promise<{ url: string, sameOrigin: boolean, result: any }>>} */
   const fontJobs = [];
   for (const entry of entries) {
     if (typeof entry.text !== 'string' || !/@font-face/i.test(entry.text)) continue;
@@ -175,9 +203,10 @@ export async function inlineSnapshotStyles({ origRoot, root, assets, budgetMs, n
       }
       fontResults.set(source.url, null);
       const sameOrigin = isSameOrigin(source.url);
-      fontJobs.push(assets.fetchFont(source.url, { sameOrigin, budgetMs }).then(result => ({ url: source.url, sameOrigin, result })));
+      fontJobs.push(assets.fetchFont(source.url, { sameOrigin, budgetMs }).then((/** @type {any} */ result) => ({ url: source.url, sameOrigin, result })));
     }
   }
+  /** @type {Array<{ token: string, url: string }>} */
   const externalFonts = [];
   for (const { url, sameOrigin, result } of await Promise.all(fontJobs)) {
     const proxyUrl = !sameOrigin ? resolveExternalUrl(url) : null;
@@ -192,6 +221,7 @@ export async function inlineSnapshotStyles({ origRoot, root, assets, budgetMs, n
     }
   }
 
+  /** @type {Array<{ token: string, href: string }>} */
   const externalStyles = [];
   const headNode = root.querySelector('head') || root;
   for (const entry of entries) {
@@ -210,7 +240,7 @@ export async function inlineSnapshotStyles({ origRoot, root, assets, budgetMs, n
     if (typeof entry.text !== 'string') {
       if (entry.external && externalStyles.length < MAX_EXTERNAL_STYLES) {
         const token = snapshotToken('css', externalStyles.length, nonce);
-        externalStyles.push({ token, href: entry.href });
+        externalStyles.push({ token, href: entry.href || '' });
         style.setAttribute('data-miyoo-ext-css', token);
         style.textContent = cssPlaceholderMarker(token);
       } else {

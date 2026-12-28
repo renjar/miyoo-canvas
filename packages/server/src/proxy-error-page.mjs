@@ -1,7 +1,13 @@
+// @ts-check
 const SECRET_PATTERN = /((?:cookie|set-cookie|authorization|proxy-authorization|x-miyoo-page-token|api[-_]?key|access[-_]?token|refresh[-_]?token|secret|password|token)\s*[:=]\s*)([^\s;,&"']+)/gi;
 const BEARER_PATTERN = /\b(Bearer\s+)[A-Za-z0-9._~+/=-]+/gi;
 const LOCAL_TARGET_PATTERN = /\b(?:https?:\/\/)?(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\]|::1)(?::\d+)?(?:\/[^\s"']*)?/gi;
 
+/**
+ * @param {any} error
+ * @param {{ isPublicReview?: boolean }} [options]
+ * @returns {string}
+ */
 export function sanitizeProxyErrorSummary(error, { isPublicReview = false } = {}) {
   const raw = typeof error === 'string'
     ? error
@@ -20,6 +26,10 @@ export function sanitizeProxyErrorSummary(error, { isPublicReview = false } = {}
   return clean;
 }
 
+/**
+ * @param {any} error
+ * @returns {string}
+ */
 export function classifyProxyErrorCode(error) {
   const code = typeof error?.code === 'string' ? error.code.toUpperCase() : '';
   if (code === 'ECONNREFUSED') return 'upstream-refused';
@@ -33,6 +43,7 @@ export function classifyProxyErrorCode(error) {
  * 构建通过页面内桥上报给画布的结构化 502 错误元数据。
  * - 公网评审模式下仅返回抽象失败类别，绝不携带服务名、本机端口、路径或原始错误摘要；
  * - 本地模式下携带脱敏后的服务/路径/端口/摘要，仅供「复制给 AI」写入剪贴板。
+ * @param {any} [params]
  */
 export function buildProxyErrorMetadata({ err, service, target, upstreamPath, isPublicReview = false } = {}) {
   if (isPublicReview) {
@@ -90,6 +101,9 @@ export function renderProxyErrorHtml({ isPublicReview = false } = {}) {
     '</main></body></html>';
 }
 
+/**
+ * @param {any} params
+ */
 export function sendProxyFailure({ err, request, response, service, target, upstreamPath, runtime, boardContext, safeArea, isPc, rewriteEnabled, injectBridge }) {
   if (response.destroyed) return;
   if (response.headersSent) { response.destroy(); return; }

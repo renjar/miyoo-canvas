@@ -1,3 +1,4 @@
+// @ts-check
 import { lookup as dnsLookup } from 'node:dns';
 import http from 'node:http';
 import https from 'node:https';
@@ -51,6 +52,7 @@ const MAX_TEXT_REQUEST_BYTES = 64 * 1024;
 const AUDIO_UNSUPPORTED_HINT_RE = /未收到(?:可听取的)?音频|没有收到(?:可听取的)?音频|未传入音频|未附带音频|无法听取|没有听到|未能听到|不支持(?:直接)?(?:传|输入|处理)?音频|无法处理音频|未提供音频|音频(?:未收到|缺失|内容为空|不受支持)|no[\s_-]*audio|audio[\s_-]*(?:not[\s_-]*supported|unsupported|missing|not[\s_-]*provided|not[\s_-]*received)|cannot[\s_-]*(?:hear|listen|process[\s_-]*audio)|unsupported[\s_-]*(?:audio|modality|media)/i;
 const UPSTREAM_AUDIO_REJECT_RE = /input_audio|inlinedata|inline_data|audio\/(?:webm|mp4|wav|mpeg)|unsupported[\s_-]*(?:mime|media|modality|audio)|does not support audio|audio.*not supported/i;
 
+/** @param {unknown} rawText */
 export function detectAudioUnsupportedHint(rawText) {
   return typeof rawText === 'string' && rawText.trim().length > 0 && AUDIO_UNSUPPORTED_HINT_RE.test(rawText);
 }
@@ -58,7 +60,7 @@ const MAX_UPSTREAM_RESPONSE_BYTES = 2 * 1024 * 1024;
 const UNSAFE_URL_CHARS = /[\s\x00-\x1f\x7f\\]/;
 const FORBIDDEN_AGENT_HEADERS = ['x-miyoo-agent', 'x-miyoo-agent-token', 'x-miyoo-control-token'];
 const REDIRECT_STATUSES = new Set([300, 301, 302, 303, 307, 308]);
-
+/** @param {unknown} rawIp */
 function isLoopbackIp(rawIp) {
   const trimmed = String(rawIp || '').trim().toLowerCase();
   if (!trimmed || trimmed.includes('%')) return false;
@@ -81,6 +83,7 @@ function isLoopbackIp(rawIp) {
   return false;
 }
 
+/** @param {unknown} raw */
 export function normalizeVoiceAudioMime(raw) {
   const base = normalizeMediaMime(raw);
   if (base === 'audio/x-wav' || base === 'audio/wave') return 'audio/wav';
@@ -88,20 +91,20 @@ export function normalizeVoiceAudioMime(raw) {
   if (base === 'audio/webm' || base === 'audio/mp4' || base === 'audio/wav' || base === 'audio/mpeg') return base;
   return '';
 }
-
+/** @param {unknown} bytes */
 export function validWav(bytes) {
   return Buffer.isBuffer(bytes)
     && bytes.length >= 44
     && bytes.toString('ascii', 0, 4) === 'RIFF'
     && bytes.toString('ascii', 8, 12) === 'WAVE';
 }
-
+/** @param {unknown} bytes */
 export function validMp3(bytes) {
   if (!Buffer.isBuffer(bytes) || bytes.length < 4) return false;
   if (bytes.toString('ascii', 0, 3) === 'ID3') return true;
   return bytes[0] === 0xff && (bytes[1] & 0xe0) === 0xe0;
 }
-
+/** @param {unknown} bytes @param {string} mime */
 export function validVoiceAudioBuffer(bytes, mime) {
   if (!Buffer.isBuffer(bytes) || bytes.length === 0) return false;
   if (mime === 'audio/webm') return validWebm(bytes);
@@ -110,7 +113,7 @@ export function validVoiceAudioBuffer(bytes, mime) {
   if (mime === 'audio/mpeg') return validMp3(bytes);
   return false;
 }
-
+/** @param {string} hostname @returns {Promise<Array<{ address: string, family: number }>>} */
 function defaultDnsLookupAll(hostname) {
   return new Promise((resolve, reject) => {
     dnsLookup(hostname, { all: true, verbatim: true }, (error, addresses) => {
@@ -119,7 +122,7 @@ function defaultDnsLookupAll(hostname) {
     });
   });
 }
-
+/** @param {unknown} text @param {string[]} [secrets] */
 export function scrubVoiceText(text, secrets = []) {
   let out = redactHeadersAndSecrets(String(text || ''));
   for (const secret of secrets) {
@@ -130,21 +133,20 @@ export function scrubVoiceText(text, secrets = []) {
   out = out.replace(/\b(x-goog-api-key)\s*[:=]\s*[^\r\n;,]+/gi, '$1: <redacted>');
   return out;
 }
-
+/** @param {number} maxConcurrent @param {number} maxQueue */
 function createVoiceSemaphore(maxConcurrent, maxQueue) {
   let active = 0;
+  /** @type {Array<{ resolve: (v?: any) => void, reject: (e: any) => void, signal?: AbortSignal | null, onAbort: (() => void) | null }>} */
   const queue = [];
-
+  /** @param {AbortSignal | null | undefined} [signal] */
   function acquire(signal) {
     if (signal?.aborted) return Promise.reject(new VoiceSummarizeError(499, 'VOICE_ABORTED', '请求已取消'));
-    if (active < maxConcurrent) {
-      active += 1;
-      return Promise.resolve();
-    }
+    if (active < maxConcurrent) { active += 1; return Promise.resolve(); }
     if (queue.length >= maxQueue) {
       return Promise.reject(new VoiceSummarizeError(429, 'VOICE_CONCURRENCY_EXCEEDED', '语音提炼并发已达上限，请稍后重试'));
     }
     return new Promise((resolve, reject) => {
+      /** @type {{ resolve: (v?: any) => void, reject: (e: any) => void, signal?: AbortSignal | null, onAbort: (() => void) | null }} */
       const entry = { resolve, reject, signal, onAbort: null };
       if (signal) {
         entry.onAbort = () => {
@@ -157,25 +159,19 @@ function createVoiceSemaphore(maxConcurrent, maxQueue) {
       queue.push(entry);
     });
   }
-
   function release() {
     if (queue.length > 0) {
-      const next = queue.shift();
+      const next = /** @type {{ resolve: (v?: any) => void, reject: (e: any) => void, signal?: AbortSignal | null, onAbort: (() => void) | null }} */ (queue.shift());
       if (next.onAbort) next.signal?.removeEventListener('abort', next.onAbort);
       next.resolve();
       return;
     }
     active = Math.max(0, active - 1);
   }
-
   return { acquire, release };
 }
 
-/**
- * 校验出站语音 API URL 并执行 SSRF 防护与 DNS Pinning：
- * - isCustom === true（浏览器自定义地址）：外部强制 https:，拒绝 userinfo 与一切私网/保留 IP，仅放行字面量 127.0.0.1/localhost 且拦 selfPort；
- * - isCustom === false（服务端管理员/本机显式配置）：放行受信任内网网关（http/https 与内网 IP/域名），仍拒绝 userinfo、非法协议/端口并拦截 selfPort。
- */
+/** 校验出站语音 API URL 并执行 SSRF 防护与 DNS Pinning。 @param {unknown} rawUrl @param {{ isCustom?: boolean, selfPort?: number | null, lookupAll?: any }} [opts] */
 export async function validateAndPinVoiceEndpoint(rawUrl, {
   isCustom = false,
   selfPort = null,
@@ -204,7 +200,7 @@ export async function validateAndPinVoiceEndpoint(rawUrl, {
   if (!Number.isInteger(port) || port < 1 || port > 65535) {
     throw new VoiceSummarizeError(400, 'VOICE_URL_INVALID', '语音 API 端口无效');
   }
-  const hitsSelfPort = Number.isInteger(selfPort) && selfPort > 0 && port === selfPort;
+  const hitsSelfPort = typeof selfPort === 'number' && Number.isInteger(selfPort) && selfPort > 0 && port === selfPort;
 
   if (LOCAL_INFERENCE_HOSTS.has(hostname)) {
     if (hitsSelfPort) {
@@ -255,7 +251,7 @@ export async function validateAndPinVoiceEndpoint(rawUrl, {
     try {
       pinnedAddresses = await resolvePinnedAddresses({ hostname, ipKind: 0 }, lookupAll);
     } catch (error) {
-      const status = error?.status === 403 ? 403 : 502;
+      const status = /** @type {any} */ (error)?.status === 403 ? 403 : 502;
       const code = status === 403 ? 'VOICE_SSRF_BLOCKED' : 'VOICE_DNS_FAILED';
       throw new VoiceSummarizeError(status, code, status === 403 ? '禁止访问内网或受限语音 API 地址' : '语音 API 域名解析失败');
     }
@@ -297,13 +293,14 @@ export async function validateAndPinVoiceEndpoint(rawUrl, {
   };
 }
 
+/** @param {string} transcript */
 function buildTextUserPrompt(transcript) {
   return [
     '以下是用户口述的 UI/UX 评审语音逐字稿。请按系统指令的「短话直出 / 长聊取拍板 / 零脑补零套话 / 无效拦截」规则提炼核心修改要点，并将规范整理后的逐字稿输出到 transcript 字段，仅输出严格 JSON：',
     transcript,
   ].join('\n\n');
 }
-
+/** @param {Record<string, any>} params */
 function buildUpstreamPayload({
   apiBaseUrl, apiKey, model, systemPrompt, mode = 'audio',
   audioBytes = null, audioMime = '', transcript = '', protocol: preferredProtocol = null,
@@ -348,6 +345,7 @@ function buildUpstreamPayload({
   return { protocol: 'gemini', targetUrl, headers, body };
 }
 
+/** @param {Record<string, any>} params @returns {Promise<{ status: number, text: string }>} */
 export function defaultPinnedRequest({ url, hostname, port, pinnedAddresses, headers, body, signal }) {
   return new Promise((resolve, reject) => {
     const isHttps = url.protocol === 'https:';
@@ -374,11 +372,12 @@ export function defaultPinnedRequest({ url, hostname, port, pinnedAddresses, hea
         }
       },
     }, res => {
-      if (REDIRECT_STATUSES.has(res.statusCode)) {
+      if (REDIRECT_STATUSES.has(res.statusCode ?? 0)) {
         res.resume();
         reject(new VoiceSummarizeError(502, 'VOICE_UPSTREAM_REDIRECT_FORBIDDEN', '禁止语音 API 上游 3xx 重定向'));
         return;
       }
+      /** @type {Buffer[]} */
       const chunks = [];
       let total = 0;
       res.on('data', chunk => {
@@ -420,9 +419,7 @@ export function defaultPinnedRequest({ url, hostname, port, pinnedAddresses, hea
   });
 }
 
-/**
- * 解析多模态模型返回的结构化 JSON（容错剥离 code fence，截断过长逐字稿，空总结自动归为 empty）。
- */
+/** 解析多模态模型返回的结构化 JSON。 @param {string} rawText @param {string} [protocol] @param {{ mode?: string, fallbackTranscript?: string }} [opts] */
 export function parseVoiceSummarizeResponse(rawText, protocol = 'gemini', { mode = 'audio', fallbackTranscript = '' } = {}) {
   let outer;
   try {
@@ -499,6 +496,7 @@ export function parseVoiceSummarizeResponse(rawText, protocol = 'gemini', { mode
   };
 }
 
+/** @param {any} request @param {number} maxBytes @param {string} tooLargeMessage */
 async function readRequestBody(request, maxBytes, tooLargeMessage) {
   const contentLength = Number(request.headers['content-length']);
   if (Number.isFinite(contentLength) && contentLength > maxBytes) {
@@ -515,7 +513,7 @@ async function readRequestBody(request, maxBytes, tooLargeMessage) {
   }
   return Buffer.concat(chunks, length);
 }
-
+/** @param {any} request */
 async function readTextTranscriptPayload(request) {
   const bytes = await readRequestBody(request, MAX_TEXT_REQUEST_BYTES, '逐字稿请求体不能超过 64 KiB');
   let parsed;
@@ -533,7 +531,7 @@ async function readTextTranscriptPayload(request) {
   }
   return transcript;
 }
-
+/** @param {any} request @param {string} origin @param {any} verifyPageToken */
 function assertVoiceInboundAuth(request, origin, verifyPageToken) {
   if (request.method !== 'POST') {
     throw new VoiceSummarizeError(405, 'METHOD_NOT_ALLOWED', '仅支持 POST 请求');
@@ -568,6 +566,7 @@ function assertVoiceInboundAuth(request, origin, verifyPageToken) {
   }
 }
 
+/** @param {Record<string, any>} [opts] */
 export function createVoiceSummarizer({
   env = process.env,
   miyooHomeDir,
@@ -583,14 +582,16 @@ export function createVoiceSummarizer({
   logger = console,
 } = {}) {
   const semaphore = createVoiceSemaphore(maxConcurrent, maxQueue);
-
+  /** @param {any} request @param {any} response @param {{ origin: string, verifyPageToken?: any, isPublicReview?: boolean, selfPort?: number | null }} opts */
   async function handle(request, response, {
     origin,
     verifyPageToken,
     isPublicReview = false,
     selfPort = null,
   }) {
+    /** @type {string[]} */
     const secretsToRedact = [];
+    /** @param {number} status @param {any} body @param {Record<string, any>} [extraHeaders] */
     const sendJson = (status, body, extraHeaders = {}) => {
       if (response.writableEnded || response.destroyed) return;
       response.writeHead(status, {
@@ -697,6 +698,7 @@ export function createVoiceSummarizer({
       request.once('aborted', onClientClose);
       response.once('close', onClientClose);
 
+      /** @param {string} targetMode @param {string} [transcriptText] */
       const invokeUpstream = async (targetMode, transcriptText = '') => {
         const { protocol, headers, body } = buildUpstreamPayload({
           apiBaseUrl, apiKey, model, systemPrompt, mode: targetMode,
@@ -768,7 +770,7 @@ export function createVoiceSummarizer({
         }, extra);
         return;
       }
-      const safeMsg = scrubVoiceText(error?.message || '未知错误', secretsToRedact);
+      const safeMsg = scrubVoiceText(/** @type {any} */ (error)?.message || '未知错误', secretsToRedact);
       logger?.error?.(`[miyoo-voice] 处理失败: ${safeMsg}`);
       sendJson(500, { code: 'VOICE_INTERNAL_ERROR', message: '语音提炼服务异常' });
     }

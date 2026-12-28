@@ -1,3 +1,4 @@
+// @ts-check
 import { randomBytes } from 'node:crypto';
 import { safeEqualText } from './runtime-utils.mjs';
 import {
@@ -37,6 +38,8 @@ const defaultCompareToken = safeEqualText;
 /**
  * Determine whether an incoming project root request should be issued a fresh page token.
  * Blocks non-document / non-navigate / cross-site subresource floods from exhausting active tokens.
+ * @param {any} request
+ * @returns {boolean}
  */
 export function shouldIssuePageToken(request) {
   if (!request || request.method !== 'GET') return false;
@@ -58,15 +61,18 @@ export function shouldIssuePageToken(request) {
  * and cannot be trivially evicted by bursts of fresh page loads.
  */
 export function createPageTokenStore({ limit = DEFAULT_PAGE_TOKEN_LIMIT, compare = defaultCompareToken } = {}) {
+  /** @type {Set<string>} */
   const tokens = new Set();
   const issue = () => {
     const token = randomBytes(32).toString('hex');
     tokens.add(token);
     while (tokens.size > limit) {
-      tokens.delete(tokens.values().next().value);
+      const oldest = tokens.values().next().value;
+      if (oldest !== undefined) tokens.delete(oldest);
     }
     return token;
   };
+  /** @param {unknown} provided */
   const verify = provided => {
     if (typeof provided !== 'string' || !/^[a-f0-9]{64}$/.test(provided)) return false;
     let matched = null;
@@ -83,38 +89,42 @@ export function createPageTokenStore({ limit = DEFAULT_PAGE_TOKEN_LIMIT, compare
 
 /**
  * Verify that raw bytes begin with the expected magic signature for a raster image MIME.
+ * @param {Buffer | Uint8Array | null | undefined} bytes
+ * @param {string} mime
+ * @returns {boolean}
  */
 export function matchesImageSignature(bytes, mime) {
   if (!bytes || !bytes.length) return false;
+  const buf = Buffer.isBuffer(bytes) ? bytes : Buffer.from(bytes);
   if (mime === 'image/png') {
-    return bytes.length >= 8 &&
-      bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47 &&
-      bytes[4] === 0x0d && bytes[5] === 0x0a && bytes[6] === 0x1a && bytes[7] === 0x0a;
+    return buf.length >= 8 &&
+      buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47 &&
+      buf[4] === 0x0d && buf[5] === 0x0a && buf[6] === 0x1a && buf[7] === 0x0a;
   }
   if (mime === 'image/jpeg') {
-    return bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff;
+    return buf.length >= 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff;
   }
   if (mime === 'image/gif') {
-    if (bytes.length < 6) return false;
-    const header = bytes.subarray(0, 6).toString('ascii');
+    if (buf.length < 6) return false;
+    const header = buf.subarray(0, 6).toString('ascii');
     return header === 'GIF87a' || header === 'GIF89a';
   }
   if (mime === 'image/webp') {
-    return bytes.length >= 12 &&
-      bytes.subarray(0, 4).toString('ascii') === 'RIFF' &&
-      bytes.subarray(8, 12).toString('ascii') === 'WEBP';
+    return buf.length >= 12 &&
+      buf.subarray(0, 4).toString('ascii') === 'RIFF' &&
+      buf.subarray(8, 12).toString('ascii') === 'WEBP';
   }
   if (mime === 'image/avif') {
-    if (bytes.length < 12 || bytes.subarray(4, 8).toString('ascii') !== 'ftyp') return false;
-    const brand = bytes.subarray(8, 12).toString('ascii');
+    if (buf.length < 12 || buf.subarray(4, 8).toString('ascii') !== 'ftyp') return false;
+    const brand = buf.subarray(8, 12).toString('ascii');
     return brand === 'avif' || brand === 'avis' || brand === 'mif1';
   }
   if (mime === 'image/bmp') {
-    return bytes.length >= 2 && bytes[0] === 0x42 && bytes[1] === 0x4d;
+    return buf.length >= 2 && buf[0] === 0x42 && buf[1] === 0x4d;
   }
   if (mime === 'image/x-icon' || mime === 'image/vnd.microsoft.icon') {
-    return bytes.length >= 4 &&
-      bytes[0] === 0x00 && bytes[1] === 0x00 && (bytes[2] === 0x01 || bytes[2] === 0x02) && bytes[3] === 0x00;
+    return buf.length >= 4 &&
+      buf[0] === 0x00 && buf[1] === 0x00 && (buf[2] === 0x01 || buf[2] === 0x02) && buf[3] === 0x00;
   }
   return false;
 }
@@ -122,6 +132,7 @@ export function matchesImageSignature(bytes, mime) {
 /**
  * Create a tightly bounded, SSRF-hardened, credential-free external image proxy for client snapshots.
  * `cache` 仅本地模式传入（公网不缓存，避免跨访客）。
+ * @param {any} [options]
  */
 export function createSnapshotImageProxy({
   maxBytes = DEFAULT_MAX_BYTES,
@@ -132,11 +143,13 @@ export function createSnapshotImageProxy({
     kind: 'image',
     accept: IMAGE_ACCEPT,
     maxBytes,
+    /** @param {string} rawMime */
     classify(rawMime) {
       const mime = ALLOWED_IMAGE_MIMES.get(rawMime);
       if (!mime) throw new SnapshotFetchError(415, '外链资源不是允许的图片类型');
       return mime;
     },
+    /** @param {Buffer} body @param {string} mime */
     finalize(body, mime) {
       if (!matchesImageSignature(body, mime)) throw new SnapshotFetchError(415, '外链图片内容与类型不匹配');
       return mime;
@@ -149,5 +162,9 @@ export function createSnapshotImageProxy({
     allowedKeys: ALLOWED_BODY_KEYS,
     selectProfile: () => profile,
   });
-  return { handle: proxy.handle, fetchImage: (rawUrl, signal) => proxy.fetchResource(rawUrl, signal, profile) };
+  return {
+    handle: proxy.handle,
+    /** @param {string} rawUrl @param {AbortSignal} [signal] */
+    fetchImage: (rawUrl, signal) => proxy.fetchResource(rawUrl, signal, profile),
+  };
 }

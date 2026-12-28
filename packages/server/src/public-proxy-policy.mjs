@@ -1,3 +1,4 @@
+// @ts-check
 import { allowsUpstreamWrite, normalizeWritePolicyPath } from './cloud-config.mjs';
 import { filterUpstreamSetCookies, isInternalMiyooCookieName, verifyProxySubdomainAccess } from './public-auth.mjs';
 import { extractClientIp } from './rate-limit.mjs';
@@ -18,10 +19,12 @@ export const DEFAULT_SCENARIO_DENY_WRITE_PATHS = Object.freeze([
 
 const SAFE_HTTP_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 
+/** @param {string} text */
 function escapeRegex(text) {
   return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
+/** @param {string} pattern */
 function compileDenyPattern(pattern) {
   const collapsed = pattern.toLowerCase().replace(/\*+/g, '*');
   if (collapsed.startsWith('*/')) {
@@ -35,6 +38,8 @@ function compileDenyPattern(pattern) {
 
 /**
  * 归一化路径并剥离矩阵参数（如 `/api/logout;v=1` -> `/api/logout`）；遇到穿越或非法编码返回 null（fail-closed）。
+ * @param {string | undefined | null} rawPath
+ * @returns {string | null}
  */
 export function normalizeDenyCheckPath(rawPath) {
   const decoded = normalizeWritePolicyPath(rawPath);
@@ -54,6 +59,9 @@ export function normalizeDenyCheckPath(rawPath) {
 
 /**
  * 判断写请求路径是否命中 denyWritePaths（路径变形/穿越编码 fail-closed 一律判定命中）。
+ * @param {string | undefined | null} pathname
+ * @param {unknown} patterns
+ * @returns {boolean}
  */
 export function isDeniedWritePath(pathname, patterns) {
   if (!Array.isArray(patterns) || !patterns.length) return false;
@@ -68,6 +76,8 @@ export function isDeniedWritePath(pathname, patterns) {
 
 /**
  * 判断当前公网代理请求是否处于场景号隔离模式（scenario-only 或存在有效场景身份）。
+ * @param {{ isPublicReview?: boolean, service?: any, effectiveIdentityId?: string | null }} [params]
+ * @returns {boolean}
  */
 export function isScenarioOnlyContext({ isPublicReview = false, service = null, effectiveIdentityId = null } = {}) {
   if (!isPublicReview) return false;
@@ -76,6 +86,8 @@ export function isScenarioOnlyContext({ isPublicReview = false, service = null, 
 
 /**
  * 解析注入 bridge 的防钓鱼提示模式；本机默认模式返回 null（100% 不展示任何提示）。
+ * @param {{ isPublicReview?: boolean, service?: any, isScenarioOnly?: boolean }} [params]
+ * @returns {'scenario-only' | 'visitor-login' | 'none' | null}
  */
 export function resolvePublicPhishingMode({ isPublicReview = false, service = null, isScenarioOnly = false } = {}) {
   if (!isPublicReview) return null;
@@ -89,6 +101,8 @@ export function resolvePublicPhishingMode({ isPublicReview = false, service = nu
  * 1) scenario-only 下无视角色拦截 denyWritePaths -> 403 SCENARIO_AUTH_PROTECTED；
  * 2) viewerWritePolicy 角色门控 -> 403 VIEWER_WRITE_BLOCKED；
  * 3) 服务级 writePolicy -> 403 UPSTREAM_WRITE_BLOCKED。
+ * @param {{ service?: any, pathname?: string, role?: string | null, isScenarioOnly?: boolean }} [params]
+ * @returns {{ status: number, code: string, message: string } | null}
  */
 export function checkPublicProxyWriteGate({
   service,
@@ -133,7 +147,7 @@ export function checkPublicProxyWriteGate({
       };
     }
   }
-  if (!allowsUpstreamWrite(service, pathname)) {
+  if (!allowsUpstreamWrite(service, /** @type {string} */ (pathname))) {
     return {
       status: 403,
       code: 'UPSTREAM_WRITE_BLOCKED',
@@ -145,6 +159,8 @@ export function checkPublicProxyWriteGate({
 
 /**
  * 供公网 WebSocket Upgrade 复用的写策略门控钩子，与 HTTP 写门控共享同一套判定逻辑。
+ * @param {{ service?: any, pathname?: string, role?: string | null, isScenarioOnly?: boolean }} [params]
+ * @returns {{ allowed: true } | { allowed: false, status: number, code: string }}
  */
 export function checkPublicProxyWsWriteGate({
   service,
@@ -160,6 +176,7 @@ export function checkPublicProxyWsWriteGate({
   return { allowed: true };
 }
 
+/** @param {unknown} raw */
 function cookieNameFromSetCookie(raw) {
   if (typeof raw !== 'string') return '';
   const pair = raw.split(';', 1)[0];
@@ -167,12 +184,17 @@ function cookieNameFromSetCookie(raw) {
   return (eq > 0 ? pair.slice(0, eq) : '').trim();
 }
 
+/**
+ * @param {string} raw
+ * @param {any} rewriteSetCookie
+ * @returns {string}
+ */
 function ensureHostOnlyExposedCookie(raw, rewriteSetCookie) {
   let rewritten = rewriteSetCookie(raw, null, { secure: true });
-  const attrs = rewritten.split(';').slice(1).map(p => p.split('=', 1)[0].trim().toLowerCase());
+  const attrs = rewritten.split(';').slice(1).map(/** @param {string} p */ p => p.split('=', 1)[0].trim().toLowerCase());
   if (!attrs.includes('path')) {
     const parts = rewritten.split(';');
-    const secureIdx = parts.findIndex((p, idx) => idx > 0 && p.trim().toLowerCase() === 'secure');
+    const secureIdx = parts.findIndex((/** @type {string} */ p, /** @type {number} */ idx) => idx > 0 && p.trim().toLowerCase() === 'secure');
     if (secureIdx > 0) parts.splice(secureIdx, 0, ' Path=/');
     else parts.push(' Path=/');
     rewritten = parts.join(';');
@@ -185,6 +207,9 @@ function ensureHostOnlyExposedCookie(raw, rewriteSetCookie) {
  * - 始终剔除内部 miyoo_* Cookie；
  * - scenario-only 下默认全部拦截不发浏览器，仅放行命中 exposeCookieNames 白名单的 Cookie（剥离 Domain，强制 Host-only + Secure）；
  * - 非 scenario-only 下按常规 Host-only + Secure 改写下发。
+ * @param {any} rawSetCookies
+ * @param {{ service?: any, isScenarioOnly?: boolean, rewriteSetCookie: any }} options
+ * @returns {string[]}
  */
 export function filterPublicProxyResponseSetCookies(rawSetCookies, { service, isScenarioOnly = false, rewriteSetCookie }) {
   const safe = filterUpstreamSetCookies(Array.isArray(rawSetCookies) ? rawSetCookies : [rawSetCookies]);
@@ -205,6 +230,7 @@ export function filterPublicProxyResponseSetCookies(rawSetCookies, { service, is
 
 /**
  * 公网代理子域 HTTP 入口守卫：先验签项目会话 Cookie，再按单 IP 施加 proxyTotal / proxyWrite 频控。
+ * @param {any} params
  */
 export function authorizePublicProxyHttp({
   request,

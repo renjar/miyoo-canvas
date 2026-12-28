@@ -1,3 +1,4 @@
+// @ts-check
 import {
   CORE_CREDENTIAL_KEY_TOKENS,
   CORE_JWT_RE,
@@ -36,6 +37,11 @@ const QUERY_PARAM_SECRET_RE = new RegExp(
 );
 const HOST_ABSOLUTE_PATH_RE = /(?:\/(?:Users|home|srv|var|tmp|private|etc|opt|root|Volumes)\/[^\s"'`<>)]+|[A-Za-z]:\\[^\s"'`<>)]+)/g;
 
+/**
+ * @param {unknown} headerValue
+ * @param {string | undefined | null} origin
+ * @returns {boolean}
+ */
 export function isSameOriginUrl(headerValue, origin) {
   if (headerValue === undefined || headerValue === null || headerValue === '') return true;
   if (typeof headerValue !== 'string' || !origin) return false;
@@ -46,6 +52,11 @@ export function isSameOriginUrl(headerValue, origin) {
   }
 }
 
+/**
+ * @param {unknown} rawKey
+ * @param {{ preserveKeys?: Set<string> | null }} [options]
+ * @returns {boolean}
+ */
 export function isSensitiveFieldKey(rawKey, { preserveKeys = null } = {}) {
   if (typeof rawKey !== 'string' || !rawKey) return false;
   if (preserveKeys && preserveKeys.has(rawKey)) return false;
@@ -63,6 +74,11 @@ export function isSensitiveFieldKey(rawKey, { preserveKeys = null } = {}) {
   );
 }
 
+/**
+ * @param {any} text
+ * @param {string[]} [knownDirs]
+ * @returns {any}
+ */
 export function scrubHostPaths(text, knownDirs = []) {
   if (typeof text !== 'string' || !text) return text;
   let out = text;
@@ -74,6 +90,11 @@ export function scrubHostPaths(text, knownDirs = []) {
   return out.replace(HOST_ABSOLUTE_PATH_RE, '<redacted>');
 }
 
+/**
+ * @param {string} text
+ * @param {{ secrets?: string[], knownDirs?: string[], scrubPaths?: boolean }} [options]
+ * @returns {string}
+ */
 function redactSecretString(text, { secrets = [], knownDirs = [], scrubPaths = false } = {}) {
   if (typeof text !== 'string' || !text) return text;
   let out = text
@@ -99,6 +120,9 @@ function redactSecretString(text, { secrets = [], knownDirs = [], scrubPaths = f
  * 基于 `@miyoo/schema/redaction` 词表的出站递归脱敏器：
  * - 递归清理对象敏感键、嵌套字符串中的 JWT / API Token / Bearer / URL 账密 / 敏感查询参数；
  * - 支持 `omitKeys`（物理剔除内部敏感字段，如原始 `sessionId` / 游标）与 `scrubPaths`（剥离宿主机绝对路径）。
+ * @param {any} input
+ * @param {{ secrets?: string[], knownDirs?: string[], scrubPaths?: boolean, omitKeys?: Iterable<string> | null, preserveKeys?: Iterable<string> | null, maxDepth?: number }} [options]
+ * @returns {any}
  */
 export function redactOutboundPayload(input, options = {}) {
   const {
@@ -113,6 +137,7 @@ export function redactOutboundPayload(input, options = {}) {
   const preserveSet = preserveKeys ? (preserveKeys instanceof Set ? preserveKeys : new Set(preserveKeys)) : null;
   const seen = new WeakSet();
 
+  /** @param {any} node @param {number} depth @returns {any} */
   function walk(node, depth) {
     if (node === null || node === undefined) return node;
     if (node instanceof Error) {
@@ -132,6 +157,7 @@ export function redactOutboundPayload(input, options = {}) {
         return node.map(item => walk(item, depth + 1));
       }
 
+      /** @type {Record<string, any>} */
       const out = {};
       for (const [key, val] of Object.entries(node)) {
         if (omitSet && omitSet.has(key)) continue;
@@ -156,6 +182,8 @@ export function redactOutboundPayload(input, options = {}) {
  * - 携带经核验的 `X-Miyoo-Control-Token` 判定为 `'local-owner'`（宿主机守护进程）；
  * - 携带经核验的 `X-Miyoo-Agent-Token` 判定为 `'trusted-agent'`；
  * - 其余本地同源请求按页面上下文判定为 `'local-owner'`。
+ * @param {any} request
+ * @param {{ isPublicReview?: boolean, verifyAgentToken?: ((token: string) => boolean) | null, verifyControlToken?: ((token: string) => boolean) | null }} [options]
  */
 export function resolveTrustDomain(request, {
   isPublicReview = false,
@@ -180,6 +208,9 @@ export function resolveTrustDomain(request, {
 /**
  * 统一校验同源 `Sec-Fetch-Site` / `Origin` / `Referer` 与 `X-Miyoo-Page-Token`。
  * 验证通过返回 `null`；失败返回标准 `{ status: 403, body: { code, message } }`。
+ * @param {any} request
+ * @param {string} origin
+ * @param {{ allowFetchSiteNone?: boolean, requireOrigin?: boolean, verifyPageToken?: ((token: string) => boolean) | null, requirePageToken?: boolean, forbidAgentHeaders?: boolean, crossSiteMessage?: string }} [options]
  */
 export function verifySameOriginAndPageToken(request, origin, {
   allowFetchSiteNone = true,
@@ -232,6 +263,10 @@ export function verifySameOriginAndPageToken(request, origin, {
  * 2. 校验 HTTP 方法白名单（405 + `Allow`）；
  * 3. 按信任域执行同源 `Origin/Referer/Sec-Fetch-Site` 与 `X-Miyoo-Page-Token` 核验；
  * 4. 执行业务 handler 并对出站 `body` 自动实施递归脱敏与内部敏感字段剥离。
+ * @param {any} request
+ * @param {Record<string, any> | null | undefined} policy
+ * @param {Record<string, any> | null | undefined} context
+ * @param {(info: { trustDomain: string, trustVia: string }) => Promise<any> | any} handler
  */
 export async function enforceZeroTrustRoute(request, policy, context, handler) {
   const {
@@ -324,6 +359,10 @@ export async function enforceZeroTrustRoute(request, policy, context, handler) {
   };
 }
 
+/**
+ * @param {Record<string, any>} policy
+ * @param {(info: { trustDomain: string, trustVia: string }) => Promise<any> | any} handler
+ */
 export function createZeroTrustRouteGuard(policy, handler) {
-  return (request, context) => enforceZeroTrustRoute(request, policy, context, handler);
+  return /** @param {any} request @param {Record<string, any>} context */ (request, context) => enforceZeroTrustRoute(request, policy, context, handler);
 }

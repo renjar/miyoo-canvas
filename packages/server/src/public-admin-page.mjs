@@ -1,3 +1,4 @@
+// @ts-check
 import { randomBytes } from 'node:crypto';
 import { ADMIN_PAGE_CSS } from './public-admin-styles.mjs';
 

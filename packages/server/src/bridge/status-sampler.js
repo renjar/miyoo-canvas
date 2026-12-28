@@ -1,22 +1,51 @@
+// @ts-check
 import { BRIDGE_PAGE_TYPES } from '@miyoo/schema/bridge-messages';
 
+/** @param {any} node */
 export const isElementNode = node => (typeof Element !== 'undefined' ? node instanceof Element : Boolean(node && node.nodeType === 1));
 
-// 采样页面顶部状态栏左右区及底部安全区背景亮度，上报反色 tone（light / dark）。
+/**
+ * 采样页面顶部状态栏左右区及底部安全区背景亮度，上报反色 tone（light / dark）。
+ * @param {{
+ *   binding?: { frameId: string, token: string },
+ *   boardTheme?: 'light' | 'dark',
+ *   currentSafeArea: { top: number, right: number, bottom: number, left: number },
+ *   isPc: boolean,
+ *   miyooOverlaySelector: string,
+ *   signal: (type: string, detail?: Record<string, unknown>) => void,
+ * }} ctx
+ * @param {{ scanQuoted: (source: string, start: number) => number, now: () => number }} helpers
+ */
 export function createStatusSampler(ctx, { scanQuoted, now }) {
   const { miyooOverlaySelector } = ctx;
+  /** @type {Map<string, [number, number, number, number]>} */
   const colorCache = new Map();
+  /** @type {Map<any, any>} */
   const imageCache = new Map();
   const bgProbes = new Map();
+  /** @type {HTMLCanvasElement | undefined} */
   let sampleCanvas;
+  /** @type {CanvasRenderingContext2D | null | undefined} */
   let sampleCtx;
+  /** @type {HTMLCanvasElement | undefined} */
   let imageSampleCanvas;
+  /** @type {CanvasRenderingContext2D | null | undefined} */
   let imageSampleCtx;
 
+  /**
+   * @template K, V
+   * @param {Map<K, V>} map
+   * @param {K} key
+   * @param {V} value
+   * @param {number} [max]
+   */
   function cacheSet(map, key, value, max = 64) {
     if (map.has(key)) map.delete(key);
     map.set(key, value);
-    while (map.size > max) map.delete(map.keys().next().value);
+    while (map.size > max) {
+      const firstKey = map.keys().next().value;
+      if (firstKey !== undefined) map.delete(firstKey);
+    }
   }
 
   function ensureSampleCtx() {
@@ -29,9 +58,14 @@ export function createStatusSampler(ctx, { scanQuoted, now }) {
     return sampleCtx;
   }
 
+  /**
+   * @param {string | null | undefined} raw
+   * @returns {[number, number, number, number] | null}
+   */
   function parseCssColor(raw) {
     if (!raw || raw === 'transparent' || raw === 'none') return [0, 0, 0, 0];
-    if (colorCache.has(raw)) return colorCache.get(raw);
+    const cached = colorCache.get(raw);
+    if (cached) return cached;
     const context2d = ensureSampleCtx();
     if (!context2d) return null;
     context2d.clearRect(0, 0, 1, 1);
@@ -43,12 +77,19 @@ export function createStatusSampler(ctx, { scanQuoted, now }) {
     if (context2d.fillStyle !== before && raw.toLowerCase() !== '#ffffff' && raw.toLowerCase() !== 'white') return null;
     context2d.fillRect(0, 0, 1, 1);
     const data = context2d.getImageData(0, 0, 1, 1).data;
+    /** @type {[number, number, number, number]} */
     const parsed = [data[0], data[1], data[2], data[3] / 255];
     cacheSet(colorCache, raw, parsed, 128);
     return parsed;
   }
 
+  /**
+   * @param {number} r
+   * @param {number} g
+   * @param {number} b
+   */
   function srgbLuminance(r, g, b) {
+    /** @param {number} c */
     const lin = c => {
       const s = c / 255;
       return s <= 0.04045 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
@@ -56,6 +97,10 @@ export function createStatusSampler(ctx, { scanQuoted, now }) {
     return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
   }
 
+  /**
+   * @param {string} input
+   * @param {string} [sep]
+   */
   function splitTopLevel(input, sep = ',') {
     const parts = [];
     let depth = 0;
@@ -77,10 +122,16 @@ export function createStatusSampler(ctx, { scanQuoted, now }) {
     return parts.filter(Boolean);
   }
 
+  /**
+   * @param {Array<{ color: [number, number, number, number], pos: number }>} stops
+   * @param {number} t
+   * @returns {[number, number, number, number] | null}
+   */
   function interpolateStops(stops, t) {
     if (!stops.length) return null;
     if (t <= stops[0].pos) return stops[0].color;
-    if (t >= stops.at(-1).pos) return stops.at(-1).color;
+    const lastStop = stops[stops.length - 1];
+    if (t >= lastStop.pos) return lastStop.color;
     for (let i = 0; i < stops.length - 1; i++) {
       const a = stops[i];
       const b = stops[i + 1];
@@ -98,35 +149,51 @@ export function createStatusSampler(ctx, { scanQuoted, now }) {
     return stops[0].color;
   }
 
+  /**
+   * @param {string[]} tokens
+   * @param {number} spanPx
+   * @returns {Array<{ color: [number, number, number, number], pos: number }> | null}
+   */
   function parseGradientStops(tokens, spanPx) {
-    const parsed = tokens.map(token => {
+    const rawParsed = tokens.map(token => {
       const parts = splitTopLevel(token, ' ');
       const colorToken = parts[0];
       const posToken = parts[1];
       const color = parseCssColor(colorToken);
       if (!color) return null;
+      /** @type {number | null} */
       let pos = null;
       if (posToken?.endsWith('%')) pos = parseFloat(posToken) / 100;
       else if (posToken?.endsWith('px') && spanPx > 0) pos = parseFloat(posToken) / spanPx;
       return { color, pos };
-    }).filter(Boolean);
+    }).filter((/** @type {{ color: [number, number, number, number], pos: number | null } | null} */ item) => Boolean(item));
+    const parsed = /** @type {Array<{ color: [number, number, number, number], pos: number | null }>} */ (rawParsed);
     if (!parsed.length) return null;
     if (parsed[0].pos === null) parsed[0].pos = 0;
-    if (parsed.at(-1).pos === null) parsed.at(-1).pos = 1;
+    const lastItem = parsed[parsed.length - 1];
+    if (lastItem.pos === null) lastItem.pos = 1;
     let lastIdx = 0;
     for (let i = 1; i < parsed.length; i++) {
-      if (parsed[i].pos !== null) {
+      const curPos = parsed[i].pos;
+      const prevPos = parsed[lastIdx].pos;
+      if (curPos !== null && prevPos !== null) {
         const count = i - lastIdx;
         if (count > 1) {
-          const step = (parsed[i].pos - parsed[lastIdx].pos) / count;
-          for (let j = lastIdx + 1; j < i; j++) parsed[j].pos = parsed[lastIdx].pos + step * (j - lastIdx);
+          const step = (curPos - prevPos) / count;
+          for (let j = lastIdx + 1; j < i; j++) parsed[j].pos = prevPos + step * (j - lastIdx);
         }
         lastIdx = i;
       }
     }
-    return parsed;
+    return /** @type {Array<{ color: [number, number, number, number], pos: number }>} */ (parsed);
   }
 
+  /**
+   * @param {string} layer
+   * @param {DOMRect} rect
+   * @param {number} x
+   * @param {number} y
+   */
   function sampleGradient(layer, rect, x, y) {
     const open = layer.indexOf('(');
     const fn = layer.slice(0, open).trim().toLowerCase();
@@ -164,8 +231,9 @@ export function createStatusSampler(ctx, { scanQuoted, now }) {
       const cy = rect.top + rect.height / 2;
       const proj = (x - cx) * vx + (y - cy) * vy;
       let t = (proj + halfSpan) / (2 * halfSpan);
-      if (fn.startsWith('repeating-') && stops.at(-1).pos > stops[0].pos) {
-        const span = stops.at(-1).pos - stops[0].pos;
+      const lastStop = stops[stops.length - 1];
+      if (fn.startsWith('repeating-') && lastStop.pos > stops[0].pos) {
+        const span = lastStop.pos - stops[0].pos;
         t = ((t - stops[0].pos) % span + span) % span + stops[0].pos;
       }
       return interpolateStops(stops, Math.max(0, Math.min(1, t)));
@@ -184,6 +252,10 @@ export function createStatusSampler(ctx, { scanQuoted, now }) {
     return null;
   }
 
+  /**
+   * @param {any} source
+   * @param {any} key
+   */
   function getImageGrid(source, key) {
     const cached = imageCache.get(key);
     if (cached) {
@@ -199,6 +271,7 @@ export function createStatusSampler(ctx, { scanQuoted, now }) {
     const w = 48;
     const h = 48;
     try {
+      if (!imageSampleCtx) return { status: 'tainted' };
       imageSampleCtx.clearRect(0, 0, w, h);
       imageSampleCtx.drawImage(source, 0, 0, w, h);
       const data = imageSampleCtx.getImageData(0, 0, w, h).data;
@@ -212,11 +285,20 @@ export function createStatusSampler(ctx, { scanQuoted, now }) {
     }
   }
 
+  /** @param {any} el @returns {el is HTMLImageElement} */
   const isImageEl = el => typeof HTMLImageElement !== 'undefined' && el instanceof HTMLImageElement;
+  /** @param {any} el */
   const isMediaOrCanvasEl = el => isImageEl(el)
     || (typeof HTMLVideoElement !== 'undefined' && el instanceof HTMLVideoElement)
     || (typeof HTMLCanvasElement !== 'undefined' && el instanceof HTMLCanvasElement);
 
+  /**
+   * @param {any} grid
+   * @param {DOMRect} rect
+   * @param {number} x
+   * @param {number} y
+   * @param {string} [fit]
+   */
   function sampleGridColor(grid, rect, x, y, fit = 'fill') {
     const nw = grid.nw || rect.width;
     const nh = grid.nh || rect.height;
@@ -240,6 +322,13 @@ export function createStatusSampler(ctx, { scanQuoted, now }) {
     return { status: 'ok', color: [grid.data[idx], grid.data[idx + 1], grid.data[idx + 2], grid.data[idx + 3] / 255] };
   }
 
+  /**
+   * @param {any} el
+   * @param {DOMRect} rect
+   * @param {number} x
+   * @param {number} y
+   * @param {string} [fit]
+   */
   function sampleImageElement(el, rect, x, y, fit = 'fill') {
     if (isImageEl(el) && (!el.complete || !el.naturalWidth)) {
       if (!el.dataset.miyooWatchLoad) {
@@ -253,15 +342,23 @@ export function createStatusSampler(ctx, { scanQuoted, now }) {
     return grid.status === 'ok' ? sampleGridColor(grid, rect, x, y, fit) : grid;
   }
 
+  /**
+   * @param {string} rawUrl
+   * @param {DOMRect} rect
+   * @param {number} x
+   * @param {number} y
+   * @param {string} bgSize
+   */
   function sampleUrlBackground(rawUrl, rect, x, y, bgSize) {
-    const abs = URL.parse(rawUrl, location.href)?.href;
+    let abs = '';
+    try { abs = new URL(rawUrl, location.href).href; } catch { return null; }
     if (!abs) return null;
     const cached = imageCache.get(abs);
     if (cached?.status === 'tainted') return cached;
     if (cached?.status === 'ok') return sampleGridColor(cached, rect, x, y, bgSize);
     if (!bgProbes.has(abs)) {
       const img = new Image();
-      if (URL.parse(abs)?.origin !== location.origin) img.crossOrigin = 'anonymous';
+      try { if (new URL(abs).origin !== location.origin) img.crossOrigin = 'anonymous'; } catch { /* ignore */ }
       img.onload = () => {
         getImageGrid(img, abs);
         scheduleStatusSample();
@@ -276,10 +373,14 @@ export function createStatusSampler(ctx, { scanQuoted, now }) {
     return { status: 'pending' };
   }
 
+  /**
+   * @param {Element[]} elements
+   * @returns {'light' | 'dark' | null}
+   */
   function explicitToneFor(elements) {
     for (const el of elements) {
       if (el.closest?.(miyooOverlaySelector)) continue;
-      for (let node = el; node; node = node.parentElement) {
+      for (let /** @type {Element | null} */ node = el; node; node = node.parentElement) {
         const attr = node.getAttribute?.('data-miyoo-status-bar-tone');
         if (attr === 'light' || attr === 'dark') return attr;
         const cssTone = getComputedStyle(node).getPropertyValue('--miyoo-status-bar-tone').trim().replace(/^["']|["']$/g, '');
@@ -289,6 +390,10 @@ export function createStatusSampler(ctx, { scanQuoted, now }) {
     return null;
   }
 
+  /**
+   * @param {number} x
+   * @param {number} y
+   */
   function samplePoint(x, y) {
     const cx = Math.min(Math.max(1, x), Math.max(1, window.innerWidth - 1));
     const cy = Math.min(Math.max(1, y), Math.max(1, window.innerHeight - 1));
@@ -300,6 +405,7 @@ export function createStatusSampler(ctx, { scanQuoted, now }) {
     let b = 0;
     let a = 0;
     let taintedHero = false;
+    /** @param {[number, number, number, number] | null | undefined} color */
     const blendBehind = color => {
       if (!color || color[3] <= 0) return;
       const w = color[3] * (1 - a);
@@ -359,10 +465,18 @@ export function createStatusSampler(ctx, { scanQuoted, now }) {
     };
   }
 
+  /** @type {'light' | 'dark' | null} */
   let prevLeftTone = null;
+  /** @type {'light' | 'dark' | null} */
   let prevRightTone = null;
+  /** @type {'light' | 'dark' | null} */
   let prevBottomTone = null;
 
+  /**
+   * @param {{ explicit?: 'light' | 'dark', taintedHero?: boolean, luminance: number }} sample
+   * @param {'light' | 'dark' | null} prevTone
+   * @returns {'light' | 'dark'}
+   */
   function chooseTone(sample, prevTone) {
     if (sample.explicit) return sample.explicit;
     if (sample.taintedHero) return 'light';
@@ -372,7 +486,14 @@ export function createStatusSampler(ctx, { scanQuoted, now }) {
     return lum < 0.2094 ? 'light' : 'dark';
   }
 
+  /**
+   * @param {number[]} xs
+   * @param {number} y
+   * @param {'light' | 'dark' | null} prevTone
+   * @returns {{ tone: 'light' | 'dark', color: [number, number, number] | null, confidence: string, explicit?: 'light' | 'dark' }}
+   */
   function sampleSlot(xs, y, prevTone) {
+    /** @type {'light' | 'dark' | null} */
     let explicit = null;
     let taintedHero = false;
     let sumLum = 0;
@@ -387,7 +508,7 @@ export function createStatusSampler(ctx, { scanQuoted, now }) {
         break;
       }
       if (s.taintedHero) taintedHero = true;
-      if (s.color) {
+      if (s.color && typeof s.luminance === 'number') {
         sumR += s.color[0];
         sumG += s.color[1];
         sumB += s.color[2];
@@ -395,7 +516,8 @@ export function createStatusSampler(ctx, { scanQuoted, now }) {
         count += 1;
       }
     }
-    if (explicit) return { explicit, tone: explicit, confidence: 'high', color: null };
+    if (explicit) return { explicit, tone: /** @type {'light' | 'dark'} */ (explicit), confidence: 'high', color: /** @type {[number, number, number] | null} */ (null) };
+    /** @type {{ luminance: number, color: [number, number, number] | null, taintedHero: boolean }} */
     const avg = count ? {
       luminance: sumLum / count,
       color: [Math.round(sumR / count), Math.round(sumG / count), Math.round(sumB / count)],
@@ -409,16 +531,24 @@ export function createStatusSampler(ctx, { scanQuoted, now }) {
   }
 
   let lastSampleTime = 0;
+  /** @type {any} */
   let sampleTimer = 0;
   let sampleRaf = 0;
   let publishedAppearance = '';
 
+  /** @param {number[] | null | undefined} color */
   function formatRgb(color) {
     if (!Array.isArray(color) || color.length < 3) return null;
+    /** @param {number} v */
     const clamp = v => Math.max(0, Math.min(255, Math.round(v)));
     return `rgb(${clamp(color[0])}, ${clamp(color[1])}, ${clamp(color[2])})`;
   }
 
+  /**
+   * @param {[number, number, number] | null} a
+   * @param {[number, number, number] | null} b
+   * @param {number} [maxDiff]
+   */
   function colorsClose(a, b, maxDiff = 32) {
     if (!a || !b) return false;
     return Math.abs(a[0] - b[0]) <= maxDiff && Math.abs(a[1] - b[1]) <= maxDiff && Math.abs(a[2] - b[2]) <= maxDiff;
@@ -444,7 +574,7 @@ export function createStatusSampler(ctx, { scanQuoted, now }) {
     prevLeftTone = leftRes.tone;
     prevRightTone = rightRes.tone;
     prevBottomTone = bottomRes.tone;
-    const topBg = leftRes.confidence === 'high' && rightRes.confidence === 'high' && colorsClose(leftRes.color, rightRes.color)
+    const topBg = leftRes.confidence === 'high' && rightRes.confidence === 'high' && leftRes.color && rightRes.color && colorsClose(leftRes.color, rightRes.color)
       ? formatRgb([
         (leftRes.color[0] + rightRes.color[0]) / 2,
         (leftRes.color[1] + rightRes.color[1]) / 2,
