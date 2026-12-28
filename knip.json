@@ -1,0 +1,97 @@
+{
+  "$schema": "https://unpkg.com/knip@6/schema.json",
+  "ignore": [
+    "dist/**",
+    "packages/*/dist/**",
+    ".artifacts/**",
+    "apps/site/**",
+    "probes/**",
+    "examples/**",
+    "assets/**"
+  ],
+  "ignoreExportsUsedInFile": true,
+  "workspaces": {
+    ".": {
+      "entry": [
+        "scripts/*.mjs",
+        "scripts/*.test.mjs",
+        "astryx.config.mjs"
+      ],
+      "ignoreDependencies": [
+        "@astryxdesign/cli",
+        "@astryxdesign/theme-stone",
+        "esbuild",
+        "oxlint"
+      ],
+      "ignoreBinaries": [
+        "say",
+        "afconvert"
+      ]
+    },
+    "packages/schema": {
+      "entry": [
+        "test/**/*.test.mjs"
+      ]
+    },
+    "packages/canvas": {
+      "entry": [
+        "src/workspace.jsx",
+        "src/review/voice-browser-stt-worker.mjs",
+        "build.mjs",
+        "check-provenance.mjs",
+        "check-verbatim.mjs",
+        "audit/*.mjs",
+        "audit/*.jsx",
+        "test/**/*.test.mjs"
+      ],
+      "ignoreDependencies": [
+        "linkedom"
+      ]
+    },
+    "packages/server": {
+      "entry": [
+        "src/bridge/index.js",
+        "build.mjs",
+        "test/**/*.test.mjs"
+      ],
+      "ignoreDependencies": [
+        "esbuild"
+      ]
+    },
+    "packages/mcp": {
+      "entry": [
+        "build.mjs",
+        "test/**/*.test.mjs",
+        "test/helpers/*.mjs"
+      ],
+      "ignoreDependencies": [
+        "esbuild"
+      ],
+      "ignoreUnresolved": [
+        "./server.mjs"
+      ],
+      "ignoreIssues": {
+        "src/tools/common.mjs": [
+          "exports"
+        ],
+        "src/layout-helper.mjs": [
+          "exports"
+        ]
+      }
+    },
+    "packages/plugin": {
+      "entry": [
+        "src/update-runner.mjs",
+        "panels/panel.tsx",
+        "panels/panel.check.ts",
+        "build.mjs",
+        "test/**/*.test.mjs"
+      ],
+      "ignoreDependencies": [
+        "esbuild",
+        "orca",
+        "orca/testing"
+      ]
+    }
+  }
+}
