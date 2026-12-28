@@ -3,10 +3,13 @@ import assert from 'node:assert/strict';
 import {
   SCHEMA_VERSION,
   collectContainerTemplateVars,
+  effectiveEnum,
   findMissingContainerTemplateVars,
   inferClientTypeFromDevice,
+  mergeProfileServicesWithCanvas,
   resolveBoardRuntimeContext,
   resolveContainerClientType,
+  resolveEffectiveSafeAreaMode,
   validate,
 } from '@miyoo/schema';
 
@@ -226,3 +229,57 @@ test('[业务] container：resolveBoardRuntimeContext 统一推导多端安全�
   assert.deepEqual(pcCtx.safeArea, { top: 0, right: 0, bottom: 0, left: 0 });
   assert.equal(pcCtx.capsuleSafeArea, null);
 });
+
+test('[业务] safeAreaMode：schema 校验、服务级合并与 resolveEffectiveSafeAreaMode 优先级一致', async () => {
+  assert.equal(effectiveEnum('context.safeAreaMode', 'inset'), 'inset');
+  assert.equal(effectiveEnum('context.safeAreaMode', 'unknown'), 'auto');
+  assert.equal(effectiveEnum('service.safeAreaMode', 'cover'), 'cover');
+  assert.equal(effectiveEnum('service.safeAreaMode', 'unknown'), 'auto');
+
+  const okIssues = await validate({
+    profile: {
+      schema: SCHEMA_VERSION,
+      id: 'demo-app',
+      services: [{ id: 'web-a', origin: 'http://127.0.0.1:3000', safeAreaMode: 'inset' }],
+    },
+    canvas: {
+      schema: SCHEMA_VERSION,
+      services: [{ id: 'web-a', safeAreaMode: 'cover' }],
+      scenes: [{
+        id: 'home',
+        device: 'iphone-16-pro',
+        context: { safeAreaMode: 'cover' },
+        source: { kind: 'url', service: 'web-a', path: '/' },
+      }],
+    },
+  }, { origin: 'local' });
+  assert.deepEqual(okIssues.filter(item => item.level === 'error'), []);
+
+  const merged = mergeProfileServicesWithCanvas(
+    {
+      schema: SCHEMA_VERSION,
+      id: 'demo-app',
+      services: [
+        { id: 'svc-inherit', origin: 'http://127.0.0.1:3001' },
+        { id: 'svc-local', origin: 'http://127.0.0.1:3002', safeAreaMode: 'cover' },
+      ],
+    },
+    {
+      schema: SCHEMA_VERSION,
+      services: [
+        { id: 'svc-inherit', safeAreaMode: 'inset' },
+        { id: 'svc-local', safeAreaMode: 'inset' },
+      ],
+    },
+  );
+  assert.equal(merged.services[0].safeAreaMode, 'inset');
+  assert.equal(merged.services[1].safeAreaMode, 'cover');
+
+  assert.equal(resolveEffectiveSafeAreaMode({ boardMode: 'auto', pageViewportFit: 'auto', isAppFullscreen: false }), 'inset');
+  assert.equal(resolveEffectiveSafeAreaMode({ boardMode: 'auto', pageViewportFit: 'cover', isAppFullscreen: false }), 'cover');
+  assert.equal(resolveEffectiveSafeAreaMode({ boardMode: 'auto', pageViewportFit: 'auto', isAppFullscreen: true }), 'cover');
+  assert.equal(resolveEffectiveSafeAreaMode({ boardMode: 'inset', serviceMode: 'cover', pageViewportFit: 'cover' }), 'inset');
+  assert.equal(resolveEffectiveSafeAreaMode({ boardMode: 'inset', surfaceKind: 'native-app' }), 'cover');
+  assert.equal(resolveEffectiveSafeAreaMode({ boardMode: 'inset', surfaceKind: 'miniapp' }), 'cover');
+});
+

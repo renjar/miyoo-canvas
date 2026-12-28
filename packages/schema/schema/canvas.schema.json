@@ -20,13 +20,24 @@
     },
     "services": {
       "type": "array",
-      "description": "项目级无凭证服务容器声明，仅允许 id 与纯容器协议字段 container，严禁 origin、Cookie、Token、Header 等环境私有或敏感字段。",
+      "description": "项目级无凭证服务容器与安全区声明，仅允许 id、container 与 safeAreaMode，严禁 origin、Cookie、Token、Header 等环境私有或敏感字段。",
       "items": {
         "type": "object",
         "additionalProperties": false,
         "required": [
-          "id",
-          "container"
+          "id"
+        ],
+        "anyOf": [
+          {
+            "required": [
+              "container"
+            ]
+          },
+          {
+            "required": [
+              "safeAreaMode"
+            ]
+          }
         ],
         "properties": {
           "id": {
@@ -40,6 +51,9 @@
           },
           "container": {
             "$ref": "#/$defs/container"
+          },
+          "safeAreaMode": {
+            "type": "string"
           }
         }
       }
@@ -1210,6 +1224,9 @@
               "minimum": 0
             }
           }
+        },
+        "safeAreaMode": {
+          "type": "string"
         },
         "clientType": {
           "type": "string"

@@ -1,5 +1,7 @@
 import React, { useEffect, useRef, useSyncExternalStore } from 'react';
-import { Switch, VStack } from '../ui/controls';
+import { Selector, Switch, Text, VStack } from '../ui/controls';
+import { Field } from '../ui';
+import { Glyph } from '../ui/icons';
 import {
   categoryForDevice,
   defaultDeviceForCategory,
@@ -15,8 +17,13 @@ import { boardStatusLabels } from './board-status.mjs';
 import { BoardScenarioFields } from './board-scenario-section';
 import { usePropertyHistory } from './use-property-history.mjs';
 import { HistoryActions, PropertyForm, deviceValue } from './board-property-form';
+import {
+  SAFE_AREA_MODE_OPTIONS,
+  normalizeSafeAreaMode,
+  resolveDeclaredSafeAreaMode,
+} from './safe-area-mode.mjs';
 
-export { DeviceSelector, HistoryActions, deviceValue, usePropertyHistory };
+export { DeviceSelector, HistoryActions, SAFE_AREA_MODE_OPTIONS, deviceValue, usePropertyHistory };
 
 const scenesFields = {
   title: { label: '标题', icon: 'Type' },
@@ -95,6 +102,28 @@ export function BoardProperties({ data, id, boards, history, focusTitleRequest =
     const changes = { device: null };
     if (item.context?.orientation !== undefined) changes.context = { orientation: null };
     const result = await history.save({ scene: id }, changes, { item, etag });
+    if (!result.ok) history.report(result);
+  }
+  const rawSourceKind = item.source?.kind;
+  const showSafeAreaMode = !board.device.isPc && rawSourceKind !== 'native-app' && rawSourceKind !== 'miniapp';
+  const serviceSafeAreaMode = item.source?.service
+    ? normalizeSafeAreaMode(
+        data.runtime?.services?.find(service => service.id === item.source.service)?.safeAreaMode
+        ?? data.canvas?.services?.find(service => service.id === item.source.service)?.safeAreaMode,
+      )
+    : undefined;
+  const safeAreaModeValue = resolveDeclaredSafeAreaMode({
+    boardMode: item.context?.safeAreaMode,
+    serviceMode: serviceSafeAreaMode,
+  });
+  async function saveSafeAreaMode(nextMode) {
+    if (history.pending) return;
+    const normalized = normalizeSafeAreaMode(nextMode);
+    if (!normalized) return;
+    const targetValue = normalized === (serviceSafeAreaMode ?? 'auto') ? null : normalized;
+    const currentSaved = normalizeSafeAreaMode(item.context?.safeAreaMode) ?? null;
+    if (targetValue === currentSaved) return;
+    const result = await history.save({ scene: id }, { context: { safeAreaMode: targetValue } }, { item, etag });
     if (!result.ok) history.report(result);
   }
   async function saveRadius(nextRadius) {
@@ -193,11 +222,32 @@ export function BoardProperties({ data, id, boards, history, focusTitleRequest =
     <PropertyForm key={id} target={{ scene: id }} item={item} fields={scenesFields} etag={etag} history={history}>
       {({ field, device, rawDevice, clearDeviceDraft, isMatchingEffectiveDefault }) => <>
         {section('基本', <>{field('title', { span: 2 })}<div className="ui-board-dimensions ui-panel-grid-row">{field('status', { showLabel: true })}{field('theme', { showLabel: true })}</div>{canManageScenarios && <BoardScenarioFields data={data} id={id} history={history} />}</>)}
-        {section('设备', device({
-          board, data, followingDefault,
-          onSelect: selectDevice, onCategory: selectCategory, onOrientation: saveOrientation,
-          onRadiusSelect: saveRadius, onFollowDefault: followDefault,
-        }))}
+        {section('设备', <>
+          {device({
+            board, data, followingDefault,
+            onSelect: selectDevice, onCategory: selectCategory, onOrientation: saveOrientation,
+            onRadiusSelect: saveRadius, onFollowDefault: followDefault,
+          })}
+          {showSafeAreaMode && (
+            <VStack gap={0.5} className="ui-panel-grid-span-2">
+              <Text type="caption" color="tertiary" maxLines={1}>安全区</Text>
+              <Field icon={<Glyph name="Scan" />} className="ui-board-select">
+                <Selector
+                  label="安全区"
+                  aria-label="安全区"
+                  isLabelHidden
+                  size="sm"
+                  variant="ghost"
+                  width="100%"
+                  value={safeAreaModeValue}
+                  options={SAFE_AREA_MODE_OPTIONS}
+                  isDisabled={history.pending}
+                  onChange={next => { void saveSafeAreaMode(next); }}
+                />
+              </Field>
+            </VStack>
+          )}
+        </>)}
         {section('画布全局', boardGlobal({
           raw: rawDevice,
           clearDeviceDraft,

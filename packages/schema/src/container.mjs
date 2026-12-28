@@ -10,6 +10,7 @@ import {
 export { NATIVE_PRESENTATIONS };
 
 export const CONTAINER_MATCH_VALUES = Object.freeze(['all', 'explicit-app']);
+export const SAFE_AREA_MODES = Object.freeze(['auto', 'inset', 'cover']);
 export const FORBIDDEN_PROTOTYPE_KEYS = Object.freeze(new Set(['__proto__', 'constructor', 'prototype']));
 export const BUILTIN_CONTAINER_TEMPLATE_VARS = Object.freeze(new Set(['top', 'right', 'bottom', 'left']));
 export const MAX_NATIVE_ROUTE_LENGTH = 512;
@@ -188,30 +189,84 @@ export function isAppContainerActive(container, context) {
   return Boolean(container?.kind === 'app' && containerMatchesContext(container, context));
 }
 
+export function normalizeSafeAreaMode(value) {
+  if (value === 'auto' || value === 'inset' || value === 'cover') return value;
+  return undefined;
+}
+
+export function resolveDeclaredSafeAreaMode({ boardMode, serviceMode } = {}) {
+  const board = normalizeSafeAreaMode(boardMode);
+  if (board) return board;
+  return normalizeSafeAreaMode(serviceMode) ?? 'auto';
+}
+
+export function isAppFullscreenActive(container, context) {
+  if (!isAppContainerActive(container, context)) return false;
+  const param = typeof container?.fullscreen?.param === 'string'
+    ? container.fullscreen.param.trim()
+    : (typeof container?.fullscreenParam === 'string' ? container.fullscreenParam.trim() : '');
+  return Boolean(param);
+}
+
 /**
- * 合并项目级 canvas.json 的无凭证服务容器声明与本机 profile.json 服务配置。
- * 本机 profile.json 优先：若本机服务显式配置了 container 字段，则以本机为准覆盖项目级声明。
+ * 统一解析 Web / H5 移动与平板画板的生效安全区适配模式（'inset' | 'cover'）。
+ * - PC、原生（native-app）、小程序（miniapp）、图片/占位画板豁免，统一返回 'cover'（不内缩容器）。
+ * - 显式声明 'inset' 或 'cover'（画板 context.safeAreaMode 优先于服务 service.safeAreaMode）时直接采用。
+ * - 声明或回退为 'auto' 时：页面声明 viewport-fit=cover 或激活 container.fullscreen 沉浸态走 'cover'，其余走 'inset'。
+ */
+export function resolveEffectiveSafeAreaMode({
+  boardMode,
+  serviceMode,
+  pageViewportFit,
+  isAppFullscreen = false,
+  isPc = false,
+  surfaceKind = 'web',
+} = {}) {
+  if (isPc === true) return 'cover';
+  if (surfaceKind && surfaceKind !== 'web') return 'cover';
+  const declared = resolveDeclaredSafeAreaMode({ boardMode, serviceMode });
+  if (declared === 'inset' || declared === 'cover') return declared;
+  const fit = typeof pageViewportFit === 'string' ? pageViewportFit.trim().toLowerCase() : 'auto';
+  if (fit === 'cover' || Boolean(isAppFullscreen)) return 'cover';
+  return 'inset';
+}
+
+/**
+ * 合并项目级 canvas.json 的无凭证服务容器与安全区声明与本机 profile.json 服务配置。
+ * 本机 profile.json 优先：若本机服务显式配置了 container 或 safeAreaMode，则以本机为准覆盖项目级声明。
  */
 export function mergeProfileServicesWithCanvas(profile, canvas) {
   if (!profile || typeof profile !== 'object' || !Array.isArray(profile.services) || !Array.isArray(canvas?.services) || !canvas.services.length) {
     return profile;
   }
-  const projectContainers = new Map();
+  const projectServices = new Map();
   for (const svc of canvas.services) {
-    if (svc && typeof svc.id === 'string' && svc.container && typeof svc.container === 'object' && !Array.isArray(svc.container)) {
-      projectContainers.set(svc.id, svc.container);
+    if (!svc || typeof svc.id !== 'string') continue;
+    const inherited = {};
+    if (svc.container && typeof svc.container === 'object' && !Array.isArray(svc.container)) {
+      inherited.container = svc.container;
     }
+    const mode = normalizeSafeAreaMode(svc.safeAreaMode);
+    if (mode) inherited.safeAreaMode = mode;
+    if (Object.keys(inherited).length) projectServices.set(svc.id, inherited);
   }
-  if (!projectContainers.size) return profile;
+  if (!projectServices.size) return profile;
 
   let changed = false;
   const services = profile.services.map(service => {
     if (!service || typeof service !== 'object') return service;
-    if (Object.hasOwn(service, 'container') && service.container !== undefined) return service;
-    const inherited = projectContainers.get(service.id);
+    const inherited = projectServices.get(service.id);
     if (!inherited) return service;
-    changed = true;
-    return { ...service, container: inherited };
+    let next = service;
+    if (inherited.container && !(Object.hasOwn(service, 'container') && service.container !== undefined)) {
+      next = { ...next, container: inherited.container };
+      changed = true;
+    }
+    if (inherited.safeAreaMode && !(Object.hasOwn(service, 'safeAreaMode') && service.safeAreaMode !== undefined)) {
+      next = { ...next, safeAreaMode: inherited.safeAreaMode };
+      changed = true;
+    }
+    return next;
   });
   return changed ? { ...profile, services } : profile;
 }

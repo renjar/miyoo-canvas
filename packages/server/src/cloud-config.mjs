@@ -253,6 +253,7 @@ function normalizeUpstream(serviceId, raw, baseDir, env) {
     ...(typeof raw.label === 'string' && raw.label ? { label: raw.label } : {}),
     ...(typeof raw.originAgentCluster === 'boolean' ? { originAgentCluster: raw.originAgentCluster } : {}),
     ...(typeof raw.safeAreaRewrite === 'boolean' ? { safeAreaRewrite: raw.safeAreaRewrite } : {}),
+    ...(['auto', 'inset', 'cover'].includes(raw.safeAreaMode) ? { safeAreaMode: raw.safeAreaMode } : {}),
     ...(['query', 'bridge', 'color-scheme'].includes(raw.themeVia) ? { themeVia: raw.themeVia } : {}),
     ...(typeof raw.themeParam === 'string' && raw.themeParam ? { themeParam: raw.themeParam } : {}),
     ...(isPlainObject(raw.container) ? { container: raw.container } : {}),

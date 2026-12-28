@@ -406,6 +406,7 @@
 - `packages/canvas/src/board/miniapp-capsule.jsx`
 - `packages/canvas/src/board/native-live-container.jsx`
 - `packages/canvas/src/board/native-live-model.mjs`
+- `packages/canvas/src/board/safe-area-mode.mjs`
 - `packages/canvas/src/board/surface-chrome.css`
 - `packages/canvas/src/board/surface-drivers.mjs`
 - `packages/canvas/src/board/use-property-history.mjs`

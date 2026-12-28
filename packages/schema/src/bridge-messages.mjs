@@ -92,6 +92,15 @@ export const BRIDGE_INSPECTION_EVENTS = Object.freeze({
   SPACE: BRIDGE_PAGE_TYPES.SPACE,
 });
 
+export const BRIDGE_VIEWPORT_FIT_VALUES = Object.freeze(['cover', 'contain', 'auto']);
+
+export function normalizeViewportFit(value) {
+  if (typeof value !== 'string') return 'auto';
+  const normalized = value.trim().toLowerCase();
+  if (normalized === 'cover' || normalized === 'contain' || normalized === 'auto') return normalized;
+  return 'auto';
+}
+
 export const BRIDGE_ENVELOPE_FIELDS = Object.freeze([
   'channel',
   'type',
@@ -120,6 +129,7 @@ export const BRIDGE_MESSAGE_CATALOG = deepFreeze({
       envelopeAuth: true,
       fields: [
         'safeArea',
+        'safeAreaMode',
         'isPc',
         'theme',
         'stackEnabled',
@@ -130,7 +140,7 @@ export const BRIDGE_MESSAGE_CATALOG = deepFreeze({
         'version',
         'top',
       ],
-      nested: false,
+      nested: true,
     },
     [BRIDGE_HOST_TYPES.REQUEST]: {
       direction: 'host->page',
@@ -171,7 +181,7 @@ export const BRIDGE_MESSAGE_CATALOG = deepFreeze({
       direction: 'page->host',
       sender: 'bridge',
       envelopeAuth: false,
-      fields: ['sandboxed', 'containerBound'],
+      fields: ['sandboxed', 'containerBound', 'viewportFit'],
       nestedForwarding: true,
     },
     [BRIDGE_PAGE_TYPES.PAGEHIDE]: {
@@ -186,6 +196,21 @@ export const BRIDGE_MESSAGE_CATALOG = deepFreeze({
       sender: 'bridge',
       envelopeAuth: true,
       fields: ['state'],
+      stateFields: [
+        'url',
+        'route',
+        'title',
+        'scrollX',
+        'scrollY',
+        'viewport',
+        'documentSize',
+        'sandboxed',
+        'viewportFit',
+        'transparentBackground',
+        'safeAreaReady',
+        'loadFailed',
+        'loadError',
+      ],
       nestedForwarding: true,
     },
     [BRIDGE_PAGE_TYPES.RESPONSE]: {

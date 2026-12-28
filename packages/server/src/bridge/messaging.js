@@ -49,11 +49,13 @@ export function installMessagingModule(ctx) {
   const snapshot = () => {
     const root = document.documentElement;
     const transparentBackground = hasTransparentBackground();
+    const viewportFit = typeof ctx.detectViewportFit === 'function' ? ctx.detectViewportFit() : undefined;
     return {
       url: location.href, route: location.pathname + location.search + location.hash,
       ...(loadFailed && { loadFailed }),
       ...(loadFailed && loadError && { loadError }),
       ...(transparentBackground && { transparentBackground }),
+      ...(viewportFit && { viewportFit }),
       title: document.title, scrollX: window.scrollX, scrollY: window.scrollY,
       viewport: { w: window.innerWidth, h: window.innerHeight },
       documentSize: { w: root.scrollWidth, h: root.scrollHeight }, sandboxed,
@@ -86,11 +88,15 @@ export function installMessagingModule(ctx) {
   }
 
   function announce() {
-    later(() => send({
-      type: BRIDGE_PAGE_TYPES.HELLO,
-      sandboxed,
-      containerBound: Boolean(ctx.containerBound),
-    }), 0);
+    later(() => {
+      const viewportFit = typeof ctx.detectViewportFit === 'function' ? ctx.detectViewportFit() : undefined;
+      send({
+        type: BRIDGE_PAGE_TYPES.HELLO,
+        sandboxed,
+        containerBound: Boolean(ctx.containerBound),
+        ...(viewportFit && { viewportFit }),
+      });
+    }, 0);
   }
 
   function updatePage() {
@@ -358,7 +364,7 @@ export function installMessagingModule(ctx) {
       || ctx.currentSafeArea.left > 0
     )),
   );
-  const RELEVANT_ATTRS = ['style', 'class', 'hidden', 'open', 'data-miyoo-status-bar-tone'];
+  const RELEVANT_ATTRS = ['style', 'class', 'hidden', 'open', 'data-miyoo-status-bar-tone', 'content'];
   const RELEVANT_ATTR_SET = new Set(RELEVANT_ATTRS);
   let pageObserver;
   let pageObserverAttached = false;

@@ -1,6 +1,6 @@
 import { object } from './common.mjs';
 
-const contextWhitelist = ['host', 'safeArea', 'clientType', 'version', 'orientation', 'statusBarColor', 'navigation', 'tabBar'];
+const contextWhitelist = ['host', 'safeArea', 'safeAreaMode', 'clientType', 'version', 'orientation', 'statusBarColor', 'navigation', 'tabBar'];
 const safeAreaFields = ['top', 'right', 'bottom', 'left'];
 const statusBarColorPattern = /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/;
 
@@ -24,6 +24,10 @@ export function normalizeContextPatch(existing, patchContext) {
   if (Object.hasOwn(patchContext, 'navigation') && patchContext.navigation !== null &&
       !['stack', 'single'].includes(patchContext.navigation)) {
     throw new Error('context.navigation 必须是 stack、single 或 null');
+  }
+  if (Object.hasOwn(patchContext, 'safeAreaMode') && patchContext.safeAreaMode !== null &&
+      !['auto', 'inset', 'cover'].includes(patchContext.safeAreaMode)) {
+    throw new Error('context.safeAreaMode 必须是 auto、inset、cover 或 null');
   }
   if (Object.hasOwn(patchContext, 'statusBarColor') && patchContext.statusBarColor !== null &&
       (typeof patchContext.statusBarColor !== 'string' || !statusBarColorPattern.test(patchContext.statusBarColor))) {

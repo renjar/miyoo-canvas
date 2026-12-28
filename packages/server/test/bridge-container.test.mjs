@@ -235,3 +235,123 @@ test('[业务] bridge/container：运行态切机型同步切换 URL 参数与 i
     globalThis.history = savedHistory;
   }
 });
+
+test('[业务] bridge/container：运行期动态切换 inset 与 cover 实时生效且不污染原始 viewport-fit 并同步同源子 iframe', () => {
+  const savedWindow = globalThis.window;
+  const savedDoc = globalThis.document;
+  const savedLoc = globalThis.location;
+  const savedHistory = globalThis.history;
+  const props = new Map();
+  const safeStyleEl = { id: 'miyoo-safe-style', textContent: '' };
+  let metaContent = 'width=device-width, initial-scale=1';
+  const viewportMeta = {
+    getAttribute: name => (name === 'content' ? metaContent : null),
+    setAttribute: (name, value) => { if (name === 'content') metaContent = value; },
+    get content() { return metaContent; },
+    set content(value) { metaContent = value; },
+  };
+  const nestedPosted = [];
+  const childScripts = [];
+  const childDoc = {
+    URL: 'http://proxy.local/child',
+    documentElement: { hasAttribute: () => true },
+    head: { append: node => childScripts.push(node) },
+    querySelector: () => null,
+    createElement: () => ({ dataset: {}, src: '' }),
+  };
+  const childFrame = {
+    isConnected: true,
+    hasAttribute: () => true,
+    contentDocument: childDoc,
+    contentWindow: {
+      origin: 'http://proxy.local',
+      postMessage: (msg, origin) => nestedPosted.push({ msg, origin }),
+    },
+    addEventListener: () => {},
+    removeEventListener: () => {},
+  };
+  globalThis.window = { origin: 'http://proxy.local', dispatchEvent: () => {} };
+  globalThis.document = {
+    documentElement: {
+      style: {
+        setProperty: (k, v) => props.set(k, v),
+        removeProperty: k => props.delete(k),
+      },
+    },
+    head: { appendChild: () => {} },
+    getElementById: id => (id === 'miyoo-safe-style' ? safeStyleEl : null),
+    querySelector: sel => (sel === 'meta[name="viewport" i]' ? viewportMeta : null),
+    querySelectorAll: sel => (sel === 'iframe' ? [childFrame] : []),
+    addEventListener: () => {},
+  };
+  globalThis.location = { href: 'http://proxy.local/', pathname: '/', search: '', hash: '' };
+  globalThis.history = { state: null, replaceState: () => {} };
+  try {
+    const ctx = {
+      script: { dataset: { miyooSafeAreaMode: 'inset', miyooViewportFit: 'auto' } },
+      bridgeURL: 'http://proxy.local/__miyoo/bridge.js',
+      sandboxed: false,
+      boardId: 'b-h5',
+      isPc: false,
+      rewriteEnabled: true,
+      currentSafeArea: { top: 0, right: 0, bottom: 0, left: 0 },
+      boardTheme: 'light',
+      miyooOverlaySelector: '[data-miyoo-overlay]',
+      appendRawParam: (search, name, value) => (search ? `${search}&` : '?') + `${name}=${value}`,
+      paramName: part => part.split('=', 1)[0],
+      scheduleAnchors: () => {},
+      later: () => 0,
+      unlater: () => {},
+    };
+    installContainerModule(ctx);
+    installNestedModule(ctx);
+    ctx.scanNested();
+
+    // 初始 inset：安全区全 0，不向 meta 强塞 viewport-fit=cover
+    assert.equal(props.get('--miyoo-safe-top'), '0px');
+    assert.equal(metaContent, 'width=device-width, initial-scale=1');
+    assert.equal(ctx.detectViewportFit(), 'auto');
+    assert.deepEqual(nestedPosted[0].msg.initialSafeArea.safeArea, { top: 0, right: 0, bottom: 0, left: 0 });
+    assert.equal(nestedPosted[0].msg.initialSafeArea.safeAreaMode, 'inset');
+
+    // 动态切换至 cover：实时下发 62/34px，更新 #miyoo-safe-style，同步转发给同源子 iframe，且原始 detectViewportFit 仍保持 auto
+    ctx.applyContainerSafeAreaUpdate({
+      isPc: false,
+      safeAreaMode: 'cover',
+      safeArea: { top: 62, right: 0, bottom: 34, left: 0 },
+      deviceSafeArea: { top: 62, right: 0, bottom: 34, left: 0 },
+    });
+    assert.equal(props.get('--miyoo-safe-top'), '62px');
+    assert.equal(props.get('--miyoo-safe-bottom'), '34px');
+    assert.match(safeStyleEl.textContent, /--miyoo-safe-top:62px;--miyoo-safe-right:0px;--miyoo-safe-bottom:34px;--miyoo-safe-left:0px;/);
+    assert.equal(globalThis.window.__MIYOO_SAFE_AREA__.top, 62);
+    assert.match(metaContent, /viewport-fit=cover/);
+    assert.equal(ctx.detectViewportFit(), 'auto', '运行期注入 viewport-fit=cover 不得污染页面原始 viewportFit');
+    const coverNestedMsg = nestedPosted.at(-1).msg;
+    assert.equal(coverNestedMsg.type, 'safeAreaUpdate');
+    assert.equal(coverNestedMsg.safeAreaMode, 'cover');
+    assert.deepEqual(coverNestedMsg.safeArea, { top: 62, right: 0, bottom: 34, left: 0 });
+
+    // 切回 inset：安全区立即归 0，meta 还原原始值，同源子 iframe 同步归 0
+    ctx.applyContainerSafeAreaUpdate({
+      isPc: false,
+      safeAreaMode: 'inset',
+      safeArea: { top: 0, right: 0, bottom: 0, left: 0 },
+      deviceSafeArea: { top: 62, right: 0, bottom: 34, left: 0 },
+    });
+    assert.equal(props.get('--miyoo-safe-top'), '0px');
+    assert.equal(props.get('--miyoo-safe-bottom'), '0px');
+    assert.equal(globalThis.window.__MIYOO_SAFE_AREA__.top, 0);
+    assert.equal(metaContent, 'width=device-width, initial-scale=1');
+    const insetNestedMsg = nestedPosted.at(-1).msg;
+    assert.equal(insetNestedMsg.type, 'safeAreaUpdate');
+    assert.equal(insetNestedMsg.safeAreaMode, 'inset');
+    assert.deepEqual(insetNestedMsg.safeArea, { top: 0, right: 0, bottom: 0, left: 0 });
+  } finally {
+    globalThis.window = savedWindow;
+    globalThis.document = savedDoc;
+    globalThis.location = savedLoc;
+    globalThis.history = savedHistory;
+  }
+});
+

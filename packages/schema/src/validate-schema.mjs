@@ -22,6 +22,8 @@ const enums = {
   'writes.match': [['exact', 'prefix'], 'exact'],
   'context.orientation': [['portrait', 'landscape'], 'portrait'],
   'context.navigation': [['stack', 'single'], 'stack'],
+  'context.safeAreaMode': [['auto', 'inset', 'cover'], 'auto'],
+  'service.safeAreaMode': [['auto', 'inset', 'cover'], 'auto'],
   themeVia: [['query', 'bridge', 'color-scheme'], undefined],
 };
 
