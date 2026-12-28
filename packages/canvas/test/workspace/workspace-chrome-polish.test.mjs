@@ -1,8 +1,24 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import test from 'node:test';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { loadBundledModule } from '../helpers/esbuild-test-helper.mjs';
+
+test('[业务] 右栏全屏隐藏态下 .canvas-scene-slot[inert] 不得将画布设为 visibility: hidden', () => {
+  const cssPath = path.resolve(import.meta.dirname, '../../src/workspace.css');
+  const css = fs.readFileSync(cssPath, 'utf8');
+  assert.doesNotMatch(css, /\.canvas-scene-slot\[inert\]\s*\{[^}]*visibility\s*:\s*hidden/);
+  assert.match(
+    css,
+    /\.canvas-scene-slot\[inert\]:not\(\[data-hidden-by-right-fullscreen="true"\]\)\s*\{[^}]*visibility\s*:\s*hidden/,
+  );
+  assert.match(
+    css,
+    /\.workspace-canvas-stage\[data-hidden-by-right-fullscreen="true"\]\s*\{[^}]*visibility\s*:\s*visible[^}]*opacity\s*:\s*1/,
+  );
+});
 
 test('[业务] 工作台左右侧边栏渲染 ChevronsLeft/ChevronsRight 极简图标，恢复按钮挂载 .ui-glass 且左栏展开收起复用同一头像节点', async () => {
   const { icons } = await loadBundledModule('src/ui/icons.jsx', { shimReactDom: true, jsx: 'automatic' });
