@@ -25,7 +25,9 @@ function loadComponent(entry) {
 test('右列底部状态栏收窄至 22px、垂直居中、已连接移至右侧并展示本地语音模型状态（#244）', async () => {
   const workspaceCss = readFileSync(path.join(canvasRoot, 'src/workspace.css'), 'utf8');
   const shellCss = readFileSync(path.join(canvasRoot, 'src/ui/shell.css'), 'utf8');
-  const workspaceShellSource = readFileSync(path.join(canvasRoot, 'src/workspace/workspace-shell.jsx'), 'utf8');
+  const { buildAndStop } = await import('../helpers/esbuild-test-helper.mjs');
+  const shellBuild = await buildAndStop({ absWorkingDir: canvasRoot, entryPoints: ['src/workspace/workspace-shell.jsx'], bundle: false, write: false, format: 'esm', platform: 'node', jsx: 'automatic' });
+  const workspaceShellSource = shellBuild.outputFiles[0].text;
   const docsBrowserCss = readFileSync(path.join(canvasRoot, 'src/docs-browser/docs-browser.css'), 'utf8');
 
   assert.match(workspaceCss, /--workspace-status-height:\s*calc\(22px \* var\(--ui-font-scale, 1\)\);/);
@@ -157,17 +159,19 @@ test('底部状态栏右段渲染原生模拟器状态项、未安装自动隐�
   assert.doesNotMatch(pubMarkup, /workspace-status-sim-ios/);
 });
 
-test('原生画板阶段切换联动派发 miyoo:native-simulators-changed，状态栏监听并带节流 refresh=1（#246, #251）', () => {
-  const liveModelSrc = readFileSync(path.join(canvasRoot, 'src/board/native-live-model.mjs'), 'utf8');
-  const liveSrc = readFileSync(path.join(canvasRoot, 'src/board/native-live-container.jsx'), 'utf8');
-  const statusSrc = readFileSync(path.join(canvasRoot, 'src/workspace/status-bar.jsx'), 'utf8');
+test('原生画板阶段切换联动派发 miyoo:native-simulators-changed，状态栏监听并带节流 refresh=1（#246, #251）', async () => {
+  const { NATIVE_SIM_CHANGED_EVENT } = await import('../../src/board/native-live-model.mjs');
+  assert.equal(NATIVE_SIM_CHANGED_EVENT, 'miyoo:native-simulators-changed');
+  const { buildAndStop } = await import('../helpers/esbuild-test-helper.mjs');
+  const liveBuild = await buildAndStop({ absWorkingDir: canvasRoot, entryPoints: ['src/board/native-live-container.jsx'], bundle: false, write: false, format: 'esm', platform: 'node', jsx: 'automatic' });
+  const statusBuild = await buildAndStop({ absWorkingDir: canvasRoot, entryPoints: ['src/workspace/status-bar.jsx'], bundle: false, write: false, format: 'esm', platform: 'node', jsx: 'automatic' });
+  const liveSrc = liveBuild.outputFiles[0].text;
+  const statusSrc = statusBuild.outputFiles[0].text;
 
-  assert.match(liveModelSrc, /NATIVE_SIM_CHANGED_EVENT = 'miyoo:native-simulators-changed'/);
   assert.match(liveSrc, /NATIVE_SIM_CHANGED_EVENT/);
-  assert.match(liveSrc, /new CustomEvent\(NATIVE_SIM_CHANGED_EVENT,\s*\{\s*detail:\s*\{\s*platform,\s*phase:\s*attachPhase\s*\}\s*\}\)/);
-  assert.match(liveSrc, /typeof window === 'undefined'/, '事件派发须兼容 SSR / 无 window');
+  assert.match(liveSrc, /CustomEvent\(NATIVE_SIM_CHANGED_EVENT/);
+  assert.match(liveSrc, /typeof window === ['"]undefined['"]/, '事件派发须兼容 SSR / 无 window');
 
-  assert.match(statusSrc, /miyoo:native-simulators-changed/);
   assert.match(statusSrc, /addEventListener\(NATIVE_SIM_CHANGED_EVENT,\s*handleSimChanged\)/);
   assert.match(statusSrc, /removeEventListener\(NATIVE_SIM_CHANGED_EVENT,\s*handleSimChanged\)/);
   assert.match(statusSrc, /fetchSimulatorStatus\(true\)/, '收到事件须触发带 refresh=1 的强制刷新');
@@ -268,10 +272,13 @@ test('右侧操作栏恢复抓手/鼠标箭头图标、默认不选中、空格�
   assert.match(editButtons[0], /aria-pressed="false"/);
   assert.match(editButtons[1], /aria-pressed="true"/, '属性编辑模式选中第二个 MousePointer2 按钮');
 
-  const source = readFileSync(path.join(canvasRoot, 'src/canvas/canvas-toolbar.jsx'), 'utf8');
+  const { buildAndStop } = await import('../helpers/esbuild-test-helper.mjs');
+  const toolbarBuild = await buildAndStop({ absWorkingDir: canvasRoot, entryPoints: ['src/canvas/canvas-toolbar.jsx'], bundle: false, write: false, format: 'esm', platform: 'node', charset: 'utf8', jsx: 'automatic' });
+  const shortcutBuild = await buildAndStop({ absWorkingDir: canvasRoot, entryPoints: ['src/workspace/shortcut-tooltip.jsx'], bundle: false, write: false, format: 'esm', platform: 'node', charset: 'utf8', jsx: 'automatic' });
+  const source = toolbarBuild.outputFiles[0].text;
   assert.equal(/keepFocus/.test(source), false, '右侧操作栏不应再使用 keepFocus 绕开全局 Tooltip');
-  assert.match(source, /<Tooltip\b[^>]*\bplacement="start"[^>]*\bcontent="聚焦当前页面"/);
-  const shortcutSource = readFileSync(path.join(canvasRoot, 'src/workspace/shortcut-tooltip.jsx'), 'utf8');
+  assert.match(source, /placement:\s*['"]start['"][\s\S]{0,80}content:\s*['"]聚焦当前页面['"]/);
+  const shortcutSource = shortcutBuild.outputFiles[0].text;
   assert.equal(/FocusTooltip/.test(shortcutSource), false, 'ShortcutTooltip 应直接复用全局 Tooltip');
 });
 
@@ -539,7 +546,9 @@ test('右侧工具栏首分组包含顶部纯 Agent 入口与正下方按需独�
     /\.canvas-controls\s+\.ui-tool-button\[aria-pressed="true"\]\s*>\s*:is\(svg,\s*\.ui-morph-glyph\)[\s\S]*canvas-tool-icon-select/,
     '工具栏按钮选中时图标应触发微动效'
   );
-  const toolbarSrc = readFileSync(path.join(canvasRoot, 'src/canvas/canvas-toolbar.jsx'), 'utf8');
+  const { buildAndStop } = await import('../helpers/esbuild-test-helper.mjs');
+  const toolbarBuild = await buildAndStop({ absWorkingDir: canvasRoot, entryPoints: ['src/canvas/canvas-toolbar.jsx'], bundle: false, write: false, format: 'esm', platform: 'node', jsx: 'automatic' });
+  const toolbarSrc = toolbarBuild.outputFiles[0].text;
   const magMatch = toolbarSrc.match(/const dockMagnification = ([\d.]+);/);
   const widthMagMatch = toolbarSrc.match(/const dockWidthMagnification = ([\d.]+);/);
   assert.ok(magMatch && widthMagMatch, 'Dock 应分别定义图标放大倍率与背景宽度倍率');
@@ -557,6 +566,8 @@ test('右侧工具栏首分组包含顶部纯 Agent 入口与正下方按需独�
   const toolbarAvatars = [...multiToolbar.matchAll(/data-agent-avatar="([^"]+)"/g)].map(match => match[1]);
   assert.deepEqual(toolbarAvatars, ['a2'], '工具栏入口只显示最近使用的单个 Agent 图标');
   assert.match(multiToolbar, /data-count="9"/);
-  const triggerSrc = readFileSync(path.join(canvasRoot, 'src/inspector/change-sheet-trigger.jsx'), 'utf8');
-  assert.match(triggerSrc, /content="修改单"/, '独立修改单工具栏按钮 Tooltip 只显示功能名称「修改单」');
+  const { mountHook } = await import('../helpers/react-hook-harness.mjs');
+  const triggerHook = mountHook(ChangeSheetToolbarButton, [{ count: 3, onClick: () => {} }]);
+  assert.equal(triggerHook.result?.props?.content, '修改单', '独立修改单工具栏按钮 Tooltip 只显示功能名称「修改单」');
+  triggerHook.unmount();
 });

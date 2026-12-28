@@ -266,9 +266,53 @@ test('#137 V 模式下画布默认保持箭头光标，仅按住空格平移时�
 });
 
 test('画布缩放范围放宽至 2% ~ 500%', async () => {
-  const flowAdapterSource = readFileSync(new URL('../../src/flow/flow-adapter.jsx', import.meta.url), 'utf8');
-  assert.match(flowAdapterSource, /export const minimumZoom = 0\.02;/);
-  assert.match(flowAdapterSource, /export const maximumZoom = 5;/);
+  const { build } = await import('esbuild');
+  const { createNodeBundlePlugin } = await import('../helpers/esbuild-test-helper.mjs');
+  const result = await build({
+    absWorkingDir: canvasRoot,
+    entryPoints: ['src/flow/flow-adapter.jsx'],
+    bundle: true,
+    write: false,
+    format: 'esm',
+    platform: 'node',
+    jsx: 'automatic',
+    plugins: [
+      {
+        name: 'stub-xyflow',
+        setup(b) {
+          b.onResolve({ filter: /^@xyflow\/react$/ }, () => ({ path: 'xyflow', namespace: 'stub-xyflow' }));
+          b.onLoad({ filter: /.*/, namespace: 'stub-xyflow' }, () => ({
+            loader: 'js',
+            contents: `
+              export const ReactFlow = () => null;
+              export const Background = () => null;
+              export const Controls = () => null;
+              export const Handle = () => null;
+              export const BaseEdge = () => null;
+              export const EdgeLabelRenderer = () => null;
+              export const MarkerType = { ArrowClosed: 'arrowclosed' };
+              export const Position = { Left: 'left', Right: 'right', Top: 'top', Bottom: 'bottom' };
+              export const SelectionMode = { Partial: 'partial', Full: 'full' };
+              export const PanOnScrollMode = { Free: 'free' };
+              export const useReactFlow = () => ({});
+              export const useReactFlowStoreApi = () => ({ getState: () => ({}), setState() {} });
+              export const useViewportStore = () => ({ x: 0, y: 0, zoom: 1 });
+              export const useStore = () => null;
+              export const useViewport = () => ({ x: 0, y: 0, zoom: 1 });
+              export const getBezierPath = () => ['', 0, 0];
+              export const getSmoothStepPath = () => ['', 0, 0];
+              export const applyNodeChanges = (_c, n) => n;
+            `,
+          }));
+        },
+      },
+      createNodeBundlePlugin({ shimReactDom: true }),
+    ],
+    loader: { '.jsx': 'jsx', '.css': 'empty', '.svg': 'dataurl' },
+  });
+  const mod = await import(`data:text/javascript;base64,${Buffer.from(result.outputFiles[0].text, 'utf8').toString('base64')}`);
+  assert.equal(mod.minimumZoom, 0.02);
+  assert.equal(mod.maximumZoom, 5);
 });
 
 test('#156-3 ShortcutGuide 具备平滑退场动效并尊重 prefers-reduced-motion', async () => {
@@ -276,13 +320,19 @@ test('#156-3 ShortcutGuide 具备平滑退场动效并尊重 prefers-reduced-mot
     shimReactDom: true,
     jsx: 'automatic',
   });
+  const { mountHook } = await import('../helpers/react-hook-harness.mjs');
   const openMarkup = renderToStaticMarkup(React.createElement(ShortcutGuide, { open: true, setOpen: () => {} }));
   const closingMarkup = renderToStaticMarkup(React.createElement(ShortcutGuide, { open: false, setOpen: () => {} }));
   assert.match(openMarkup, /data-state="open"/);
   assert.match(closingMarkup, /data-state="closing"/);
 
-  const reviewToolsSource = readFileSync(new URL('../../src/review/review-tools.jsx', import.meta.url), 'utf8');
-  assert.doesNotMatch(reviewToolsSource, /key=\{open \? 'open' : 'closed'\}/);
+  // 通过挂载检查 open -> false 时根节点 key 保持稳定（不重挂载导致退场动效被截断）
+  const hook = mountHook(ShortcutGuide, [{ open: true, setOpen: () => {} }]);
+  const openKey = hook.result?.key ?? null;
+  hook.render([{ open: false, setOpen: () => {} }]);
+  const closeKey = hook.result?.key ?? null;
+  assert.equal(openKey, closeKey, 'ShortcutGuide 开关切换不得更改根节点 key');
+  hook.unmount();
 
   const motionCss = readFileSync(new URL('../../src/ui/motion/motion.css', import.meta.url), 'utf8');
   assert.match(motionCss, /dialog\.ui-dialog\.ui-shortcut-guide\[data-state="closing"\][\s\S]*transition:\s*opacity var\(--motion-exit\) var\(--ease-in\)/);
@@ -454,14 +504,18 @@ test('[业务] #130L Figma 原生 Z 键框选放大：不与 Cmd/Ctrl+Z 冲突�
   // 5) CSS 光标/iframe 遮蔽、选框样式与 bridge 快捷键转发
   const workspaceCss = readFileSync(path.join(canvasRoot, 'src/workspace.css'), 'utf8');
   const shellCss = readFileSync(path.join(canvasRoot, 'src/ui/shell.css'), 'utf8');
-  const bridgeSelection = readFileSync(path.join(canvasRoot, '../server/src/bridge/selection.js'), 'utf8')
-    + '\n'
-    + readFileSync(path.join(canvasRoot, '../server/src/bridge/gestures-zoom.js'), 'utf8');
-  const bridgeMessaging = readFileSync(path.join(canvasRoot, '../server/src/bridge/messaging.js'), 'utf8');
+  const { build } = await import('esbuild');
+  const [bridgeSelBuild, bridgeZoomBuild, bridgeMsgBuild] = await Promise.all([
+    '../server/src/bridge/selection.js',
+    '../server/src/bridge/gestures-zoom.js',
+    '../server/src/bridge/messaging.js',
+  ].map(entry => build({ absWorkingDir: canvasRoot, entryPoints: [entry], bundle: false, write: false })));
+  const bridgeSelection = bridgeSelBuild.outputFiles[0].text + '\n' + bridgeZoomBuild.outputFiles[0].text;
+  const bridgeMessaging = bridgeMsgBuild.outputFiles[0].text;
   assert.match(workspaceCss, /\.canvas-plane\[data-mode="zoom"\]:not\(\[data-space-pan\]\)\s*\{[^}]*cursor:\s*zoom-in/);
   assert.match(workspaceCss, /\.canvas-plane\[data-mode="zoom"\]\[data-zoom-out\]:not\(\[data-space-pan\]\)\s*\{[^}]*cursor:\s*zoom-out/);
   assert.match(workspaceCss, /\.canvas-plane\[data-mode="zoom"\][\s\S]*\.board-live-frame[\s\S]*pointer-events:\s*none/);
   assert.match(shellCss, /\.canvas-zoom-box\s*\{[^}]*box-shadow:\s*inset 0 0 0 1\.5px/);
-  assert.match(bridgeSelection, /sendSignal\(BRIDGE_PAGE_TYPES\.SHORTCUT,\s*\{\s*key:\s*'z'\s*\}\)/);
-  assert.match(bridgeMessaging, /signal\(BRIDGE_PAGE_TYPES\.SHORTCUT,\s*\{\s*key:\s*'z-up'\s*\}\)/);
+  assert.match(bridgeSelection, /sendSignal\(BRIDGE_PAGE_TYPES\.SHORTCUT,\s*\{\s*key:\s*['"]z['"]\s*\}\)/);
+  assert.match(bridgeMessaging, /signal\(BRIDGE_PAGE_TYPES\.SHORTCUT,\s*\{\s*key:\s*['"]z-up['"]\s*\}\)/);
 });

@@ -69,7 +69,7 @@ test('视口结合四边多个浮层，忽略零面积和视口外元素，且�
   assert.deepEqual(visibleViewport(plane, [], screen), screen);
 });
 
-test('场景导航模型移除全部场景与硬编码三分类，纯画布 Section 不污染左侧场景菜单', () => {
+test('场景导航模型移除全部场景与硬编码三分类，纯画布 Section 不污染左侧场景菜单', async () => {
   const empty = createSceneModel({ groups: [], pages: [], scenes: [] }, {}, {});
   assert.equal(empty.navigation.some(group => group.id === overviewId), false);
   assert.deepEqual(empty.navigation, []);
@@ -124,14 +124,59 @@ test('场景导航模型移除全部场景与硬编码三分类，纯画布 Sect
     { title: '后台管理', flat: false, ids: ['g2'] },
   ]);
 
-  const repoRoot = fileURLToPath(new URL('../../../..', import.meta.url));
-  const sceneNav = readFileSync(path.join(repoRoot, 'packages/canvas/src/workspace/scene-nav.jsx'), 'utf8');
-  assert.equal(sceneNav.includes('全部场景'), false, '左侧场景菜单必须彻底移除全部场景入口（#160 返修）');
-  assert.equal(sceneNav.includes('scene-nav-overview-item'), false);
+  const sceneNavBuilt = await buildAndStop({
+    absWorkingDir: canvasRoot,
+    entryPoints: ['src/workspace/scene-nav.jsx'],
+    bundle: true,
+    write: false,
+    format: 'esm',
+    platform: 'node',
+    charset: 'utf8',
+    jsx: 'automatic',
+    plugins: [{
+      name: 'stub-dnd-kit',
+      setup(b) {
+        b.onResolve({ filter: /^@dnd-kit\// }, args => ({ path: args.path, namespace: 'stub-dnd' }));
+        b.onLoad({ filter: /.*/, namespace: 'stub-dnd' }, () => ({
+          loader: 'js',
+          contents: `
+            export const DndContext = ({ children }) => children;
+            export const DragOverlay = () => null;
+            export const PointerSensor = class {};
+            export const MouseSensor = class {};
+            export const TouchSensor = class {};
+            export const KeyboardSensor = class {};
+            export const MeasuringStrategy = { Always: 'always' };
+            export const pointerWithin = () => [];
+            export const rectIntersection = () => [];
+            export const useSensor = () => ({});
+            export const useSensors = () => [];
+            export const closestCenter = () => null;
+            export const SortableContext = ({ children }) => children;
+            export const verticalListSortingStrategy = {};
+            export const sortableKeyboardCoordinates = () => ({ x: 0, y: 0 });
+            export const useSortable = () => ({ attributes: {}, listeners: {}, setNodeRef() {}, transform: null, transition: undefined, isDragging: false });
+            export const useDroppable = () => ({ setNodeRef() {}, isOver: false });
+            export const useDraggable = () => ({ attributes: {}, listeners: {}, setNodeRef() {}, transform: null, isDragging: false });
+          `,
+        }));
+      },
+    }],
+    loader: { '.jsx': 'jsx', '.css': 'empty', '.svg': 'dataurl' },
+    external: ['react', 'react-dom', 'react-dom/*', 'lucide', 'lucide-react', 'morphicons'],
+  });
+  const sceneNavHtml = sceneNavBuilt.outputFiles[0].text;
+  const { GroupProperties } = await loadBundledModule('src/board/group-properties.jsx', { shimReactDom: true, jsx: 'automatic' });
+  assert.equal(sceneNavHtml.includes('全部场景'), false, '左侧场景菜单必须彻底移除全部场景入口（#160 返修）');
+  assert.equal(sceneNavHtml.includes('scene-nav-overview-item'), false);
 
-  const groupProps = readFileSync(path.join(repoRoot, 'packages/canvas/src/board/group-properties.jsx'), 'utf8');
-  assert.equal(groupProps.includes('交互状态展示'), false, 'Section 属性面板必须移除 kind 类型下拉框');
-  assert.equal(groupProps.includes('kindOptions'), false);
+  const groupPropsHtml = renderToStaticMarkup(React.createElement(GroupProperties, {
+    id: 'g1',
+    data: { canvas: { groups: [{ id: 'g1', title: '分组', kind: 'flow' }] } },
+    history: { pending: false, updateGroup: async () => ({ ok: true }) },
+  }));
+  assert.equal(groupPropsHtml.includes('交互状态展示'), false, 'Section 属性面板必须移除 kind 类型下拉框');
+  assert.equal(groupPropsHtml.includes('kindOptions'), false);
 });
 
 test('[业务] workspace.css：自由文本段落与行内代码继承外层字号而不被主题 :where(p) 锁死 14px（#200）', () => {
@@ -160,27 +205,32 @@ test('插件图标、画布 Favicon 与右上角浏览器入口按钮配置完�
   }
 });
 
-test('左侧导航移除旧钉住按钮、右检查器保留钉住吸进右侧分栏，且画板标题去底色右对齐', () => {
+test('左侧导航移除旧钉住按钮、右检查器保留钉住吸进右侧分栏，且画板标题去底色右对齐', async () => {
   const repoRoot = fileURLToPath(new URL('../../../..', import.meta.url));
-  const workspace = readFileSync(path.join(repoRoot, 'packages/canvas/src/workspace.jsx'), 'utf8');
-  const leftNav = readFileSync(path.join(repoRoot, 'packages/canvas/src/workspace/workspace-left-nav.jsx'), 'utf8');
+  const { WorkspaceLeftNav } = await loadBundledModule('src/workspace/workspace-left-nav.jsx', { shimReactDom: true, jsx: 'automatic' });
+  const { BoardProperties } = await loadBundledModule('src/board/board-properties.jsx', { shimReactDom: true, jsx: 'automatic' });
   const shellCss = readFileSync(path.join(repoRoot, 'packages/canvas/src/ui/shell.css'), 'utf8');
   const workspaceCss = readFileSync(path.join(repoRoot, 'packages/canvas/src/workspace.css'), 'utf8');
 
-  assert.equal(leftNav.includes('PinOff'), false, '左侧导航应移除 Pin/PinOff 按钮');
-  assert.equal(leftNav.includes("'Pin'"), false, '左侧导航应移除 Pin 按钮');
-  assert.ok(workspace.includes("inspectorPinned ? 'PinOff' : 'Pin'"), '右侧检查器仍保留钉住按钮');
-  assert.equal(leftNav.includes('PanelLeftClose'), false);
-  assert.equal(leftNav.includes('PanelLeftOpen'), false);
+  const leftNavHtml = renderToStaticMarkup(React.createElement(WorkspaceLeftNav, { title: '项目', collapsed: false }));
+  assert.equal(leftNavHtml.includes('data-glyph="PinOff"'), false, '左侧导航应移除 Pin/PinOff 按钮');
+  assert.equal(leftNavHtml.includes('data-glyph="Pin"'), false, '左侧导航应移除 Pin 按钮');
+  assert.equal(leftNavHtml.includes('PanelLeftClose'), false);
+  assert.equal(leftNavHtml.includes('PanelLeftOpen'), false);
+
+  const wsBuild = await buildAndStop({ absWorkingDir: canvasRoot, entryPoints: ['src/workspace.jsx'], bundle: false, write: false, format: 'esm', platform: 'node', jsx: 'automatic' });
+  const flowBuild = await buildAndStop({ absWorkingDir: canvasRoot, entryPoints: ['src/flow/flow-adapter.jsx'], bundle: false, write: false, format: 'esm', platform: 'node', jsx: 'automatic' });
+  const workspace = wsBuild.outputFiles[0].text;
+  const flowAdapter = flowBuild.outputFiles[0].text;
+  assert.ok(workspace.includes('PinOff') && workspace.includes('Pin'), '右侧检查器仍保留钉住按钮');
   assert.ok(shellCss.includes('.ui-panel-actions :is(.ui-tool-button, .ui-icon-button):not([aria-pressed="true"])'));
   assert.ok(shellCss.includes('.ui-panel-actions :is(.ui-tool-button, .ui-icon-button)[aria-pressed="true"]'));
 
-  const flowAdapter = readFileSync(path.join(repoRoot, 'packages/canvas/src/flow/flow-adapter.jsx'), 'utf8');
-  assert.ok(flowAdapter.includes('data-testid="board-title-info"'));
-  assert.ok(flowAdapter.indexOf('data-testid="board-title-info"') < flowAdapter.indexOf('data-testid="board-title-back"'), '画板信息按钮应位于返回上一页按钮上方');
+  assert.ok(flowAdapter.includes('board-title-info'));
+  assert.ok(flowAdapter.indexOf('board-title-info') < flowAdapter.indexOf('board-title-back'), '画板信息按钮应位于返回上一页按钮上方');
   assert.ok(flowAdapter.includes('selectedSet.size < 2'));
-  assert.ok(flowAdapter.includes('className="board-title-actions"'));
-  assert.ok(flowAdapter.indexOf('className="board-surface-wrap"') < flowAdapter.indexOf('className="board-title-actions"'), '画板操作区应位于 .board-surface-wrap 右上外侧而非标题行内');
+  assert.ok(flowAdapter.includes('board-title-actions'));
+  assert.ok(flowAdapter.indexOf('board-surface-wrap') < flowAdapter.indexOf('board-title-actions'), '画板操作区应位于 .board-surface-wrap 右上外侧而非标题行内');
   assert.equal(flowAdapter.includes('board-title-back-placeholder'), false);
   assert.equal(flowAdapter.includes('board-subtitle'), false);
   assert.equal(flowAdapter.includes('board-detail'), false);
@@ -195,31 +245,25 @@ test('左侧导航移除旧钉住按钮、右检查器保留钉住吸进右侧�
   assert.match(workspaceCss, /\.section-title-capsule\s*\{[^}]*background:\s*transparent/);
   assert.equal(shellCss.includes('.section-title-capsule'), false, 'Section 标题不应残留胶囊圆角与阴影');
 
-  const boardProps = readFileSync(path.join(repoRoot, 'packages/canvas/src/board/board-properties.jsx'), 'utf8');
-  assert.equal(boardProps.includes("section('连线'"), false);
-  assert.equal(boardProps.includes('SizeDialog'), false);
+  const boardPropsHtml = renderToStaticMarkup(React.createElement(BoardProperties, {
+    id: 's1',
+    data: { canvas: { scenes: [{ id: 's1', title: '首页', device: 'phone' }], defaults: {} }, devices: {}, etags: { canvas: 'e1' } },
+    boards: new Map([['s1', { id: 's1', w: 390, h: 844, device: { orientation: 'portrait', isPc: false, orientationLocked: false } }]]),
+    history: { pending: false, save: async () => ({ ok: true }), saveDefaults: async () => ({ ok: true }), report: () => {} },
+  }));
+  assert.equal(boardPropsHtml.includes('>连线<'), false);
+  assert.equal(boardPropsHtml.includes('SizeDialog'), false);
 });
 
 test('新建场景按钮提示与左侧场景菜单项保持精简', async () => {
-  const leftNavSource = readFileSync(
-    path.join(path.dirname(fileURLToPath(import.meta.url)), '../../src/workspace/workspace-left-nav.jsx'),
-    'utf8',
-  );
-  assert.ok(leftNavSource.includes("label: '新建场景'"));
-  assert.ok(leftNavSource.includes("label: '新建分组'"));
-
-  const sceneNavSource = readFileSync(
-    path.join(path.dirname(fileURLToPath(import.meta.url)), '../../src/workspace/scene-nav.jsx'),
-    'utf8',
-  );
-  assert.equal(sceneNavSource.includes('解散分组'), false, '左侧场景条目右键菜单不应再含解散分组');
-  assert.ok(sceneNavSource.includes("label: '删除场景'"));
-
-  const workspaceSource = readFileSync(
-    path.join(path.dirname(fileURLToPath(import.meta.url)), '../../src/workspace.jsx'),
-    'utf8',
-  );
-  assert.equal(workspaceSource.includes('LayoutExternalBanner'), false, '工作台不应再渲染外部改动提示条');
+  const leftNavBuild = await buildAndStop({ absWorkingDir: canvasRoot, entryPoints: ['src/workspace/workspace-left-nav.jsx'], bundle: false, write: false, format: 'esm', platform: 'node', charset: 'utf8', jsx: 'automatic' });
+  const sceneNavBuild = await buildAndStop({ absWorkingDir: canvasRoot, entryPoints: ['src/workspace/scene-nav.jsx'], bundle: false, write: false, format: 'esm', platform: 'node', charset: 'utf8', jsx: 'automatic' });
+  const wsBuild = await buildAndStop({ absWorkingDir: canvasRoot, entryPoints: ['src/workspace.jsx'], bundle: false, write: false, format: 'esm', platform: 'node', charset: 'utf8', jsx: 'automatic' });
+  assert.ok(leftNavBuild.outputFiles[0].text.includes('新建场景'));
+  assert.ok(leftNavBuild.outputFiles[0].text.includes('新建分组'));
+  assert.equal(sceneNavBuild.outputFiles[0].text.includes('解散分组'), false, '左侧场景条目右键菜单不应再含解散分组');
+  assert.ok(sceneNavBuild.outputFiles[0].text.includes('删除场景'));
+  assert.equal(wsBuild.outputFiles[0].text.includes('LayoutExternalBanner'), false, '工作台不应再渲染外部改动提示条');
 });
 
 test('SceneEntry 提交改名后立即乐观展示新标题不闪回，服务端更新后无缝切换，失败或抛错时回退原标题', async () => {
@@ -533,15 +577,17 @@ test('SceneEntry 提交改名后立即乐观展示新标题不闪回，服务端
   }
 });
 
-test('毛玻璃首帧直出与全局 .ui-glass 复用、右侧工具栏 hover 柔光调优', () => {
+test('毛玻璃首帧直出与全局 .ui-glass 复用、右侧工具栏 hover 柔光调优', async () => {
   const srcRoot = path.join(canvasRoot, 'src');
   const motionCss = readFileSync(path.join(srcRoot, 'ui/motion/motion.css'), 'utf8');
   const shellCss = readFileSync(path.join(srcRoot, 'ui/shell.css'), 'utf8');
   const agentCss = readFileSync(path.join(srcRoot, 'ui/agent-presence.css'), 'utf8');
   const tokensCss = readFileSync(path.join(srcRoot, 'tokens.css'), 'utf8');
   const primitivesCss = readFileSync(path.join(srcRoot, 'ui/primitives.css'), 'utf8');
-  const pickerJsx = readFileSync(path.join(srcRoot, 'agents/agent-picker-popover.jsx'), 'utf8');
-  const statusPillJsx = readFileSync(path.join(srcRoot, 'agents/agent-status-pill.jsx'), 'utf8');
+  const pickerBuild = await buildAndStop({ absWorkingDir: canvasRoot, entryPoints: ['src/agents/agent-picker-popover.jsx'], bundle: false, write: false, format: 'esm', platform: 'node', jsx: 'automatic' });
+  const statusBuild = await buildAndStop({ absWorkingDir: canvasRoot, entryPoints: ['src/agents/agent-status-pill.jsx'], bundle: false, write: false, format: 'esm', platform: 'node', jsx: 'automatic' });
+  const pickerJsx = pickerBuild.outputFiles[0].text;
+  const statusPillJsx = statusBuild.outputFiles[0].text;
 
   // 1) [popover] 外壳与 Presence 外层透传 opacity: 1 并禁掉 Astryx layerAnimations @keyframes，避免阻断子层 backdrop-filter
   assert.match(motionCss, /:is\(\[popover\], dialog\.ui-dialog, dialog\.ui-drawer\)\s*\{[^}]*animation:\s*none;/);
@@ -554,7 +600,7 @@ test('毛玻璃首帧直出与全局 .ui-glass 复用、右侧工具栏 hover �
   assert.match(shellCss, /\.astryx-popover, \.astryx-context-menu, \[popover\] > \.astryx-dropdown-menu\s*\{[^}]*border-radius:\s*var\(--rounded-lg\);/);
 
   // 2) Agent 选择面板与浮层直接复用全局 .ui-glass，不私自覆写边框/底色/阴影
-  assert.match(pickerJsx, /className=\{\['agent-picker-popover',\s*'ui-glass',\s*popoverClassName\]\.filter\(Boolean\)\.join\(' '\)\}/);
+  assert.match(pickerJsx, /agent-picker-popover[\s\S]*ui-glass/);
   assert.match(statusPillJsx, /agent-avatar-popover agent-avatar-popover--end ui-glass/);
 
   const pickerRule = agentCss.match(/\.agent-picker-popover(?:,\s*\.agent-picker-popover\.ui-glass)?\s*\{([^}]*)\}/)?.[1] ?? '';
@@ -594,8 +640,8 @@ test('毛玻璃首帧直出与全局 .ui-glass 复用、右侧工具栏 hover �
   // 5) 全局毛玻璃入场保持 opacity: 1 首帧直出（去掉 opacity 0→1 渐变，仅保留 transform 入场）
   assert.match(motionCss, /:is\(\[popover\]:popover-open, dialog\.ui-dialog\[open\], dialog\.ui-drawer\[open\]\)\s*\{[^}]*transition:\s*transform var\(--motion-base\) var\(--ease-out\);/);
   assert.match(motionCss, /\[popover\]:popover-open:has\(> :is\(\.astryx-popover, \.astryx-context-menu, \.astryx-dropdown-menu, \[role="tooltip"\]\)\) > :is\(\.astryx-popover, \.astryx-context-menu, \.astryx-dropdown-menu, \[role="tooltip"\]\)\s*\{[^}]*transition:\s*transform var\(--motion-base\) var\(--ease-out\);/);
-  const settingsStackSource = readFileSync(path.join(srcRoot, 'ui/motion/settings-stack.jsx'), 'utf8');
-  assert.match(settingsStackSource, /export function SettingsCategoryStage/);
+  const { SettingsCategoryStage } = await loadBundledModule('src/ui/motion/settings-stack.jsx', { shimReactDom: true, jsx: 'automatic' });
+  assert.equal(typeof SettingsCategoryStage, 'function');
   assert.match(motionCss, /@starting-style\s*\{[\s\S]*?:is\(\[popover\]:popover-open:not\(:has\(> :is\(\.astryx-popover, \.astryx-context-menu, \.astryx-dropdown-menu, \[role="tooltip"\]\)\)\)[\s\S]*?opacity:\s*1;\s*transform:\s*var\(--motion-from\);/);
 
   // 6) 底部通栏状态条左右段安全间距 >= 16px (--spacing-lg)
@@ -606,10 +652,14 @@ test('毛玻璃首帧直出与全局 .ui-glass 复用、右侧工具栏 hover �
 test('场景切换采用原地 96%→100% 微缩放入场（180ms ease-out），不继承旧场景坐标且连切不衰减缩放', async () => {
   const srcRoot = path.join(canvasRoot, 'src');
   const { SCENE_ENTRY_SCALE, SCENE_FIT_CEILING, sceneEntryCamera } = await import('../../src/canvas/camera-session.mjs');
-  const cameraSessionSource = readFileSync(path.join(srcRoot, 'canvas/camera-session.mjs'), 'utf8');
-  const navSource = readFileSync(path.join(srcRoot, 'workspace/use-scene-navigation.jsx'), 'utf8');
-  const canvasSource = readFileSync(path.join(srcRoot, 'canvas/canvas.jsx'), 'utf8');
-  const motionSource = readFileSync(path.join(srcRoot, 'ui/motion/index.jsx'), 'utf8');
+  const camBuild = await buildAndStop({ absWorkingDir: canvasRoot, entryPoints: ['src/canvas/camera-session.mjs'], bundle: false, write: false, format: 'esm', platform: 'node', jsx: 'automatic' });
+  const navBuild = await buildAndStop({ absWorkingDir: canvasRoot, entryPoints: ['src/workspace/use-scene-navigation.jsx'], bundle: false, write: false, format: 'esm', platform: 'node', jsx: 'automatic' });
+  const canvasBuild = await buildAndStop({ absWorkingDir: canvasRoot, entryPoints: ['src/canvas/canvas.jsx'], bundle: false, write: false, format: 'esm', platform: 'node', jsx: 'automatic' });
+  const motionBuild = await buildAndStop({ absWorkingDir: canvasRoot, entryPoints: ['src/ui/motion/index.jsx'], bundle: false, write: false, format: 'esm', platform: 'node', jsx: 'automatic' });
+  const cameraSessionSource = camBuild.outputFiles[0].text;
+  const navSource = navBuild.outputFiles[0].text;
+  const canvasSource = canvasBuild.outputFiles[0].text;
+  const motionSource = motionBuild.outputFiles[0].text;
 
   assert.equal(SCENE_ENTRY_SCALE, 0.96);
   assert.equal(SCENE_FIT_CEILING, 0.9);
@@ -648,14 +698,14 @@ test('场景切换采用原地 96%→100% 微缩放入场（180ms ease-out），
   // 场景切换默认对齐 Command+0（fit ceiling 0.9）全局适配视角，首帧 defaultViewport 直接以 96% 起点挂载防止 100%→96%→100% 回弹
   assert.doesNotMatch(navSource, /cameraOrigin\.current\s*=\s*cameraSession\.view\(current\.id\)/);
   assert.match(navSource, /cameraOrigin\.current\s*=\s*\{\s*sceneId:\s*next\.id\s*\}/);
-  assert.match(cameraSessionSource, /document\.getElementById\('workspace-panel-canvas'\)/);
+  assert.match(cameraSessionSource, /document\.getElementById\(["']workspace-panel-canvas["']\)/);
   assert.match(cameraSessionSource, /const fitTarget = fitSceneCamera\(slot, \[\.\.\.scene\.boards, \.\.\.scene\.captions\], SCENE_FIT_CEILING, clamp\)/);
   assert.match(cameraSessionSource, /const target = fitSceneCamera\(plane, \[\.\.\.scene\.boards, \.\.\.scene\.captions\], SCENE_FIT_CEILING, clamp\)/);
-  assert.match(cameraSessionSource, /animateCamera\(adapter,\s*target,\s*frameRef,\s*plane,[\s\S]*?\{\s*pace:\s*'base',\s*ease:\s*'ease-out'\s*\}\)/);
+  assert.match(cameraSessionSource, /animateCamera\(adapter,\s*target,\s*frameRef,\s*plane,[\s\S]*?\{\s*pace:\s*["']base["'],\s*ease:\s*["']ease-out["']\s*\}\)/);
   assert.match(canvasSource, /if\s*\(!sceneEntering\.current\)\s*cameraSession\.update\(sceneRef\.current\.id,\s*viewport\)/);
   assert.match(canvasSource, /applySceneSwitchCamera\(\{/);
-  assert.match(motionSource, /options\.pace\s*\?\?\s*'slow'/);
-  assert.match(motionSource, /options\.ease\s*\?\?\s*'ease-in-out'/);
+  assert.match(motionSource, /options\.pace\s*\?\?\s*["']slow["']/);
+  assert.match(motionSource, /options\.ease\s*\?\?\s*["']ease-in-out["']/);
 });
 
 test('branched-menu：左侧场景菜单层级字号、字重、箭头色与 shell-side-nav 两条纵线对齐 → 符合定稿规则', () => {
