@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { DropdownMenu, IconButton, Tab, TabList, Tooltip } from '../ui/controls';
-import { Glyph } from '../ui/icons';
+import { Glyph, MorphGlyph } from '../ui/icons';
 import { RIGHT_MIN_WIDTH } from './workspace-layout-model.mjs';
 
 /**
@@ -194,7 +194,7 @@ export function WorkspaceRightPane({
               data-testid="right-pane-fullscreen-btn"
               label={fullscreen ? '恢复分屏' : '铺满中右区'}
               aria-pressed={fullscreen}
-              icon={<Glyph name={fullscreen ? 'Minimize2' : 'Maximize2'} />}
+              icon={<MorphGlyph kind="pane-fullscreen" name={fullscreen ? 'Minimize2' : 'Maximize2'} />}
               onClick={() => onToggleFullscreen?.()}
             />
           </Tooltip>

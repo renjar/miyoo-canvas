@@ -639,7 +639,7 @@ test('requirement-board pane: AI 工作四周光效点亮、返回熄灭与 SSE 
           loader: 'js',
         }));
         plugin.onResolve({ filter: /ui\/icons$/ }, () => ({ path: 'mock-icons', namespace: 'mock-icons' }));
-        plugin.onLoad({ filter: /.*/, namespace: 'mock-icons' }, () => ({ contents: 'export function Glyph() { return null; }', loader: 'js' }));
+        plugin.onLoad({ filter: /.*/, namespace: 'mock-icons' }, () => ({ contents: 'export function Glyph() { return null; } export function MorphGlyph() { return null; }', loader: 'js' }));
         plugin.onResolve({ filter: /ui\/motion$/ }, () => ({ path: 'mock-motion', namespace: 'mock-motion' }));
         plugin.onLoad({ filter: /.*/, namespace: 'mock-motion' }, () => ({
           contents: `
@@ -735,5 +735,21 @@ test('resolveSubmitOutcome: 传入函数回调时直接抛 TypeError 杜绝静�
   assert.deepEqual(
     resolveSubmitOutcome({ ok: false, message: '失败', code: 'E_FAIL' }),
     { ok: false, message: '失败', code: 'E_FAIL' },
+  );
+});
+
+test('requirement-board ui: 编辑切换按钮接入 MorphGlyph 并保留 data-glyph 语义属性', async () => {
+  const { RequirementBoardPane } = await loadBundledModule('src/requirement-board/requirement-board-pane.jsx', {
+    shimReactDom: true,
+    jsx: 'automatic',
+  });
+  const html = renderToStaticMarkup(React.createElement(RequirementBoardPane, {
+    board: { title: '迭代看板', overview: { summary: '初版' } },
+    metrics: { snapshots: [], updatedAt: null },
+    canEdit: true,
+  }));
+  assert.match(
+    html,
+    /data-testid="req-board-edit-btn"[\s\S]*?class="ui-morph-glyph"[^>]*data-morph="edit-toggle"[\s\S]*?data-glyph="Pencil"/,
   );
 });

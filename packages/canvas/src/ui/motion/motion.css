@@ -679,23 +679,7 @@ dialog:is(.ui-dialog, .ui-drawer):not([open])::backdrop {
   }
 }
 
-/* 工作台左右侧边栏平滑展开/收起（统一 var(--motion-base) var(--ease-out)，拖拽/全屏/减敏自动关闭） */
-.workspace-left-shell {
-  transition:
-    flex-basis var(--motion-base) var(--ease-out),
-    inline-size var(--motion-base) var(--ease-out),
-    min-inline-size var(--motion-base) var(--ease-out),
-    max-inline-size var(--motion-base) var(--ease-out);
-}
-.workspace-left-shell[data-resizing="true"] {
-  transition: none;
-}
-.workspace-left-header-title {
-  transition:
-    opacity var(--motion-fast) var(--ease-out),
-    max-inline-size var(--motion-base) var(--ease-out),
-    padding-inline-start var(--motion-base) var(--ease-out);
-}
+/* 右侧分屏平滑展开/收起（左栏遵循 Astryx SideNav 原生 railMotion 瞬切裁切规范，严禁外层叠宽度 transition 引发闪跳） */
 .workspace-right-pane {
   transition:
     flex-basis var(--motion-base) var(--ease-out),
@@ -715,8 +699,6 @@ dialog:is(.ui-dialog, .ui-drawer):not([open])::backdrop {
   to { opacity: 1; transform: translateX(0); }
 }
 @media (prefers-reduced-motion: reduce) {
-  .workspace-left-shell,
-  .workspace-left-header-title,
   .workspace-right-pane,
   .workspace-right-restore {
     transition: none;

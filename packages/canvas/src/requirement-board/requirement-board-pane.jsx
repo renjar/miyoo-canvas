@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { COMPANION_ANCHOR_KINDS } from '../agents/companion-entry-model.mjs';
 import { resolveSubmitOutcome } from '../agents/companion-inline-error';
 import { Badge, DropdownMenu, IconButton, StatusDot, Tab, TabList, Tooltip } from '../ui/controls';
-import { Glyph } from '../ui/icons';
+import { Glyph, MorphGlyph } from '../ui/icons';
 import { AnimatePresence, MOTION_DURATION, MOTION_EASE, motion, useReducedMotion } from '../ui/motion';
 import { RequirementBoardEditor } from './requirement-board-editor';
 import { RequirementBoardEmpty } from './requirement-board-empty';
@@ -269,7 +269,7 @@ export function RequirementBoardPane({
                           data-testid="req-board-edit-btn"
                           label={editing ? '退出编辑' : '编辑'}
                           aria-pressed={editing}
-                          icon={<Glyph name={editing ? 'X' : 'Pencil'} size={15} />}
+                          icon={<MorphGlyph kind="edit-toggle" name={editing ? 'X' : 'Pencil'} size={15} />}
                           onClick={() => setEditing(prev => !prev)}
                         />
                       </Tooltip>

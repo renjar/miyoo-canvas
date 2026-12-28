@@ -129,6 +129,7 @@ html:not([data-input-modality="keyboard"]) .astryx-selector:focus-within { outli
   display: flex;
   flex-direction: column;
   gap: var(--spacing-xxs);
+  inline-size: 100%;
   min-inline-size: 0;
 }
 .workspace-left-top-slot[data-collapsed] {
@@ -207,9 +208,11 @@ html:not([data-input-modality="keyboard"]) .astryx-selector:focus-within { outli
   .workspace-right-collapse-btn,
   .workspace-right-fullscreen-btn,
   .workspace-right-restore-btn
-) svg {
+) :is(svg, .ui-morph-glyph, .ui-morph-glyph > span:not([hidden]), .ui-morph-glyph [data-glyph], .ui-morph-glyph [data-morph-frame]) {
   inline-size: var(--workspace-icon-glyph-size);
   block-size: var(--workspace-icon-glyph-size);
+  min-inline-size: var(--workspace-icon-glyph-size);
+  min-block-size: var(--workspace-icon-glyph-size);
 }
 .workspace-left-resizer {
   position: absolute;
@@ -237,6 +240,7 @@ html:not([data-input-modality="keyboard"]) .astryx-selector:focus-within { outli
   position: relative;
   display: flex;
   justify-content: center;
+  inline-size: 100%;
   padding-block: var(--spacing-xxs);
 }
 .workspace-rail-scenes-flyout {
