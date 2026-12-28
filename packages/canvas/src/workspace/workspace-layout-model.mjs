@@ -254,15 +254,16 @@ export function createInitialRightPaneState() {
   };
 }
 
-export function openRightTab(state, registry, kind, { id = null, title = null, seq = 1 } = {}) {
+export function openRightTab(state, registry, kind, { id = null, title = null, seq = 1, initialUrl = null } = {}) {
   const def = registry?.get?.(kind);
   if (!def) return state;
   const tabs = Array.isArray(state?.tabs) ? state.tabs : [];
+  const extra = typeof initialUrl === 'string' && initialUrl ? { initialUrl } : null;
   if (def.singleton !== false) {
     const existing = tabs.find(tab => tab.kind === kind);
     if (existing) {
-      const nextTabs = title && existing.title !== title
-        ? tabs.map(tab => (tab.id === existing.id ? { ...tab, title } : tab))
+      const nextTabs = (title && existing.title !== title) || extra
+        ? tabs.map(tab => (tab.id === existing.id ? { ...tab, ...(title ? { title } : null), ...(extra ?? null) } : tab))
         : tabs;
       return {
         ...state,
@@ -274,7 +275,7 @@ export function openRightTab(state, registry, kind, { id = null, title = null, s
     const tabId = id || def.kind;
     return {
       ...state,
-      tabs: [...tabs, { id: tabId, kind: def.kind, title: title || def.label }],
+      tabs: [...tabs, { id: tabId, kind: def.kind, title: title || def.label, ...(extra ?? null) }],
       activeTabId: tabId,
       collapsed: false,
     };
@@ -282,7 +283,7 @@ export function openRightTab(state, registry, kind, { id = null, title = null, s
   const tabId = id || `${def.kind}-${seq}`;
   return {
     ...state,
-    tabs: [...tabs, { id: tabId, kind: def.kind, title: title || def.label }],
+    tabs: [...tabs, { id: tabId, kind: def.kind, title: title || def.label, ...(extra ?? null) }],
     activeTabId: tabId,
     collapsed: false,
   };

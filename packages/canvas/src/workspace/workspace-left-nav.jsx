@@ -345,8 +345,11 @@ export function WorkspaceLeftNav({
       </div>
     );
 
-  const hasTopSlot = !isPublicReview && Boolean(leftTopSlotRegistry?.has?.());
-  const quickActionsNode = !isPublicReview && (newMenuItems.length > 0 || hasTopSlot) ? (
+  const topEntries = leftTopSlotRegistry?.entries?.() ?? [];
+  const hasTopSlot = isPublicReview
+    ? topEntries.some(entry => entry.showInPublicReview === true)
+    : topEntries.length > 0;
+  const quickActionsNode = (newMenuItems.length > 0 || hasTopSlot) ? (
     <>
       <SideNavSection title="快捷操作" isHeaderHidden>
         {newMenuItems.length > 0 && (
@@ -368,7 +371,7 @@ export function WorkspaceLeftNav({
             )}
           />
         )}
-        <LeftTopSlot registry={leftTopSlotRegistry} collapsed={collapsed} />
+        {hasTopSlot && <LeftTopSlot registry={leftTopSlotRegistry} collapsed={collapsed} isPublicReview={isPublicReview} />}
       </SideNavSection>
       <Divider />
     </>

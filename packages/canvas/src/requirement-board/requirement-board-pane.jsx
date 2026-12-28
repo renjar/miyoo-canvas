@@ -1,0 +1,223 @@
+import React, { useMemo, useState } from 'react';
+import { Button, DropdownMenu, Tab, TabList } from '../ui/controls';
+import { Glyph } from '../ui/icons';
+import { RequirementBoardEditor } from './requirement-board-editor';
+import { RequirementBoardEmpty } from './requirement-board-empty';
+import { RequirementBoardMetrics } from './requirement-board-metrics';
+import {
+  REQUIREMENT_BOARD_PROMPTS,
+  REQUIREMENT_BOARD_TITLE,
+  STAGE_LABELS,
+  formatShortTime,
+  hasRequirementBoardContent,
+  resolveActiveBoardTab,
+  resolveRequirementBoardTabs,
+} from './requirement-board-model.mjs';
+import { RequirementBoardOverview } from './requirement-board-overview';
+import { RequirementBoardTracking } from './requirement-board-tracking';
+import '../ui/requirement-board.css';
+
+/**
+ * 需求看板主面板：有数直看、空态引导、模块快捷切换（概览 / 数据看板 / 埋点与资料）、AI 更新与轻量编辑。
+ */
+export function RequirementBoardPane({
+  board = null,
+  metrics = null,
+  loading = false,
+  saving = false,
+  error = '',
+  projectTitle = '',
+  isPublicReview = false,
+  canCollaborateAgent = false,
+  canUseDocsBrowser = false,
+  agents = [],
+  targetAgent = null,
+  launchState = null,
+  sceneId = null,
+  sceneTitle = '',
+  storage = null,
+  selectedBot = undefined,
+  onSelectBot = null,
+  onSelectSession = null,
+  onConfirmLaunch = null,
+  onSubmitPrompt = null,
+  onSaveBoard = null,
+  onLocateBoard = null,
+  onOpenReference = null,
+  onNotify = null,
+}) {
+  const [requestedTab, setRequestedTab] = useState('overview');
+  const [editing, setEditing] = useState(false);
+
+  const hasContent = hasRequirementBoardContent(board, metrics);
+  const tabs = useMemo(() => resolveRequirementBoardTabs(board, metrics), [board, metrics]);
+  const activeTab = resolveActiveBoardTab(requestedTab, tabs);
+  const stageInfo = board?.stage ? STAGE_LABELS[board.stage] : null;
+  const updatedText = formatShortTime(board?.updatedAt || metrics?.updatedAt);
+
+  const triggerAgentAction = async (prompt, successText) => {
+    if (!canCollaborateAgent || typeof onSubmitPrompt !== 'function') {
+      onNotify?.('当前未启用 Agent 协作');
+      return;
+    }
+    const ok = await onSubmitPrompt({ text: prompt });
+    if (ok) onNotify?.(successText);
+  };
+
+  const aiMenuItems = [
+    {
+      id: 'sync-doc',
+      label: '同步需求文档内容',
+      icon: <Glyph name="FileText" size={14} />,
+      onClick: () => void triggerAgentAction(REQUIREMENT_BOARD_PROMPTS.syncDoc, '已发送需求文档同步指令'),
+    },
+    {
+      id: 'sync-metrics',
+      label: '更新数据快照',
+      icon: <Glyph name="BarChart3" size={14} />,
+      onClick: () => void triggerAgentAction(REQUIREMENT_BOARD_PROMPTS.syncMetrics, '已发送指标快照更新指令'),
+    },
+  ];
+
+  const handleSave = async payload => {
+    const res = await onSaveBoard?.(payload, { merge: false });
+    if (res?.ok) {
+      setEditing(false);
+      onNotify?.('需求看板已保存');
+    }
+    return res;
+  };
+
+  if (loading && !hasContent) {
+    return (
+      <div className="req-board-pane" data-testid="requirement-board-pane">
+        <div className="req-board-empty">
+          <span className="req-board-meta">正在读取需求看板…</span>
+        </div>
+      </div>
+    );
+  }
+
+  if (!hasContent && !editing) {
+    return (
+      <div className="req-board-pane" data-testid="requirement-board-pane">
+        <RequirementBoardEmpty
+          isPublicReview={isPublicReview}
+          canCollaborateAgent={canCollaborateAgent}
+          agents={agents}
+          targetAgent={targetAgent}
+          launchState={launchState}
+          sceneId={sceneId}
+          sceneTitle={sceneTitle}
+          storage={storage}
+          selectedBot={selectedBot}
+          onSelectBot={onSelectBot}
+          onSelectSession={onSelectSession}
+          onConfirmLaunch={onConfirmLaunch}
+          onSubmitPrompt={onSubmitPrompt}
+          onManualCreate={() => setEditing(true)}
+        />
+      </div>
+    );
+  }
+
+  return (
+    <div className="req-board-pane" data-testid="requirement-board-pane">
+      <header className="req-board-header">
+        <div className="req-board-header-top">
+          <div className="req-board-title-row">
+            <h2 className="req-board-title">{board?.title || REQUIREMENT_BOARD_TITLE}</h2>
+            {board?.iteration && (
+              <span className="req-board-tone-chip" data-tone="neutral">{board.iteration}</span>
+            )}
+            {stageInfo && (
+              <span className="req-board-tone-chip" data-tone={stageInfo.tone}>{stageInfo.label}</span>
+            )}
+            {updatedText && <span className="req-board-meta">{`更新 ${updatedText}`}</span>}
+          </div>
+          {!isPublicReview && (
+            <div className="req-board-actions">
+              {canCollaborateAgent && (
+                <DropdownMenu
+                  placement="below"
+                  alignment="end"
+                  presentation="popover"
+                  hasChevron={false}
+                  menuWidth={176}
+                  items={aiMenuItems}
+                  renderTrigger={props => (
+                    <Button
+                      {...props}
+                      size="sm"
+                      variant="ghost"
+                      data-testid="req-board-ai-update-btn"
+                      label="AI 更新"
+                      icon={<Glyph name="Sparkles" size={14} />}
+                    />
+                  )}
+                />
+              )}
+              <Button
+                size="sm"
+                variant={editing ? 'secondary' : 'ghost'}
+                data-testid="req-board-edit-btn"
+                label={editing ? '退出编辑' : '轻编辑'}
+                icon={<Glyph name="Pencil" size={14} />}
+                onClick={() => setEditing(prev => !prev)}
+              />
+            </div>
+          )}
+        </div>
+        {!editing && tabs.length > 1 && (
+          <TabList
+            value={activeTab}
+            onChange={setRequestedTab}
+            size="sm"
+            role="tablist"
+            data-testid="req-board-tablist"
+          >
+            {tabs.map(tab => (
+              <Tab
+                key={tab.id}
+                value={tab.id}
+                label={tab.label}
+                icon={<Glyph name={tab.icon} size={14} />}
+              />
+            ))}
+          </TabList>
+        )}
+      </header>
+
+      {error && (
+        <div className="req-board-body">
+          <span className="req-board-tone-chip" data-tone="danger" role="alert">{error}</span>
+        </div>
+      )}
+
+      {editing ? (
+        <div className="req-board-body">
+          <RequirementBoardEditor
+            board={board}
+            fallbackTitle={projectTitle}
+            saving={saving}
+            onSave={handleSave}
+            onCancel={() => setEditing(false)}
+          />
+        </div>
+      ) : activeTab === 'metrics' ? (
+        <RequirementBoardMetrics metrics={metrics} />
+      ) : activeTab === 'tracking' ? (
+        <RequirementBoardTracking
+          board={board}
+          canUseDocsBrowser={canUseDocsBrowser}
+          onOpenReference={onOpenReference}
+        />
+      ) : (
+        <RequirementBoardOverview
+          board={board}
+          onLocateBoard={onLocateBoard}
+        />
+      )}
+    </div>
+  );
+}

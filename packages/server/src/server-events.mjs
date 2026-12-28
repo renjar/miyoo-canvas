@@ -36,6 +36,7 @@ export function createProjectEvents(descDir, {
   const layoutExternalEvent = state => 'event: layout-external-change\ndata: ' + JSON.stringify(state) + '\n\n';
   const askUserEvent = state => 'event: ask-user\ndata: ' + JSON.stringify(state) + '\n\n';
   const threadStreamEvent = state => 'event: thread-stream\ndata: ' + JSON.stringify(state) + '\n\n';
+  const requirementBoardEvent = state => 'event: requirement-board\ndata: ' + JSON.stringify(state) + '\n\n';
 
   const presence = createPresenceHub(state => broadcast(presenceEvent(state)));
   const askUser = createAskUserHub({ broadcast: state => broadcast(askUserEvent(state)) });
@@ -157,6 +158,14 @@ export function createProjectEvents(descDir, {
       if (!payload || typeof payload !== 'object' || isPublicReview) return;
       const { sessionId: _omit, ...pub } = payload;
       broadcast(threadStreamEvent(pub));
+    },
+    emitRequirementBoard(payload) {
+      if (!payload || typeof payload !== 'object') return;
+      broadcast(requirementBoardEvent({
+        kind: payload.kind === 'metrics' ? 'metrics' : 'board',
+        updatedAt: typeof payload.updatedAt === 'string' ? payload.updatedAt : new Date().toISOString(),
+        ...(typeof payload.snapshotId === 'string' ? { snapshotId: payload.snapshotId } : {}),
+      }));
     },
     markOversized(serviceId) {
       if (!serviceId || oversized.has(serviceId)) return;
