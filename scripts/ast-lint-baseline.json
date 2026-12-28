@@ -2,7 +2,7 @@
   "version": 1,
   "description": "Oxlint AST 与静默吞错单向棘轮基线：只降不增，新文件上限为 0",
   "totals": {
-    "silent-promise-catch": 395,
+    "silent-promise-catch": 308,
     "no-unused-vars": 62,
     "react/exhaustive-deps": 45,
     "no-empty": 27
@@ -347,15 +347,6 @@
     "packages/server/src/control-process.mjs": {
       "silent-promise-catch": 2
     },
-    "packages/server/src/control-registry.mjs": {
-      "silent-promise-catch": 16
-    },
-    "packages/server/src/control.mjs": {
-      "silent-promise-catch": 9
-    },
-    "packages/server/src/docs-browser-engine.mjs": {
-      "silent-promise-catch": 7
-    },
     "packages/server/src/docs-browser-routes.mjs": {
       "silent-promise-catch": 1
     },
@@ -372,14 +363,8 @@
     "packages/server/src/mcp-fastpath.mjs": {
       "silent-promise-catch": 4
     },
-    "packages/server/src/miniapp-runtime.mjs": {
-      "silent-promise-catch": 6
-    },
     "packages/server/src/mock-engine.mjs": {
       "silent-promise-catch": 2
-    },
-    "packages/server/src/native-live-session.mjs": {
-      "silent-promise-catch": 12
     },
     "packages/server/src/orca-direct-queue.mjs": {
       "no-empty": 5,
@@ -441,9 +426,6 @@
     "packages/server/src/server-project-routes.mjs": {
       "silent-promise-catch": 4
     },
-    "packages/server/src/server-registry.mjs": {
-      "silent-promise-catch": 9
-    },
     "packages/server/src/server-surfaces-routes.mjs": {
       "no-unused-vars": 1,
       "silent-promise-catch": 7
@@ -451,14 +433,8 @@
     "packages/server/src/server.mjs": {
       "silent-promise-catch": 7
     },
-    "packages/server/src/surface-capture.mjs": {
-      "silent-promise-catch": 11
-    },
     "packages/server/src/surface-doctor-plans.mjs": {
       "silent-promise-catch": 6
-    },
-    "packages/server/src/surface-doctor.mjs": {
-      "silent-promise-catch": 17
     },
     "packages/server/src/thread-store.mjs": {
       "silent-promise-catch": 4
