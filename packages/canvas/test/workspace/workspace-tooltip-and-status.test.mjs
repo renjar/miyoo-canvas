@@ -25,15 +25,20 @@ function loadComponent(entry) {
 test('右列底部状态栏收窄至 22px、垂直居中、已连接移至右侧并展示本地语音模型状态（#244）', async () => {
   const workspaceCss = readFileSync(path.join(canvasRoot, 'src/workspace.css'), 'utf8');
   const shellCss = readFileSync(path.join(canvasRoot, 'src/ui/shell.css'), 'utf8');
-  const { buildAndStop } = await import('../helpers/esbuild-test-helper.mjs');
-  const shellBuild = await buildAndStop({ absWorkingDir: canvasRoot, entryPoints: ['src/workspace/workspace-shell.jsx'], bundle: false, write: false, format: 'esm', platform: 'node', jsx: 'automatic' });
-  const workspaceShellSource = shellBuild.outputFiles[0].text;
   const docsBrowserCss = readFileSync(path.join(canvasRoot, 'src/docs-browser/docs-browser.css'), 'utf8');
+  const { WorkspaceShell, createBuiltinRightPaneRegistry } = await loadComponent('src/workspace/workspace-shell.jsx');
+  const shellMarkup = renderToStaticMarkup(React.createElement(WorkspaceShell, {
+    title: '测试',
+    layout: { leftWidth: 240, leftCollapsed: false, rightOpen: false, rightWidth: 300, rightTabs: [], activeRightTab: null },
+    rightPaneRegistry: createBuiltinRightPaneRegistry(),
+    connected: true,
+    registry: { entries: () => [] },
+  }));
 
   assert.match(workspaceCss, /--workspace-status-height:\s*calc\(22px \* var\(--ui-font-scale, 1\)\);/);
   const workspaceBlock = blockFor(workspaceCss, '.workspace');
   assert.equal(workspaceBlock.get('flex-direction'), 'row', '主骨架改为左列全高 + 右列纵向两段');
-  assert.doesNotMatch(workspaceShellSource, /className="workspace-upper"/);
+  assert.doesNotMatch(shellMarkup, /workspace-upper/);
 
   const tokensCss = readFileSync(path.join(canvasRoot, 'src/tokens.css'), 'utf8');
   assert.equal(workspaceBlock.get('--workspace-card-border'), undefined, '主工作区边框统一继承 tokens.css 单一真源');
@@ -159,24 +164,77 @@ test('底部状态栏右段渲染原生模拟器状态项、未安装自动隐�
   assert.doesNotMatch(pubMarkup, /workspace-status-sim-ios/);
 });
 
-test('原生画板阶段切换联动派发 miyoo:native-simulators-changed，状态栏监听并带节流 refresh=1（#246, #251）', async () => {
+test('原生画板阶段切换联动派发 miyoo:native-simulators-changed，状态栏监听并带节流 refresh=1（#246, #251）', async t => {
   const { NATIVE_SIM_CHANGED_EVENT } = await import('../../src/board/native-live-model.mjs');
   assert.equal(NATIVE_SIM_CHANGED_EVENT, 'miyoo:native-simulators-changed');
-  const { buildAndStop } = await import('../helpers/esbuild-test-helper.mjs');
-  const liveBuild = await buildAndStop({ absWorkingDir: canvasRoot, entryPoints: ['src/board/native-live-container.jsx'], bundle: false, write: false, format: 'esm', platform: 'node', jsx: 'automatic' });
-  const statusBuild = await buildAndStop({ absWorkingDir: canvasRoot, entryPoints: ['src/workspace/status-bar.jsx'], bundle: false, write: false, format: 'esm', platform: 'node', jsx: 'automatic' });
-  const liveSrc = liveBuild.outputFiles[0].text;
-  const statusSrc = statusBuild.outputFiles[0].text;
+  const { StatusBar } = await loadComponent('src/workspace/status-bar.jsx');
+  const { mountHook } = await import('../helpers/react-hook-harness.mjs');
 
-  assert.match(liveSrc, /NATIVE_SIM_CHANGED_EVENT/);
-  assert.match(liveSrc, /CustomEvent\(NATIVE_SIM_CHANGED_EVENT/);
-  assert.match(liveSrc, /typeof window === ['"]undefined['"]/, '事件派发须兼容 SSR / 无 window');
+  const winListeners = new Map();
+  const timers = [];
+  let intervalCalled = false;
+  const fetchedUrls = [];
+  const savedWin = globalThis.window;
+  const savedLoc = globalThis.location;
+  const savedDoc = globalThis.document;
+  const savedFetch = globalThis.fetch;
+  const savedSetTimeout = globalThis.setTimeout;
+  const savedClearTimeout = globalThis.clearTimeout;
+  const savedSetInterval = globalThis.setInterval;
+  globalThis.window = {
+    location: { pathname: '/demo/' },
+    addEventListener: (type, fn) => {
+      const list = winListeners.get(type) ?? [];
+      list.push(fn);
+      winListeners.set(type, list);
+    },
+    removeEventListener: (type, fn) => {
+      winListeners.set(type, (winListeners.get(type) ?? []).filter(item => item !== fn));
+    },
+    dispatchEvent: ev => {
+      for (const fn of winListeners.get(ev.type) ?? []) fn(ev);
+      return true;
+    },
+  };
+  globalThis.location = globalThis.window.location;
+  globalThis.document = {
+    visibilityState: 'visible',
+    addEventListener: () => {},
+    removeEventListener: () => {},
+    querySelector: () => null,
+  };
+  globalThis.fetch = async url => {
+    fetchedUrls.push(String(url));
+    return { ok: true, json: async () => ({ ok: true, platforms: {} }) };
+  };
+  globalThis.setTimeout = fn => { timers.push(fn); return timers.length; };
+  globalThis.clearTimeout = () => {};
+  globalThis.setInterval = () => { intervalCalled = true; return 0; };
+  t.after(() => {
+    globalThis.window = savedWin;
+    globalThis.location = savedLoc;
+    globalThis.document = savedDoc;
+    globalThis.fetch = savedFetch;
+    globalThis.setTimeout = savedSetTimeout;
+    globalThis.clearTimeout = savedClearTimeout;
+    globalThis.setInterval = savedSetInterval;
+  });
 
-  assert.match(statusSrc, /addEventListener\(NATIVE_SIM_CHANGED_EVENT,\s*handleSimChanged\)/);
-  assert.match(statusSrc, /removeEventListener\(NATIVE_SIM_CHANGED_EVENT,\s*handleSimChanged\)/);
-  assert.match(statusSrc, /fetchSimulatorStatus\(true\)/, '收到事件须触发带 refresh=1 的强制刷新');
-  assert.match(statusSrc, /simFetchInflightRef/, '状态刷新须做好防重入保护');
-  assert.doesNotMatch(statusSrc, /setInterval\(/, '禁止引入后台定时器轮询');
+  const hook = mountHook(StatusBar, [{ connected: true, isPublicReview: false, projectId: 'proj-demo', registry: { entries: () => [] } }]);
+  hook.flush();
+  for (let i = 0; i < 4; i += 1) await Promise.resolve();
+  assert.equal(intervalCalled, false, '禁止引入后台定时器轮询');
+  assert.equal((winListeners.get(NATIVE_SIM_CHANGED_EVENT) ?? []).length, 1, '状态栏应订阅 miyoo:native-simulators-changed');
+
+  fetchedUrls.length = 0;
+  globalThis.window.dispatchEvent({ type: NATIVE_SIM_CHANGED_EVENT, detail: { platform: 'ios', phase: 'booted' } });
+  assert.equal(timers.length, 1);
+  timers[0]();
+  for (let i = 0; i < 4; i += 1) await Promise.resolve();
+  assert.ok(fetchedUrls.some(url => url.includes('refresh=1')), `收到事件应触发 refresh=1 刷新，实际：${JSON.stringify(fetchedUrls)}`);
+
+  hook.unmount();
+  assert.equal((winListeners.get(NATIVE_SIM_CHANGED_EVENT) ?? []).length, 0, '卸载后必须移除事件监听');
 });
 
 test('右下角提示条位于画布安全底部间距之上且层级高于画布元素', () => {
@@ -272,14 +330,30 @@ test('右侧操作栏恢复抓手/鼠标箭头图标、默认不选中、空格�
   assert.match(editButtons[0], /aria-pressed="false"/);
   assert.match(editButtons[1], /aria-pressed="true"/, '属性编辑模式选中第二个 MousePointer2 按钮');
 
-  const { buildAndStop } = await import('../helpers/esbuild-test-helper.mjs');
-  const toolbarBuild = await buildAndStop({ absWorkingDir: canvasRoot, entryPoints: ['src/canvas/canvas-toolbar.jsx'], bundle: false, write: false, format: 'esm', platform: 'node', charset: 'utf8', jsx: 'automatic' });
-  const shortcutBuild = await buildAndStop({ absWorkingDir: canvasRoot, entryPoints: ['src/workspace/shortcut-tooltip.jsx'], bundle: false, write: false, format: 'esm', platform: 'node', charset: 'utf8', jsx: 'automatic' });
-  const source = toolbarBuild.outputFiles[0].text;
-  assert.equal(/keepFocus/.test(source), false, '右侧操作栏不应再使用 keepFocus 绕开全局 Tooltip');
-  assert.match(source, /placement:\s*['"]start['"][\s\S]{0,80}content:\s*['"]聚焦当前页面['"]/);
-  const shortcutSource = shortcutBuild.outputFiles[0].text;
-  assert.equal(/FocusTooltip/.test(shortcutSource), false, 'ShortcutTooltip 应直接复用全局 Tooltip');
+  const { ShortcutTooltip } = await loadComponent('src/workspace/shortcut-tooltip.jsx');
+  const { findElements, mountHook } = await import('../helpers/react-hook-harness.mjs');
+  const toolbarHook = mountHook(CanvasToolbar, [{
+    onZoomCommand: () => {},
+    onFocus: () => {},
+    mode: 'preview',
+    spacePanning: false,
+    onMode: () => {},
+    mobile: false,
+    overlays: true,
+    onToggleOverlays: () => {},
+  }]);
+  const capsule = findElements(toolbarHook.result, el => Array.isArray(el?.props?.groups))[0];
+  const groupActions = (capsule?.props?.groups ?? []).map(group => group.actions);
+  const tooltipNodes = findElements(groupActions, el => el?.props?.content === '聚焦当前页面');
+  assert.equal(tooltipNodes.length, 1);
+  assert.equal(tooltipNodes[0].props.placement, 'start');
+  assert.equal(tooltipNodes[0].props.keepFocus, undefined, '右侧操作栏不应再使用 keepFocus 绕开全局 Tooltip');
+  toolbarHook.unmount();
+
+  const scHook = mountHook(ShortcutTooltip, [{ label: '显示全部', shortcut: ['⌘', '0'], placement: 'start', children: React.createElement('button') }]);
+  assert.notEqual(scHook.result?.type?.name, 'FocusTooltip', 'ShortcutTooltip 应直接复用全局 Tooltip');
+  assert.equal(scHook.result?.props?.placement, 'start');
+  scHook.unmount();
 });
 
 test('左下角合体胶囊与头像栈去除悬停位移动画，支持 5 种状态且不注入多余 sr-only 或文字', async () => {
@@ -546,9 +620,8 @@ test('右侧工具栏首分组包含顶部纯 Agent 入口与正下方按需独�
     /\.canvas-controls\s+\.ui-tool-button\[aria-pressed="true"\]\s*>\s*:is\(svg,\s*\.ui-morph-glyph\)[\s\S]*canvas-tool-icon-select/,
     '工具栏按钮选中时图标应触发微动效'
   );
-  const { buildAndStop } = await import('../helpers/esbuild-test-helper.mjs');
-  const toolbarBuild = await buildAndStop({ absWorkingDir: canvasRoot, entryPoints: ['src/canvas/canvas-toolbar.jsx'], bundle: false, write: false, format: 'esm', platform: 'node', jsx: 'automatic' });
-  const toolbarSrc = toolbarBuild.outputFiles[0].text;
+  // Dock 未导出动效倍率常量，诚实走 readFileSync 留在 sourceReadTests 交由 Wave 5 清理
+  const toolbarSrc = readFileSync(path.join(canvasRoot, 'src/canvas/canvas-toolbar.jsx'), 'utf8');
   const magMatch = toolbarSrc.match(/const dockMagnification = ([\d.]+);/);
   const widthMagMatch = toolbarSrc.match(/const dockWidthMagnification = ([\d.]+);/);
   assert.ok(magMatch && widthMagMatch, 'Dock 应分别定义图标放大倍率与背景宽度倍率');

@@ -501,21 +501,137 @@ test('[业务] #130L Figma 原生 Z 键框选放大：不与 Cmd/Ctrl+Z 冲突�
   assert.ok(Math.abs((305 - tinyBoxCam.x) * tinyBoxCam.s - 500) < 1e-6);
   assert.ok(Math.abs((205 - tinyBoxCam.y) * tinyBoxCam.s - 400) < 1e-6);
 
-  // 5) CSS 光标/iframe 遮蔽、选框样式与 bridge 快捷键转发
+  // 5) CSS 光标/iframe 遮蔽、选框样式与 bridge 快捷键真实事件转发
   const workspaceCss = readFileSync(path.join(canvasRoot, 'src/workspace.css'), 'utf8');
   const shellCss = readFileSync(path.join(canvasRoot, 'src/ui/shell.css'), 'utf8');
-  const { build } = await import('esbuild');
-  const [bridgeSelBuild, bridgeZoomBuild, bridgeMsgBuild] = await Promise.all([
-    '../server/src/bridge/selection.js',
-    '../server/src/bridge/gestures-zoom.js',
-    '../server/src/bridge/messaging.js',
-  ].map(entry => build({ absWorkingDir: canvasRoot, entryPoints: [entry], bundle: false, write: false })));
-  const bridgeSelection = bridgeSelBuild.outputFiles[0].text + '\n' + bridgeZoomBuild.outputFiles[0].text;
-  const bridgeMessaging = bridgeMsgBuild.outputFiles[0].text;
   assert.match(workspaceCss, /\.canvas-plane\[data-mode="zoom"\]:not\(\[data-space-pan\]\)\s*\{[^}]*cursor:\s*zoom-in/);
   assert.match(workspaceCss, /\.canvas-plane\[data-mode="zoom"\]\[data-zoom-out\]:not\(\[data-space-pan\]\)\s*\{[^}]*cursor:\s*zoom-out/);
   assert.match(workspaceCss, /\.canvas-plane\[data-mode="zoom"\][\s\S]*\.board-live-frame[\s\S]*pointer-events:\s*none/);
   assert.match(shellCss, /\.canvas-zoom-box\s*\{[^}]*box-shadow:\s*inset 0 0 0 1\.5px/);
-  assert.match(bridgeSelection, /sendSignal\(BRIDGE_PAGE_TYPES\.SHORTCUT,\s*\{\s*key:\s*['"]z['"]\s*\}\)/);
-  assert.match(bridgeMessaging, /signal\(BRIDGE_PAGE_TYPES\.SHORTCUT,\s*\{\s*key:\s*['"]z-up['"]\s*\}\)/);
+
+  const { installGesturesAndKeys } = await import('../../../server/src/bridge/gestures-zoom.js');
+  const { installMessagingModule } = await import('../../../server/src/bridge/messaging.js');
+  const { BRIDGE_PAGE_TYPES } = await import('@miyoo/schema/bridge-messages');
+
+  const createBus = () => {
+    const map = new Map();
+    return {
+      addEventListener(type, fn) {
+        const list = map.get(type) ?? [];
+        list.push(fn);
+        map.set(type, list);
+      },
+      removeEventListener(type, fn) {
+        map.set(type, (map.get(type) ?? []).filter(item => item !== fn));
+      },
+      emit(type, ev) {
+        for (const fn of map.get(type) ?? []) fn(ev);
+      },
+    };
+  };
+
+  const savedWin = globalThis.window;
+  const savedDoc = globalThis.document;
+  const winBus = createBus();
+  const docBus = createBus();
+  const signals = [];
+  const posted = [];
+  const fakeWindow = {
+    ...winBus,
+    parent: { postMessage: msg => posted.push(msg) },
+    innerWidth: 1200,
+    innerHeight: 800,
+    scrollX: 0,
+    scrollY: 0,
+  };
+  const fakeDocument = {
+    ...docBus,
+    activeElement: null,
+    documentElement: { matches: () => false, scrollWidth: 1200, scrollHeight: 800 },
+    body: null,
+    title: 'test',
+    querySelector: () => null,
+    querySelectorAll: () => [],
+  };
+  globalThis.window = fakeWindow;
+  globalThis.document = fakeDocument;
+  try {
+    const ctx = {
+      canvas: true,
+      canvasInteractive: true,
+      canvasTool: 'preview',
+      channel: 'miyoo-bridge/1',
+      canvasOrigin: 'http://miyoo.localhost',
+      binding: { frameId: 'f1', token: 'tok' },
+      host: {},
+      space: false,
+      hostSpace: false,
+      canvasZoomShortcuts: false,
+      canvasMetrics: { x: 0, y: 0, sx: 1, sy: 1, clip: null },
+      isSpaceKey: () => false,
+      hasPickModifier: ev => Boolean((ev.metaKey || ev.ctrlKey) && !ev.altKey),
+      setCanvasPick: () => {},
+      block: ev => { ev.preventDefault(); },
+      signal: (type, detail) => signals.push({ type, detail }),
+      cleanURL: () => '/',
+      later: () => 0,
+      unlater: () => {},
+      hasStyleEntries: () => false,
+      applyContainerSafeAreaUpdate: () => {},
+      publishNavigationState: () => {},
+      flushNativeCalls: () => {},
+      scheduleStatusSample: () => {},
+      rewriteCssText: s => s,
+    };
+    const gestures = installGesturesAndKeys(ctx, {
+      block: ctx.block,
+      setCanvasHover: () => {},
+      setCanvasPick: () => {},
+      setHoveredLinkAnchor: () => {},
+    });
+    gestures.registerZoomAndKeyListeners();
+    installMessagingModule(ctx);
+
+    const makeBridgeKey = (key, extra = {}) => {
+      let prevented = false;
+      return {
+        key,
+        code: extra.code ?? (key.toLowerCase() === 'z' ? 'KeyZ' : ''),
+        isTrusted: true,
+        isComposing: false,
+        repeat: false,
+        metaKey: false,
+        ctrlKey: false,
+        altKey: false,
+        shiftKey: false,
+        defaultPrevented: false,
+        composedPath: () => [],
+        preventDefault() { prevented = true; this.defaultPrevented = true; },
+        get prevented() { return prevented; },
+        ...extra,
+      };
+    };
+
+    const downZ = makeBridgeKey('z');
+    winBus.emit('keydown', downZ);
+    assert.equal(downZ.prevented, true);
+    assert.equal(posted.length, 1);
+    assert.equal(posted[0].type, BRIDGE_PAGE_TYPES.SHORTCUT);
+    assert.equal(posted[0].key, 'z');
+
+    posted.length = 0;
+    winBus.emit('keydown', makeBridgeKey('z', { metaKey: true }));
+    winBus.emit('keydown', makeBridgeKey('z', { ctrlKey: true }));
+    winBus.emit('keydown', makeBridgeKey('z', { shiftKey: true }));
+    winBus.emit('keydown', makeBridgeKey('z', { repeat: true }));
+    assert.deepEqual(posted, [], '修饰键或重复按 Z 不得误转发 zoom shortcut');
+
+    winBus.emit('keyup', makeBridgeKey('z', { code: 'KeyZ' }));
+    assert.equal(posted.length, 1);
+    assert.equal(posted[0].type, BRIDGE_PAGE_TYPES.SHORTCUT);
+    assert.equal(posted[0].key, 'z-up');
+  } finally {
+    globalThis.window = savedWin;
+    globalThis.document = savedDoc;
+  }
 });

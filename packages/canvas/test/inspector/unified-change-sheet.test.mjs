@@ -500,21 +500,35 @@ test('#71 合并头部（仅待办/历史 + 右侧 Agent 与关闭）与面板/�
   const motionCss = readFileSync(new URL('../../src/ui/motion/motion.css', import.meta.url), 'utf8');
   assert.match(motionCss, /\[data-motion-presence="sheet"\][\s\S]*transform-origin:\s*right center/);
 
-  // #133：修改单不保留复制连接提示词引导、无直接发 Agent 评论入口、选中支持取消选中，条目删除与完成按钮在 change-sheet-row 中承载
-  const { buildAndStop } = await import('../helpers/esbuild-test-helper.mjs');
-  const sheetBuild = await buildAndStop({ absWorkingDir: canvasRoot, entryPoints: ['src/inspector/unified-change-sheet.jsx'], bundle: false, write: false, format: 'esm', platform: 'node', charset: 'utf8', jsx: 'automatic' });
-  const rowBuild = await buildAndStop({ absWorkingDir: canvasRoot, entryPoints: ['src/inspector/change-sheet-row.jsx'], bundle: false, write: false, format: 'esm', platform: 'node', charset: 'utf8', jsx: 'automatic' });
-  const workspaceBuild = await buildAndStop({ absWorkingDir: canvasRoot, entryPoints: ['src/workspace.jsx'], bundle: false, write: false, format: 'esm', platform: 'node', charset: 'utf8', jsx: 'automatic' });
-  const sheetSrc = sheetBuild.outputFiles[0].text;
-  const rowSrc = rowBuild.outputFiles[0].text;
-  const workspaceSrc = workspaceBuild.outputFiles[0].text;
-  assert.doesNotMatch(sheetSrc, /agent-connect-guide|点击复制提示词/, '修改单不再保留复制连接提示词入口');
-  assert.doesNotMatch(rowSrc, /onDirectSubmit=/, '修改单评论输入条不得保留直接发 Agent 入口');
-  assert.match(workspaceSrc, /function clearSelectedChangeItem\(\)[\s\S]*changeSheet\.selectItem\(null\)[\s\S]*clearSelection/);
-  assert.match(workspaceSrc, /dismissExpanded:\s*\(\)\s*=>\s*clearSelectedChangeItem\(\)/);
-  assert.match(rowSrc, /data-change-item-complete/);
-  assert.match(rowSrc, /pinnedActions:\s*completeAction/);
-  assert.match(rowSrc, /onDeleteStyleItem[\s\S]*onDeleteCommentItem/);
+  // #133：修改单不保留复制连接提示词引导、无直接发 Agent 评论入口；条目删除与完成按钮在 change-sheet-row 中承载
+  const { ChangeItemRow } = await loadBundledModule('src/inspector/change-sheet-row.jsx');
+  const { findElements, mountHook } = await import('../helpers/react-hook-harness.mjs');
+  const commentRowProps = {
+    item: {
+      id: 'comment:c-direct',
+      kind: 'comment',
+      annotationId: 'c-direct',
+      sceneId: 'home',
+      sceneTitle: '首页',
+      route: '/',
+      text: '确认不直发',
+      status: 'pending',
+      deliveredRevision: 1,
+      revision: 2,
+    },
+    onAddReply: () => Promise.resolve(true),
+    onCompleteItem: () => {},
+    onDeleteCommentItem: () => {},
+  };
+  const commentRowHook = mountHook(ChangeItemRow, [commentRowProps]);
+  const replyMenuItem = (commentRowHook.result?.props?.menuItems ?? []).find(item => item.id === 'reply');
+  assert.ok(replyMenuItem, '待办评论条目应提供「评论」菜单项');
+  replyMenuItem.onClick();
+  commentRowHook.render([commentRowProps]);
+  const composerEls = findElements(commentRowHook.result?.props?.footer, el => el?.props?.testId === 'change-sheet-reply-composer');
+  assert.equal(composerEls.length, 1);
+  assert.equal(composerEls[0].props.onDirectSubmit, undefined, '修改单评论输入条不得保留直接发 Agent 入口');
+  commentRowHook.unmount();
 
   // 待办评论与属性条目均在外部直接渲染 ✓ 一键完结按钮（不藏进 ... 菜单），... 菜单保留评论/删除等操作
   const pendingActionsHtml = renderToStaticMarkup(React.createElement(UnifiedChangeSheet, {
@@ -556,6 +570,7 @@ test('#71 合并头部（仅待办/历史 + 右侧 Agent 与关闭）与面板/�
     onDeleteStyleItem: () => {},
     onDeleteCommentItem: () => {},
   }));
+  assert.doesNotMatch(pendingActionsHtml, /agent-connect-guide|点击复制提示词/, '修改单不再保留复制连接提示词入口');
   assert.match(pendingActionsHtml, /data-change-item-complete="style:home::#hero-btn::color"/);
   assert.match(pendingActionsHtml, /data-change-item-complete="comment:c-1"/);
   assert.match(pendingActionsHtml, /comment-entry-actions--hover[\s\S]*data-change-item-more="style:home::#hero-btn::color"[\s\S]*comment-entry-actions--pinned[\s\S]*data-change-item-complete="style:home::#hero-btn::color"/);

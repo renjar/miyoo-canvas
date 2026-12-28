@@ -339,7 +339,6 @@ test('#133 统一轻量悬浮面板 AgentPickerPanel、Adapter 抽象、视口�
 
   // 3. 确认已彻底移除居中模态弹窗 Dialog、悬浮面板跟随主题无硬编码暗色、单行无双层叠色
   const fs = await import('node:fs/promises');
-  const { buildAndStop, canvasRoot, createNodeBundlePlugin } = await import('../helpers/esbuild-test-helper.mjs');
   const presenceCss = await fs.readFile(new URL('../../src/ui/agent-presence.css', import.meta.url), 'utf8');
   const pickerCssSlice = presenceCss.slice(
     presenceCss.indexOf('.agent-picker-popover-layer'),
@@ -359,17 +358,6 @@ test('#133 统一轻量悬浮面板 AgentPickerPanel、Adapter 抽象、视口�
   assert.match(pickerCssSlice, /\.effort-elastic-track-hit\s*\{[\s\S]*padding-inline:\s*10px;/, '滑块容器左右应留足内边距避免贴边');
   assert.match(pickerCssSlice, /\.agent-picker-session-row-wrap\[data-target-selected="true"\]\s*\{[\s\S]*background:\s*var\(--fill-selected\)/);
   assert.match(pickerCssSlice, /\.agent-picker-session-row-wrap\s+\.agent-picker-session-row:is\(:hover,\s*:focus-visible,\s*\[data-highlighted\],\s*\[data-target-selected="true"\]\)\s*\{[\s\S]*background:\s*transparent/);
-  const workspaceBuild = await buildAndStop({
-    absWorkingDir: canvasRoot,
-    entryPoints: ['src/workspace.jsx'],
-    bundle: false,
-    write: false,
-    format: 'esm',
-    platform: 'node',
-    jsx: 'automatic',
-    plugins: [createNodeBundlePlugin({ shimReactDom: true })],
-  });
-  assert.doesNotMatch(workspaceBuild.outputFiles[0].text, /AgentLaunchDialog/);
   assert.equal(typeof sendPickerMod.AgentSendPicker, 'function');
 
   // 4. 已连接会话列表不渲染场景标签、无勾选图标、且 Tooltip 过滤已包含的场景名

@@ -101,11 +101,10 @@ test('ThemeToggle 在跟随系统/浅色/深色间使用 Monitor/Sun/Moon 图标
     globalThis.window = browser;
     return prev;
   };
-  const code = built.outputFiles[0].text;
   const loadWithPref = async pref => {
     const prev = readGlyph(pref);
     try {
-      const mod = await import(`data:text/javascript;base64,${Buffer.from(code, 'utf8').toString('base64')}#${pref}`);
+      const mod = await import(`data:text/javascript;base64,${Buffer.from(built.outputFiles[0].text, 'utf8').toString('base64')}#${pref}`);
       const hook = mountHook(mod.ThemeToggle, [{}]);
       const iconEl = hook.result?.props?.icon;
       hook.unmount();
