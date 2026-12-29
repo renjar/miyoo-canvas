@@ -1,33 +1,8 @@
 import React, { createContext, useContext, useRef } from 'react';
 import { motion, motionValue, useMotionValue, useReducedMotion, useSpring, useTransform } from 'motion/react';
-import { Glyph } from '../ui/icons';
-import { Button, DropdownMenu, KbdCombo } from '../ui/controls';
 import { Tooltip } from '../ui/controls';
 import { ShortcutTooltip } from '../workspace/shortcut-tooltip';
 import { ToolButton, ToolCapsule } from '../ui';
-
-const zoomOptions = [25, 50, 75, 100, 125, 150, 200];
-const zoomCommands = [
-  { id: 'zoom-in', label: '放大', keys: ['⌘', '+'] },
-  { id: 'zoom-out', label: '缩小', keys: ['⌘', '−'] },
-  { id: 'zoom-fit', label: '显示全部', keys: ['⌘', '0'] },
-];
-
-export function ZoomMenu({ percent, onZoom, onZoomCommand }) {
-  return <DropdownMenu placement="above" alignment="center" presentation="popover"
-    renderTrigger={trigger => <Button {...trigger} className="workspace-pill workspace-zoom" size="sm" variant="ghost"
-      label="画布缩放" endContent={<Glyph name="ChevronDown" />}>{percent}%</Button>}
-    items={[
-      ...zoomCommands.map(({ id, label, keys }) => ({
-        id, label, onClick: () => onZoomCommand(id), endContent: <KbdCombo keys={keys} />,
-      })),
-      { type: 'divider' },
-      ...zoomOptions.map(option => ({
-        id: String(option), label: `${option}%`, onClick: () => onZoom(option / 100),
-        endContent: option === percent ? <Glyph name="Check" /> : undefined,
-      })),
-    ]} />;
-}
 
 // Magic UI Dock 同款邻近放大：基础尺寸为 --tool-button-size，图标最大放大 1.38 倍（32px → ~44px），
 // 背景槽位宽度仅做 1.15 倍克制伸缩（32px → ~37px）以减小悬停时胶囊背景宽度变化，影响半径 104px。

@@ -1,7 +1,9 @@
+// @ts-check
 import { createHash } from 'node:crypto';
 import { lstat, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { applyOverrides, mergeProfileServicesWithCanvas, read, StoreError, validate } from '@miyoo/schema';
+import { ignoreExpectedError } from '@miyoo/schema/errors';
 import { proxyRuntime, serviceDiagnostics } from './proxy.mjs';
 import { loadProjectMocks, mocksDirFor } from './mock-engine.mjs';
 import { projectIdFor, within } from './project-location.mjs';
@@ -9,19 +11,30 @@ export { within };
 
 const MAX_HOT_DOC_CACHE = 512;
 const MAX_BASE_DIAG_CACHE = 64;
+const EXPECTED_FS_CODES = ['ENOENT', 'ENOTDIR', 'EACCES', 'ELOOP'];
+/** @type {Map<string, any>} */
 const hotDocumentCache = new Map();
+/** @type {Map<string, any>} */
 const baseNonLayoutDiagCache = new Map();
+/** @type {Map<string, any>} */
 const layoutOnlyDiagCache = new Map();
 
+/**
+ * @param {Map<string, any>} map
+ * @param {string} key
+ * @param {any} value
+ * @param {number} limit
+ */
 function setBoundedMap(map, key, value, limit) {
   if (map.has(key)) map.delete(key);
   map.set(key, value);
   while (map.size > limit) {
     const oldest = map.keys().next().value;
-    map.delete(oldest);
+    if (oldest !== undefined) map.delete(oldest);
   }
 }
 
+/** @param {string} file */
 async function readCachedDocument(file) {
   const st = await lstat(file);
   if (!st.isFile() || st.isSymbolicLink()) {
@@ -58,40 +71,60 @@ async function readCachedDocument(file) {
   }
 }
 
+/** @param {string} descDir */
 async function loadProjectMocksFast(descDir) {
   const dir = mocksDirFor(descDir);
   try {
     await lstat(dir);
   } catch (error) {
-    if (error?.code === 'ENOENT') {
+    if (/** @type {any} */ (error)?.code === 'ENOENT') {
       return { mocks: new Map(), summaries: [], etag: null, diagnostics: [] };
     }
   }
   return loadProjectMocks(descDir);
 }
 
+/** @param {any} canvas */
 function buildMinimalCanvasIdsStub(canvas) {
   if (!canvas || typeof canvas !== 'object') return null;
   return {
     schema: canvas.schema,
-    ...(Array.isArray(canvas.groups) ? { groups: canvas.groups.filter(g => g?.id).map(g => ({ id: g.id, title: g.title || g.id })) } : {}),
-    ...(Array.isArray(canvas.pages) ? { pages: canvas.pages.filter(p => p?.id).map(p => ({ id: p.id, title: p.title || p.id })) } : {}),
+    ...(Array.isArray(canvas.groups) ? { groups: canvas.groups.filter(/** @param {any} g */ g => g?.id).map(/** @param {any} g */ g => ({ id: g.id, title: g.title || g.id })) } : {}),
+    ...(Array.isArray(canvas.pages) ? { pages: canvas.pages.filter(/** @param {any} p */ p => p?.id).map(/** @param {any} p */ p => ({ id: p.id, title: p.title || p.id })) } : {}),
     scenes: Array.isArray(canvas.scenes)
-      ? canvas.scenes.filter(s => s?.id).map(s => ({ id: s.id, title: s.title || s.id, source: { kind: 'placeholder' } }))
+      ? canvas.scenes.filter(/** @param {any} s */ s => s?.id).map(/** @param {any} s */ s => ({ id: s.id, title: s.title || s.id, source: { kind: 'placeholder' } }))
       : [],
-    ...(Array.isArray(canvas.elements) ? { elements: canvas.elements.filter(e => e?.id).map(e => ({ id: e.id, kind: 'text', text: '' })) } : {}),
+    ...(Array.isArray(canvas.elements) ? { elements: canvas.elements.filter(/** @param {any} e */ e => e?.id).map(/** @param {any} e */ e => ({ id: e.id, kind: 'text', text: '' })) } : {}),
   };
 }
 
+/**
+ * @param {string} descDir
+ * @param {string | undefined | null} [profileDir]
+ */
 export async function projectScope(descDir, profileDir) {
   return createHash('sha256').update(JSON.stringify([await realpath(descDir), profileDir && await realpath(profileDir)])).digest('hex');
 }
 
+/**
+ * @param {string} projectDir
+ * @param {string | undefined | null} [profileDir]
+ * @param {any} [replacement]
+ * @param {string | null | undefined} [host]
+ * @param {any[]} [previews]
+ * @param {string} [slug]
+ * @param {Record<string, any>} [runtimeOptions]
+ * @returns {Promise<any>}
+ */
 export async function loadProject(projectDir, profileDir, replacement, host, previews = [], slug, runtimeOptions = {}) {
   const descDir = path.join(projectDir, 'canvas');
+  /** @type {Array<{ level: string, path: string, code: string, message: string }>} */
   const readDiagnostics = [];
+  /** @type {Record<string, string | null>} */
   const etags = { canvas: null, layout: null, annotations: null, profile: null, overrides: null, mocks: null };
+  /** @param {string} name @param {string} code @param {string} message */
   const issue = (name, code, message) => readDiagnostics.push({ level: 'error', path: '/' + name + '.json', code, message });
+  /** @param {string} dir @param {string} name @param {boolean} [optional] */
   async function document(dir, name, optional = false) {
     try {
       if (replacement?.name === name) return replacement.data;
@@ -99,7 +132,7 @@ export async function loadProject(projectDir, profileDir, replacement, host, pre
       if (Object.hasOwn(etags, name)) etags[name] = result.etag;
       return result.data;
     } catch (error) {
-      if (optional && error.code === 'ENOENT') return undefined;
+      if (optional && /** @type {any} */ (error).code === 'ENOENT') return undefined;
       if (error instanceof StoreError) issue(name, error.code, error.message);
       else issue(name, 'FILE_READ_ERROR', '无法读取描述文件');
     }
@@ -110,11 +143,14 @@ export async function loadProject(projectDir, profileDir, replacement, host, pre
       await lstat(path.join(descDir, name + '.json'));
       issue(name, 'PROFILE_IN_REPO', '本机配置不得从描述目录加载');
     } catch (error) {
-      if (error.code !== 'ENOENT') issue(name, 'FILE_READ_ERROR', '无法检查描述目录');
+      if (/** @type {any} */ (error).code !== 'ENOENT') issue(name, 'FILE_READ_ERROR', '无法检查描述目录');
     }
   }
 
-  let profile, overrides;
+  /** @type {any} */
+  let profile;
+  /** @type {any} */
+  let overrides;
   const effectiveProfileDir = runtimeOptions.isPublicReview ? undefined : (profileDir ?? undefined);
   if (effectiveProfileDir && !readDiagnostics.length) {
     try {
@@ -125,7 +161,7 @@ export async function loadProject(projectDir, profileDir, replacement, host, pre
       if (!traversesProject) {
         let cur = path.resolve(effectiveProfileDir);
         for (;;) {
-          const curReal = await realpath(cur).catch(() => null);
+          const curReal = await ignoreExpectedError(realpath(cur), EXPECTED_FS_CODES, null);
           if (curReal && (within(projectReal, curReal) || within(descReal, curReal))) {
             traversesProject = true;
             break;
@@ -138,7 +174,7 @@ export async function loadProject(projectDir, profileDir, replacement, host, pre
       if (traversesProject) {
         issue('profile', 'PROFILE_IN_REPO', '本机配置目录不得位于项目仓库内');
       } else {
-        for (const [name, optional] of [['profile', false], ['overrides', true]]) {
+        for (const [name, optional] of /** @type {Array<[string, boolean]>} */ ([['profile', false], ['overrides', true]])) {
           const targetFile = path.join(profileReal, name + '.json');
           const fileStat = await lstat(targetFile).catch(err => (err.code === 'ENOENT' ? null : Promise.reject(err)));
           if (fileStat) {
@@ -167,7 +203,8 @@ export async function loadProject(projectDir, profileDir, replacement, host, pre
   const loadedMocks = await loadProjectMocksFast(descDir);
   etags.mocks = loadedMocks.etag;
   const documents = { canvas, layout, annotations, profile, overrides };
-  const options = { origin: effectiveProfileDir ? 'local' : 'repo', profileDir: effectiveProfileDir, descDir, realpath };
+  const options = { origin: /** @type {'local' | 'repo'} */ (effectiveProfileDir ? 'local' : 'repo'), profileDir: effectiveProfileDir, descDir, realpath };
+  /** @param {Record<string, any>} input */
   const collect = async input => {
     const diagnostics = [
       ...readDiagnostics,
@@ -201,6 +238,7 @@ export async function loadProject(projectDir, profileDir, replacement, host, pre
         setBoundedMap(baseNonLayoutDiagCache, baseKey, baseEntry, MAX_BASE_DIAG_CACHE);
       }
       if (!baseEntry.hasBaseErrors && baseEntry.canvasIdsStub) {
+        /** @param {any} targetLayout @param {string | null} [knownEtag] */
         const validateLayoutOnly = async (targetLayout, knownEtag = null) => {
           if (targetLayout === undefined) return [];
           const lKey = knownEtag ? `${etags.canvas}:${knownEtag}` : null;

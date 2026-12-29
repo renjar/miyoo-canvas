@@ -1,7 +1,9 @@
+// @ts-check
 import { createHash } from 'node:crypto';
 import { watch } from 'node:fs';
 import { lstat, readFile, readdir, realpath } from 'node:fs/promises';
 import path from 'node:path';
+import { disposeQuietly, ignoreExpectedError } from '@miyoo/schema/errors';
 import { AGENT_SESSIONS_FILENAME } from './agent-sessions.mjs';
 import { computeMocksEtag, mocksDirFor } from './mock-engine.mjs';
 
@@ -11,14 +13,17 @@ export const DEFAULT_WATCH_DEBOUNCE_MS = 25;
 const IGNORED_WATCH_FILE_RE = /^(?:\.miyoo-|\.DS_Store)|(?:\.lock|\.tmp|\.sqlite(?:-wal|-shm)?|-wal|-shm)$/i;
 const PUBLIC_ETAG_DOCS = Object.freeze(['canvas', 'layout', 'annotations', 'profile', 'mocks']);
 
+/** @param {Buffer | Uint8Array | string} buffer */
 function sha256Hex(buffer) {
   return createHash('sha256').update(buffer).digest('hex');
 }
 
+/** @param {import('node:fs').Stats} st */
 function statSignature(st) {
   return `${st.mtimeMs}:${st.size}`;
 }
 
+/** @param {any} cached @param {any} st */
 function sameStat(cached, st) {
   return Boolean(
     cached
@@ -36,6 +41,7 @@ function sameStat(cached, st) {
  * - 外部进程（Git / 编辑器 / 独立 MCP 子进程）改动磁盘文件时，由 `fs.watch` 防抖后先 `lstat` 比对，
  *   仅对真正发生变化的单个文件执行 `readFile` + `sha256` 并推送增量事件；
  * - 静置期零定时器、零 `readFile`。
+ * @param {Record<string, any>} [options]
  */
 export function createProjectStateEngine({
   descDir,
@@ -54,6 +60,7 @@ export function createProjectStateEngine({
   const ringCapacity = Math.max(16, Number(maxDeltas) || DEFAULT_DELTA_RING_SIZE);
   const waitMs = Math.max(5, Number(debounceMs) || DEFAULT_WATCH_DEBOUNCE_MS);
 
+  /** @type {Record<string, string | null>} */
   const etags = {
     canvas: null,
     layout: null,
@@ -67,25 +74,34 @@ export function createProjectStateEngine({
     if (!Object.hasOwn(etags, doc)) etags[doc] = null;
   }
 
-  // filePath -> { mtimeMs, size, ino, sig, etag }
+  /** @type {Map<string, { mtimeMs: number, size: number, ino: number, sig: string, etag: string }>} */
   const statCache = new Map();
   const metrics = { diskReads: 0, statChecks: 0, mutations: 0, externalChanges: 0 };
   let mocksSignature = '';
   let rev = 0;
+  /** @type {any} */
   let lastDelta = null;
+  /** @type {any[]} */
   const deltaLog = [];
   let primed = false;
+  /** @type {Promise<any> | null} */
   let primingPromise = null;
   let disposed = false;
 
-  // watchKey -> { dirPath, watcher }
+  /** @type {Map<string, { dirPath: string, watcher: import('node:fs').FSWatcher }>} */
   const watchers = new Map();
+  /** @type {Set<string>} */
   const pendingDocs = new Set();
+  /** @type {Map<string, number>} */
   const internalWriteCounts = new Map();
+  /** @type {Set<string>} */
   const deferredWatchDocs = new Set();
+  /** @type {NodeJS.Timeout | null} */
   let debounceTimer = null;
+  /** @type {Promise<void>} */
   let flushChain = Promise.resolve();
 
+  /** @param {string} docKey */
   function isWriteSuppressed(docKey) {
     return (internalWriteCounts.get(docKey) ?? 0) > 0;
   }
@@ -96,6 +112,7 @@ export function createProjectStateEngine({
     return dynamic ?? profileDir ?? null;
   }
 
+  /** @param {string} doc */
   function resolveDocFilePath(doc) {
     if (trackedWritable.includes(doc) || doc === 'changes') {
       return descDir ? path.join(descDir, `${doc}.json`) : null;
@@ -111,12 +128,14 @@ export function createProjectStateEngine({
     return null;
   }
 
+  /** @param {string} doc */
   function normalizeDocKey(doc) {
     if (doc === 'agent-sessions') return 'agentSessions';
     return doc;
   }
 
   function getPublicEtags() {
+    /** @type {Record<string, string | null>} */
     const out = {};
     for (const key of PUBLIC_ETAG_DOCS) {
       out[key] = isPublicReview && key === 'profile' ? null : (etags[key] ?? null);
@@ -131,6 +150,7 @@ export function createProjectStateEngine({
     return { ...etags, ...(isPublicReview ? { profile: null, changes: null, agentSessions: null } : {}) };
   }
 
+  /** @param {any} [deltaOverride] */
   function getSsePayload(deltaOverride = undefined) {
     const pubEtags = getPublicEtags();
     const delta = deltaOverride !== undefined ? deltaOverride : lastDelta;
@@ -144,6 +164,7 @@ export function createProjectStateEngine({
     };
   }
 
+  /** @param {{ doc: string, etag: string | null | undefined, patch?: any, source?: string }} params */
   function recordDelta({ doc, etag, patch = null, source = 'mutation' }) {
     if (source === 'mutation') metrics.mutations += 1;
     else metrics.externalChanges += 1;
@@ -164,6 +185,7 @@ export function createProjectStateEngine({
     return entry;
   }
 
+  /** @param {any} entry @param {{ publicEtagsChanged?: boolean }} [options] */
   function emitChange(entry, { publicEtagsChanged = false } = {}) {
     if (disposed || typeof onEvent !== 'function') return;
     onEvent({
@@ -181,6 +203,7 @@ export function createProjectStateEngine({
     });
   }
 
+  /** @param {string} docKey @param {string} knownEtag @param {any} st */
   function cacheKnownStat(docKey, knownEtag, st) {
     const file = resolveDocFilePath(docKey);
     if (!file || disposed || !st || typeof st.isFile !== 'function' || !st.isFile() || st.isSymbolicLink?.()) {
@@ -196,6 +219,7 @@ export function createProjectStateEngine({
     return true;
   }
 
+  /** @param {string} docKey @param {string} knownEtag */
   async function refreshFileStatOnly(docKey, knownEtag) {
     const file = resolveDocFilePath(docKey);
     if (!file || disposed) return;
@@ -211,17 +235,19 @@ export function createProjectStateEngine({
         });
       }
     } catch (error) {
-      if (error?.code === 'ENOENT') statCache.delete(file);
+      if (/** @type {any} */ (error)?.code === 'ENOENT') statCache.delete(file);
     }
   }
 
+  /** @param {string} docKey @param {string} knownEtag */
   function queueStatRefresh(docKey, knownEtag) {
     const run = () => refreshFileStatOnly(docKey, knownEtag);
     const next = flushChain.then(run, run);
-    flushChain = next.catch(() => {});
+    flushChain = Promise.resolve(disposeQuietly(next));
     return next;
   }
 
+  /** @param {string} rawDoc */
   async function readSingleDocIfChanged(rawDoc) {
     const docKey = normalizeDocKey(rawDoc);
     if (disposed) return { doc: docKey, changed: false, etag: etags[docKey] ?? null };
@@ -242,7 +268,7 @@ export function createProjectStateEngine({
           for (const entry of rawEntries) {
             if (!entry.name.endsWith('.json')) continue;
             const full = path.join(mocksDir, entry.name);
-            const st = await lstat(full).catch(() => null);
+            const st = await ignoreExpectedError(lstat(full), ['ENOENT', 'ENOTDIR', 'ELOOP', 'EACCES'], null);
             if (st && st.isFile() && !st.isSymbolicLink()) {
               sigParts.push(`${entry.name}:${st.mtimeMs}:${st.size}:${st.ino}`);
             }
@@ -251,7 +277,7 @@ export function createProjectStateEngine({
           entries = sigParts.join('|');
         }
       } catch (error) {
-        if (error?.code !== 'ENOENT') entries = null;
+        if (/** @type {any} */ (error)?.code !== 'ENOENT') entries = null;
       }
       const nextMocksSig = entries || '';
       if (primed && nextMocksSig === mocksSignature) {
@@ -259,7 +285,14 @@ export function createProjectStateEngine({
       }
       mocksSignature = nextMocksSig;
       if (nextMocksSig) metrics.diskReads += 1;
-      const nextEtag = nextMocksSig ? await computeMocksEtagFn(descDir).catch(() => null) : null;
+      let nextEtag = null;
+      if (nextMocksSig) {
+        try {
+          nextEtag = await computeMocksEtagFn(descDir);
+        } catch {
+          nextEtag = null;
+        }
+      }
       const changed = nextEtag !== etags.mocks;
       etags.mocks = nextEtag;
       return { doc: 'mocks', changed, etag: nextEtag };
@@ -277,7 +310,7 @@ export function createProjectStateEngine({
       metrics.statChecks += 1;
       st = await lstat(file);
     } catch (error) {
-      if (error?.code !== 'ENOENT') return { doc: docKey, changed: false, etag: etags[docKey] ?? null };
+      if (/** @type {any} */ (error)?.code !== 'ENOENT') return { doc: docKey, changed: false, etag: etags[docKey] ?? null };
     }
 
     if (!st || !st.isFile() || st.isSymbolicLink()) {
@@ -288,7 +321,7 @@ export function createProjectStateEngine({
     }
 
     const cached = statCache.get(file);
-    if (sameStat(cached, st)) {
+    if (cached && sameStat(cached, st)) {
       return { doc: docKey, changed: false, etag: cached.etag };
     }
 
@@ -297,7 +330,7 @@ export function createProjectStateEngine({
       metrics.diskReads += 1;
       bytes = await readFile(file);
     } catch (error) {
-      if (error?.code === 'ENOENT') {
+      if (/** @type {any} */ (error)?.code === 'ENOENT') {
         statCache.delete(file);
         const changed = etags[docKey] !== null;
         etags[docKey] = null;
@@ -319,6 +352,7 @@ export function createProjectStateEngine({
     return { doc: docKey, changed, etag: nextEtag };
   }
 
+  /** @param {string} watchKey @param {string | null | undefined} filename */
   function mapWatchedFilenameToDocs(watchKey, filename) {
     if (typeof filename === 'string' && filename) {
       const base = path.basename(filename);
@@ -349,6 +383,7 @@ export function createProjectStateEngine({
     return [...trackedWritable, 'mocks', ...(isPublicReview ? [] : ['changes'])];
   }
 
+  /** @param {string[]} docs */
   function scheduleWatchedDocs(docs) {
     if (disposed || !docs.length) return;
     let addedPending = false;
@@ -381,6 +416,7 @@ export function createProjectStateEngine({
     debounceTimer.unref?.();
   }
 
+  /** @param {string | string[]} [docs] */
   function beginInternalWrite(docs = trackedWritable) {
     if (disposed) return;
     const list = Array.isArray(docs) ? docs : [docs];
@@ -394,6 +430,7 @@ export function createProjectStateEngine({
     }
   }
 
+  /** @param {string | string[]} [docs] */
   function endInternalWrite(docs = trackedWritable) {
     if (disposed) return;
     const list = Array.isArray(docs) ? docs : [docs];
@@ -416,6 +453,7 @@ export function createProjectStateEngine({
     }
   }
 
+  /** @param {any} docs @param {any} [fn] */
   async function withInternalWrite(docs, fn) {
     const actualFn = typeof docs === 'function' ? docs : fn;
     const targetDocs = typeof docs === 'function' ? trackedWritable : docs;
@@ -427,6 +465,7 @@ export function createProjectStateEngine({
     }
   }
 
+  /** @param {string} watchKey @param {string | null | undefined} targetDir */
   async function ensureDirWatcher(watchKey, targetDir) {
     if (disposed || !targetDir) return;
     let realDir;
@@ -477,6 +516,10 @@ export function createProjectStateEngine({
     }
   }
 
+  /**
+   * @param {string[] | null} [docs]
+   * @param {{ source?: string, patch?: any }} [opts]
+   */
   function checkNow(docs = null, { source = 'fs-watch', patch = null } = {}) {
     const targets = Array.isArray(docs) && docs.length
       ? [...new Set(docs.map(normalizeDocKey))]
@@ -511,7 +554,7 @@ export function createProjectStateEngine({
       return results;
     };
     const next = flushChain.then(run, run);
-    flushChain = next.catch(() => {});
+    flushChain = Promise.resolve(disposeQuietly(next));
     return next;
   }
 
@@ -537,6 +580,7 @@ export function createProjectStateEngine({
    * 服务端已知写入通知：
    * - 若携带已知 `etag`，**0ms 同步**推进 `rev`、写入 `deltaLog` 并触发 SSE 广播，后台仅 `lstat` 刷新签名缓存（零 `readFile`）；
    * - 若未携带 `etag`（例如异步投递结算回调），立即单文件 `lstat` + 按需重读该文档并推送。
+   * @param {{ doc?: string, etag?: string | null, patch?: any, stat?: any }} [params]
    */
   function notifyMutation({ doc, etag, patch = null, stat = null } = {}) {
     if (disposed || !doc) return null;
@@ -572,6 +616,7 @@ export function createProjectStateEngine({
     return null;
   }
 
+  /** @param {string} doc @param {string} knownEtag @param {any} [stat] */
   function acknowledgeKnownStat(doc, knownEtag, stat = null) {
     if (disposed || !doc || typeof knownEtag !== 'string') return;
     const docKey = normalizeDocKey(doc);
@@ -581,6 +626,7 @@ export function createProjectStateEngine({
     }
   }
 
+  /** @param {number} sinceRev */
   function getDeltaSince(sinceRev) {
     if (!Number.isInteger(sinceRev) || sinceRev < 0 || sinceRev > rev) {
       return {

@@ -792,5 +792,7 @@ export async function submitCompanionPromptAction({
   if (!created?.id) { reportError(changeSheet?.getLastError?.() || '指令保存失败，请重试'); return false; }
   ensureAnchorCropAttached({ anchorId, created, store: companionStreamStore, attachAnchorCrop: changeSheet?.attachAnchorCrop });
   itemIds.push(created.id);
-  return Boolean(await dispatchTargetItems?.({ itemIds, boardId, refreshFirst: false, targetAgentId: resolvedTargetId }));
+  const dispatched = Boolean(await dispatchTargetItems?.({ itemIds, boardId, refreshFirst: false, targetAgentId: resolvedTargetId }));
+  if (!dispatched) reportError(changeSheet?.getLastError?.() || '发送失败，请稍后重试');
+  return dispatched;
 }

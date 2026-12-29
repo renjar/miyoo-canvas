@@ -224,6 +224,7 @@ function activeActionOnBoard(agent, boardId) {
 /**
  * 收集当前应点亮整板光效的去重画板 ID 集合（同一画板最多叠加 1 层光效）。
  */
+/** @public */
 export function collectActiveGlowBoardIds(agents = noAgents, changeBatches = noAgents) {
   const boardIds = new Set();
   for (const agent of Array.isArray(agents) ? agents : noAgents) {

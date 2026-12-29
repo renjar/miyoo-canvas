@@ -1,3 +1,4 @@
+// @ts-check
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import {
@@ -20,7 +21,9 @@ const STATIC_SCRIPT_CACHE_CONTROL = 'public, max-age=0, must-revalidate';
 const deferredTools = `(() => {
   const entry = document.currentScript;
   document.addEventListener('DOMContentLoaded', () => {
-    import('${bridgePath}?tools').then(module => module.default(entry)).catch(() => {});
+    import('${bridgePath}?tools').then(module => module.default(entry)).catch(err => {
+      if (err) console.debug('[miyoo] tools bridge skipped', err);
+    });
   }, { once: true });
 })();`;
 
@@ -29,12 +32,13 @@ function loadBridgeScript() {
     try {
       return readFileSync(new URL(rel, import.meta.url), 'utf8');
     } catch (error) {
-      if (error.code !== 'ENOENT') throw error;
+      if (/** @type {any} */ (error).code !== 'ENOENT') throw error;
     }
   }
   throw new Error('找不到 bridge.js');
 }
 
+/** @param {string} body */
 const scriptEtag = body => '"' + createHash('sha256').update(body).digest('hex').slice(0, 16) + '"';
 const bridgeScript = loadBridgeScript();
 const toolsBridgeScript = 'export default function connect(miyooDeferredEntry) {\n' + bridgeScript + '\n}';
@@ -42,6 +46,7 @@ const bridgeScriptEtag = scriptEtag(bridgeScript);
 const toolsBridgeScriptEtag = scriptEtag(toolsBridgeScript);
 const bindScriptEtag = scriptEtag(bindScript);
 
+/** @param {unknown} header @param {string} etag */
 function ifNoneMatchSatisfied(header, etag) {
   if (typeof header !== 'string' || !header.trim()) return false;
   const target = etag.replace(/^W\//i, '').trim();
@@ -53,6 +58,13 @@ function ifNoneMatchSatisfied(header, etag) {
   return false;
 }
 
+/**
+ * @param {any} request
+ * @param {any} response
+ * @param {string} body
+ * @param {string} etag
+ * @param {Record<string, any> | null} [extraHeaders]
+ */
 function sendStaticScript(request, response, body, etag, extraHeaders = null) {
   const headers = {
     'Content-Type': 'text/javascript; charset=utf-8',
@@ -68,6 +80,13 @@ function sendStaticScript(request, response, body, etag, extraHeaders = null) {
   return response.writeHead(200, headers).end(body);
 }
 
+/**
+ * @param {any} request
+ * @param {any} response
+ * @param {string} pathname
+ * @param {any} service
+ * @param {any} boardContext
+ */
 export async function serveScript(request, response, pathname, service, boardContext) {
   if (!['GET', 'HEAD'].includes(request.method)) return response.writeHead(405, { Allow: 'GET, HEAD' }).end();
   const query = new URL(request.url, service.proxyOrigin).searchParams;
@@ -81,6 +100,7 @@ export async function serveScript(request, response, pathname, service, boardCon
   }
   const nonce = query.get('frame');
   if (nonce) {
+    /** @type {Record<string, string>} */
     const headers = {
       'Content-Type': 'text/javascript; charset=utf-8',
       'Cache-Control': 'no-store',
@@ -121,20 +141,25 @@ export async function serveScript(request, response, pathname, service, boardCon
   return sendStaticScript(request, response, bridgeScript, bridgeScriptEtag);
 }
 
+/** @param {any} header @returns {string[][]} */
 export function policies(header) {
-  return (Array.isArray(header) ? header : [header ?? '']).flatMap(value => value.split(','))
+  return (Array.isArray(header) ? header : [header ?? '']).flatMap(value => String(value).split(','))
     .map(value => value.split(';').map(item => item.trim()).filter(Boolean)).filter(value => value.length);
 }
 
+/** @param {string} value */
 export const directive = value => value.split(/\s+/, 1)[0].toLowerCase();
 
-export const escapeAttribute = value => value.replace(/[&"'<>]/g, char =>
-  ({ '&': '&amp;', '"': '&quot;', "'": '&#39;', '<': '&lt;', '>': '&gt;' })[char]);
+/** @type {Record<string, string>} */
+const HTML_ATTR_ESCAPES = { '&': '&amp;', '"': '&quot;', "'": '&#39;', '<': '&lt;', '>': '&gt;' };
+/** @param {string} value */
+export const escapeAttribute = value => value.replace(/[&"'<>]/g, char => HTML_ATTR_ESCAPES[char] ?? char);
 
+/** @param {any} csp @param {string[]} directiveNames */
 export function cspNonce(csp, directiveNames) {
   const matched = policies(csp).map(items =>
     directiveNames.map(name => items.find(item => directive(item) === name)).find(Boolean))
-    .filter(Boolean);
+    .filter(item => typeof item === 'string');
   const nonces = matched.flatMap(item => [...item.matchAll(/(?:^|\s)'nonce-([a-zA-Z0-9+/_-]+=*)'(?=\s|$)/g)]
     .map(match => match[1]));
   const nonce = nonces.find(value => matched.every(item => {
@@ -150,6 +175,7 @@ export function cspNonce(csp, directiveNames) {
   return { nonce, inlineAllowed };
 }
 
+/** @param {string} html */
 export function detectViewportFitFromHtml(html) {
   if (typeof html !== 'string' || !html) return 'auto';
   const pattern = /<!--[\s\S]*?-->|<script\b(?:[^>"']|"[^"]*"|'[^']*')*>[\s\S]*?<\/script\s*>|<style\b(?:[^>"']|"[^"]*"|'[^']*')*>[\s\S]*?<\/style\s*>|<meta\b(?:[^>"']|"[^"]*"|'[^']*')*>/gi;
@@ -169,6 +195,7 @@ export function detectViewportFitFromHtml(html) {
   return detected;
 }
 
+/** @param {string} html */
 export function viewportWithCover(html) {
   let updated = false;
   const result = html.replace(/<meta\b(?:[^>"']|"[^"]*"|'[^']*')*>/gi, tag => {
@@ -189,7 +216,13 @@ export function viewportWithCover(html) {
   return { html: result, updated };
 }
 
-// 容器适配器：把画板模拟成真实 App 容器。服务配置声明做法，画板 context 里的 clientType / version 提供取值。
+/**
+ * 容器适配器：把画板模拟成真实 App 容器。服务配置声明做法，画板 context 里的 clientType / version 提供取值。
+ * @param {any} service
+ * @param {any} context
+ * @param {boolean} isPc
+ * @param {any} [device]
+ */
 export function containerPayload(service, context, isPc, device = null) {
   const config = service?.container;
   if (isPc || !containerMatchesContext(config, context)) return null;
@@ -211,6 +244,7 @@ export function containerPayload(service, context, isPc, device = null) {
   };
 }
 
+/** @param {any} capsule */
 function capsuleCssVars(capsule) {
   if (!capsule?.enabled) return '';
   const w = Number.isFinite(capsule.width) ? capsule.width : 87;
@@ -220,10 +254,12 @@ function capsuleCssVars(capsule) {
   return `--miyoo-capsule-width:${w}px;--miyoo-capsule-height:${h}px;--miyoo-capsule-top:${top}px;--miyoo-capsule-right:${right}px;`;
 }
 
+/** @param {unknown} html */
 function isWxaRunnerHostHtml(html) {
   return typeof html === 'string' && html.includes('id="wxa-root"') && html.includes('/__wxa__/runtime/host.js');
 }
 
+/** @param {any} safeArea */
 function wxaFramelessCss(safeArea) {
   const safeTop = Number.isFinite(safeArea?.top) ? `${safeArea.top}px` : '0px';
   const safeBottom = Number.isFinite(safeArea?.bottom) ? `${safeArea.bottom}px` : '0px';
@@ -239,18 +275,28 @@ function wxaFramelessCss(safeArea) {
   ].join('');
 }
 
+/** @param {any} area @param {string | undefined} styleNonce */
 function safeAreaStyleTag(area, styleNonce) {
   if (!area) return '';
   const safeVars = `--miyoo-safe-top:${area.top}px;--miyoo-safe-right:${area.right}px;--miyoo-safe-bottom:${area.bottom}px;--miyoo-safe-left:${area.left}px;`;
   return '<style id="miyoo-safe-style"' + (styleNonce ? ' nonce="' + escapeAttribute(styleNonce) + '"' : '') + '>:root{' + safeVars + '}</style>';
 }
 
+/** @param {any} capsule @param {string | undefined} styleNonce */
 function capsuleStyleTag(capsule, styleNonce) {
   const capVars = capsuleCssVars(capsule);
   if (!capVars) return '';
   return '<style id="miyoo-capsule-style"' + (styleNonce ? ' nonce="' + escapeAttribute(styleNonce) + '"' : '') + '>:root{' + capVars + '}</style>';
 }
 
+/**
+ * @param {string} html
+ * @param {any} csp
+ * @param {string} canvasOrigin
+ * @param {boolean} loadFailed
+ * @param {Record<string, any>} [options]
+ * @returns {any}
+ */
 export function injectBridge(html, csp, canvasOrigin, loadFailed, options = {}) {
   const {
     safeArea,
@@ -282,6 +328,7 @@ export function injectBridge(html, csp, canvasOrigin, loadFailed, options = {}) 
   const prelude = frame ? '<script' + (inlineAllowed ? '' : ' src="' + bindPath + '"') +
     common + ' data-miyoo-frame="' + frame.nonce + '" data-miyoo-release="' + frame.release + '"' +
     (loadFailed ? ' data-miyoo-load-failed="true"' : '') + nonceAttr + '>' + (inlineAllowed ? bindScript : '') + '</script>' : '';
+  /** @param {any} bound */
   function resolveRenderPlan(bound) {
     const pc = bound?.isPc ?? isPc;
     const effectiveSurface = bound?.surfaceKind ?? surfaceKind ?? 'web';
@@ -313,6 +360,7 @@ export function injectBridge(html, csp, canvasOrigin, loadFailed, options = {}) 
       effectiveCapsule,
     };
   }
+  /** @param {any} bound @param {any} plan */
   function bridgeTag(bound, plan) {
     const { pc, effectiveSurface, effectiveMode, effectiveArea, effectiveCapsule } = plan;
     const rewrite = bound?.rewriteEnabled ?? rewriteEnabled;
@@ -346,6 +394,7 @@ export function injectBridge(html, csp, canvasOrigin, loadFailed, options = {}) 
   const prefix = html.slice(0, index) + prelude;
   const rest = html.slice(index);
 
+  /** @param {any} restHtml @param {any} plan @param {{ includeSafeStyle: boolean }} opts */
   function injectHeadAssets(restHtml, plan, { includeSafeStyle }) {
     if (plan.pc) return restHtml;
     let output = restHtml;
@@ -379,6 +428,7 @@ export function injectBridge(html, csp, canvasOrigin, loadFailed, options = {}) 
   }
   return {
     prefix,
+    /** @param {any} bound */
     finish: bound => {
       const plan = resolveRenderPlan(bound);
       return bridgeTag(bound, plan) + injectHeadAssets(rest, plan, { includeSafeStyle: Boolean(bound) });
@@ -386,6 +436,11 @@ export function injectBridge(html, csp, canvasOrigin, loadFailed, options = {}) 
   };
 }
 
+/**
+ * @param {any} service
+ * @param {any} boardContext
+ * @param {string | null | undefined} id
+ */
 export function confirmedFrame(service, boardContext, id) {
   const frame = id && boardContext.resolveFrame(id);
   if (!id || frame?.boardId !== id) return null;
@@ -407,6 +462,13 @@ export function confirmedFrame(service, boardContext, id) {
 
 // 同一个 HTTP 响应分两段。先发引导，确认后再发静态桥和业务原文。
 // 浏览器按正常顺序解析标签，不调用 Trusted Types 保护的 HTML 或脚本 URL 写入接口。
+/**
+ * @param {any} response
+ * @param {any} service
+ * @param {any} boardContext
+ * @param {string} nonce
+ * @param {any} body
+ */
 export async function finishFrame(response, service, boardContext, nonce, body) {
   const pending = boardContext.frames.take(nonce, service.proxyOrigin, response);
   response.write(body.prefix);

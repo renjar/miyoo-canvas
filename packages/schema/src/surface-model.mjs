@@ -23,10 +23,12 @@ export const DEFAULT_MINIAPP_CAPSULE = Object.freeze({
   right: 7,
 });
 
+/** @type {Set<string>} */
 const SURFACE_KIND_SET = new Set(SURFACE_KINDS);
 
 /**
  * 判断画板来源是否为可挂载实时 DOM / iframe 的 Web 或小程序活页来源。
+ * @param {any} source
  */
 export function isLiveWebLikeSource(source) {
   if (!source || typeof source !== 'object') return false;
@@ -42,6 +44,7 @@ export function isLiveWebLikeSource(source) {
 
 /**
  * 判断画板来源是否为经画布代理登记服务（`service + path` 且无绝对 `url`）的活页来源。
+ * @param {any} source
  */
 export function isProxiedServiceSource(source) {
   return isLiveWebLikeSource(source)
@@ -49,9 +52,12 @@ export function isProxiedServiceSource(source) {
     && typeof source.path === 'string' && source.path.length > 0
     && source.url === undefined;
 }
+/** @type {Set<string>} */
 const SURFACE_UNIT_SET = new Set(SURFACE_UNITS);
+/** @type {Set<string>} */
 const NATIVE_PLATFORM_SET = new Set(NATIVE_PLATFORMS);
 
+/** @type {Readonly<Record<string, string>>} */
 const PLATFORM_DEFAULT_UNIT = Object.freeze({
   ios: 'pt',
   android: 'dp',
@@ -60,6 +66,8 @@ const PLATFORM_DEFAULT_UNIT = Object.freeze({
 
 /**
  * 将 `source.kind` 或外部 `surfaceKind` 归一化为标准多端画板类型。
+ * @param {unknown} kind
+ * @param {string} [fallback]
  */
 export function normalizeSurfaceKind(kind, fallback = 'placeholder') {
   if (kind === 'url' || kind === 'web') return 'web';
@@ -69,6 +77,8 @@ export function normalizeSurfaceKind(kind, fallback = 'placeholder') {
 
 /**
  * 归一化原生平台枚举（`ios | android | harmony`）。
+ * @param {unknown} platform
+ * @param {string} [fallback]
  */
 export function normalizeNativePlatform(platform, fallback = 'ios') {
   if (typeof platform === 'string') {
@@ -81,6 +91,7 @@ export function normalizeNativePlatform(platform, fallback = 'ios') {
 
 /**
  * 推导单个画板的标准原生度量单位（`px | rpx | pt | dp | vp`）。
+ * @param {any} board
  */
 export function surfaceUnitForBoard(board) {
   const source = board?.source ?? board;
@@ -100,6 +111,7 @@ export function surfaceUnitForBoard(board) {
   return SURFACE_UNIT_SET.has(explicit) ? explicit : 'px';
 }
 
+/** @param {any} viewport */
 function resolveViewportParams(viewport) {
   if (typeof viewport === 'number' && Number.isFinite(viewport) && viewport > 0) {
     return {
@@ -124,6 +136,10 @@ function resolveViewportParams(viewport) {
   };
 }
 
+/**
+ * @param {string} unit
+ * @param {{ vw: number, designWidth: number, dpr: number, physicalPx: boolean }} params
+ */
 function unitToLogicalScale(unit, { vw, designWidth, dpr, physicalPx }) {
   if (unit === 'rpx') return vw / designWidth;
   if (unit === 'px') return physicalPx ? 1 / dpr : 1;
@@ -135,6 +151,10 @@ function unitToLogicalScale(unit, { vw, designWidth, dpr, physicalPx }) {
  * 跨端度量单位双向换算：支持 `px <-> rpx <-> pt/dp/vp`。
  * - 默认逻辑视口空间下 CSS `px` 与 `pt` / `dp` / `vp` 均为 1:1 逻辑像素，`rpx` 按 `viewport.w / designWidth`（默认 750）换算；
  * - 若传入 `viewport.physicalPx = true` 与 `dpr`，则 `px` 按设备物理像素（`1 pt/dp/vp = dpr px`）换算。
+ * @param {unknown} value
+ * @param {string} [fromUnit]
+ * @param {string} [toUnit]
+ * @param {any} [viewport]
  */
 export function convertSurfaceUnit(value, fromUnit = 'px', toUnit = 'px', viewport = undefined) {
   const num = Number(value);
@@ -164,6 +184,10 @@ export function convertSurfaceUnit(value, fromUnit = 'px', toUnit = 'px', viewpo
   return inLogical / dstScale;
 }
 
+/**
+ * @param {any} raw
+ * @param {any} [viewport]
+ */
 function normalizeCapsuleConfig(raw, viewport = null) {
   const src = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
   const enabled = src.enabled !== false;
@@ -199,6 +223,10 @@ function normalizeCapsuleConfig(raw, viewport = null) {
   };
 }
 
+/**
+ * @param {any} raw
+ * @param {string | null} [entryPath]
+ */
 function normalizePageStackConfig(raw, entryPath = null) {
   const src = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
   const mode = src.mode === 'single' ? 'single' : 'stack';
@@ -206,7 +234,7 @@ function normalizePageStackConfig(raw, entryPath = null) {
     ? src.maxDepth
     : 10;
   const pages = Array.isArray(src.pages)
-    ? src.pages.filter(p => typeof p === 'string' && p.trim()).map(p => p.trim())
+    ? src.pages.filter(/** @param {unknown} p */ p => typeof p === 'string' && p.trim()).map(/** @param {string} p */ p => p.trim())
     : (entryPath ? [entryPath] : []);
   return {
     mode,
@@ -219,6 +247,7 @@ function normalizePageStackConfig(raw, entryPath = null) {
   };
 }
 
+/** @param {any} raw */
 function normalizeLiveAttach(raw) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
   const validModes = new Set(['simulator', 'emulator', 'previewer', 'mirror']);
@@ -229,7 +258,7 @@ function normalizeLiveAttach(raw) {
   const fps = Number.isFinite(raw.fps) && raw.fps > 0 ? Math.min(120, Number(raw.fps)) : null;
   const interactive = raw.interactive !== false;
   const launchArgs = Array.isArray(raw.launchArgs)
-    ? raw.launchArgs.filter(v => typeof v === 'string' && v.trim() && !/[\r\n\0]/.test(v)).slice(0, 16)
+    ? raw.launchArgs.filter(/** @param {unknown} v */ v => typeof v === 'string' && v.trim() && !/[\r\n\0]/.test(v)).slice(0, 16)
     : null;
   return {
     mode,
@@ -244,6 +273,8 @@ function normalizeLiveAttach(raw) {
 
 /**
  * 归一化多端画板表面描述符（Web / 小程序 / 原生 App / 图片 / 占位）。
+ * @param {any} board
+ * @param {{ viewport?: any }} [options]
  */
 export function normalizeBoardSurface(board, options = {}) {
   const rawSource = board?.source && typeof board.source === 'object' ? board.source : {};
@@ -339,11 +370,15 @@ export function normalizeBoardSurface(board, options = {}) {
 /**
  * 将历史 `canvas.json`（`groups` 混放场景与 Section、`scenes` 实为画板）与 `layout.json`
  * 投影为纯净统一领域视图：`{ scenes, sections, boards, elements, links }`。
+ * @param {any} [canvas]
+ * @param {any} [layout]
+ * @param {any} [options]
  */
 export function toCanonicalSceneGraph(canvas = {}, layout = {}, options = {}) {
   const model = createSceneModel(canvas, layout, options?.devices);
   const sectionIds = new Set(model.sections.keys());
 
+  /** @param {string} boardOrSectionId */
   const resolveRealSceneId = boardOrSectionId => {
     const groupId = model.groupOf(boardOrSectionId);
     if (!groupId || groupId === UNGROUPED_ID || sectionIds.has(groupId)) return null;
@@ -468,7 +503,7 @@ export function toCanonicalSceneGraph(canvas = {}, layout = {}, options = {}) {
     });
   }
 
-  const links = (canvas?.links ?? []).map(link => ({
+  const links = (canvas?.links ?? []).map(/** @param {any} link */ link => ({
     id: link.id,
     kind: link.kind ?? 'navigate',
     from: link.from,

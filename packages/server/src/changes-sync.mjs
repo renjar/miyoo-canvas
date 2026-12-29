@@ -1,3 +1,4 @@
+// @ts-check
 import { createHash } from 'node:crypto';
 import { SCHEMA_VERSION } from '@miyoo/schema';
 
@@ -18,13 +19,13 @@ export const UNIFIED_CHANGE_STATE = Object.freeze({
   VERIFIED: 'verified',
 });
 
-const UNIFIED_STATE_LABELS = Object.freeze({
+const UNIFIED_STATE_LABELS = /** @type {Readonly<Record<string, string>>} */ (Object.freeze({
   [UNIFIED_CHANGE_STATE.PENDING]: '待发送',
   [UNIFIED_CHANGE_STATE.QUEUED]: '排队中',
   [UNIFIED_CHANGE_STATE.PROCESSING]: '处理中',
   [UNIFIED_CHANGE_STATE.AWAITING_VERIFY]: '待验证',
   [UNIFIED_CHANGE_STATE.VERIFIED]: '已验证',
-});
+}));
 
 export const BATCH_STATUS = Object.freeze({
   PREPARING: 'preparing',
@@ -38,11 +39,11 @@ export const BATCH_STATUS = Object.freeze({
   SUPERSEDED: 'superseded',
 });
 
-export function commentItemKey(annotationId) {
+export function commentItemKey(/** @type {string} */ annotationId) {
   return `comment:${annotationId}`;
 }
 
-export function annotationDigest(note) {
+export function annotationDigest(/** @type {any} */ note) {
   return createHash('sha256').update(JSON.stringify({
     text: note?.text ?? '',
     replies: Array.isArray(note?.['x-replies']) ? note['x-replies'] : [],
@@ -54,7 +55,8 @@ export function annotationDigest(note) {
  * 构建容器映射表：同时覆盖 `canvas.scenes` 与 `canvas.groups`，
  * 避免自由画布场景级指令被误判为 `scene_missing`。
  */
-export function buildSceneMap(canvas) {
+export function buildSceneMap(/** @type {any} */ canvas) {
+  /** @type {Map<string, any>} */
   const map = new Map();
   for (const scene of canvas?.scenes ?? []) {
     if (scene?.id) map.set(scene.id, scene);
@@ -65,7 +67,7 @@ export function buildSceneMap(canvas) {
   return map;
 }
 
-function isNonCommentAnchorLocated(item, sceneMap) {
+function isNonCommentAnchorLocated(/** @type {any} */ item, /** @type {Map<string, any>} */ sceneMap) {
   if (!item) return true;
   if (item.sceneId === ':overview') return true;
   if (item.targetType === 'project') return true;
@@ -76,7 +78,7 @@ function isNonCommentAnchorLocated(item, sceneMap) {
   return false;
 }
 
-function resolveAnnotationTrustDomain(note, existing = null) {
+function resolveAnnotationTrustDomain(/** @type {any} */ note, /** @type {any} */ existing = null) {
   if (note?.['x-trust-domain'] === 'public' || note?.['x-anchor']?.['x-trust-domain'] === 'public') {
     return 'public';
   }
@@ -91,10 +93,11 @@ function resolveAnnotationTrustDomain(note, existing = null) {
 
 // 来源的 resolved 是独立于人工验收的暂停状态。修改单的「转为待改」不会改写
 // 旧标注文件，因此只对本次 resolved 保留显式重开标记，看到新的来源状态即撤销。
+/** @param {any} doc @param {any} annotations @param {string} now @param {any} [event] */
 export function syncCommentResolutions(doc, annotations, now, event = null) {
-  const notes = new Map((annotations?.items ?? []).filter(Boolean).map(note => [note.id, note]));
+  const notes = new Map((annotations?.items ?? []).filter(Boolean).map((/** @type {any} */ note) => [note.id, note]));
   let changed = false;
-  const items = (doc.items ?? []).map(item => {
+  const items = (doc.items ?? []).map((/** @type {any} */ item) => {
     if (item.kind !== 'comment' || item.removedFromSource) return item;
     if (item.status === CHANGE_STATUS.VERIFIED) return item;
     const note = notes.get(item.annotationId);
@@ -125,13 +128,16 @@ export function syncCommentResolutions(doc, annotations, now, event = null) {
   return changed ? { ...doc, items } : doc;
 }
 
+/** @param {any} doc @param {{ projectId: string, canvas?: any, annotations?: any, now: string }} opts */
 export function syncDocumentWithAnnotations(doc, { projectId, canvas, annotations, now }) {
   doc = syncCommentResolutions(doc, annotations, now);
   const sceneMap = buildSceneMap(canvas);
   const canvasLoaded = Boolean(canvas && (Array.isArray(canvas.scenes) || Array.isArray(canvas.groups)));
   const annotationsLoaded = Boolean(annotations && Array.isArray(annotations.items));
   const existingItems = Array.isArray(doc.items) ? doc.items : [];
+  /** @type {any[]} */
   const nextNonComments = [];
+  /** @type {Map<string, any>} */
   const commentByAnnotationId = new Map();
 
   for (const item of existingItems) {
@@ -149,7 +155,9 @@ export function syncDocumentWithAnnotations(doc, { projectId, canvas, annotation
     }
   }
 
+  /** @type {any[]} */
   const nextComments = [];
+  /** @type {Set<string>} */
   const seenAnnotationIds = new Set();
 
   for (const note of annotations?.items ?? []) {
@@ -323,7 +331,7 @@ const AGENT_BRAND_PATTERNS = [
   { brand: 'copilot', pattern: /copilot/i },
 ];
 
-function inferAgentBrand(agent) {
+function inferAgentBrand(/** @type {any} */ agent) {
   const candidates = [agent?.clientInfo?.name, agent?.agentType, agent?.name]
     .filter(v => typeof v === 'string' && v.trim());
   for (const text of candidates) {
@@ -333,11 +341,13 @@ function inferAgentBrand(agent) {
   return null;
 }
 
+/** @param {any} item @param {{ batchesById?: Map<string, any> | null, lastBatchByItemId?: Map<string, any> | null, agentsById?: Map<string, any> | null }} [opts] */
 export function resolveUnifiedChangeItemState(item, { batchesById = null, lastBatchByItemId = null, agentsById = null } = {}) {
   if (!item || typeof item !== 'object') return null;
   const activeBatch = item.activeBatchId && batchesById ? (batchesById.get(item.activeBatchId) ?? null) : null;
   const lastBatch = activeBatch ?? (lastBatchByItemId ? (lastBatchByItemId.get(item.id) ?? null) : null);
 
+  /** @type {string} */
   let unifiedState = UNIFIED_CHANGE_STATE.PENDING;
   if (item.status === CHANGE_STATUS.VERIFIED) {
     unifiedState = UNIFIED_CHANGE_STATE.VERIFIED;
@@ -426,10 +436,11 @@ export function resolveUnifiedChangeItemState(item, { batchesById = null, lastBa
   };
 }
 
+/** @param {any} doc @param {any} annotations @param {{ connectedAgents?: any[] }} [opts] */
 export function hydrateItemsForView(doc, annotations, { connectedAgents = [] } = {}) {
-  const noteById = new Map((annotations?.items ?? []).map(note => [note.id, note]));
+  const noteById = new Map((annotations?.items ?? []).map((/** @type {any} */ note) => [note.id, note]));
   const batches = Array.isArray(doc?.batches) ? doc.batches : [];
-  const batchesById = new Map(batches.map(b => [b.batchId, b]));
+  const batchesById = new Map(batches.map((/** @type {any} */ b) => [b.batchId, b]));
   const lastBatchByItemId = new Map();
   for (const batch of batches) {
     if (!batch || batch.status === BATCH_STATUS.DELIVERY_FAILED || batch.status === BATCH_STATUS.SUPERSEDED) continue;
@@ -439,7 +450,7 @@ export function hydrateItemsForView(doc, annotations, { connectedAgents = [] } =
   }
   const agentsById = new Map((connectedAgents ?? []).filter(a => a?.agentId).map(a => [a.agentId, a]));
 
-  return (doc.items ?? []).map(item => {
+  return (doc.items ?? []).map((/** @type {any} */ item) => {
     const note = item.kind === 'comment' ? noteById.get(item.annotationId) : null;
     const base = item.kind !== 'comment'
       ? { ...item }
@@ -468,7 +479,7 @@ export function hydrateItemsForView(doc, annotations, { connectedAgents = [] } =
   });
 }
 
-export function selectDeliverableItems(items = []) {
+export function selectDeliverableItems(/** @type {any[]} */ items = []) {
   const openItems = items.filter(item => (
     item
     && !item.legacyResolved
@@ -490,7 +501,7 @@ export function selectDeliverableItems(items = []) {
   });
 }
 
-export function pickEffectiveLatestBatch(batches = []) {
+export function pickEffectiveLatestBatch(/** @type {any[]} */ batches = []) {
   for (let idx = batches.length - 1; idx >= 0; idx -= 1) {
     const batch = batches[idx];
     if (!batch) continue;
@@ -502,8 +513,9 @@ export function pickEffectiveLatestBatch(batches = []) {
   return null;
 }
 
+/** @param {any[]} [items] @param {any[]} [batches] */
 export function summarizeView(items = [], batches = []) {
-  const isOrphanedPending = item => item.anchorState === 'orphaned' && item.status === CHANGE_STATUS.PENDING;
+  const isOrphanedPending = (/** @type {any} */ item) => item.anchorState === 'orphaned' && item.status === CHANGE_STATUS.PENDING;
   const active = items.filter(item => !item.legacyResolved && !item.removedFromSource && !isOrphanedPending(item));
   const legacy = items.filter(item => item.legacyResolved && !item.removedFromSource && item.status !== CHANGE_STATUS.VERIFIED);
   const open = active.filter(item => item.status !== CHANGE_STATUS.VERIFIED);

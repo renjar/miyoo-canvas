@@ -1,11 +1,12 @@
-import { createHash, randomBytes } from 'node:crypto';
+// @ts-check
+import { randomBytes } from 'node:crypto';
+import { disposeQuietly } from '@miyoo/schema/errors';
 import { expectedOrcaAgentId, ORCA_SESSION_ID_RE, sanitizeSessionTitle } from './host-wakeup.mjs';
 import { sanitizeDisplayName, validAgentId } from './presence.mjs';
-import { safeEqualText } from './runtime-utils.mjs';
+import { readJsonBody, safeEqualText } from './runtime-utils.mjs';
 
 export { expectedOrcaAgentId };
 
-export const AGENT_HEARTBEAT_INTERVAL_MS = 20_000;
 export const AGENT_DEFAULT_TTL_MS = 60_000;
 const MAX_AGENTS = 32;
 const MAX_BYTES = 16 * 1024;
@@ -13,30 +14,31 @@ const AGENT_PALETTE = ['#C83722', '#D96B5C', '#B2A51C', '#4B8B32', '#147E72', '#
 const ALLOWED_FIELDS = ['agentId', 'agentType', 'name', 'sessionId', 'sessionTitle', 'title', 'projectId', 'ttlMs'];
 
 class AgentRegistryError extends Error {
+  /** @param {number} status @param {string} message */
   constructor(status, message) {
     super(message);
     this.status = status;
   }
 }
 
-function chars(value, min, max) {
+function chars(/** @type {unknown} */ value, /** @type {number} */ min, /** @type {number} */ max) {
   return typeof value === 'string' && [...value].length >= min && [...value].length <= max;
 }
 
-function validLeaseToken(provided, expected) {
+function validLeaseToken(/** @type {any} */ provided, /** @type {any} */ expected) {
   if (!provided) return false;
   return safeEqualText(provided, expected);
 }
 
-function pickColor(agentId) {
+function pickColor(/** @type {string} */ agentId) {
   let hash = 2166136261;
   for (const ch of agentId) {
-    hash = Math.imul(hash ^ ch.codePointAt(0), 16777619);
+    hash = Math.imul(hash ^ (ch.codePointAt(0) ?? 0), 16777619);
   }
   return AGENT_PALETTE[(hash >>> 0) % AGENT_PALETTE.length];
 }
 
-function validateAgentInput(input, expectedProjectId) {
+function validateAgentInput(/** @type {any} */ input, /** @type {any} */ expectedProjectId) {
   if (!input || typeof input !== 'object' || Array.isArray(input) || Object.keys(input).some(k => !ALLOWED_FIELDS.includes(k))) {
     throw new AgentRegistryError(422, 'Agent 登记字段无效');
   }
@@ -77,14 +79,14 @@ function validateAgentInput(input, expectedProjectId) {
   };
 }
 
-function pushRecentId(list, value, max = 32) {
+function pushRecentId(/** @type {any} */ list, /** @type {string} */ value, max = 32) {
   if (!value) return Array.isArray(list) ? list : [];
   const prev = Array.isArray(list) ? list : [];
   if (prev[0] === value) return prev;
   return [value, ...prev.filter(item => item !== value)].slice(0, max);
 }
 
-function toPublicAgent(entry) {
+function toPublicAgent(/** @type {any} */ entry) {
   return {
     agentId: entry.agentId,
     agentType: entry.agentType,
@@ -100,6 +102,7 @@ function toPublicAgent(entry) {
   };
 }
 
+/** @param {(snap: any) => void} [broadcast] @param {Record<string, any>} [opts] */
 export function createAgentRegistry(broadcast = () => {}, {
   expectedProjectId = null,
   onRemove = null,
@@ -112,12 +115,12 @@ export function createAgentRegistry(broadcast = () => {}, {
   sessionTitleRefreshIntervalMs = 15_000,
   sessionTitleRefreshMinIntervalMs = 3_000,
 } = {}) {
-  const agents = new Map();
-  const sessionTitleCache = new Map();
-  let batchRefreshInFlight = null;
+  /** @type {Map<string, any>} */ const agents = new Map();
+  /** @type {Map<string, any>} */ const sessionTitleCache = new Map();
+  /** @type {Promise<any> | null} */ let batchRefreshInFlight = null;
   let lastBatchRefreshAt = 0;
 
-  function scheduleSessionTitleLookup(agentId, sessionId) {
+  function scheduleSessionTitleLookup(/** @type {string} */ agentId, /** @type {string} */ sessionId) {
     if (!sessionId || typeof resolveSessionTitle !== 'function') return;
     const cached = sessionTitleCache.get(sessionId);
     if (cached?.inFlight) return;
@@ -132,8 +135,8 @@ export function createAgentRegistry(broadcast = () => {}, {
     }
     const inFlight = lookupPromise
       .then(rawTitle => sanitizeSessionTitle(rawTitle, 60))
-      .catch(() => null)
-      .then(resolvedTitle => {
+      .then(v => v, () => null)
+      .then((/** @type {any} */ resolvedTitle) => {
         sessionTitleCache.set(sessionId, {
           title: resolvedTitle || null,
           fetchedAt: Date.now(),
@@ -199,7 +202,8 @@ export function createAgentRegistry(broadcast = () => {}, {
       let changed = pruned;
       const fetchedAt = Date.now();
       if (typeof resolveSessionTitles === 'function') {
-        const titles = await Promise.resolve(resolveSessionTitles({ force })).catch(() => null);
+        /** @type {any} */ let titles = null;
+        await disposeQuietly(async () => { titles = await resolveSessionTitles({ force }); });
         if (titles && typeof titles === 'object') {
           for (const target of targets) {
             const hasKey = titles instanceof Map
@@ -218,10 +222,8 @@ export function createAgentRegistry(broadcast = () => {}, {
         }
       } else if (typeof resolveSessionTitle === 'function') {
         await Promise.all(targets.map(async target => {
-          const raw = await Promise.resolve(resolveSessionTitle({
-            sessionId: target.sessionId,
-            agentId: target.agentId,
-          })).catch(() => null);
+          /** @type {any} */ let raw = null;
+          await disposeQuietly(async () => { raw = await resolveSessionTitle({ sessionId: target.sessionId, agentId: target.agentId }); });
           const nextTitle = sanitizeSessionTitle(raw, 60) || null;
           sessionTitleCache.set(target.sessionId, { title: nextTitle, fetchedAt, inFlight: null });
           const current = agents.get(target.agentId);
@@ -252,7 +254,7 @@ export function createAgentRegistry(broadcast = () => {}, {
     : null;
 
   function evictSessionless() {
-    let victimId = null;
+    /** @type {string | null} */ let victimId = null;
     let earliestExpiry = Infinity;
     for (const [id, entry] of agents) {
       if (!entry.sessionId && entry.expiresAt < earliestExpiry) {
@@ -266,11 +268,12 @@ export function createAgentRegistry(broadcast = () => {}, {
     return deleted;
   }
 
+  /** @param {any} input @param {{ leaseToken?: string | null, requireLease?: boolean, allowCustomSession?: boolean, boundAgent?: any }} [opts] */
   function register(input, { leaseToken = null, requireLease = false, allowCustomSession = false, boundAgent = null } = {}) {
     const validated = validateAgentInput(input, expectedProjectId);
     const now = Date.now();
     const pruned = prune(now);
-    const fail = (status, message) => {
+    const fail = (/** @type {number} */ status, /** @type {string} */ message) => {
       if (pruned) broadcast(snapshot());
       throw new AgentRegistryError(status, message);
     };
@@ -370,13 +373,13 @@ export function createAgentRegistry(broadcast = () => {}, {
         connectedAt: entry.connectedAt,
       }));
     },
-    getRoutingCandidate(agentId) {
+    getRoutingCandidate(/** @type {string} */ agentId) {
       const now = Date.now();
       const entry = agents.get(agentId);
       if (!entry || entry.expiresAt <= now) return null;
       return entry;
     },
-    getByLeaseToken(leaseToken) {
+    getByLeaseToken(/** @type {string} */ leaseToken) {
       if (typeof leaseToken !== 'string' || !leaseToken) return null;
       const now = Date.now();
       for (const entry of agents.values()) {
@@ -387,9 +390,10 @@ export function createAgentRegistry(broadcast = () => {}, {
       return null;
     },
     register,
-    upsert(input, options) {
+    upsert(/** @type {any} */ input, /** @type {any} */ options) {
       return register(input, options).agent;
     },
+    /** @param {string} agentId @param {{ boardId?: string | null, sceneId?: string | null }} [opts] */
     recordActivity(agentId, { boardId = null, sceneId = null } = {}) {
       if (!agentId || (!boardId && !sceneId)) return false;
       const entry = agents.get(agentId);
@@ -410,6 +414,7 @@ export function createAgentRegistry(broadcast = () => {}, {
       broadcast(snapshot());
       return true;
     },
+    /** @param {string} id @param {{ leaseToken?: string | null, requireLease?: boolean }} [opts] */
     remove(id, { leaseToken = null, requireLease = false } = {}) {
       if (!validAgentId(id)) {
         throw new AgentRegistryError(422, 'Agent ID 无效');
@@ -439,26 +444,16 @@ export function createAgentRegistry(broadcast = () => {}, {
   };
 }
 
-async function readBody(request) {
-  if (!/^application\/json(?:\s*;\s*charset\s*=\s*(?:utf-8|"utf-8"))?$/i.test(request.headers['content-type'] ?? '')) {
-    throw new AgentRegistryError(415, '请求体必须是 application/json');
-  }
-  const tooLarge = () => new AgentRegistryError(413, 'Agent 登记请求体超过 16 KiB');
-  if (Number(request.headers['content-length']) > MAX_BYTES) throw tooLarge();
-  const chunks = [];
-  let length = 0;
-  for await (const chunk of request.iterator({ destroyOnReturn: false })) {
-    length += chunk.length;
-    if (length > MAX_BYTES) throw tooLarge();
-    chunks.push(chunk);
-  }
-  try {
-    return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks)));
-  } catch {
-    throw new AgentRegistryError(422, '请求体不是有效的 UTF-8 JSON');
-  }
+function readBody(/** @type {any} */ request) {
+  return readJsonBody(request, /** @type {any} */ ({
+    maxBytes: MAX_BYTES,
+    requireJsonContentType: true,
+    tooLargeMessage: 'Agent 登记请求体超过 16 KiB',
+    onError: (/** @type {number} */ status, /** @type {string} */ message) => new AgentRegistryError(status, message),
+  }));
 }
 
+/** @param {any} registry @param {any} request @param {string} pathname @param {string} origin @param {{ allowCustomSession?: any, resolveBoundAgent?: any }} [opts] */
 export async function handleAgents(registry, request, pathname, origin, { allowCustomSession = null, resolveBoundAgent = null } = {}) {
   const collection = pathname === '/api/agents';
   const allow = collection ? 'GET, POST' : 'DELETE';

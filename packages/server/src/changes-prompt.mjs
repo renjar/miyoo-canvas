@@ -1,17 +1,20 @@
+// @ts-check
 import { randomUUID } from 'node:crypto';
+import { disposeQuietly } from '@miyoo/schema/errors';
 import os from 'node:os';
 import path from 'node:path';
 import { computeCanonicalAnchorId, deriveBoardPointFromAnchor, normalizeElementAnchor, normalizeWorldPoint } from '@miyoo/schema/element-anchor';
 
 export const VALID_TARGET_TYPES = new Set(['element', 'board', 'section', 'scene', 'project']);
 
-function isUnitPoint(raw) {
+function isUnitPoint(/** @type {any} */ raw) {
   if (!raw || typeof raw !== 'object') return false;
   const x = Number(raw.x);
   const y = Number(raw.y);
   return Number.isFinite(x) && Number.isFinite(y) && x >= 0 && x <= 1 && y >= 0 && y <= 1;
 }
 
+/** @param {{ selector?: any, point?: any, anchor?: any }} [opts] */
 function hasConcreteElementLocator({ selector = null, point = null, anchor = null } = {}) {
   return Boolean(
     (typeof selector === 'string' && selector.trim())
@@ -23,7 +26,7 @@ function hasConcreteElementLocator({ selector = null, point = null, anchor = nul
   );
 }
 
-function splitNormalizedAndWorldPoint(rawPoint, rawWorldPoint) {
+function splitNormalizedAndWorldPoint(/** @type {any} */ rawPoint, /** @type {any} */ rawWorldPoint) {
   const explicitWorld = normalizeWorldPoint(rawWorldPoint);
   if (explicitWorld) {
     return {
@@ -37,7 +40,7 @@ function splitNormalizedAndWorldPoint(rawPoint, rawWorldPoint) {
     if (rawPoint.space === 'world') {
       const wp = normalizeWorldPoint(rawPoint);
       return {
-        point: { x: wp.x, y: wp.y, space: 'world' },
+        point: wp ? { x: wp.x, y: wp.y, space: 'world' } : null,
         worldPoint: wp,
       };
     }
@@ -52,7 +55,7 @@ function splitNormalizedAndWorldPoint(rawPoint, rawWorldPoint) {
   return { point: null, worldPoint: null };
 }
 
-function sanitizeLocalCropPath(fullPath) {
+function sanitizeLocalCropPath(/** @type {unknown} */ fullPath) {
   if (typeof fullPath !== 'string' || !fullPath) return null;
   const home = os.homedir();
   if (home && fullPath.startsWith(home + path.sep)) {
@@ -68,6 +71,7 @@ function sanitizeLocalCropPath(fullPath) {
 /**
  * 批量解析修改单/指令项引用的落点裁剪小图 `cropRef.id` 为脱敏本机路径映射，供唤醒信封注入。
  */
+/** @param {any[]} [items] @param {{ media?: any }} [opts] */
 export async function resolveCropPathsForItems(items = [], { media = null } = {}) {
   if (!media || typeof media.resolveCropPath !== 'function' || !Array.isArray(items) || !items.length) {
     return null;
@@ -80,7 +84,9 @@ export async function resolveCropPathsForItems(items = [], { media = null } = {}
   if (!cropIds.size) return null;
   const out = new Map();
   await Promise.all([...cropIds].map(async id => {
-    const resolved = await media.resolveCropPath(id).catch(() => null);
+    /** @type {string | null} */
+    let resolved = null;
+    await disposeQuietly(async () => { resolved = await media.resolveCropPath(id); });
     const display = sanitizeLocalCropPath(resolved);
     if (display) out.set(id, display);
   }));
@@ -89,9 +95,10 @@ export async function resolveCropPathsForItems(items = [], { media = null } = {}
 export const CAPABILITY_ID_RE = /^[a-zA-Z0-9._:@/-]{1,64}$/;
 export const MAX_PROMPT_TEXT_CHARS = 8000;
 
-export function sanitizeCapabilityIds(raw, maxCount = 12) {
+export function sanitizeCapabilityIds(/** @type {unknown} */ raw, maxCount = 12) {
   if (!Array.isArray(raw)) return [];
   const seen = new Set();
+  /** @type {string[]} */
   const out = [];
   for (const entry of raw) {
     if (typeof entry !== 'string') continue;
@@ -111,7 +118,7 @@ export function sanitizeCapabilityIds(raw, maxCount = 12) {
   return out;
 }
 
-export function promptItemKey(id = null) {
+export function promptItemKey(/** @type {unknown} */ id = null) {
   if (typeof id === 'string' && id.trim()) return id.trim();
   return `prompt:${randomUUID().slice(0, 12)}`;
 }
@@ -119,6 +126,7 @@ export function promptItemKey(id = null) {
 /**
  * 为任意条目（comment / style / prompt）补齐统一四维索引（`anchorId / itemId / targetType`）。
  */
+/** @param {any} item @param {Record<string, any>} [fallback] */
 export function enrichChangeItemFourDimensions(item, fallback = {}) {
   if (!item || typeof item !== 'object') return item;
   const rawAnchor = item.anchor && typeof item.anchor === 'object' ? item.anchor : null;
@@ -160,6 +168,7 @@ export function enrichChangeItemFourDimensions(item, fallback = {}) {
   };
 }
 
+/** @param {any} item @param {Map<string, any>} hydratedAnnotationsById @param {{ sanitizeAttachmentSummary?: (att: any) => any }} [opts] */
 export function buildFrozenSnapshotItem(item, hydratedAnnotationsById, { sanitizeAttachmentSummary } = {}) {
   const enriched = enrichChangeItemFourDimensions(item);
   const base = {
@@ -200,7 +209,7 @@ export function buildFrozenSnapshotItem(item, hydratedAnnotationsById, { sanitiz
     const note = hydratedAnnotationsById.get(item.annotationId);
     const rawReplies = Array.isArray(note?.['x-replies']) ? note['x-replies'] : [];
     const rawAtts = Array.isArray(note?.['x-attachments']) ? note['x-attachments'] : [];
-    const cleanAtt = sanitizeAttachmentSummary ?? (x => x);
+    const cleanAtt = sanitizeAttachmentSummary ?? ((/** @type {any} */ x) => x);
     return {
       ...base,
       annotationId: item.annotationId,
@@ -208,7 +217,7 @@ export function buildFrozenSnapshotItem(item, hydratedAnnotationsById, { sanitiz
       author: note?.author ?? null,
       attachments: rawAtts.map(cleanAtt).filter(Boolean),
       replyCount: rawReplies.length,
-      replies: rawReplies.map(reply => ({
+      replies: rawReplies.map((/** @type {any} */ reply) => ({
         id: reply.id,
         author: reply.author ?? null,
         text: reply.text ?? '',
@@ -232,6 +241,7 @@ export function buildFrozenSnapshotItem(item, hydratedAnnotationsById, { sanitiz
 /**
  * 在 `changes.json` 统一台账中处理 `kind: 'prompt'` 随行 AI 指令的创建/更新与撤销删除。
  */
+/** @param {any} doc @param {any} body @param {any} ctx */
 export function applyPromptDraftOperation(doc, body, {
   projectId,
   canvas,
@@ -255,10 +265,10 @@ export function applyPromptDraftOperation(doc, body, {
       reject(422, 'PATCH_INVALID', `随行指令不能超过 ${MAX_PROMPT_TEXT_CHARS} 字`);
     }
 
-    const isBoardScene = Boolean((canvas?.scenes ?? []).some(s => s?.id === sceneId));
-    const isGroupScene = Boolean(!isBoardScene && (canvas?.groups ?? []).some(g => g?.id === sceneId));
-    const scene = (canvas?.scenes ?? []).find(s => s?.id === sceneId)
-      ?? (canvas?.groups ?? []).find(g => g?.id === sceneId)
+    const isBoardScene = Boolean((canvas?.scenes ?? []).some((/** @type {any} */ s) => s?.id === sceneId));
+    const isGroupScene = Boolean(!isBoardScene && (canvas?.groups ?? []).some((/** @type {any} */ g) => g?.id === sceneId));
+    const scene = (canvas?.scenes ?? []).find((/** @type {any} */ s) => s?.id === sceneId)
+      ?? (canvas?.groups ?? []).find((/** @type {any} */ g) => g?.id === sceneId)
       ?? null;
     const { point: normalizedUnitPoint, worldPoint: normalizedWorldPoint } = splitNormalizedAndWorldPoint(
       body.point,
@@ -425,12 +435,13 @@ export function applyPromptDraftOperation(doc, body, {
  * 将异步回传的 `cropRef` 同步补写到 `annotations.json` 中匹配 `anchorId` 的标注条目，
  * 避免裁剪小图晚于或早于 `changes.json` 入单而永久丢失 `cropRef`。
  */
+/** @param {any} annotationsDoc @param {{ anchorId?: string, cropRef?: any }} [opts] */
 export function attachCropRefToAnnotations(annotationsDoc, { anchorId, cropRef } = {}) {
   if (!annotationsDoc || !Array.isArray(annotationsDoc.items) || !anchorId || !cropRef?.id) {
     return { changed: false, doc: annotationsDoc };
   }
   let changed = false;
-  const nextItems = annotationsDoc.items.map(note => {
+  const nextItems = annotationsDoc.items.map((/** @type {any} */ note) => {
     if (!note || typeof note !== 'object') return note;
     const noteAnchorId = note['x-anchor']?.anchorId ?? note.anchorId ?? null;
     if (noteAnchorId !== anchorId) return note;
@@ -457,6 +468,7 @@ export function attachCropRefToAnnotations(annotationsDoc, { anchorId, cropRef }
 /**
  * 从 upsertStyle 请求体提取规范化 ElementAnchorV2、anchorId 与 point 字段。
  */
+/** @param {any} body @param {Record<string, any>} [fallback] */
 export function extractStyleAnchorFields(body, fallback = {}) {
   const rawAnchor = body?.anchor && typeof body.anchor === 'object' && !Array.isArray(body.anchor) ? body.anchor : null;
   const point = body?.point && typeof body.point === 'object' && Number.isFinite(body.point.x) && Number.isFinite(body.point.y)

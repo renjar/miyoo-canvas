@@ -1,9 +1,11 @@
+// @ts-check
 import { randomBytes } from 'node:crypto';
 import { accessSync, constants } from 'node:fs';
 import { link, lstat, mkdir, readFile, readlink, realpath, rename, stat, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
+import { disposeQuietly, formatErrorMessage, ignoreExpectedError, isExpectedErrorCode } from '@miyoo/schema/errors';
 import { normalizeSlashes, pidAlive } from './control-process.mjs';
 import {
   RESERVED_SLUGS,
@@ -16,6 +18,7 @@ import {
   recentProjectsFilePath,
   truncateSlug,
 } from './project-location.mjs';
+import { redactHeadersAndSecrets } from './public-redaction.mjs';
 
 export { hasValidCanvasProject };
 
@@ -23,7 +26,46 @@ const RECENT_PROJECTS_VERSION = 1;
 const MAX_RECENT_PROJECTS = 20;
 const REGISTRY_LOCK_TIMEOUT_MS = 6000;
 const REGISTRY_LOCK_STALE_MS = 4000;
+const FS_MISSING_CODES = ['ENOENT', 'ENOTDIR'];
+/** @type {Promise<any>} */
 let recentWriteQueue = Promise.resolve();
+
+/**
+ * @param {string} label
+ * @param {unknown} error
+ */
+function logUnexpected(label, error) {
+  console.error(`[miyoo-control-registry] ${label}: ${redactHeadersAndSecrets(formatErrorMessage(error))}`);
+}
+
+/**
+ * @param {string} filePath
+ * @param {string} label
+ */
+async function unlinkQuietly(filePath, label) {
+  await disposeQuietly(() => unlink(filePath), error => {
+    if (!isExpectedErrorCode(error, ['ENOENT'])) logUnexpected(label, error);
+  });
+}
+
+/**
+ * @param {string} filePath
+ * @param {string} label
+ * @returns {Promise<any>}
+ */
+async function readJsonFileOptional(filePath, label) {
+  try {
+    const raw = await ignoreExpectedError(() => readFile(filePath, 'utf8'), FS_MISSING_CODES, null);
+    if (raw === null) return null;
+    return JSON.parse(raw);
+  } catch (error) {
+    if (error instanceof SyntaxError) {
+      logUnexpected(`${label} JSON 损坏`, error);
+      return null;
+    }
+    throw error;
+  }
+}
 
 class LockLostError extends Error {
   constructor() {
@@ -42,19 +84,25 @@ function resolveRepoExampleDirs() {
     try {
       accessSync(path.join(dir, 'canvas', 'canvas.json'), constants.R_OK);
       return true;
-    } catch {
+    } catch (error) {
+      if (!isExpectedErrorCode(error, FS_MISSING_CODES)) logUnexpected('检查示例目录可读性失败', error);
       return false;
     }
   });
   return existing.length ? existing : candidates;
 }
 
+/**
+ * @param {string | null | undefined} a
+ * @param {string | null | undefined} b
+ */
 export async function samePath(a, b) {
   if (!a && !b) return true;
   if (!a || !b) return false;
   try {
     return await realpath(a) === await realpath(b);
-  } catch {
+  } catch (error) {
+    if (!isExpectedErrorCode(error, FS_MISSING_CODES)) logUnexpected('规范化路径失败，回退 resolve 比较', error);
     return path.resolve(a) === path.resolve(b);
   }
 }
@@ -64,22 +112,26 @@ const miyooPluginIds = new Set(['miyoo-canvas', 'miyoo-ux-canvas']);
 const BUNDLED_EXAMPLE_SUBDIR = 'schema-v0';
 const BUNDLED_STARTER_SUBDIR = 'starter-project';
 
+/** @type {string | null | undefined} */
 let cachedInstalledPluginRoot;
 async function readInstalledPluginRoot() {
   if (cachedInstalledPluginRoot !== undefined) return cachedInstalledPluginRoot;
   for (const rel of ['./version.json', '../version.json']) {
     try {
-      const parsed = JSON.parse(await readFile(fileURLToPath(new URL(rel, import.meta.url)), 'utf8'));
+      const parsed = await readJsonFileOptional(fileURLToPath(new URL(rel, import.meta.url)), '读取插件版本信息');
       if (typeof parsed?.pluginRoot === 'string' && parsed.pluginRoot.trim()) {
         cachedInstalledPluginRoot = parsed.pluginRoot.trim();
         return cachedInstalledPluginRoot;
       }
-    } catch { /* ignore */ }
+    } catch (error) {
+      if (!isExpectedErrorCode(error, FS_MISSING_CODES)) logUnexpected('读取插件根目录失败', error);
+    }
   }
   cachedInstalledPluginRoot = null;
   return null;
 }
 
+/** @param {string} targetPath */
 async function hasBundledPluginExampleMarker(targetPath) {
   const resolvedTarget = path.resolve(targetPath);
   const baseName = path.basename(resolvedTarget);
@@ -90,9 +142,10 @@ async function hasBundledPluginExampleMarker(targetPath) {
     const pluginDir = path.dirname(parentDir);
     if (pluginDir === parentDir) return false;
     try {
-      const parsed = JSON.parse(await readFile(path.join(pluginDir, 'orca-plugin.json'), 'utf8'));
+      const parsed = await readJsonFileOptional(path.join(pluginDir, 'orca-plugin.json'), '读取插件清单');
       return miyooPluginIds.has(parsed?.id);
-    } catch {
+    } catch (error) {
+      if (!isExpectedErrorCode(error, FS_MISSING_CODES)) logUnexpected('检查内置示例清单失败', error);
       return false;
     }
   }
@@ -100,33 +153,44 @@ async function hasBundledPluginExampleMarker(targetPath) {
   if (baseName !== BUNDLED_EXAMPLE_SUBDIR || parentName !== 'examples') return false;
   const pluginDir = path.dirname(parentDir);
   if (pluginDir === parentDir) return false;
-  if (await lstat(path.join(pluginDir, '.git')).catch(() => null)) return false;
+  if (await ignoreExpectedError(() => lstat(path.join(pluginDir, '.git')), FS_MISSING_CODES, null)) return false;
   try {
-    const parsed = JSON.parse(await readFile(path.join(pluginDir, 'orca-plugin.json'), 'utf8'));
+    const parsed = await readJsonFileOptional(path.join(pluginDir, 'orca-plugin.json'), '读取插件清单');
     return miyooPluginIds.has(parsed?.id);
-  } catch {
+  } catch (error) {
+    if (!isExpectedErrorCode(error, FS_MISSING_CODES)) logUnexpected('检查内置示例清单失败', error);
     return false;
   }
 }
 
+/** @param {unknown} dirPath */
 export async function directoryExists(dirPath) {
   if (!dirPath || typeof dirPath !== 'string' || !dirPath.trim()) return false;
   try {
     const info = await stat(dirPath);
     return info.isDirectory();
   } catch (error) {
-    if (error?.code === 'ENOENT' || error?.code === 'ENOTDIR') return false;
+    const code = /** @type {NodeJS.ErrnoException} */ (error)?.code;
+    if (code === 'ENOENT' || code === 'ENOTDIR') return false;
     return true;
   }
 }
 
+/**
+ * @param {unknown} projectDir
+ * @param {{ pluginRoot?: string }} [options]
+ */
 export async function isBuiltinExampleProject(projectDir, { pluginRoot } = {}) {
   if (!projectDir || typeof projectDir !== 'string' || !projectDir.trim()) return false;
   const rawResolved = path.resolve(projectDir);
-  const realResolved = await realpath(projectDir).catch(() => null);
+  const realResolved = await ignoreExpectedError(() => realpath(projectDir), FS_MISSING_CODES, null);
   const linkResolved = realResolved
     ? null
-    : await readlink(rawResolved).then(target => path.resolve(path.dirname(rawResolved), target)).catch(() => null);
+    : await ignoreExpectedError(
+      () => readlink(rawResolved).then(target => path.resolve(path.dirname(rawResolved), target)),
+      ['ENOENT', 'EINVAL', 'ENOTDIR'],
+      null,
+    );
   const pathsToCheck = [rawResolved];
   for (const resolved of [realResolved, linkResolved]) {
     if (resolved && !pathsToCheck.includes(resolved)) pathsToCheck.push(resolved);
@@ -156,26 +220,34 @@ export async function isBuiltinExampleProject(projectDir, { pluginRoot } = {}) {
   return false;
 }
 
+/** @param {string | null | undefined} profileDir */
 async function readProfileSlug(profileDir) {
   if (!profileDir) return null;
   try {
-    const parsed = JSON.parse(await readFile(path.join(profileDir, 'profile.json'), 'utf8'));
+    const parsed = await readJsonFileOptional(path.join(profileDir, 'profile.json'), '读取项目 profile.json');
     return isValidSlug(parsed?.slug) ? parsed.slug : null;
-  } catch {
+  } catch (error) {
+    if (!isExpectedErrorCode(error, FS_MISSING_CODES)) logUnexpected('读取项目短名失败', error);
     return null;
   }
 }
 
+/** @param {string | null | undefined} projectDir */
 async function readCanvasTitle(projectDir) {
   if (!projectDir) return null;
   try {
-    const parsed = JSON.parse(await readFile(path.join(projectDir, 'canvas', 'canvas.json'), 'utf8'));
+    const parsed = await readJsonFileOptional(path.join(projectDir, 'canvas', 'canvas.json'), '读取项目 canvas.json');
     return typeof parsed?.title === 'string' && parsed.title.trim() ? parsed.title.trim() : null;
-  } catch {
+  } catch (error) {
+    if (!isExpectedErrorCode(error, FS_MISSING_CODES)) logUnexpected('读取项目标题失败', error);
     return null;
   }
 }
 
+/**
+ * @param {string} lockFile
+ * @param {{ pid: number, createdAt: number, token: string }} owner
+ */
 async function tryAcquireLockFile(lockFile, owner) {
   const candidate = `${lockFile}.${owner.token}.tmp`;
   await writeFile(candidate, JSON.stringify(owner), { flag: 'wx', mode: 0o600 });
@@ -183,19 +255,25 @@ async function tryAcquireLockFile(lockFile, owner) {
     await link(candidate, lockFile);
     return true;
   } catch (error) {
-    if (error.code !== 'EEXIST') throw error;
+    if (/** @type {NodeJS.ErrnoException} */ (error)?.code !== 'EEXIST') throw error;
     return false;
   } finally {
-    await unlink(candidate).catch(() => {});
+    await unlinkQuietly(candidate, '清理临时锁文件失败');
   }
 }
 
+/** @param {string} lockFile */
 async function readLockSnapshot(lockFile) {
-  const info = await lstat(lockFile).catch(() => null);
+  const info = await ignoreExpectedError(() => lstat(lockFile), FS_MISSING_CODES, null);
   if (!info) return null;
-  const raw = await readFile(lockFile, 'utf8').catch(() => '');
+  const raw = await ignoreExpectedError(() => readFile(lockFile, 'utf8'), FS_MISSING_CODES, '');
   let parsed = null;
-  try { parsed = raw ? JSON.parse(raw) : null; } catch { parsed = null; }
+  try {
+    parsed = raw ? JSON.parse(raw) : null;
+  } catch (error) {
+    if (!(error instanceof SyntaxError)) logUnexpected('解析登记表锁快照失败', error);
+    parsed = null;
+  }
   const staleByPid = Number.isSafeInteger(parsed?.pid) && !pidAlive(parsed.pid);
   const staleByTime = Number.isFinite(parsed?.createdAt)
     ? Date.now() - parsed.createdAt > REGISTRY_LOCK_STALE_MS
@@ -208,6 +286,7 @@ async function readLockSnapshot(lockFile) {
   };
 }
 
+/** @param {string} lockFile */
 async function reclaimStaleLock(lockFile) {
   const snap = await readLockSnapshot(lockFile);
   if (!snap || !snap.stale) return false;
@@ -216,20 +295,26 @@ async function reclaimStaleLock(lockFile) {
   if (!(await tryAcquireLockFile(guard, reaper))) {
     const guardSnap = await readLockSnapshot(guard);
     if (guardSnap?.stale) {
-      await unlink(guard).catch(() => {});
+      await unlinkQuietly(guard, '清理过期回收守卫锁失败');
     }
     return false;
   }
   try {
     const current = await readLockSnapshot(lockFile);
     if (!current || current.raw !== snap.raw || !current.stale) return false;
-    await unlink(lockFile).catch(() => {});
+    await unlinkQuietly(lockFile, '清理过期登记表锁失败');
     return true;
   } finally {
-    await unlink(guard).catch(() => {});
+    await unlinkQuietly(guard, '清理回收守卫锁失败');
   }
 }
 
+/**
+ * @template T
+ * @param {string | undefined} miyooHomeDir
+ * @param {(ctx: { verifyLock: () => Promise<boolean> }) => Promise<T>} fn
+ * @returns {Promise<T>}
+ */
 export async function withRegistryLock(miyooHomeDir, fn) {
   const file = recentProjectsFilePath(miyooHomeDir);
   const dir = path.dirname(file);
@@ -254,7 +339,7 @@ export async function withRegistryLock(miyooHomeDir, fn) {
     }
 
     const verifyLock = async () => {
-      const held = await readFile(lockFile, 'utf8').then(JSON.parse).catch(() => null);
+      const held = await readJsonFileOptional(lockFile, '校验登记表锁');
       return held?.token === token;
     };
 
@@ -268,18 +353,24 @@ export async function withRegistryLock(miyooHomeDir, fn) {
       throw error;
     } finally {
       if (await verifyLock()) {
-        await unlink(lockFile).catch(() => {});
+        await unlinkQuietly(lockFile, '释放登记表锁失败');
       }
     }
   }
 }
 
+/**
+ * @param {string} projectDir
+ * @param {Array<{ slug?: string | null, projectDir?: string }>} existingEntries
+ * @param {{ explicitSlug?: string, profileSlug?: string | null, matchedSlug?: string | null }} [options]
+ */
 export function allocateSlugInList(projectDir, existingEntries, { explicitSlug, profileSlug, matchedSlug } = {}) {
   const taken = new Set(existingEntries.map(item => item.slug).filter(Boolean));
   if (explicitSlug !== undefined) {
     const valid = deriveBaseSlug(projectDir, explicitSlug);
     if (taken.has(valid)) {
       const owner = existingEntries.find(item => item.slug === valid);
+      /** @type {Error & { code?: string }} */
       const err = new Error(`项目短名「${valid}」已被其他项目（${owner?.projectDir ?? '未知路径'}）占用，请换一个 slug`);
       err.code = 'SLUG_CONFLICT';
       throw err;
@@ -308,11 +399,12 @@ export function allocateSlugInList(projectDir, existingEntries, { explicitSlug, 
   throw new Error('无法为项目分配不冲突的短名：' + projectDir);
 }
 
+/** @param {{ miyooHomeDir?: string }} [options] */
 export async function readRecentProjects({ miyooHomeDir } = {}) {
   const file = recentProjectsFilePath(miyooHomeDir);
   try {
-    const info = await lstat(file);
-    if (!info.isFile() || info.isSymbolicLink()) {
+    const info = await ignoreExpectedError(() => lstat(file), FS_MISSING_CODES, null);
+    if (!info || !info.isFile() || info.isSymbolicLink()) {
       return { version: RECENT_PROJECTS_VERSION, projects: [] };
     }
     const parsed = JSON.parse(await readFile(file, 'utf8'));
@@ -347,11 +439,23 @@ export async function readRecentProjects({ miyooHomeDir } = {}) {
       });
     }
     return { version: RECENT_PROJECTS_VERSION, projects };
-  } catch {
-    return { version: RECENT_PROJECTS_VERSION, projects: [] };
+  } catch (error) {
+    if (error instanceof SyntaxError) {
+      logUnexpected('解析 recent-projects.json 失败，已降级为空列表', error);
+      return { version: RECENT_PROJECTS_VERSION, projects: [] };
+    }
+    if (isExpectedErrorCode(error, FS_MISSING_CODES)) {
+      return { version: RECENT_PROJECTS_VERSION, projects: [] };
+    }
+    throw error;
   }
 }
 
+/**
+ * @param {string} file
+ * @param {any} payload
+ * @param {() => Promise<boolean>} verifyLock
+ */
 async function writeRecentProjectsAtomically(file, payload, verifyLock) {
   const dir = path.dirname(file);
   await mkdir(dir, { recursive: true });
@@ -361,28 +465,32 @@ async function writeRecentProjectsAtomically(file, payload, verifyLock) {
     if (!(await verifyLock())) throw new LockLostError();
     await rename(tmpFile, file);
   } catch (error) {
-    await unlink(tmpFile).catch(() => {});
+    await unlinkQuietly(tmpFile, '清理临时登记表文件失败');
     throw error;
   }
 }
 
+/** @param {{ miyooHomeDir?: string, pluginRoot?: string }} [options] */
 export async function cleanRecentProjects({ miyooHomeDir, pluginRoot } = {}) {
   const file = recentProjectsFilePath(miyooHomeDir);
-  const preInfo = await lstat(file).catch(() => null);
+  const preInfo = await ignoreExpectedError(() => lstat(file), FS_MISSING_CODES, null);
   if (!preInfo || !preInfo.isFile() || preInfo.isSymbolicLink()) {
     return { version: RECENT_PROJECTS_VERSION, projects: [], removed: [], cleaned: false };
   }
 
   const run = () => withRegistryLock(miyooHomeDir, async ({ verifyLock }) => {
-    const info = await lstat(file).catch(() => null);
+    const info = await ignoreExpectedError(() => lstat(file), FS_MISSING_CODES, null);
     if (!info || !info.isFile() || info.isSymbolicLink()) {
       return { version: RECENT_PROJECTS_VERSION, projects: [], removed: [], cleaned: false };
     }
     let parsed;
     try {
-      parsed = JSON.parse(await readFile(file, 'utf8'));
-    } catch {
-      return { version: RECENT_PROJECTS_VERSION, projects: [], removed: [], cleaned: false };
+      parsed = await readJsonFileOptional(file, '读取 recent-projects.json');
+    } catch (error) {
+      if (isExpectedErrorCode(error, FS_MISSING_CODES)) {
+        return { version: RECENT_PROJECTS_VERSION, projects: [], removed: [], cleaned: false };
+      }
+      throw error;
     }
     if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.projects)) {
       return { version: RECENT_PROJECTS_VERSION, projects: [], removed: [], cleaned: false };
@@ -404,27 +512,30 @@ export async function cleanRecentProjects({ miyooHomeDir, pluginRoot } = {}) {
     return { version: RECENT_PROJECTS_VERSION, projects: kept, removed, cleaned: true };
   });
   const task = recentWriteQueue.then(run, run);
-  recentWriteQueue = task.catch(() => {});
+  recentWriteQueue = task.then(() => undefined, () => undefined);
   return task;
 }
 
+/** @param {{ projectDir?: string, profileDir?: string | null, projectId?: string, slug?: string, title?: string, miyooHomeDir?: string, pluginRoot?: string }} [options] */
 export function recordRecentProject({ projectDir, profileDir = null, projectId, slug, title, miyooHomeDir, pluginRoot } = {}) {
   const run = () => withRegistryLock(miyooHomeDir, async ({ verifyLock }) => {
     if (!projectDir || typeof projectDir !== 'string' || !projectDir.trim()) return null;
     if (await isBuiltinExampleProject(projectDir, { pluginRoot })) return null;
 
-    const resolvedProjectDir = await realpath(projectDir).catch(() => path.resolve(projectDir));
+    const resolvedProjectDir = await ignoreExpectedError(() => realpath(projectDir), FS_MISSING_CODES, path.resolve(projectDir));
     if (await isBuiltinExampleProject(resolvedProjectDir, { pluginRoot })) return null;
 
     const resolvedProfileDir = profileDir
-      ? await realpath(profileDir).catch(() => path.resolve(profileDir))
+      ? await ignoreExpectedError(() => realpath(profileDir), FS_MISSING_CODES, path.resolve(profileDir))
       : null;
     const resolvedProjectId = typeof projectId === 'string' && projectId.trim()
       ? projectId.trim()
       : projectIdFor(resolvedProjectDir);
 
     const existing = await readRecentProjects({ miyooHomeDir });
+    /** @type {any} */
     let matched = null;
+    /** @type {any[]} */
     const restRaw = [];
     for (const item of existing.projects) {
       if (!matched && await samePath(item.projectDir, resolvedProjectDir)) {
@@ -434,6 +545,7 @@ export function recordRecentProject({ projectDir, profileDir = null, projectId, 
       }
     }
 
+    /** @type {any[]} */
     const rest = [];
     const allocatedOthers = restRaw.filter(item => item.slug);
     for (const item of restRaw) {
@@ -445,7 +557,8 @@ export function recordRecentProject({ projectDir, profileDir = null, projectId, 
       let backfilledSlug = null;
       try {
         backfilledSlug = allocateSlugInList(item.projectDir, allocatedOthers, { profileSlug: itemProfileSlug });
-      } catch {
+      } catch (error) {
+        logUnexpected('回填历史项目短名失败', error);
         backfilledSlug = null;
       }
       const updatedItem = backfilledSlug ? { ...item, slug: backfilledSlug } : item;
@@ -482,6 +595,6 @@ export function recordRecentProject({ projectDir, profileDir = null, projectId, 
     return entry;
   });
   const task = recentWriteQueue.then(run, run);
-  recentWriteQueue = task.catch(() => {});
+  recentWriteQueue = task.then(() => undefined, () => undefined);
   return task;
 }

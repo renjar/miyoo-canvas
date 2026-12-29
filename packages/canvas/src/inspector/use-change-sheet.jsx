@@ -12,6 +12,7 @@ import {
 } from './change-sheet-trackers.mjs';
 import { useChangeSheetDeliveryActions } from './use-change-sheet-actions.mjs';
 
+/** @public */
 export { createDebouncedSceneRefresher, createDoneItemTracker, createDoneSceneTracker, readJsonResponse };
 
 export function useChangeSheet({

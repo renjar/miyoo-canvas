@@ -533,8 +533,13 @@ test('Orca default adapter lists bots, serves safe local avatars, reads non-syml
         }),
       };
     }
-    if (args[0] === 'orchestration' && args[1] === 'send') {
-      return { stdout: JSON.stringify({ ok: true, result: { requestId: 'orch-req-1', status: 'accepted' } }) };
+    if (args[0] === 'bot' && args[1] === 'chats') {
+      const selector = args[args.indexOf('--bot') + 1] ?? '';
+      if (selector === 'MissingBot') {
+        throw Object.assign(new Error('Command failed'), { code: 1, stdout: JSON.stringify({ ok: false, error: { code: 'invalid_argument', message: 'No bot named MissingBot' } }), stderr: '' });
+      }
+      const chats = selector === 'NoChatBot' ? [] : [{ id: 'chat-closed', home: false, closed: true }, { id: 'chat-other', home: true, closed: false }, { id: 'chat-owner-home', home: true, homeOf: 'owner', closed: false }];
+      return { stdout: JSON.stringify({ ok: true, result: { bot: { id: 'bot-id-1' }, chats } }) };
     }
     if (args[0] === 'agent' && args[1] === 'send') {
       return { stdout: JSON.stringify({ ok: true, result: { requestId: 'agent-req-1', status: 'accepted' } }) };
@@ -613,17 +618,18 @@ test('Orca default adapter lists bots, serves safe local avatars, reads non-syml
   const symRead = await readSafeLocalBotAvatar({ botsRoot, botId: 'bot-id-2', botName: 'Reviewer', maxBytes: 512 });
   assert.equal(symRead, null);
 
-  // sendToBot maps enqueue vs steer (--interrupt)
+  // sendToBot resolves bot home chat via `bot chats` then calls `agent send` (enqueue vs steer --now)
   const botEnqueue = await adapter.sendToBot({ targetAddress: 'bot:Designer', subject: 'Design', text: 'Check padding', mode: 'enqueue' });
-  assert.equal(botEnqueue.ok, true);
-  assert.equal(botEnqueue.mode, 'enqueue');
-  assert.equal(calls.at(-1).args.includes('--interrupt'), false);
-  assert.deepEqual(calls.at(-1).args.slice(0, 4), ['orchestration', 'send', '--to', 'bot:Designer']);
-
+  assert.equal(botEnqueue.ok, true); assert.equal(botEnqueue.mode, 'enqueue');
+  assert.deepEqual(calls.at(-2).args.slice(0, 4), ['bot', 'chats', '--bot', 'Designer']);
+  assert.deepEqual(calls.at(-1).args.slice(0, 4), ['agent', 'send', 'orca_session_id:chat-owner-home', 'Check padding']);
+  assert.equal(calls.at(-1).args.includes('--now'), false);
   const botSteer = await adapter.sendToBot({ targetAddress: 'bot:Designer', subject: 'Design', text: 'Pivot now', mode: 'steer' });
-  assert.equal(botSteer.ok, true);
-  assert.equal(botSteer.mode, 'steer');
-  assert.equal(calls.at(-1).args.includes('--interrupt'), true);
+  assert.equal(botSteer.ok, true); assert.equal(botSteer.mode, 'steer'); assert.equal(calls.at(-1).args.includes('--now'), true);
+  const missingBot = await adapter.sendToBot({ targetAddress: 'bot:MissingBot', text: 'Hi' });
+  assert.equal(missingBot.ok, false); assert.equal(missingBot.definiteNotSent, true); assert.equal(missingBot.unconfirmed, false); assert.match(missingBot.message, /No bot named MissingBot/);
+  const noChatBot = await adapter.sendToBot({ targetAddress: 'bot:NoChatBot', text: 'Hi' });
+  assert.equal(noChatBot.ok, false); assert.equal(noChatBot.definiteNotSent, true); assert.equal(noChatBot.unconfirmed, false); assert.equal(noChatBot.reason, 'bot_chat_not_found');
 
   // send maps mode:'steer' to --now for chat sessions
   await adapter.send({ sessionId: SESSION_ID, text: 'Queued turn', mode: 'enqueue' });

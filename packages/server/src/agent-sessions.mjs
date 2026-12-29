@@ -1,11 +1,12 @@
+// @ts-check
 import { lstat, mkdir, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { patch, read, SCHEMA_VERSION, StoreError, write } from './schema-backup.mjs';
 import { validateBotSelection } from './host-bots.mjs';
-import { expectedOrcaAgentId, ORCA_SESSION_ID_RE, sanitizeSessionTitle } from './host-wakeup.mjs';
+import { ORCA_SESSION_ID_RE, sanitizeSessionTitle } from './host-wakeup-bindings.mjs';
 import { createSessionViewHelpers } from './agent-sessions-view.mjs';
-import { isPlainObject as isObject } from './runtime-utils.mjs';
+import { expectedOrcaAgentId, isPlainObject as isObject } from './runtime-utils.mjs';
 import { normalizeOrcaSessionId } from './orca-workspace.mjs';
 import { sanitizeDisplayName } from './presence.mjs';
 import { within } from './project-location.mjs';
@@ -15,19 +16,10 @@ export const UNGROUPED_GROUP_KEY = ':ungrouped';
 export const VALID_ORIGINS = new Set(['canvas', 'linked', 'mcp']);
 export const LONG_CONVERSATION_TURN_THRESHOLD = 20;
 export const LONG_CONVERSATION_TOKEN_THRESHOLD = 60_000;
-const AGENT_PALETTE = ['#C83722', '#D96B5C', '#B2A51C', '#4B8B32', '#147E72', '#435AA8'];
 const GROUP_ID_PATTERN = /^[a-z][a-z0-9_-]{1,63}$/;
 const MAX_PATCH_ATTEMPTS = 24;
 
-function pickColor(agentId) {
-  let hash = 2166136261;
-  for (const ch of String(agentId ?? '')) {
-    hash = Math.imul(hash ^ ch.codePointAt(0), 16777619);
-  }
-  return AGENT_PALETTE[(hash >>> 0) % AGENT_PALETTE.length];
-}
-
-export function normalizeGroupKey(groupId) {
+export function normalizeGroupKey(/** @type {unknown} */ groupId) {
   if (groupId === null || groupId === undefined || groupId === '' || groupId === UNGROUPED_GROUP_KEY || groupId === 'null') {
     return UNGROUPED_GROUP_KEY;
   }
@@ -38,10 +30,11 @@ export function normalizeGroupKey(groupId) {
   return GROUP_ID_PATTERN.test(trimmed) ? trimmed : null;
 }
 
-export function publicGroupId(groupKey) {
+export function publicGroupId(/** @type {string} */ groupKey) {
   return groupKey === UNGROUPED_GROUP_KEY ? null : groupKey;
 }
 
+/** @param {any} projectId @returns {Record<string, any>} */
 export function emptyAgentSessionsDoc(projectId) {
   return {
     schema: SCHEMA_VERSION,
@@ -54,13 +47,13 @@ export function emptyAgentSessionsDoc(projectId) {
   };
 }
 
-function sanitizeOptionalString(value, maxLen = 80) {
+function sanitizeOptionalString(/** @type {unknown} */ value, maxLen = 80) {
   if (typeof value !== 'string') return null;
   const cleaned = sanitizeDisplayName(value, maxLen);
   return cleaned || null;
 }
 
-function normalizeSessionEntry(sessionId, raw = {}, now = new Date().toISOString()) {
+function normalizeSessionEntry(/** @type {any} */ sessionId, /** @type {any} */ raw = {}, now = new Date().toISOString()) {
   const normalizedId = normalizeOrcaSessionId(sessionId);
   if (!normalizedId || !ORCA_SESSION_ID_RE.test(normalizedId)) return null;
   const agentId = typeof raw.agentId === 'string' && raw.agentId.trim()
@@ -84,7 +77,7 @@ function normalizeSessionEntry(sessionId, raw = {}, now = new Date().toISOString
   };
 }
 
-function normalizeGroupSlot(rawEntry, sessions) {
+function normalizeGroupSlot(/** @type {any} */ rawEntry, /** @type {Record<string, any>} */ sessions) {
   if (typeof rawEntry === 'string') {
     const sid = normalizeOrcaSessionId(rawEntry);
     return sid && sessions[sid] ? { activeSessionId: sid, sessionIds: [sid] } : null;
@@ -109,13 +102,13 @@ function normalizeGroupSlot(rawEntry, sessions) {
   return { activeSessionId, sessionIds };
 }
 
-function slotHasSession(slot, sessionId) {
+function slotHasSession(/** @type {any} */ slot, /** @type {string} */ sessionId) {
   if (!slot || !sessionId) return false;
   if (typeof slot === 'string') return normalizeOrcaSessionId(slot) === sessionId;
   return Array.isArray(slot.sessionIds) && slot.sessionIds.includes(sessionId);
 }
 
-function allBoundSessionIds(groups) {
+function allBoundSessionIds(/** @type {any} */ groups) {
   const out = new Set();
   for (const slot of Object.values(groups ?? {})) {
     if (typeof slot === 'string') {
@@ -131,7 +124,7 @@ function allBoundSessionIds(groups) {
   return out;
 }
 
-function normalizeDoc(raw, projectId = null) {
+function normalizeDoc(/** @type {any} */ raw, /** @type {any} */ projectId = null) {
   const doc = emptyAgentSessionsDoc(projectId ?? raw?.projectId ?? null);
   if (!isObject(raw)) return doc;
   if (isObject(raw.sessions)) {
@@ -168,6 +161,7 @@ function normalizeDoc(raw, projectId = null) {
   return doc;
 }
 
+/** @param {string} projectDir @param {string | null | undefined} profileDir @param {{ createDir?: boolean }} [opts] */
 async function ensureSafeAgentSessionsFile(projectDir, profileDir, { createDir = false } = {}) {
   if (!profileDir) return null;
   const projectReal = await realpath(projectDir);
@@ -196,7 +190,8 @@ async function ensureSafeAgentSessionsFile(projectDir, profileDir, { createDir =
   return file;
 }
 
-export async function readAgentSessions({ projectDir, profileDir, projectId = null } = {}) {
+/** @param {{ projectDir?: string, profileDir?: string | null, projectId?: any }} [opts] */
+export async function readAgentSessions({ projectDir = '', profileDir, projectId = null } = {}) {
   if (!profileDir) return emptyAgentSessionsDoc(projectId);
   const file = await ensureSafeAgentSessionsFile(projectDir, profileDir, { createDir: false });
   if (!file) return emptyAgentSessionsDoc(projectId);
@@ -207,7 +202,7 @@ export async function readAgentSessions({ projectDir, profileDir, projectId = nu
     }
     return normalizeDoc(data, projectId ?? data?.projectId ?? null);
   } catch (error) {
-    if (error.code === 'ENOENT') return emptyAgentSessionsDoc(projectId);
+    if (/** @type {NodeJS.ErrnoException} */ (error)?.code === 'ENOENT') return emptyAgentSessionsDoc(projectId);
     throw error;
   }
 }
@@ -215,6 +210,7 @@ export async function readAgentSessions({ projectDir, profileDir, projectId = nu
 /**
  * 复用 `@miyoo/schema` 文件锁与 ETag 乐观并发重试原子更新 `~/.miyoo/projects/<id>/agent-sessions.json`。
  */
+/** @param {{ projectDir: string, profileDir?: string | null, projectId?: any, mutator: (doc: any) => any }} opts */
 export async function mutateAgentSessions({ projectDir, profileDir, projectId, mutator }) {
   const file = await ensureSafeAgentSessionsFile(projectDir, profileDir, { createDir: true });
   if (!file) return null;
@@ -224,7 +220,7 @@ export async function mutateAgentSessions({ projectDir, profileDir, projectId, m
     try {
       existing = await read(file);
     } catch (error) {
-      if (error.code !== 'ENOENT') throw error;
+      if (/** @type {NodeJS.ErrnoException} */ (error)?.code !== 'ENOENT') throw error;
     }
     try {
       if (!existing) {
@@ -237,14 +233,10 @@ export async function mutateAgentSessions({ projectDir, profileDir, projectId, m
       if (existing.data?.projectId && projectId && existing.data.projectId !== projectId) {
         throw new Error('会话登记表的 projectId 与当前项目不一致');
       }
-      let skipped = false;
       const written = await patch(file, async draft => {
         const normalized = normalizeDoc(draft, projectId);
         const result = await mutator(normalized);
-        if (result === false) {
-          skipped = true;
-          return draft;
-        }
+        if (result === false) return draft;
         return normalized;
       }, { expectedEtag: existing.etag });
       return normalizeDoc(written.data, projectId);
@@ -267,9 +259,9 @@ export async function mutateAgentSessions({ projectDir, profileDir, projectId, m
  * 从 `canvas.json` 的 `parent` 链实时解析画板当前所属顶级分组（`groupId`）；未分组画板返回 `null`。
  * 绝不把画板 ID 写入分组绑定表。
  */
-export function resolveBoardGroupId(canvas, sceneId) {
+export function resolveBoardGroupId(/** @type {any} */ canvas, /** @type {any} */ sceneId) {
   if (!isObject(canvas) || typeof sceneId !== 'string' || !sceneId.trim()) return null;
-  const groupIds = new Set((canvas.groups ?? []).map(item => item?.id).filter(Boolean));
+  const groupIds = new Set((canvas.groups ?? []).map((/** @type {any} */ item) => item?.id).filter(Boolean));
   const parentById = new Map();
   for (const list of [canvas.groups, canvas.pages, canvas.scenes]) {
     for (const item of list ?? []) {
@@ -291,7 +283,7 @@ export function resolveBoardGroupId(canvas, sceneId) {
   return topGroup;
 }
 
-export function getGroupSessionSlot(doc, groupId) {
+export function getGroupSessionSlot(/** @type {any} */ doc, /** @type {any} */ groupId) {
   if (!isObject(doc?.groups)) return null;
   const key = normalizeGroupKey(groupId);
   if (!key) return null;
@@ -299,15 +291,15 @@ export function getGroupSessionSlot(doc, groupId) {
   return normalizeGroupSlot(rawSlot, doc.sessions ?? {});
 }
 
-export function getGroupSessionIds(doc, groupId) {
+export function getGroupSessionIds(/** @type {any} */ doc, /** @type {any} */ groupId) {
   return getGroupSessionSlot(doc, groupId)?.sessionIds ?? [];
 }
 
-export function getGroupSessionId(doc, groupId) {
+export function getGroupSessionId(/** @type {any} */ doc, /** @type {any} */ groupId) {
   return getGroupSessionSlot(doc, groupId)?.activeSessionId ?? null;
 }
 
-export function getSessionGroupIds(doc, sessionId) {
+export function getSessionGroupIds(/** @type {any} */ doc, /** @type {any} */ sessionId) {
   const normalizedId = normalizeOrcaSessionId(sessionId);
   if (!normalizedId || !isObject(doc?.groups)) return [];
   const result = [];
@@ -319,13 +311,13 @@ export function getSessionGroupIds(doc, sessionId) {
   return result;
 }
 
-export function isLongConversationSession(session) {
+export function isLongConversationSession(/** @type {any} */ session) {
   if (!isObject(session)) return false;
   return (session.turnCount ?? 0) >= LONG_CONVERSATION_TURN_THRESHOLD
     || (session.approxTokens ?? 0) >= LONG_CONVERSATION_TOKEN_THRESHOLD;
 }
 
-export function findSessionByAgentId(doc, agentId) {
+export function findSessionByAgentId(/** @type {any} */ doc, /** @type {any} */ agentId) {
   if (!isObject(doc?.sessions) || typeof agentId !== 'string' || !agentId.trim()) return null;
   for (const entry of Object.values(doc.sessions)) {
     if (entry?.agentId === agentId) return entry;
@@ -333,7 +325,7 @@ export function findSessionByAgentId(doc, agentId) {
   return null;
 }
 
-function mergeSessionRecord(existing, incoming, now) {
+function mergeSessionRecord(/** @type {any} */ existing, /** @type {any} */ incoming, /** @type {string} */ now) {
   const sessionId = normalizeOrcaSessionId(incoming.sessionId);
   if (!sessionId) throw new Error('无效的 Orca sessionId');
   const nextOrigin = existing?.origin === 'canvas'
@@ -357,6 +349,7 @@ function mergeSessionRecord(existing, incoming, now) {
   };
 }
 
+/** @param {Record<string, any>} opts */
 export async function upsertAgentSession({
   projectDir,
   profileDir,
@@ -372,7 +365,7 @@ export async function upsertAgentSession({
     projectDir,
     profileDir,
     projectId,
-    mutator: doc => {
+    mutator: (/** @type {any} */ doc) => {
       doc.sessions[sessionId] = mergeSessionRecord(doc.sessions[sessionId], { ...session, sessionId }, now);
       if (bindGroupId !== undefined) {
         const key = normalizeGroupKey(bindGroupId);
@@ -391,6 +384,7 @@ export async function upsertAgentSession({
 /**
  * MCP 建场景自动绑定：仅在该分组尚无有效绑定时生效，绝不抢占已有绑定。
  */
+/** @param {Record<string, any>} opts */
 export async function autoBindSessionGroup({
   projectDir,
   profileDir,
@@ -413,7 +407,7 @@ export async function autoBindSessionGroup({
     projectDir,
     profileDir,
     projectId,
-    mutator: current => {
+    mutator: (/** @type {any} */ current) => {
       const existingSlot = normalizeGroupSlot(current.groups[groupKey], current.sessions);
       if (existingSlot?.activeSessionId && current.sessions[existingSlot.activeSessionId]) {
         return false;
@@ -437,6 +431,7 @@ export async function autoBindSessionGroup({
 /**
  * 显式改绑某场景（或未分组默认）到指定已登记会话；支持 `mode: 'replace' | 'add' | 'switch'`，或解绑单个分组（sessionId === null）。
  */
+/** @param {Record<string, any>} opts */
 export async function bindGroupSession({
   projectDir,
   profileDir,
@@ -454,7 +449,7 @@ export async function bindGroupSession({
     projectDir,
     profileDir,
     projectId,
-    mutator: doc => {
+    mutator: (/** @type {any} */ doc) => {
       const prevSlot = normalizeGroupSlot(doc.groups[groupKey], doc.sessions);
       const prevIds = prevSlot?.sessionIds ?? [];
       if (rawSessionId === null && !agentId) {
@@ -497,6 +492,7 @@ export async function bindGroupSession({
   });
 }
 
+/** @param {Record<string, any>} opts */
 export async function recordSessionTurn({
   projectDir,
   profileDir,
@@ -511,7 +507,7 @@ export async function recordSessionTurn({
     projectDir,
     profileDir,
     projectId,
-    mutator: doc => {
+    mutator: (/** @type {any} */ doc) => {
       const existing = doc.sessions[sessionId];
       if (!existing) return false;
       existing.turnCount = (existing.turnCount ?? 0) + 1;
@@ -521,6 +517,7 @@ export async function recordSessionTurn({
   });
 }
 
+/** @param {Record<string, any>} opts */
 export async function replaceSessionInRegistry({
   projectDir,
   profileDir,
@@ -536,7 +533,7 @@ export async function replaceSessionInRegistry({
     projectDir,
     profileDir,
     projectId,
-    mutator: doc => {
+    mutator: (/** @type {any} */ doc) => {
       const prev = doc.sessions[oldSessionId] ?? null;
       doc.sessions[newSessionId] = mergeSessionRecord(prev, {
         ...prev,
@@ -565,6 +562,7 @@ export async function replaceSessionInRegistry({
 /**
  * 从画布解绑/移除会话：仅清理 `agent-sessions.json` 中的登记与分组绑定，绝不触碰 Orca 聊天。
  */
+/** @param {Record<string, any>} opts */
 export async function unlinkAgentSession({
   projectDir,
   profileDir,
@@ -577,7 +575,7 @@ export async function unlinkAgentSession({
     projectDir,
     profileDir,
     projectId,
-    mutator: current => {
+    mutator: (/** @type {any} */ current) => {
       let targetSessionId = rawSessionId ? normalizeOrcaSessionId(rawSessionId) : null;
       if (!targetSessionId && agentId) {
         targetSessionId = findSessionByAgentId(current, agentId)?.sessionId ?? null;
@@ -594,7 +592,7 @@ export async function unlinkAgentSession({
           delete current.groups[key];
         } else {
           current.groups[key] = {
-            activeSessionId: remaining.includes(slot.activeSessionId) ? slot.activeSessionId : remaining[0],
+            activeSessionId: remaining.includes(/** @type {any} */ (slot).activeSessionId) ? /** @type {any} */ (slot).activeSessionId : remaining[0],
             sessionIds: remaining,
           };
         }
@@ -605,12 +603,14 @@ export async function unlinkAgentSession({
   return { removed, doc };
 }
 
-export function hasSessionProtocolSent(doc, rawSessionId) {
+export function hasSessionProtocolSent(/** @type {any} */ doc, /** @type {any} */ rawSessionId) {
   const sessionId = normalizeOrcaSessionId(rawSessionId);
   if (!sessionId || !isObject(doc)) return false;
   return Boolean(doc.sessions?.[sessionId]?.protocolSent || doc.protocolSent?.[sessionId]);
 }
 
+/** @param {Record<string, any>} opts */
+/** @param {Record<string, any>} opts */
 export async function markSessionProtocolSent({
   projectDir,
   profileDir,
@@ -624,7 +624,7 @@ export async function markSessionProtocolSent({
     projectDir,
     profileDir,
     projectId,
-    mutator: doc => {
+    mutator: (/** @type {any} */ doc) => {
       doc.protocolSent ??= {};
       const existing = doc.sessions[sessionId];
       if (doc.protocolSent[sessionId] && (!existing || existing.protocolSent)) {
@@ -639,6 +639,7 @@ export async function markSessionProtocolSent({
   });
 }
 
+/** @param {Record<string, any>} opts */
 export async function clearSessionProtocolSent({
   projectDir,
   profileDir,
@@ -652,7 +653,7 @@ export async function clearSessionProtocolSent({
     projectDir,
     profileDir,
     projectId,
-    mutator: doc => {
+    mutator: (/** @type {any} */ doc) => {
       const existing = doc.sessions?.[sessionId];
       const hasTopFlag = Boolean(doc.protocolSent?.[sessionId]);
       const hasSessionFlag = Boolean(existing?.protocolSent);
@@ -671,6 +672,7 @@ export async function clearSessionProtocolSent({
 /**
  * 清理 `agent-sessions.json` 中已删除分组的孤儿绑定及指向不存在会话的绑定。
  */
+/** @param {Record<string, any>} opts */
 export async function pruneOrphanGroupBindings({
   projectDir,
   profileDir,
@@ -678,13 +680,14 @@ export async function pruneOrphanGroupBindings({
   canvas,
 }) {
   if (!profileDir || !isObject(canvas)) return { pruned: [], doc: null };
-  const validGroupIds = new Set((canvas.groups ?? []).map(item => item?.id).filter(Boolean));
+  const validGroupIds = new Set((canvas.groups ?? []).map((/** @type {any} */ item) => item?.id).filter(Boolean));
+  /** @type {any[]} */
   const pruned = [];
   const doc = await mutateAgentSessions({
     projectDir,
     profileDir,
     projectId,
-    mutator: current => {
+    mutator: (/** @type {any} */ current) => {
       let changed = false;
       const removedSessions = new Set();
       for (const [key, rawSlot] of Object.entries(current.groups)) {
@@ -721,6 +724,7 @@ export async function pruneOrphanGroupBindings({
   return { pruned, doc };
 }
 
+/** @param {any} doc @param {{ sceneId?: any, groupId?: any }} [opts] */
 export function getBotSelection(doc, { sceneId = null, groupId = null } = {}) {
   if (!isObject(doc)) return null;
   const sceneBots = isObject(doc.sceneBots) ? doc.sceneBots : {};
@@ -735,6 +739,7 @@ export function getBotSelection(doc, { sceneId = null, groupId = null } = {}) {
   return validateBotSelection(doc.selectedBot);
 }
 
+/** @param {Record<string, any>} [opts] */
 export async function setBotSelection({
   projectDir,
   profileDir,
@@ -756,7 +761,7 @@ export async function setBotSelection({
     projectDir,
     profileDir,
     projectId,
-    mutator: doc => {
+    mutator: (/** @type {any} */ doc) => {
       doc.sceneBots ??= {};
       if (!slotKey) {
         doc.selectedBot = validSelection;

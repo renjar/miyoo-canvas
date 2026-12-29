@@ -1,8 +1,16 @@
+// @ts-check
 import { isForbiddenPrototypeKey } from '@miyoo/schema/container';
 
 /**
  * 同步 App 容器旧通道桥接（iOS webkitHandler / Android nativeObject）。
  * 支持首帧挂载与运行态切换设备机型（ios <-> android）时自动卸载旧通道并挂载新通道。
+ * @param {{
+ *   isAppContainer: boolean,
+ *   container: any,
+ *   getClientType: () => string | undefined,
+ *   runNativeAction: (spec: any, data: any) => boolean,
+ *   traceNative: (channelName: string, name: string, handled: boolean) => void,
+ * }} opts
  */
 export function createLegacyBridgeSync({ isAppContainer, container, getClientType, runNativeAction, traceNative }) {
   let mountedIos = false;
@@ -20,6 +28,10 @@ export function createLegacyBridgeSync({ isAppContainer, container, getClientTyp
     if ((target === 'ios' && mountedIos) || (target === 'android' && mountedAndroid) || (!target && !mountedIos && !mountedAndroid)) {
       return;
     }
+    /**
+     * @param {unknown} type
+     * @param {unknown} data
+     */
     const dispatch = (type, data) => {
       const key = String(type);
       const spec = legacy.calls && Object.hasOwn(legacy.calls, key) ? legacy.calls[key] : null;
@@ -44,20 +56,27 @@ export function createLegacyBridgeSync({ isAppContainer, container, getClientTyp
         mountedIos = false;
       }
       if (mountedAndroid && target !== 'android' && legacy.nativeObject && legacy.nativeMethod && !isForbiddenPrototypeKey(legacy.nativeObject) && !isForbiddenPrototypeKey(legacy.nativeMethod)) {
-        if (window[legacy.nativeObject] && typeof window[legacy.nativeObject] === 'object') {
-          const restObj = { ...window[legacy.nativeObject] };
+        /** @type {Record<string, any>} */
+        const win = window;
+        if (win[legacy.nativeObject] && typeof win[legacy.nativeObject] === 'object') {
+          const restObj = { ...win[legacy.nativeObject] };
           delete restObj[legacy.nativeMethod];
           if (!hadNativeObjBeforeMount && Object.keys(restObj).length === 0) {
-            try { delete window[legacy.nativeObject]; } catch { window[legacy.nativeObject] = undefined; }
+            try { delete win[legacy.nativeObject]; } catch { win[legacy.nativeObject] = undefined; }
           } else {
-            window[legacy.nativeObject] = restObj;
+            win[legacy.nativeObject] = restObj;
           }
         }
         mountedAndroid = false;
       }
       if (target === 'ios' && !mountedIos && legacy.webkitHandler && !isForbiddenPrototypeKey(legacy.webkitHandler)) {
         hadWebkitBeforeMount = Object.hasOwn(window, 'webkit') && window.webkit !== undefined;
-        const handlers = { ...(window.webkit?.messageHandlers ?? {}), [legacy.webkitHandler]: { postMessage: message => dispatch(message?.type, message?.shareData !== undefined ? message.shareData : message?.data) } };
+        const handlers = {
+          ...(window.webkit?.messageHandlers ?? {}),
+          [legacy.webkitHandler]: {
+            postMessage: (/** @type {any} */ message) => dispatch(message?.type, message?.shareData !== undefined ? message.shareData : message?.data),
+          },
+        };
         Object.defineProperty(window, 'webkit', { configurable: true, value: { ...(window.webkit ?? {}), messageHandlers: handlers } });
         mountedIos = true;
       } else if (
@@ -66,8 +85,13 @@ export function createLegacyBridgeSync({ isAppContainer, container, getClientTyp
         legacy.nativeObject && legacy.nativeMethod &&
         !isForbiddenPrototypeKey(legacy.nativeObject) && !isForbiddenPrototypeKey(legacy.nativeMethod)
       ) {
-        hadNativeObjBeforeMount = Object.hasOwn(window, legacy.nativeObject) && window[legacy.nativeObject] !== undefined;
-        window[legacy.nativeObject] = { ...(window[legacy.nativeObject] ?? {}), [legacy.nativeMethod]: (type, data) => dispatch(type, data) };
+        /** @type {Record<string, any>} */
+        const win = window;
+        hadNativeObjBeforeMount = Object.hasOwn(win, legacy.nativeObject) && win[legacy.nativeObject] !== undefined;
+        win[legacy.nativeObject] = {
+          ...(win[legacy.nativeObject] ?? {}),
+          [legacy.nativeMethod]: (/** @type {unknown} */ type, /** @type {unknown} */ data) => dispatch(type, data),
+        };
         mountedAndroid = true;
       }
     } catch { /* 运行环境不允许时跳过。 */ }

@@ -53,6 +53,7 @@ export function resolvePlatformShortcutGroups(isMac = true) {
   ];
 }
 
+/** @public */
 export const SHORTCUT_GROUPS = resolvePlatformShortcutGroups(true);
 
 const editableSelector = 'input,textarea,select,[role="textbox"],[role="searchbox"],[role="combobox"],[role="spinbutton"]';

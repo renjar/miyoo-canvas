@@ -1,6 +1,9 @@
+// @ts-check
 import { lstat, readdir, realpath, unlink } from 'node:fs/promises';
 import path from 'node:path';
 import { read } from '@miyoo/schema';
+import { disposeQuietly, ignoreExpectedError } from '@miyoo/schema/errors';
+import { logMcpStderr } from '../stderr-log.mjs';
 import { within } from '@miyoo/server/project-location';
 import {
   MINIAPP_LOCAL_SERVICE_ID,
@@ -27,10 +30,14 @@ import {
   tool,
 } from './common.mjs';
 
+/** @param {number} maxLength
+ * @param {string} description */
 const textSchema = (maxLength, description) => ({ type: 'string', minLength: 1, maxLength, description });
 
 const ID_PATTERN = /^[a-z][a-z0-9_-]{1,63}$/;
 
+/** @param {string} prefix
+ * @param {string} rawRoute */
 function slugifyBoardId(prefix, rawRoute) {
   const cleaned = String(rawRoute ?? 'page')
     .toLowerCase()
@@ -43,6 +50,7 @@ function slugifyBoardId(prefix, rawRoute) {
   return ID_PATTERN.test(candidate) ? candidate : `${prefix}-page`;
 }
 
+/** @param {unknown} value */
 function validateProjectAssetPath(value) {
   if (typeof value !== 'string' || !value.trim()) return undefined;
   const trimmed = value.trim();
@@ -55,6 +63,10 @@ function validateProjectAssetPath(value) {
   return parts.join('/');
 }
 
+/** @param {any} file
+ * @param {string} mode
+ * @param {string | undefined} explicitParent
+ * @param {string | undefined} explicitParentTitle */
 async function resolveDefaultParent(file, mode, explicitParent, explicitParentTitle) {
   if (explicitParent) {
     return { parent: explicitParent, ...(explicitParentTitle ? { parentTitle: explicitParentTitle } : {}) };
@@ -63,9 +75,9 @@ async function resolveDefaultParent(file, mode, explicitParent, explicitParentTi
     const canvasFile = await file('canvas');
     const { data } = await read(canvasFile);
     const groups = Array.isArray(data?.groups) ? data.groups : [];
-    const topScenes = groups.filter(g => g?.id && g.kind !== 'section' && g.nav !== false && !g.parent);
+    const topScenes = groups.filter((/** @type {any} */ g) => g?.id && g.kind !== 'section' && g.nav !== false && !g.parent);
     const wantMiniapp = mode === 'miniapp';
-    const matched = topScenes.find(g => {
+    const matched = topScenes.find((/** @type {any} */ g) => {
       const text = `${g.id} ${g.title ?? ''}`.toLowerCase();
       return wantMiniapp ? /miniapp|wxa|小程序/.test(text) : /native|ios|android|harmony|app|原生/.test(text);
     }) ?? topScenes[0];
@@ -143,21 +155,25 @@ const NATIVE_PLATFORM_MODE = Object.freeze({
   harmony: 'harmony-hdc',
 });
 
+/** @param {string} text */
 function escapeRegExp(text) {
   return String(text).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
+/** @param {string} canvasFile
+ * @param {string} boardIdValue */
 async function readExistingBoard(canvasFile, boardIdValue) {
   if (!canvasFile || !boardIdValue) return null;
   try {
     const { data } = await read(canvasFile);
     const scenes = Array.isArray(data?.scenes) ? data.scenes : [];
-    return scenes.find(scene => scene?.id === boardIdValue) ?? null;
+    return scenes.find((/** @type {any} */ scene) => scene?.id === boardIdValue) ?? null;
   } catch {
     return null;
   }
 }
 
+/** @param {any} canvasData */
 function collectReferencedAssetPaths(canvasData) {
   const refs = new Set();
   for (const scene of Array.isArray(canvasData?.scenes) ? canvasData.scenes : []) {
@@ -170,14 +186,15 @@ function collectReferencedAssetPaths(canvasData) {
   return refs;
 }
 
+/** @param {{ projectRoot: string, canvasFile: string, boardId: string }} params */
 async function cleanupOrphanedSnapshots({ projectRoot, canvasFile, boardId: targetBoardId }) {
   try {
     const canvasDir = path.join(projectRoot, 'canvas');
-    const canvasStat = await lstat(canvasDir).catch(() => null);
+    const canvasStat = await ignoreExpectedError(() => lstat(canvasDir), ['ENOENT', 'ENOTDIR'], null);
     if (!canvasStat || !canvasStat.isDirectory() || canvasStat.isSymbolicLink()) return;
     const canvasReal = await realpath(canvasDir);
     const assetsDir = path.join(canvasReal, 'assets');
-    const assetsStat = await lstat(assetsDir).catch(() => null);
+    const assetsStat = await ignoreExpectedError(() => lstat(assetsDir), ['ENOENT', 'ENOTDIR'], null);
     if (!assetsStat || !assetsStat.isDirectory() || assetsStat.isSymbolicLink()) return;
     const assetsReal = await realpath(assetsDir);
     if (!within(canvasReal, assetsReal)) return;
@@ -186,21 +203,23 @@ async function cleanupOrphanedSnapshots({ projectRoot, canvasFile, boardId: targ
     const referenced = collectReferencedAssetPaths(data);
     const safeBase = normalizeSnapshotBasename(targetBoardId, 55);
     const hashFileRe = new RegExp(`^${escapeRegExp(safeBase)}-[0-9a-f]{8}\\.(?:png|jpe?g|webp)$`);
-    const entries = await readdir(assetsReal, { withFileTypes: true }).catch(() => []);
+    const entries = await ignoreExpectedError(() => readdir(assetsReal, { withFileTypes: true }), ['ENOENT', 'ENOTDIR'], /** @type {import('node:fs').Dirent[]} */ ([]));
     for (const entry of entries) {
       if (!entry.isFile() || entry.isSymbolicLink() || !hashFileRe.test(entry.name)) continue;
       const relAsset = `assets/${entry.name}`;
       if (referenced.has(relAsset)) continue;
       const targetPath = path.join(assetsReal, entry.name);
       if (!within(assetsReal, targetPath)) continue;
-      await unlink(targetPath).catch(() => {});
+      await disposeQuietly(() => unlink(targetPath), (err) => logMcpStderr('清理过期截图资源失败', err));
     }
   } catch { /* 清理失败不阻断采集主流程 */ }
 }
 
+/** @param {string} mode
+ * @param {{ projectRoot: string, boardId: string, deviceId?: string, route?: string, bundleId?: string, appId?: string, scheme?: string, launchArgs?: any, uiTree?: any, contentHash?: boolean }} params */
 async function captureNativeSurfaceByMode(mode, { projectRoot, boardId: targetBoardId, deviceId, route, bundleId, appId, scheme, launchArgs, uiTree, contentHash = true }) {
   if (mode === 'ios-simulator') {
-    return captureIosSimulatorSurface({
+    return /** @type {any} */ (captureIosSimulatorSurface)({
       projectDir: projectRoot,
       boardId: targetBoardId,
       deviceId,
@@ -213,7 +232,7 @@ async function captureNativeSurfaceByMode(mode, { projectRoot, boardId: targetBo
     });
   }
   if (mode === 'android-adb') {
-    return captureAndroidAdbSurface({
+    return /** @type {any} */ (captureAndroidAdbSurface)({
       projectDir: projectRoot,
       boardId: targetBoardId,
       deviceId,
@@ -226,7 +245,7 @@ async function captureNativeSurfaceByMode(mode, { projectRoot, boardId: targetBo
     });
   }
   if (mode === 'harmony-hdc') {
-    return captureHarmonyHdcSurface({
+    return /** @type {any} */ (captureHarmonyHdcSurface)({
       projectDir: projectRoot,
       boardId: targetBoardId,
       deviceId,
@@ -243,6 +262,8 @@ async function captureNativeSurfaceByMode(mode, { projectRoot, boardId: targetBo
 
 const MINIAPP_SERVICE_RE = /(?:miniapp|wxa|weapp|mp|taro|uni|小程序)/i;
 
+/** @param {Record<string, any>} args
+ * @param {any} profile */
 function resolveMiniappLiveBinding(args, profile) {
   const services = Array.isArray(profile?.services) ? profile.services : [];
   if (args.service && args.path) {
@@ -251,7 +272,7 @@ function resolveMiniappLiveBinding(args, profile) {
   if (typeof args.url === 'string' && args.url.trim()) {
     try {
       const parsed = new URL(args.url.trim());
-      const matched = services.find(svc => {
+      const matched = services.find((/** @type {any} */ svc) => {
         try { return svc?.origin && new URL(svc.origin).origin === parsed.origin; } catch { return false; }
       });
       if (matched?.id) {
@@ -264,7 +285,7 @@ function resolveMiniappLiveBinding(args, profile) {
     } catch { /* 保持直连 url */ }
     return { service: undefined, path: undefined, url: args.url.trim() };
   }
-  const autoSvc = services.find(svc => svc?.id && (MINIAPP_SERVICE_RE.test(svc.id) || MINIAPP_SERVICE_RE.test(String(svc.label ?? ''))));
+  const autoSvc = services.find((/** @type {any} */ svc) => svc?.id && (MINIAPP_SERVICE_RE.test(svc.id) || MINIAPP_SERVICE_RE.test(String(svc.label ?? ''))));
   if (autoSvc?.id) {
     const cleanEntry = String(args.entryPath || 'pages/index/index').trim().replace(/^\/+/, '').replace(/\.(?:wxml|json|js|ts)$/i, '');
     return {
@@ -280,6 +301,7 @@ function resolveMiniappLiveBinding(args, profile) {
  * 在修改单回执成功后，非阻塞地尝试重抓受影响的 `native-app` 画板（最多 4 块）。
  * 模拟器/真机不在线或抓取失败时静默跳过，绝不阻塞主流程。
  */
+/** @param {{ projectRoot: string, appliedIds?: string[], ctx: import('../mcp-types.mjs').McpToolContext }} params */
 export async function autoRefreshNativeBoardsForReport({ projectRoot, appliedIds = [], ctx }) {
   if (!projectRoot || !Array.isArray(appliedIds) || !appliedIds.length) return [];
   const appliedSet = new Set(appliedIds);
@@ -297,8 +319,8 @@ export async function autoRefreshNativeBoardsForReport({ projectRoot, appliedIds
 
   const scenesById = new Map(
     (Array.isArray(canvasDoc?.scenes) ? canvasDoc.scenes : [])
-      .filter(s => s?.id)
-      .map(s => [s.id, s]),
+      .filter((/** @type {any} */ s) => s?.id)
+      .map((/** @type {any} */ s) => [s.id, s]),
   );
   const candidateBoards = [];
   const seen = new Set();
@@ -316,7 +338,7 @@ export async function autoRefreshNativeBoardsForReport({ projectRoot, appliedIds
   const results = [];
   for (const board of candidateBoards) {
     const platform = board.source?.platform;
-    const mode = NATIVE_PLATFORM_MODE[platform];
+    const mode = /** @type {Record<string, string>} */ (NATIVE_PLATFORM_MODE)[platform];
     if (!mode) {
       results.push({ boardId: board.id, refreshed: false, reason: 'unsupported_platform' });
       continue;
@@ -363,20 +385,23 @@ export async function autoRefreshNativeBoardsForReport({ projectRoot, appliedIds
         boardId: board.id,
         platform,
         refreshed: false,
-        reason: error?.message || 'device_unavailable',
+        reason: (error instanceof Error ? error.message : String(error ?? '')) || 'device_unavailable',
       });
     }
   }
   return results;
 }
 
+/** @param {string} toolName
+ * @param {Record<string, any>} args
+ * @param {import('../mcp-types.mjs').McpToolContext} ctx */
 export async function handleSurfaceCaptureTool(toolName, args, ctx) {
   if (toolName !== 'miyoo_capture_surface') throw new Error('未知工具：' + toolName);
   const file = await projectFiles(ctx.project);
   const canvasFile = await file('canvas');
   const { profileDir, profile } = await readOptionalProfile(file.projectRoot, ctx.profile, ctx.miyooHomeDir);
   const hasExplicitCodeRoot = Boolean(profileDir && typeof profile?.codeRoot === 'string' && profile.codeRoot.trim());
-  const effectiveCodeRoot = hasExplicitCodeRoot ? path.resolve(profileDir, profile.codeRoot) : file.projectRoot;
+  const effectiveCodeRoot = hasExplicitCodeRoot && profileDir && profile ? path.resolve(profileDir, profile.codeRoot) : file.projectRoot;
 
   if (args.mode === 'probe') {
     const result = await probeSurfaceEnvironment({
@@ -387,6 +412,7 @@ export async function handleSurfaceCaptureTool(toolName, args, ctx) {
     return { ok: true, mode: 'probe', ...result };
   }
 
+  /** @type {any} */
   let captured;
   const prefix = args.mode === 'ios-simulator' ? 'ios' : args.mode === 'android-adb' ? 'android' : args.mode === 'harmony-hdc' ? 'harmony' : 'mp';
   const targetBoardId = args.boardId || slugifyBoardId(prefix, args.entryPath || args.route || 'page');
@@ -416,7 +442,7 @@ export async function handleSurfaceCaptureTool(toolName, args, ctx) {
       args.autoStartRuntime === true
       || (args.autoStartRuntime !== false && (Boolean(ctx.miniappRuntime) || isMiniappRuntimeInstalled({ miyooHomeDir: ctx.miyooHomeDir })))
     );
-    captured = await prepareMiniappSurface({
+    captured = await /** @type {any} */ (prepareMiniappSurface)({
       projectDir: file.projectRoot,
       codeRoot: effectiveCodeRoot,
       miniappDir: args.miniappDir,

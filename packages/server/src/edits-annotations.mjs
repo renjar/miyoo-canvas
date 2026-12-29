@@ -1,8 +1,6 @@
+// @ts-check
 import { forcePublicAnnotationTrust, normalizeElementAnchor } from '@miyoo/schema/element-anchor';
-import { attachCropRefToAnnotations } from './changes-prompt.mjs';
 import { MediaError } from './review-media.mjs';
-
-export { attachCropRefToAnnotations };
 
 const MiB = 1024 ** 2;
 export const DEFAULT_MAX_ANNOTATION_ITEMS = 500;
@@ -12,12 +10,12 @@ const ANNOTATION_FIELDS = [
   'id', 'scene', 'point', 'text', 'author', 'createdAt', 'status',
   'route', 'device', 'scrollY', 'sceneTitle', 'anchor', 'anchorId',
 ];
-const isObject = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 
 export const DELETED_ANNOTATIONS_KEY = 'x-deleted-annotations';
 export const DELETED_REPLIES_KEY = 'x-deleted-replies';
 export const MAX_TRANSCRIPT_LENGTH = 10_000;
 
+/** @param {any} entry @param {string} at @param {any} reject */
 function cleanTranscript(entry, at, reject) {
   if (!Object.hasOwn(entry, 'x-transcript')) return entry;
   const raw = entry['x-transcript'];
@@ -41,35 +39,39 @@ function cleanTranscript(entry, at, reject) {
   return { ...entry, 'x-transcript': trimmed };
 }
 
+/** @param {any} data @param {string} id @param {string} [deletedAt] */
 function recordAnnotationTombstone(data, id, deletedAt = new Date().toISOString()) {
   const existing = Array.isArray(data[DELETED_ANNOTATIONS_KEY])
-    ? data[DELETED_ANNOTATIONS_KEY].filter(entry => entry && typeof entry.id === 'string' && entry.id !== id)
+    ? data[DELETED_ANNOTATIONS_KEY].filter((/** @type {any} */ entry) => entry && typeof entry.id === 'string' && entry.id !== id)
     : [];
   existing.push({ id, deletedAt });
   data[DELETED_ANNOTATIONS_KEY] = existing;
 }
 
+/** @param {any} data @param {string} id */
 function clearAnnotationTombstone(data, id) {
   if (!Array.isArray(data[DELETED_ANNOTATIONS_KEY])) return;
-  const next = data[DELETED_ANNOTATIONS_KEY].filter(entry => entry && entry.id !== id);
+  const next = data[DELETED_ANNOTATIONS_KEY].filter((/** @type {any} */ entry) => entry && entry.id !== id);
   if (next.length) data[DELETED_ANNOTATIONS_KEY] = next;
   else delete data[DELETED_ANNOTATIONS_KEY];
 }
 
+/** @param {any} data @param {string} annotationId @param {string} replyId @param {string} [deletedAt] */
 function recordReplyTombstone(data, annotationId, replyId, deletedAt = new Date().toISOString()) {
   const existing = Array.isArray(data[DELETED_REPLIES_KEY])
     ? data[DELETED_REPLIES_KEY].filter(
-        entry => entry && !(entry.annotationId === annotationId && entry.replyId === replyId),
+        (/** @type {any} */ entry) => entry && !(entry.annotationId === annotationId && entry.replyId === replyId),
       )
     : [];
   existing.push({ annotationId, replyId, deletedAt });
   data[DELETED_REPLIES_KEY] = existing;
 }
 
+/** @param {any} data @param {string} annotationId @param {string} replyId */
 function clearReplyTombstone(data, annotationId, replyId) {
   if (!Array.isArray(data[DELETED_REPLIES_KEY])) return;
   const next = data[DELETED_REPLIES_KEY].filter(
-    entry => entry && !(entry.annotationId === annotationId && entry.replyId === replyId),
+    (/** @type {any} */ entry) => entry && !(entry.annotationId === annotationId && entry.replyId === replyId),
   );
   if (next.length) data[DELETED_REPLIES_KEY] = next;
   else delete data[DELETED_REPLIES_KEY];
@@ -78,6 +80,7 @@ function clearReplyTombstone(data, annotationId, replyId) {
 /**
  * 校验公网评审模式下标注写请求的 X-Miyoo-Page-Token 与同源 Fetch Metadata。
  */
+/** @param {any} request @param {{ verifyPageToken?: any, requirePageToken?: boolean, reject: any }} opts */
 export function assertAnnotationWriteAuth(request, { verifyPageToken, requirePageToken, reject }) {
   if (!requirePageToken) return;
   const fetchSite = request.headers['sec-fetch-site'];
@@ -93,6 +96,7 @@ export function assertAnnotationWriteAuth(request, { verifyPageToken, requirePag
 /**
  * 执行标注文档变更（支持公网评审匿名作者签名凭证收窄与单项目条数/体积配额护栏）。
  */
+/** @param {any} data @param {any} body @param {any} media @param {any} helpers */
 export async function applyAnnotationEdit(
   data,
   body,
@@ -113,6 +117,7 @@ export async function applyAnnotationEdit(
   }
   data.items ??= [];
 
+  /** @param {any} entry @param {string} at */
   async function cleanAttachments(entry, at) {
     if (!Object.hasOwn(entry, 'x-attachments')) return entry;
     try {
@@ -145,7 +150,7 @@ export async function applyAnnotationEdit(
         reject(403, 'PUBLIC_FORBIDDEN', at + '/x-replies', '公网评审访客不能在创建标注时附带回复');
       }
     }
-    if (data.items.some(item => item?.id === body.item.id)) {
+    if (data.items.some((/** @type {any} */ item) => item?.id === body.item.id)) {
       reject(422, 'ID_DUPLICATE', '/annotations.json/items', '标注 ID 已存在');
     }
     if (Number.isInteger(maxAnnotationItems) && maxAnnotationItems > 0 && data.items.length >= maxAnnotationItems) {
@@ -222,7 +227,7 @@ export async function applyAnnotationEdit(
   }
 
   requireId(body.id, '/annotations.json/items');
-  const index = data.items.findIndex(item => item?.id === body.id);
+  const index = data.items.findIndex((/** @type {any} */ item) => item?.id === body.id);
   if (index < 0) reject(422, 'PATCH_TARGET_MISSING', '/annotations.json/items', '标注已不存在');
   const at = '/annotations.json/items/' + index;
   const item = data.items[index];
@@ -270,7 +275,7 @@ export async function applyAnnotationEdit(
         reject(422, 'PATCH_INVALID', at + '/' + key, '现有回复格式无效');
       }
       item[key] ??= [];
-      if (item[key].some(entry => entry?.id === id)) {
+      if (item[key].some((/** @type {any} */ entry) => entry?.id === id)) {
         reject(422, 'ID_DUPLICATE', at + '/' + key, '回复 ID 已存在');
       }
       if (publicActor) {
@@ -289,7 +294,7 @@ export async function applyAnnotationEdit(
     case 'deleteReply': {
       requireId(body.replyId, repliesAt);
       const replies = item[key];
-      const target = Array.isArray(replies) ? replies.findIndex(reply => reply?.id === body.replyId) : -1;
+      const target = Array.isArray(replies) ? replies.findIndex((/** @type {any} */ reply) => reply?.id === body.replyId) : -1;
       if (target < 0) reject(422, 'PATCH_TARGET_MISSING', repliesAt, '回复已不存在');
       const targetReply = replies[target];
       if (publicActor && targetReply['x-reviewer-id'] !== publicActor.viewerAuthorId) {
@@ -315,6 +320,7 @@ export async function applyAnnotationEdit(
   }
 }
 
+/** @param {any} nextData @param {number} maxAnnotationBytes @param {any} reject */
 export function assertAnnotationBytesQuota(nextData, maxAnnotationBytes, reject) {
   if (!Number.isInteger(maxAnnotationBytes) || maxAnnotationBytes <= 0) return;
   const serializedBytes = Buffer.byteLength(JSON.stringify(nextData, null, 2), 'utf8');

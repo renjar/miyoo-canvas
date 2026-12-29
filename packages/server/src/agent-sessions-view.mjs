@@ -1,12 +1,10 @@
-import { createHash } from 'node:crypto';
-import { lstat, readFile } from 'node:fs/promises';
-import path from 'node:path';
-import { expectedOrcaAgentId, extractOrcaSessionTitle } from './host-wakeup.mjs';
+// @ts-check
+import { extractOrcaSessionTitle } from './host-wakeup-bindings.mjs';
 import { normalizeOrcaSessionId } from './orca-workspace.mjs';
-import { isPlainObject as isObject } from './runtime-utils.mjs';
+import { expectedOrcaAgentId, isPlainObject as isObject } from './runtime-utils.mjs';
 
-export function createOrcaTitleResolvers(hostAdapter) {
-  const resolveSessionTitle = async ({ sessionId }) => {
+export function createOrcaTitleResolvers(/** @type {any} */ hostAdapter) {
+  const resolveSessionTitle = async (/** @type {{ sessionId?: string }} */ { sessionId }) => {
     if (!sessionId || typeof hostAdapter?.inspectSession !== 'function') return null;
     if (hostAdapter.name && hostAdapter.name !== 'orca') return null;
     const inspected = await hostAdapter.inspectSession({ sessionId });
@@ -19,34 +17,25 @@ export function createOrcaTitleResolvers(hostAdapter) {
   return { resolveSessionTitle, resolveSessionTitles };
 }
 
-export async function readAgentSessionsEtag(profileDir, filename = 'agent-sessions.json') {
-  if (!profileDir) return null;
-  const file = path.join(profileDir, filename);
-  try {
-    if ((await lstat(file)).isFile()) {
-      return createHash('sha256').update(await readFile(file)).digest('hex');
-    }
-  } catch { /* 文件尚未创建或短暂不可读 */ }
-  return null;
-}
-
 const AGENT_PALETTE = ['#C83722', '#D96B5C', '#B2A51C', '#4B8B32', '#147E72', '#435AA8'];
 const SETTLED_ORCA_STATES = new Set(['done', 'idle', 'completed', 'error', 'stopped']);
 
-export function pickAgentSessionColor(agentId) {
+export function pickAgentSessionColor(/** @type {unknown} */ agentId) {
   let hash = 2166136261;
   for (const ch of String(agentId ?? '')) {
-    hash = Math.imul(hash ^ ch.codePointAt(0), 16777619);
+    hash = Math.imul(hash ^ (ch.codePointAt(0) ?? 0), 16777619);
   }
   return AGENT_PALETTE[(hash >>> 0) % AGENT_PALETTE.length];
 }
 
+/** @param {{ emptyAgentSessionsDoc: any, getSessionGroupIds: any, isLongConversationSession: any, normalizeGroupSlot: any }} deps */
 export function createSessionViewHelpers({
   emptyAgentSessionsDoc,
   getSessionGroupIds,
   isLongConversationSession,
   normalizeGroupSlot,
 }) {
+  /** @param {Record<string, any>} [opts] */
   function mergeAgentsWithSessions({
     liveCandidates = [],
     sessionDoc = null,
@@ -57,6 +46,7 @@ export function createSessionViewHelpers({
   } = {}) {
     const doc = isObject(sessionDoc) ? sessionDoc : emptyAgentSessionsDoc(null);
     const bySessionId = new Map();
+    /** @type {any[]} */
     const extraNoSession = [];
 
     for (const live of liveCandidates ?? []) {
@@ -179,13 +169,14 @@ export function createSessionViewHelpers({
     return [...bySessionId.values(), ...extraNoSession];
   }
 
-  function summarizeGroupSessions(sessionDoc) {
+  function summarizeGroupSessions(/** @type {any} */ sessionDoc) {
+    /** @type {Record<string, any>} */
     const out = {};
     if (!isObject(sessionDoc?.groups)) return out;
     for (const [key, rawSlot] of Object.entries(sessionDoc.groups)) {
       const slot = normalizeGroupSlot(rawSlot, sessionDoc.sessions ?? {});
       if (!slot) continue;
-      const toAgentId = sid => sessionDoc.sessions?.[sid]?.agentId || expectedOrcaAgentId(sid);
+      const toAgentId = (/** @type {string} */ sid) => sessionDoc.sessions?.[sid]?.agentId || expectedOrcaAgentId(sid);
       const activeAgentId = toAgentId(slot.activeSessionId);
       const agentIds = slot.sessionIds.map(toAgentId).filter(Boolean);
       if (activeAgentId && agentIds.length) {

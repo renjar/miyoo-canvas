@@ -2,14 +2,7 @@ import React, { useState } from 'react';
 import { IconButton, StatusDot, Tooltip } from '../ui/controls';
 import { Glyph } from '../ui/icons';
 import { AnimatePresence, MOTION_DURATION, MOTION_EASE, motion, useReducedMotion } from '../ui/motion';
-import { SCOPE_STATUS_LABELS } from './requirement-board-model.mjs';
-
-function toDotVariant(tone) {
-  if (tone === 'info') return 'accent';
-  if (tone === 'danger') return 'error';
-  if (tone === 'success' || tone === 'warning') return tone;
-  return 'neutral';
-}
+import { SCOPE_STATUS_LABELS, toDotVariant } from './requirement-board-model.mjs';
 
 function CollapseReveal({ open, testId, children }) {
   const reduced = Boolean(useReducedMotion());

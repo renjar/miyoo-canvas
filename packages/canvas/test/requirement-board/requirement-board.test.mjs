@@ -767,3 +767,23 @@ test('requirement-board ui: 编辑切换按钮接入 MorphGlyph 并保留 data-g
     /data-testid="req-board-edit-btn"[\s\S]*?class="ui-morph-glyph"[^>]*data-morph="edit-toggle"[\s\S]*?data-glyph="Pencil"/,
   );
 });
+
+test('resolveSubmitOutcome: #266 unconfirmed 与 failed_not_sent 一律判失败并保留可读错误', async () => {
+  const { resolveSubmitOutcome } = await loadBundledModule('src/agents/companion-inline-error.jsx');
+  const unconfirmedRes = resolveSubmitOutcome({
+    deliveryState: 'notified_unconfirmed',
+    message: '发送超时，暂无法确认总管是否收到',
+    reason: 'timeout',
+  });
+  assert.equal(unconfirmedRes.ok, false);
+  assert.equal(unconfirmedRes.message, '发送超时，暂无法确认总管是否收到');
+  assert.equal(unconfirmedRes.code, 'timeout');
+
+  assert.equal(resolveSubmitOutcome({ unconfirmed: true }).ok, false);
+  assert.equal(resolveSubmitOutcome({ status: 'unconfirmed' }).ok, false);
+  assert.equal(resolveSubmitOutcome({ status: 'delivery_failed' }).ok, false);
+  assert.equal(resolveSubmitOutcome({ deliveryState: 'failed_not_sent', message: '目标不存在' }).ok, false);
+  assert.equal(resolveSubmitOutcome({ deliveryState: 'failed_not_sent', message: '目标不存在' }).message, '目标不存在');
+  assert.equal(resolveSubmitOutcome({ batch: { status: 'unconfirmed', errorMessage: '回执缺失' } }).ok, false);
+  assert.equal(resolveSubmitOutcome({ batch: { status: 'unconfirmed', errorMessage: '回执缺失' } }).message, '回执缺失');
+});

@@ -1,4 +1,6 @@
+// @ts-check
 import { createHash } from 'node:crypto';
+import { disposeQuietly } from '@miyoo/schema/errors';
 import { resolveBoardRuntimeContext } from '@miyoo/schema/container';
 import { spawn } from 'node:child_process';
 import { access, mkdtemp, rm } from 'node:fs/promises';
@@ -23,7 +25,7 @@ const browserIdle = 30_000;
 const pageDeadline = 15_000;
 const cacheBytes = 32 * 1024 * 1024;
 
-function parsePositiveIntClamped(value, fallback, min, max) {
+function parsePositiveIntClamped(/** @type {unknown} */ value, /** @type {number} */ fallback, /** @type {number} */ min, /** @type {number} */ max) {
   if (value === undefined || value === null) return fallback;
   const parsed = typeof value === 'number'
     ? value
@@ -42,6 +44,7 @@ export function resolveSnapshotTtlMs(value = process.env.MIYOO_SNAPSHOT_TTL_MS) 
 
 // 在隔离的画布源内只挂一块已登记的 App 入口。沿用正常宿主的来源、窗口、
 // 逐文档绑定及 CSP，未确认上下文或跳转到别处时不产图。此函数在快照浏览器执行。
+/** @param {{ origin: string, slug?: string, id: string, url: string, bridgeOrigin: string, width: number, height: number, theme: string, themeVia?: string, params: string[], deviceSafeArea?: any, isPc?: boolean }} opts */
 export function mountAppEntry({ origin, slug, id, url, bridgeOrigin, width, height, theme, themeVia, params, deviceSafeArea, isPc }) {
   const entry = new URL(url);
   if (location.origin !== origin || (slug && location.pathname !== '/' + encodeURIComponent(slug) + '/') ||
@@ -52,8 +55,9 @@ export function mountAppEntry({ origin, slug, id, url, bridgeOrigin, width, heig
   const channel = 'miyoo-bridge/1';
   const frameId = crypto.randomUUID(), token = crypto.randomUUID();
   const handledNonces = new Set();
+  /** @type {Promise<boolean> | null | undefined} */
   let confirmation;
-  window.addEventListener('message', async event => {
+  window.addEventListener('message', async (/** @type {any} */ event) => {
     const msg = event.data;
     if (event.source !== frame.contentWindow || event.origin !== bridgeOrigin || msg?.channel !== channel) return;
     if (msg.type === 'board-request' || msg.type === 'nested-release') {
@@ -80,7 +84,7 @@ export function mountAppEntry({ origin, slug, id, url, bridgeOrigin, width, heig
         hasStackParent: false,
         themeParam: '',
       } : null;
-      frame.contentWindow.postMessage({
+      /** @type {Window} */ (frame.contentWindow).postMessage({
         channel, frameId, token, type: 'init',
         ...(initialSafeArea ? { initialSafeArea } : {}),
       }, bridgeOrigin);
@@ -99,7 +103,7 @@ export function mountAppEntry({ origin, slug, id, url, bridgeOrigin, width, heig
         actual.searchParams.toString() === entry.searchParams.toString() &&
         state.viewport?.w === width && state.viewport?.h === height;
       if (window.miyooSnapshotReady && themeVia === 'bridge') {
-        frame.contentWindow.postMessage({ channel, frameId, token, type: 'request',
+        /** @type {Window} */ (frame.contentWindow).postMessage({ channel, frameId, token, type: 'request',
           id: 'theme', cmd: 'setTheme', payload: { theme } }, bridgeOrigin);
       }
     }
@@ -111,7 +115,7 @@ export function mountAppEntry({ origin, slug, id, url, bridgeOrigin, width, heig
 
 async function launchRenderer() {
   const candidates = [process.env.MIYOO_CHROME, '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
-    '/usr/bin/google-chrome', '/usr/bin/chromium'].filter(Boolean);
+    '/usr/bin/google-chrome', '/usr/bin/chromium'].filter(/** @type {(v: string | undefined) => v is string} */ (v => Boolean(v)));
   let executable;
   for (const candidate of candidates) {
     if (await access(candidate).then(() => true, () => false)) {
@@ -125,18 +129,20 @@ async function launchRenderer() {
     '--disable-background-networking', '--remote-debugging-pipe',
     ...(process.platform === 'linux' ? ['--disable-dev-shm-usage'] : []),
     '--user-data-dir=' + profile, 'about:blank'];
-  const chrome = spawn(executable, chromeArgs,
-    { stdio: ['ignore', 'ignore', 'pipe', 'pipe', 'pipe'] });
+  const chrome = /** @type {any} */ (spawn(executable, chromeArgs,
+    { stdio: ['ignore', 'ignore', 'pipe', 'pipe', 'pipe'] }));
   const maxStderrChars = 2048;
   let stderrTail = '';
   if (chrome.stderr) {
     chrome.stderr.setEncoding('utf8');
-    chrome.stderr.on('data', chunk => {
+    chrome.stderr.on('data', (/** @type {any} */ chunk) => {
       stderrTail = (stderrTail + chunk).slice(-maxStderrChars);
     });
     chrome.stderr.on('error', () => {});
   }
+  /** @type {Map<number, any>} */
   const pending = new Map();
+  /** @type {Set<(msg: any) => void>} */
   const listeners = new Set();
   let serial = 0, buffer = '', closed = false;
   const stopped = new Promise(resolve => chrome.once('close', resolve)).then(async () => {
@@ -155,10 +161,10 @@ async function launchRenderer() {
   input.on('error', () => chrome.kill());
   output.on('error', () => chrome.kill());
   output.setEncoding('utf8');
-  output.on('data', data => {
+  output.on('data', (/** @type {string} */ data) => {
     buffer += data;
     const messages = buffer.split('\0');
-    buffer = messages.pop();
+    buffer = messages.pop() ?? '';
     for (const message of messages) {
       if (!message) continue;
       const reply = JSON.parse(message);
@@ -174,6 +180,7 @@ async function launchRenderer() {
       else request.resolve(reply.result);
     }
   });
+  /** @param {string} method @param {Record<string, any>} [params] @param {string} [sessionId] @returns {Promise<any>} */
   function call(method, params = {}, sessionId) {
     if (closed) return Promise.reject(new Error('快照浏览器已关闭'));
     const id = ++serial;
@@ -189,11 +196,14 @@ async function launchRenderer() {
   return {
     get closed() { return closed; },
     async close() { chrome.kill(); await stopped; },
+    /** @param {{ url: string, width: number, height: number, theme: string, themeVia?: string, app?: any }} input */
     async render({ url, width, height, theme, themeVia, app }) {
       const { browserContextId } = await call('Target.createBrowserContext');
+      /** @type {string | undefined} */
       let session;
+      /** @type {Map<string, number>} */
       const statuses = new Map();
-      const responseStatus = ({ sessionId, method, params }) => {
+      const responseStatus = (/** @type {any} */ { sessionId, method, params }) => {
         if (sessionId === session && method === 'Network.responseReceived' && params.type === 'Document') {
           statuses.set(params.loaderId, params.response.status);
         }
@@ -202,7 +212,7 @@ async function launchRenderer() {
       try {
         const { targetId } = await call('Target.createTarget', { url: 'about:blank', browserContextId });
         ({ sessionId: session } = await call('Target.attachToTarget', { targetId, flatten: true }));
-        const page = (method, params) => call(method, params, session);
+        const page = (/** @type {string} */ method, /** @type {Record<string, any>} */ params = {}) => call(method, params, session);
         // 页面仍按原设备尺寸排版，只缩小高分辨率快照的输出。
         const scale = Math.min(1, 1200 / Math.max(width, height));
         await page('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: scale, mobile: false });
@@ -216,7 +226,7 @@ async function launchRenderer() {
         let mounted = false;
         if (navigation.errorText || navigation.isDownload || !navigation.loaderId) throw new Error('页面无法打开');
         while (Date.now() - start < pageDeadline) {
-          const status = statuses.get(navigation.loaderId);
+          const status = statuses.get(navigation.loaderId) ?? 0;
           if (status >= 400) throw new Error('页面返回错误状态');
           if (status >= 200) {
             const { result } = await page('Runtime.evaluate', {
@@ -254,12 +264,13 @@ async function launchRenderer() {
         throw new Error('页面未完成加载');
       } finally {
         listeners.delete(responseStatus);
-        await call('Target.disposeBrowserContext', { browserContextId }).catch(() => {});
+        await disposeQuietly(() => call('Target.disposeBrowserContext', { browserContextId }));
       }
     },
   };
 }
 
+/** @param {{ render?: (input: any) => Promise<Buffer>, launch?: () => Promise<any>, lifetime?: number, concurrency?: number, queueLimit?: number, authThrottleMs?: number }} [options] */
 export function createBoardSnapshots({
   render,
   launch = launchRenderer,
@@ -274,14 +285,20 @@ export function createBoardSnapshots({
   // 显式传 lifetime: 0 供单测模拟立即过期；未传或非法值则读取并夹紧 MIYOO_SNAPSHOT_TTL_MS。
   const effectiveLifetime = lifetime === 0
     ? 0
-    : (Number.isSafeInteger(lifetime) && lifetime > 0
+    : (typeof lifetime === 'number' && Number.isSafeInteger(lifetime) && lifetime > 0
       ? Math.max(MIN_SNAPSHOT_TTL_MS, Math.min(MAX_SNAPSHOT_TTL_MS, lifetime))
       : resolveSnapshotTtlMs(process.env.MIYOO_SNAPSHOT_TTL_MS));
   const maxQueue = parsePositiveIntClamped(queueLimit, DEFAULT_QUEUE_LIMIT, 1, 256);
-  let renderer, idle, closed = false, running = 0, bytes = 0;
-  const cache = new Map(), requests = new Map(), authNotifyAt = new Map(), authPending = new Map(), queue = [];
+  /** @type {Promise<any> | undefined} */ let renderer;
+  /** @type {ReturnType<typeof setTimeout> | undefined} */ let idle;
+  let closed = false, running = 0, bytes = 0;
+  /** @type {Map<string, any>} */ const cache = new Map();
+  /** @type {Map<string, any>} */ const requests = new Map();
+  /** @type {Map<string, number>} */ const authNotifyAt = new Map();
+  /** @type {Map<string, any>} */ const authPending = new Map();
+  /** @type {Array<() => Promise<any>>} */ const queue = [];
 
-  async function browserRender(input) {
+  async function browserRender(/** @type {any} */ input) {
     renderer ??= launch();
     const browser = await renderer.catch(error => {
       renderer = undefined;
@@ -295,7 +312,7 @@ export function createBoardSnapshots({
     return browser.render(input);
   }
 
-  function cacheImage(key, image, meta) {
+  function cacheImage(/** @type {string} */ key, /** @type {Buffer} */ image, /** @type {any} */ meta) {
     if (closed || image.length > cacheBytes) return;
     bytes -= cache.get(key)?.image.length ?? 0;
     cache.delete(key);
@@ -303,6 +320,7 @@ export function createBoardSnapshots({
     bytes += image.length;
     while (bytes > cacheBytes || cache.size > 96) {
       const oldest = cache.keys().next().value;
+      if (oldest === undefined) break;
       bytes -= cache.get(oldest).image.length;
       cache.delete(oldest);
     }
@@ -311,7 +329,8 @@ export function createBoardSnapshots({
   function run() {
     while (!closed && running < maxConcurrency && queue.length) {
       running++;
-      void queue.shift()().finally(() => {
+      const task = queue.shift();
+      if (task) void task().finally(() => {
         running--;
         run();
         if (!running && !closed) idle = setTimeout(stopRenderer, browserIdle);
@@ -322,10 +341,10 @@ export function createBoardSnapshots({
   function stopRenderer() {
     const browser = renderer;
     renderer = undefined;
-    return browser?.then(value => value.close()).catch(() => {});
+    return disposeQuietly(browser?.then(value => value.close()));
   }
 
-  function get(key, input, refresh, meta) {
+  function get(/** @type {string} */ key, /** @type {any} */ input, /** @type {boolean} */ refresh, /** @type {any} */ meta) {
     if (closed) return Promise.reject(new Error('快照服务已关闭'));
     const saved = cache.get(key);
     if (saved) {
@@ -338,6 +357,7 @@ export function createBoardSnapshots({
     if (existing) return stale ? Promise.resolve(stale.image) : existing.promise;
     if (queue.length >= maxQueue) return stale ? Promise.resolve(stale.image) : Promise.reject(new Error('快照队列已满'));
     clearTimeout(idle);
+    /** @type {{ promise: Promise<Buffer> | null, meta: any }} */
     const reqEntry = { promise: null, meta };
     const promise = new Promise((resolve, reject) => queue.push(async () => {
       try {
@@ -358,7 +378,7 @@ export function createBoardSnapshots({
     return stale ? Promise.resolve(stale.image) : promise;
   }
 
-  function deleteKey(key) {
+  function deleteKey(/** @type {string} */ key) {
     requests.delete(key);
     const saved = cache.get(key);
     if (!saved) return false;
@@ -366,7 +386,7 @@ export function createBoardSnapshots({
     return cache.delete(key);
   }
 
-  function invalidateWhere(predicate) {
+  function invalidateWhere(/** @type {(meta: any, key: string) => boolean} */ predicate) {
     let removed = false;
     for (const [key, entry] of [...requests]) {
       if (predicate(entry.meta, key)) {
@@ -386,24 +406,24 @@ export function createBoardSnapshots({
 
   return {
     get,
-    peek(key) {
+    peek(/** @type {string} */ key) {
       const saved = cache.get(key);
       if (!saved || Date.now() - saved.time >= effectiveLifetime) return undefined;
       return saved.image;
     },
     delete: deleteKey,
-    invalidateBoard: boardId => Boolean(boardId) && invalidateWhere(meta => meta?.boardId === boardId),
-    invalidateService: (serviceId, { includeShared = false } = {}) => Boolean(serviceId) && invalidateWhere(
+    invalidateBoard: (/** @type {string} */ boardId) => Boolean(boardId) && invalidateWhere(meta => meta?.boardId === boardId),
+    invalidateService: (/** @type {string} */ serviceId, { includeShared = false } = {}) => Boolean(serviceId) && invalidateWhere(
       meta => meta?.serviceId === serviceId || (includeShared && meta?.shareCookies === true),
     ),
-    notifyAuthChanged(serviceId, includeShared = false, options = null) {
+    notifyAuthChanged(/** @type {string} */ serviceId, includeShared = false, /** @type {any} */ options = null) {
       if (closed) return false;
       const isolatedBoardId = typeof options?.boardId === 'string' && options.boardId ? options.boardId : null;
       if (isolatedBoardId) {
         return invalidateWhere(meta => meta?.boardId === isolatedBoardId);
       }
       if (!serviceId) return false;
-      const runInvalidate = shared => invalidateWhere(
+      const runInvalidate = (/** @type {boolean} */ shared) => invalidateWhere(
         meta => meta?.serviceId === serviceId || (shared && meta?.shareCookies === true),
       );
       const now = Date.now();
@@ -422,6 +442,7 @@ export function createBoardSnapshots({
         pending.includeShared = Boolean(pending.includeShared || includeShared);
         return false;
       }
+      /** @type {{ includeShared: boolean, timer: ReturnType<typeof setTimeout> | null }} */
       const entry = { includeShared: Boolean(includeShared), timer: null };
       entry.timer = setTimeout(() => {
         authPending.delete(serviceId);
@@ -438,7 +459,7 @@ export function createBoardSnapshots({
       clearTimeout(idle);
       for (const entry of authPending.values()) clearTimeout(entry.timer);
       authPending.clear();
-      while (queue.length) await queue.shift()();
+      while (queue.length) await queue.shift()?.();
       await stopRenderer();
       await Promise.allSettled([...requests.values()].map(entry => entry.promise));
       cache.clear();
@@ -446,13 +467,14 @@ export function createBoardSnapshots({
   };
 }
 
-function isLoginGatedWithoutScenario(board, service) {
+function isLoginGatedWithoutScenario(/** @type {any} */ board, /** @type {any} */ service) {
   return isLoginEligibleService(service)
     && !effectiveBoardIdentityId(board)
     && !effectiveBoardMockId(board)
     && board?.data?.mode !== 'mock';
 }
 
+/** @param {any} request @param {URL} url @param {string} origin @param {() => Promise<any>} load @param {any} snapshots @param {{ slug?: string }} [options] */
 export async function boardSnapshot(request, url, origin, load, snapshots, { slug } = {}) {
   if (request.method !== 'POST') return { status: 405, headers: { Allow: 'POST' } };
   if (request.headers.origin !== origin || (request.headers['sec-fetch-site'] && request.headers['sec-fetch-site'] !== 'same-origin')) {
@@ -461,11 +483,11 @@ export async function boardSnapshot(request, url, origin, load, snapshots, { slu
   const id = url.searchParams.get('id');
   if (!id) return { status: 400 };
   const { canvas, view, layout, devices, routing, etags } = await load();
-  const board = (view ?? canvas)?.scenes?.find(item => item.id === id);
+  const board = (view ?? canvas)?.scenes?.find((/** @type {any} */ item) => item.id === id);
   if (!board || !isLiveWebLikeSource(board.source)) return { status: 404 };
   const defaults = (view ?? canvas).defaults;
   const theme = (board.theme ?? defaults?.theme) === 'dark' ? 'dark' : 'light';
-  const services = new Map(routing.summary.services.map(service => [service.id, service]));
+  const services = new Map(routing.summary.services.map((/** @type {any} */ service) => [service.id, service]));
   const previews = routing.summary.previews ?? routing.previews ?? [];
   const source = liveSource({ ...board, theme }, services, previews, {
     identities: routing.summary.identities ?? [],
@@ -493,14 +515,15 @@ export async function boardSnapshot(request, url, origin, load, snapshots, { slu
   const deviceSafeArea = runtimeCtx.safeArea;
   const hideNotchParam = url.searchParams.get('hideDeviceNotch');
   const hideDeviceNotch = hideNotchParam === null ? true : (hideNotchParam === '1' || hideNotchParam === 'true');
+  /** @type {Record<string, any>} */
   const input = {
     url: source.url, width, height, theme, themeVia: source.themeVia,
     deviceSafeArea, hideDeviceNotch,
   };
   const preview = board['x-preview']
-    ? previews.find(item => item.previewId === board['x-preview'] && item.serviceId === board.source.service)
+    ? previews.find((/** @type {any} */ item) => item.previewId === board['x-preview'] && item.serviceId === board.source.service)
     : null;
-  const service = [...routing.services.values()].find(item => item.id === board.source.service);
+  const service = [...routing.services.values()].find((/** @type {any} */ item) => item.id === board.source.service);
   // 服务端无头浏览器没有访客的登录态：需要登录且画板未绑定场景身份 / 模拟方案时，只会拍到登录页或错误内容，直接不渲染。
   if (url.searchParams.get('invalidate') !== '1' && isLoginGatedWithoutScenario(board, service)) return { status: 204 };
   const upstream = preview?.origin ?? service?.origin;

@@ -1,14 +1,14 @@
+// @ts-check
 import { execFile } from 'node:child_process';
 import { lstat, realpath } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { isPlainObject as isObject, resolveSafeCwd } from './runtime-utils.mjs';
 import { promisify } from 'node:util';
+import { ignoreExpectedError } from '@miyoo/schema/errors';
 import { within } from './project-location.mjs';
 import { sanitizeDisplayName } from './presence.mjs';
-
 const execFileAsync = promisify(execFile);
-
 export const ORCA_MAX_CONCURRENT_PROCESSES = 4;
 export const ORCA_MAX_CONCURRENT_WAITS = 3;
 export const ORCA_LIMITER_MAX_QUEUE_SIZE = 64;
@@ -17,11 +17,20 @@ export const ORCA_AGENT_LIST_CACHE_TTL_MS = 12_000;
 const ORCA_SESSION_PREFIX = 'orca_session_id:';
 const RAW_UUID_RE = /^[0-9a-f][0-9a-f-]{7,63}$/i;
 export const VALID_ORCA_REQUEST_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
+export const STRIPPED_ORCA_PARENT_ENV_KEYS = Object.freeze([
+  'ORCA_AGENT_SESSION_ID', 'ORCA_SESSION_ID', 'ORCA_TERMINAL_HANDLE', 'ORCA_DISPATCH_ID', 'ORCA_RUN_ID',
+  'ORCA_BOT_ID', 'ORCA_BOT_TOOLS_TOKEN', 'ORCA_AGENT_SESSION_SPAWN_TOKEN', 'ORCA_STRUCTURED_SESSION', 'ORCA_CHAT_SCRATCH_DIR',
+]);
 
-/**
- * 清理 Orca CLI 原始错误消息：剥离 `Command failed:` 命令行回显与本机绝对路径，
- * 防止敏感本机路径落盘到仓库文件（如 `canvas/changes.json`）或返回给前端。
- */
+/** 剥离继承自父会话/Bot 的 Orca 身份变量，保留定位本机 Orca 所需的环境配置。 @param {NodeJS.ProcessEnv | Record<string, any>} [baseEnv] */
+export function buildSanitizedOrcaEnv(baseEnv = process.env) {
+  /** @type {Record<string, any>} */
+  const next = { ...(baseEnv ?? {}) };
+  for (const key of STRIPPED_ORCA_PARENT_ENV_KEYS) delete next[key];
+  return next;
+}
+
+/** 清理 Orca CLI 原始错误消息（剥离命令行回显与本机绝对路径）。 @param {unknown} raw @param {number} [maxLen] */
 export function sanitizeOrcaCliErrorMessage(raw, maxLen = 160) {
   if (typeof raw !== 'string') return '';
   const cleanedLines = raw
@@ -43,6 +52,7 @@ export function sanitizeOrcaCliErrorMessage(raw, maxLen = 160) {
   return sanitizeDisplayName(redacted, maxLen) || '';
 }
 
+/** @param {unknown} rawId */
 export function normalizeOrcaSessionId(rawId) {
   if (typeof rawId !== 'string') return null;
   const trimmed = rawId.trim();
@@ -54,6 +64,7 @@ export function normalizeOrcaSessionId(rawId) {
   return RAW_UUID_RE.test(trimmed) ? `${ORCA_SESSION_PREFIX}${trimmed}` : null;
 }
 
+/** @param {unknown} sessionId */
 export function bareOrcaSessionId(sessionId) {
   if (typeof sessionId !== 'string') return null;
   const trimmed = sessionId.trim();
@@ -64,6 +75,7 @@ export function bareOrcaSessionId(sessionId) {
   return VALID_ORCA_REQUEST_ID_RE.test(bare) ? bare : null;
 }
 
+/** @param {unknown} text */
 export function tryParseOrcaJson(text) {
   if (typeof text !== 'string' || !text.trim()) return null;
   try {
@@ -79,9 +91,7 @@ export function tryParseOrcaJson(text) {
   }
 }
 
-/**
- * 创建 Orca 子进程并发上限控制信号量（默认上限 4，带队列上限与排队超时，防止子进程风暴与交互饿死）。
- */
+/** 创建 Orca 子进程并发上限控制信号量。 @param {number} [maxConcurrent] @param {{ maxQueueSize?: number, queueTimeoutMs?: number }} [opts] */
 export function createConcurrencyLimiter(
   maxConcurrent = ORCA_MAX_CONCURRENT_PROCESSES,
   {
@@ -94,11 +104,12 @@ export function createConcurrencyLimiter(
   const defaultQueueTimeoutMs = Number.isFinite(queueTimeoutMs) && queueTimeoutMs >= 0 ? queueTimeoutMs : ORCA_LIMITER_QUEUE_TIMEOUT_MS;
   let active = 0;
   let peak = 0;
+  /** @type {Array<{ cleanup: () => void, run: () => void }>} */
   const queue = [];
 
   function drain() {
     while (active < limit && queue.length > 0) {
-      const next = queue.shift();
+      const next = /** @type {{ cleanup: () => void, run: () => void }} */ (queue.shift());
       next.cleanup();
       active += 1;
       if (active > peak) peak = active;
@@ -111,6 +122,7 @@ export function createConcurrencyLimiter(
     stats() {
       return { active, queued: queue.length, peak, limit };
     },
+    /** @param {() => any} fn @param {{ signal?: AbortSignal | null, queueTimeoutMs?: number }} [opts] */
     run(fn, { signal = null, queueTimeoutMs: callQueueTimeoutMs = defaultQueueTimeoutMs } = {}) {
       if (signal?.aborted) {
         return Promise.reject(Object.assign(new Error('操作已取消'), { name: 'AbortError', code: 'ABORT_ERR' }));
@@ -120,7 +132,9 @@ export function createConcurrencyLimiter(
       }
       return new Promise((resolve, reject) => {
         let settled = false;
+        /** @type {NodeJS.Timeout | null} */
         let timeoutTimer = null;
+        /** @type {(() => void) | null} */
         let onAbort = null;
 
         const cleanup = () => {
@@ -194,10 +208,7 @@ export function createConcurrencyLimiter(
   };
 }
 
-/**
- * 从 Orca worktree 对象或 worktreeId 字符串中提取文件系统路径部分。
- * 支持：`id:<repoId>::<rawPath>`、`<repoId>::<rawPath>`、`path:<rawPath>` 以及 worktree 对象的 `.path` / `.git.path`。
- */
+/** 从 Orca worktree 对象或 worktreeId 字符串提取文件系统路径。 @param {any} worktreeOrId @returns {string | null} */
 export function extractWorktreePath(worktreeOrId) {
   if (!worktreeOrId) return null;
   if (isObject(worktreeOrId)) {
@@ -222,9 +233,7 @@ export function extractWorktreePath(worktreeOrId) {
   return path.isAbsolute(raw) ? raw : null;
 }
 
-/**
- * 将 Orca worktree 条目或 ID 规范化为可传给 `--worktree` 的精确选择器（`id:<repoId>::<rawPath>` 或 `folder:<id>`）。
- */
+/** 规范化为可传给 `--worktree` 的精确选择器。 @param {any} worktreeOrId @returns {string | null} */
 export function formatOrcaWorktreeSelector(worktreeOrId) {
   const rawId = isObject(worktreeOrId)
     ? (worktreeOrId.worktreeId ?? worktreeOrId.id ?? null)
@@ -241,6 +250,7 @@ export function formatOrcaWorktreeSelector(worktreeOrId) {
   return trimmed;
 }
 
+/** @param {unknown} targetPath @param {typeof realpath} [realpathImpl] */
 export async function safeRealpath(targetPath, realpathImpl = realpath) {
   if (typeof targetPath !== 'string' || !targetPath.trim()) return null;
   const resolved = path.resolve(targetPath.trim());
@@ -251,6 +261,7 @@ export async function safeRealpath(targetPath, realpathImpl = realpath) {
   }
 }
 
+/** @param {any} payload @returns {any[]} */
 export function extractWorktreeList(payload) {
   if (!isObject(payload)) return [];
   const root = isObject(payload.result) ? payload.result : payload;
@@ -261,6 +272,7 @@ export function extractWorktreeList(payload) {
   return list.filter(isObject);
 }
 
+/** @param {any} payload @returns {any[]} */
 export function extractAgentList(payload) {
   if (!isObject(payload)) return [];
   const root = isObject(payload.result) ? payload.result : payload;
@@ -269,10 +281,7 @@ export function extractAgentList(payload) {
   return [];
 }
 
-/**
- * 通过 `realpath` 归一化比对 Orca 工作区列表与画布 `projectDir`，返回精确的 Orca `worktreeId` 与 `--worktree` 选择器。
- * 同时供 #129 与后续 #101（`orca agent launch --worktree`）直接复用。
- */
+/** 通过 `realpath` 比对 Orca 工作区列表与 `projectDir`。 @param {Record<string, any>} [params] */
 export async function resolveOrcaWorktree({
   projectDir,
   execFileImpl = execFileAsync,
@@ -297,6 +306,7 @@ export async function resolveOrcaWorktree({
       const safeCwd = resolveSafeCwd(projectReal, homeDir);
       const { stdout } = await execFileImpl(orcaBin, args, {
         timeout: timeoutMs,
+        env: buildSanitizedOrcaEnv(process.env),
         ...(safeCwd ? { cwd: safeCwd } : {}),
       });
       const parsed = tryParseOrcaJson(stdout);
@@ -309,14 +319,15 @@ export async function resolveOrcaWorktree({
       }
       items = extractWorktreeList(parsed);
     } catch (error) {
+      const err = /** @type {any} */ (error);
       return {
         ok: false,
-        reason: error?.code === 'ENOENT' ? 'channel_unavailable' : 'worktree_list_failed',
-        message: error?.code === 'ENOENT' ? '未检测到 Orca CLI' : (error?.message || '读取 Orca 工作区列表失败'),
+        reason: err?.code === 'ENOENT' ? 'channel_unavailable' : 'worktree_list_failed',
+        message: err?.code === 'ENOENT' ? '未检测到 Orca CLI' : (err?.message || '读取 Orca 工作区列表失败'),
       };
     }
   }
-
+  /** @type {any} */
   let bestParent = null;
   for (const wt of items) {
     const rawPath = extractWorktreePath(wt);
@@ -367,6 +378,7 @@ export async function resolveOrcaWorktree({
 const NESTED_CANVAS_CACHE_TTL_MS = 10_000;
 const nestedCanvasManifestCache = new Map();
 
+/** @param {any} item */
 export function extractSessionCwd(item) {
   if (!isObject(item)) return null;
   for (const candidate of [item.cwd, item.workingDirectory, item.workingDir]) {
@@ -378,13 +390,14 @@ export function extractSessionCwd(item) {
   return null;
 }
 
+/** @param {string} dir @param {{ lstatImpl?: typeof lstat, nowFn?: () => number, useCache?: boolean }} [opts] */
 async function hasCanvasManifestCached(dir, { lstatImpl = lstat, nowFn = () => Date.now(), useCache = true } = {}) {
   const now = nowFn();
   if (useCache) {
     const cached = nestedCanvasManifestCache.get(dir);
     if (cached && (now - cached.at) < NESTED_CANVAS_CACHE_TTL_MS) return cached.exists;
   }
-  const exists = await lstatImpl(path.join(dir, 'canvas', 'canvas.json')).then(s => s.isFile()).catch(() => false);
+  const exists = await ignoreExpectedError(() => lstatImpl(path.join(dir, 'canvas', 'canvas.json')).then(s => s.isFile()), ['ENOENT', 'ENOTDIR', 'EACCES', 'ELOOP'], false);
   if (useCache) {
     if (nestedCanvasManifestCache.size > 512) nestedCanvasManifestCache.clear();
     nestedCanvasManifestCache.set(dir, { exists, at: now });
@@ -392,6 +405,7 @@ async function hasCanvasManifestCached(dir, { lstatImpl = lstat, nowFn = () => D
   return exists;
 }
 
+/** @param {string} projectReal @param {string} targetReal @param {{ lstatImpl?: typeof lstat, hasCanvasManifestImpl?: ((dir: string) => any) | null, nowFn?: () => number }} [opts] */
 async function hasNestedCanvasBetween(projectReal, targetReal, { lstatImpl = lstat, hasCanvasManifestImpl = null, nowFn = () => Date.now() } = {}) {
   let curr = targetReal;
   const useCache = lstatImpl === lstat && !hasCanvasManifestImpl;
@@ -407,9 +421,7 @@ async function hasNestedCanvasBetween(projectReal, targetReal, { lstatImpl = lst
   return false;
 }
 
-/**
- * 使用 `realpath` 归一化筛选属于当前项目（含子仓目录）的 Orca 会话列表。
- */
+/** 使用 `realpath` 筛选属于当前项目的 Orca 会话。 @param {Record<string, any>} [params] */
 export async function matchProjectOrcaSessions({
   projectDir,
   agents = [],
@@ -438,6 +450,7 @@ export async function matchProjectOrcaSessions({
   }
 
   const realCache = new Map();
+  /** @param {string | null | undefined} rawPath */
   async function resolveCachedReal(rawPath) {
     if (!rawPath) return null;
     if (realCache.has(rawPath)) return realCache.get(rawPath);
@@ -486,15 +499,14 @@ export async function matchProjectOrcaSessions({
   return matched;
 }
 
-/**
- * 10–15s 共享缓存的 `orca agent list --json` 封装，面板刷新与标题同步共用同一份缓存，避免子进程风暴。
- */
+/** 10–15s 共享缓存的 `orca agent list --json` 封装。 @param {{ ttlMs?: number, nowFn?: () => number }} [opts] */
 export function createOrcaListCache({
   ttlMs = ORCA_AGENT_LIST_CACHE_TTL_MS,
   nowFn = () => Date.now(),
 } = {}) {
   const entries = new Map();
   return {
+    /** @param {string} key @param {() => Promise<any>} fetcher @param {{ force?: boolean }} [opts] */
     async get(key, fetcher, { force = false } = {}) {
       const now = nowFn();
       const existing = entries.get(key);
@@ -535,9 +547,7 @@ export function createOrcaListCache({
   };
 }
 
-/**
- * 解析 `orca agent wait <requestId> --json` 的输出结果。
- */
+/** 解析 `orca agent wait <requestId> --json` 的输出结果。 @param {{ stdout?: string, stderr?: string, error?: any }} [params] */
 export function parseOrcaWaitOutput({ stdout = '', stderr = '', error = null } = {}) {
   const parsed = tryParseOrcaJson(stdout) ?? tryParseOrcaJson(error?.stdout) ?? tryParseOrcaJson(stderr) ?? tryParseOrcaJson(error?.stderr);
   const root = parsed && isObject(parsed.result) ? parsed.result : parsed;
@@ -603,16 +613,14 @@ export function parseOrcaWaitOutput({ stdout = '', stderr = '', error = null } =
   };
 }
 
-/**
- * 从 `orca agent read --json` 载荷中提取最后一段助手回复文本作为摘要（过滤工具调用与系统噪音）。
- */
+/** 从 `orca agent read --json` 提取最后一段助手回复摘要。 @param {any} payload @param {number} [maxLen] */
 export function extractLastAssistantReply(payload, maxLen = 400) {
   if (!isObject(payload)) return '';
   const root = isObject(payload.result) ? payload.result : payload;
   const entries = Array.isArray(root.entries)
     ? root.entries
     : (Array.isArray(root.messages) ? root.messages : []);
-
+  /** @param {any} entry */
   const extractText = entry => {
     if (!entry) return '';
     if (typeof entry === 'string') return entry;
@@ -652,9 +660,7 @@ export function extractLastAssistantReply(payload, maxLen = 400) {
   return fallback.length > maxLen ? `${fallback.slice(0, maxLen - 1)}…` : fallback;
 }
 
-/**
- * 构建带并发上限（交互通道 ≤ 4 + 长 wait 独立通道 ≤ 3）与共享列表缓存（10–15s）的 Orca CLI 操作集，供 host-wakeup 与 #101 复用。
- */
+/** 构建带并发上限与共享列表缓存的 Orca CLI 操作集。 @param {Record<string, any>} [opts] */
 export function createOrcaCliOps({
   execFileImpl = execFileAsync,
   orcaBin = 'orca',
@@ -675,21 +681,24 @@ export function createOrcaCliOps({
     queueTimeoutMs: waitQueueTimeoutMs,
   });
   const listCache = createOrcaListCache({ ttlMs: listCacheTtlMs, nowFn });
-
+  /** @param {Record<string, any>} [options] */
   const withSafeCwd = (options = {}) => {
-    const { cwd: _ignored, ...rest } = options;
+    const { cwd: _ignored, env, ...rest } = options;
     const cwd = resolveSafeCwd(options.cwd);
-    return cwd ? { ...rest, cwd } : rest;
+    const sanitizedEnv = buildSanitizedOrcaEnv(env ?? process.env);
+    return cwd ? { ...rest, cwd, env: sanitizedEnv } : { ...rest, env: sanitizedEnv };
   };
+  /** @param {string[]} args @param {Record<string, any>} [options] */
   const runExec = (args, options = {}) => limiter.run(
     () => execFileImpl(orcaBin, args, withSafeCwd(options)),
     { signal: options.signal ?? null },
   );
+  /** @param {string[]} args @param {Record<string, any>} [options] */
   const runWaitExec = (args, options = {}) => waitLimiter.run(
     () => execFileImpl(orcaBin, args, withSafeCwd(options)),
     { signal: options.signal ?? null },
   );
-
+  /** @param {{ environment?: string | null, force?: boolean }} [opts] */
   async function listSessions({ environment = null, force = false } = {}) {
     const cacheKey = `agents:${environment ?? 'default'}`;
     return listCache.get(cacheKey, async () => {
@@ -704,7 +713,7 @@ export function createOrcaCliOps({
       }
     }, { force });
   }
-
+  /** @param {{ environment?: string | null, force?: boolean }} [opts] */
   async function listWorktrees({ environment = null, force = false } = {}) {
     const cacheKey = `worktrees:${environment ?? 'default'}`;
     return listCache.get(cacheKey, async () => {
@@ -719,43 +728,31 @@ export function createOrcaCliOps({
       }
     }, { force });
   }
-
   return {
-    limiter,
-    waitLimiter,
-    listCache,
-    runExec,
-    runWaitExec,
-    listSessions,
-    listWorktrees,
+    limiter, waitLimiter, listCache, runExec, runWaitExec, listSessions, listWorktrees,
+    /** @param {Record<string, any>} [opts] */
     async resolveWorktree({ projectDir, environment = null, force = false } = {}) {
       const wtRes = await listWorktrees({ environment, force });
       return resolveOrcaWorktree({
-        projectDir,
-        environment,
-        timeoutMs,
-        realpathImpl,
+        projectDir, environment, timeoutMs, realpathImpl,
         worktrees: wtRes.ok ? wtRes.worktrees : undefined,
-        execFileImpl: (bin, args, opts) => limiter.run(() => execFileImpl(bin, args, withSafeCwd(opts))),
+        execFileImpl: /** @param {string} bin @param {string[]} args @param {any} opts */ (bin, args, opts) => limiter.run(() => execFileImpl(bin, args, withSafeCwd(opts))),
         orcaBin,
       });
     },
+    /** @param {Record<string, any>} [opts] */
     async listProjectSessions({ projectDir, environment = null, includeSubdirs = true, includeTerminals = false, force = false } = {}) {
       const [agentRes, wtRes] = await Promise.all([
-        listSessions({ environment, force }),
-        listWorktrees({ environment, force }),
+        listSessions({ environment, force }), listWorktrees({ environment, force }),
       ]);
       if (!agentRes.ok) return { ok: false, sessions: [] };
       const sessions = await matchProjectOrcaSessions({
-        projectDir,
-        agents: agentRes.agents,
-        worktrees: wtRes.ok ? wtRes.worktrees : [],
-        includeSubdirs,
-        includeTerminals,
-        realpathImpl,
+        projectDir, agents: agentRes.agents, worktrees: wtRes.ok ? wtRes.worktrees : [],
+        includeSubdirs, includeTerminals, realpathImpl,
       });
       return { ok: true, sessions };
     },
+    /** @param {Record<string, any>} [opts] */
     async waitForRequest({ requestId, timeoutSec = 600, environment = null, signal = null } = {}) {
       const cleanRequestId = typeof requestId === 'string' ? requestId.trim() : '';
       if (!VALID_ORCA_REQUEST_ID_RE.test(cleanRequestId)) {
@@ -765,16 +762,15 @@ export function createOrcaCliOps({
       const args = ['agent', 'wait', cleanRequestId, '--timeout', String(clampedSec), '--json'];
       if (environment) args.push('--environment', environment);
       try {
-        const { stdout, stderr } = await runWaitExec(args, {
-          timeout: (clampedSec + 15) * 1000,
-          ...(signal ? { signal } : {}),
-        });
+        const { stdout, stderr } = await runWaitExec(args, { timeout: (clampedSec + 15) * 1000, ...(signal ? { signal } : {}) });
         return parseOrcaWaitOutput({ stdout, stderr });
       } catch (error) {
-        if (error?.name === 'AbortError' || error?.code === 'ABORT_ERR') throw error;
-        return parseOrcaWaitOutput({ error });
+        const err = /** @type {any} */ (error);
+        if (err?.name === 'AbortError' || err?.code === 'ABORT_ERR') throw error;
+        return parseOrcaWaitOutput({ error: err });
       }
     },
+    /** @param {Record<string, any>} [opts] */
     async readSession({ sessionId, limit = 20, environment = null, signal = null } = {}) {
       const cleanSessionId = typeof sessionId === 'string' ? sessionId.trim() : '';
       if (!VALID_ORCA_REQUEST_ID_RE.test(cleanSessionId)) {
@@ -786,13 +782,12 @@ export function createOrcaCliOps({
       try {
         const { stdout } = await runExec(args, { timeout: timeoutMs, ...(signal ? { signal } : {}) });
         const parsed = tryParseOrcaJson(stdout);
-        if (!parsed || parsed.ok === false) {
-          return { ok: false, reply: '', raw: parsed };
-        }
+        if (!parsed || parsed.ok === false) return { ok: false, reply: '', raw: parsed };
         return { ok: true, reply: extractLastAssistantReply(parsed), raw: parsed };
       } catch (error) {
-        if (error?.name === 'AbortError' || error?.code === 'ABORT_ERR') throw error;
-        return { ok: false, reply: '', error };
+        const err = /** @type {any} */ (error);
+        if (err?.name === 'AbortError' || err?.code === 'ABORT_ERR') throw error;
+        return { ok: false, reply: '', error: err };
       }
     },
   };

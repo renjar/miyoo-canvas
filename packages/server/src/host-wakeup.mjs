@@ -1,18 +1,19 @@
+// @ts-check
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import {
-  authorizeOrcaBoundCaller,
+  failResult,
+  ORCA_ADAPTER_CAPABILITIES,
+  resolveHostAdapter,
+} from './host-wakeup-adapter.mjs';
+import {
   collectBoundAgents,
   extractOrcaSessionTitle,
   FORBIDDEN_HOST_REQUEST_KEYS,
   ORCA_SESSION_ID_RE,
-  resolveAuthoritativeBinding,
-  resolveBatchBinding,
-  resolveOrcaConnectedTarget,
   sanitizeSessionTitle,
 } from './host-wakeup-bindings.mjs';
 import {
-  canReplayHostDelivery,
   hashDeliveryPayload,
   hashDeliveryText,
   markDeliveryBatchesRead,
@@ -27,7 +28,6 @@ import { expectedOrcaAgentId, isPlainObject as isObject } from './runtime-utils.
 
 export {
   collectBoundAgents,
-  canReplayHostDelivery,
   expectedOrcaAgentId,
   extractOrcaSessionTitle,
   FORBIDDEN_HOST_REQUEST_KEYS,
@@ -37,21 +37,14 @@ export {
   ORCA_SESSION_ID_RE,
   readAllDeliveryReceipts,
   readDeliveryReceipt,
-  resolveAuthoritativeBinding,
-  resolveBatchBinding,
+  resolveHostAdapter,
   sanitizeSessionTitle,
   saveDeliveryReceipt,
 };
-export { formatWakeupBatchMessage } from './wakeup-message.mjs';
 
 const execFileAsync = promisify(execFile);
-const SUPPORTED_HOSTS = new Set(['orca', 'custom-adapter']);
 
-function failResult(reason, message, { definiteNotSent = true, unconfirmed = false, ...extra } = {}) {
-  return { ok: false, definiteNotSent, unconfirmed, reason, message, ...extra };
-}
-
-export function sanitizeOrcaErrorMessage(text, fallback = '') {
+export function sanitizeOrcaErrorMessage(/** @type {unknown} */ text, fallback = '') {
   if (typeof text !== 'string') return fallback;
   const cleaned = text
     .split(/\r?\n/)
@@ -62,7 +55,7 @@ export function sanitizeOrcaErrorMessage(text, fallback = '') {
   return cleaned || fallback;
 }
 
-function extractOrcaErrorInfo(error, payload = null) {
+function extractOrcaErrorInfo(/** @type {any} */ error, /** @type {any} */ payload = null) {
   const candidates = [payload, tryParseJson(error?.stdout), tryParseJson(error?.stderr), tryParseJson(error?.message)];
   const parsed = candidates.find(item => isObject(item) && (
     item.ok === false || isObject(item.error) || typeof item.message === 'string' || typeof item.code === 'string'
@@ -74,6 +67,7 @@ function extractOrcaErrorInfo(error, payload = null) {
   return { parsed, errorCode, jsonMessage };
 }
 
+/** @param {any} error @param {{ phase?: string, isReplay?: boolean, payload?: any }} [opts] */
 function classifyOrcaError(error, { phase = 'send', isReplay = false, payload = null } = {}) {
   const combined = `${error?.message ?? ''}\n${error?.stderr ?? ''}\n${error?.stdout ?? ''}`;
   const { errorCode, jsonMessage } = extractOrcaErrorInfo(error, payload);
@@ -85,7 +79,7 @@ function classifyOrcaError(error, { phase = 'send', isReplay = false, payload = 
   const isTerminal = errorCode === 'terminal_unsupported' || /terminal/i.test(errorCode ?? '') || /terminal/i.test(searchText);
   const isAgentUnknown = errorCode === 'agent_unknown' || /\bno\s+agent\b/i.test(searchText);
   const isOffline = isAgentUnknown
-    || ['agent_not_found', 'session_not_found', 'unknown_agent', 'offline'].includes(errorCode)
+    || ['agent_not_found', 'session_not_found', 'unknown_agent', 'offline'].includes(errorCode ?? '')
     || /not found|closed|offline|no session|unavailable/i.test(searchText);
   const offlineMessage = isAgentUnknown
     ? '会话不在或已关闭，请重新选择 Agent'
@@ -109,7 +103,7 @@ function classifyOrcaError(error, { phase = 'send', isReplay = false, payload = 
   if (isTerminal) return failResult('terminal_unsupported', 'Orca 拒绝向终端会话发送聊天唤醒，请绑定 chat 会话');
   if (isOffline) return failResult('offline', offlineMessage);
   if (
-    ['invalid_argument', 'invalid_option', 'usage_error', 'bad_request'].includes(errorCode)
+    ['invalid_argument', 'invalid_option', 'usage_error', 'bad_request'].includes(errorCode ?? '')
     || /usage:|unknown option|missing required|invalid.*(argument|option|id)|refused before any turn/i.test(searchText)
   ) {
     return failResult('delivery_rejected', jsonMessage || 'Orca 宿主参数校验拒绝了唤醒请求');
@@ -119,126 +113,7 @@ function classifyOrcaError(error, { phase = 'send', isReplay = false, payload = 
   });
 }
 
-const ORCA_ADAPTER_CAPABILITIES = Object.freeze({
-  defaultHost: 'orca',
-  supportsHost(host) {
-    return host === 'orca';
-  },
-  isWakeableAgent(agent) {
-    return Boolean(agent?.sessionId);
-  },
-  resolveConnectedTarget: resolveOrcaConnectedTarget,
-  resolveBatchBinding(params) {
-    return resolveBatchBinding(params);
-  },
-  hasTargetAddress(routing) {
-    return Boolean(routing?.targetAddress ?? routing?.sessionId);
-  },
-  getTargetCacheKey(routing) {
-    const addr = routing?.targetAddress ?? routing?.sessionId ?? null;
-    return addr ? `${addr}:${routing?.environment ?? ''}` : null;
-  },
-  matchesDeliveryReceipt(receipt, routing) {
-    const addr = routing?.targetAddress ?? routing?.sessionId ?? null;
-    if (!addr) return true;
-    if (!receipt) return false;
-    return receipt.targetAddress === addr || receipt.sessionId === addr;
-  },
-  buildReceiptTarget(routing) {
-    const isBot = routing.kind === 'bot';
-    const addr = routing.targetAddress ?? routing.sessionId ?? null;
-    return {
-      host: routing.host,
-      kind: isBot ? 'bot' : 'session',
-      botId: isBot ? (routing.botId ?? null) : null,
-      targetAddress: addr,
-      sessionId: isBot ? null : (routing.targetAddress ?? routing.sessionId ?? null),
-      agentId: routing.agentId,
-      environment: routing.environment ?? null,
-      now: Boolean(routing.now || routing.mode === 'steer'),
-      mode: routing.mode === 'steer' ? 'steer' : 'enqueue',
-    };
-  },
-  canReplayDelivery(receipt, { caller, routing, payloadHash, textHash } = {}) {
-    const normalizedReceipt = receipt
-      ? { ...receipt, sessionId: receipt.sessionId ?? receipt.targetAddress ?? null }
-      : receipt;
-    return canReplayHostDelivery(normalizedReceipt, {
-      caller,
-      host: routing?.host,
-      sessionId: routing?.targetAddress ?? routing?.sessionId ?? null,
-      environment: routing?.environment ?? null,
-      now: Boolean(routing?.now || routing?.mode === 'steer'),
-      payloadHash,
-      textHash,
-    });
-  },
-  deriveOwnerIdentity({ batch, receipt } = {}) {
-    const sessionAgentId = typeof receipt?.sessionId === 'string' && receipt.sessionId.trim()
-      ? expectedOrcaAgentId(receipt.sessionId.trim())
-      : null;
-    const agentId = typeof batch?.agentId === 'string' && batch.agentId.trim()
-      ? batch.agentId.trim()
-      : sessionAgentId;
-    return {
-      agentId: agentId || null,
-      extraFields: sessionAgentId && sessionAgentId !== agentId ? { sessionAgentId } : null,
-    };
-  },
-  extractOwnerAgentIds(owner) {
-    const ids = [];
-    if (owner?.agentId) ids.push(owner.agentId);
-    if (owner?.sessionAgentId) ids.push(owner.sessionAgentId);
-    return ids;
-  },
-  canMatchBatchCandidate({ batch, trustedCaller } = {}) {
-    if (!batch?.agentId) return false;
-    const trustedAgentId = typeof trustedCaller?.agentId === 'string' && trustedCaller.agentId.trim()
-      ? trustedCaller.agentId.trim()
-      : null;
-    if (trustedAgentId && batch.agentId !== trustedAgentId) return false;
-    return true;
-  },
-  matchBatchIdentity({ batch, receipt, trustedCaller } = {}) {
-    if (!batch?.agentId) return null;
-    const trustedAgentId = typeof trustedCaller?.agentId === 'string' && trustedCaller.agentId.trim()
-      ? trustedCaller.agentId.trim()
-      : null;
-    const trustedSessionId = typeof trustedCaller?.sessionId === 'string' && trustedCaller.sessionId.trim()
-      ? trustedCaller.sessionId.trim()
-      : null;
-    if (trustedAgentId) {
-      if (batch.agentId !== trustedAgentId) return null;
-      if (receipt?.sessionId && receipt.sessionId !== trustedSessionId) return null;
-      if (!trustedSessionId && batch.agentId.startsWith('orca-')) return null;
-      return {
-        ok: true,
-        agentId: batch.agentId,
-        agentLabel: batch.agentLabel || batch.agentId,
-        host: 'orca',
-        targetAddress: trustedSessionId ?? receipt?.sessionId ?? null,
-        sessionId: trustedSessionId ?? receipt?.sessionId ?? null,
-        environment: 'local',
-        now: false,
-      };
-    }
-    if (trustedSessionId && (receipt?.sessionId === trustedSessionId || batch.agentId === trustedSessionId)) {
-      return {
-        ok: true,
-        agentId: batch.agentId,
-        agentLabel: batch.agentLabel || batch.agentId,
-        host: 'orca',
-        targetAddress: trustedSessionId,
-        sessionId: trustedSessionId,
-        environment: 'local',
-        now: false,
-      };
-    }
-    return null;
-  },
-  authorizeCaller: authorizeOrcaBoundCaller,
-});
-
+/** @param {Record<string, any>} [opts] */
 export function createOrcaHostAdapter({
   execFileImpl = execFileAsync,
   orcaBin = 'orca',
@@ -253,6 +128,7 @@ export function createOrcaHostAdapter({
   const cli = createOrcaCliOps({ execFileImpl, orcaBin, timeoutMs, maxConcurrent, listCacheTtlMs, realpathImpl, nowFn });
   const launchOps = createOrcaLaunchOps({ cli, timeoutMs, nowFn });
   const botOps = createOrcaBotOps({ cli, timeoutMs, ...(botsRoot !== undefined ? { botsRoot } : {}), ...(maxAvatarBytes !== undefined ? { maxAvatarBytes } : {}) });
+  /** @type {any} */
   const adapter = {
     name: 'orca',
     ...ORCA_ADAPTER_CAPABILITIES,
@@ -266,7 +142,7 @@ export function createOrcaHostAdapter({
     listProjectSessions: cli.listProjectSessions,
     waitForRequest: cli.waitForRequest,
     readSession: cli.readSession,
-    async inspectSession({ sessionId, environment }) {
+    async inspectSession(/** @type {{ sessionId: string, environment?: any }} */ { sessionId, environment }) {
       const args = ['agent', 'show', sessionId, '--json'];
       if (environment) args.push('--environment', environment);
       try {
@@ -288,7 +164,7 @@ export function createOrcaHostAdapter({
         if (payload.open === false || payload.online === false) {
           return { ok: false, definiteNotSent: true, unconfirmed: false, reason: 'offline', message: '目标 Orca 会话当前未打开或已离线' };
         }
-        if (places && places.length > 0 && places.every(place => place?.kind === 'terminal' || place?.isTerminal === true)) {
+        if (places && places.length > 0 && places.every((/** @type {any} */ place) => place?.kind === 'terminal' || place?.isTerminal === true)) {
           return { ok: false, definiteNotSent: true, unconfirmed: false, reason: 'terminal_unsupported', message: '目标 Orca 会话当前活动窗格为终端会话，不支持聊天唤醒' };
         }
         const emptyPlaces = Boolean(places && places.length === 0);
@@ -308,6 +184,7 @@ export function createOrcaHostAdapter({
       }
     },
 
+    /** @param {{ environment?: any, force?: boolean }} [opts] */
     async listSessionTitles({ environment, force = false } = {}) {
       const res = await cli.listSessions({ environment, force });
       if (!res.ok) return { ok: false, titles: null };
@@ -323,6 +200,7 @@ export function createOrcaHostAdapter({
       return { ok: true, titles };
     },
 
+    /** @param {{ sessionId: string, text: string, environment?: any, now?: boolean, mode?: string, retryRequestId?: string | null }} opts */
     async send({ sessionId, text, environment, now = false, mode = 'enqueue', retryRequestId = null }) {
       const normalizedMode = mode === 'steer' ? 'steer' : 'enqueue';
       const useNow = Boolean(now || normalizedMode === 'steer');
@@ -393,7 +271,7 @@ export function createOrcaHostAdapter({
         return classifyOrcaError(error, { phase: 'send', isReplay: Boolean(retryRequestId) });
       }
     },
-    inspectTarget(routing) {
+    inspectTarget(/** @type {any} */ routing) {
       if (routing?.kind === 'bot') {
         return Promise.resolve({ ok: true, verified: false, kind: 'bot' });
       }
@@ -402,6 +280,7 @@ export function createOrcaHostAdapter({
         environment: routing?.environment,
       });
     },
+    /** @param {any} routing @param {{ text?: string, retryRequestId?: string | null, mode?: string, subject?: string, type?: string }} [opts] */
     sendToTarget(routing, { text, retryRequestId = null, mode = undefined, subject = undefined, type = undefined } = {}) {
       const explicitMode = mode !== undefined ? mode : routing?.mode;
       const effectiveMode = explicitMode === 'steer' ? 'steer' : 'enqueue';
@@ -432,101 +311,3 @@ export function createOrcaHostAdapter({
 
 export const createDefaultHostAdapter = createOrcaHostAdapter;
 
-export function resolveHostAdapter(hostAdapter) {
-  const hasInspectTarget = typeof hostAdapter?.inspectTarget === 'function';
-  const hasInspectSession = typeof hostAdapter?.inspectSession === 'function';
-  const hasSendToTarget = typeof hostAdapter?.sendToTarget === 'function';
-  const hasSendToBot = typeof hostAdapter?.sendToBot === 'function';
-  const hasListBots = typeof hostAdapter?.listBots === 'function';
-  const hasSend = typeof hostAdapter?.send === 'function';
-  const cap = name => (
-    typeof hostAdapter?.[name] === 'function'
-      ? hostAdapter[name].bind(hostAdapter)
-      : ORCA_ADAPTER_CAPABILITIES[name]
-  );
-
-  return {
-    name: hostAdapter?.name ?? null,
-    defaultHost: hostAdapter?.defaultHost ?? hostAdapter?.name ?? ORCA_ADAPTER_CAPABILITIES.defaultHost,
-    canSend: Boolean(hostAdapter && (hasSendToTarget || hasSend || hasSendToBot)),
-    canInspectTarget: Boolean(hostAdapter && (hasInspectTarget || hasInspectSession)),
-    canListBots: hasListBots,
-    canSendToBot: hasSendToBot,
-    canEnsureBotTools: typeof hostAdapter?.ensureBotTools === 'function',
-    canNotifyAcceptance: typeof hostAdapter?.notifyAcceptance === 'function',
-    canBuildCoordinatorHint: typeof hostAdapter?.buildCoordinatorHint === 'function',
-    supportsHost(host) {
-      if (typeof hostAdapter?.supportsHost === 'function') {
-        return Boolean(hostAdapter.supportsHost(host));
-      }
-      if (hostAdapter?.defaultHost && host === hostAdapter.defaultHost) return true;
-      return SUPPORTED_HOSTS.has(host) && (!hostAdapter?.name || hostAdapter.name === host);
-    },
-    isWakeableAgent: cap('isWakeableAgent'),
-    resolveConnectedTarget: cap('resolveConnectedTarget'),
-    resolveBatchBinding: cap('resolveBatchBinding'),
-    hasTargetAddress: cap('hasTargetAddress'),
-    getTargetCacheKey: cap('getTargetCacheKey'),
-    matchesDeliveryReceipt: cap('matchesDeliveryReceipt'),
-    buildReceiptTarget: cap('buildReceiptTarget'),
-    canReplayDelivery: cap('canReplayDelivery'),
-    deriveOwnerIdentity: cap('deriveOwnerIdentity'),
-    extractOwnerAgentIds: cap('extractOwnerAgentIds'),
-    canMatchBatchCandidate: cap('canMatchBatchCandidate'),
-    matchBatchIdentity: cap('matchBatchIdentity'),
-    authorizeCaller: cap('authorizeCaller'),
-    inspectTarget(routing) {
-      if (routing?.kind === 'bot' && !hasInspectTarget) {
-        return Promise.resolve({ ok: true, verified: false, kind: 'bot' });
-      }
-      if (hasInspectTarget) return hostAdapter.inspectTarget(routing);
-      if (hasInspectSession) {
-        return hostAdapter.inspectSession({
-          sessionId: routing?.targetAddress ?? routing?.sessionId,
-          environment: routing?.environment,
-        });
-      }
-      return Promise.resolve({ ok: true, verified: false });
-    },
-    sendToTarget(routing, { text, retryRequestId = null, mode = undefined, subject = undefined, type = undefined } = {}) {
-      const explicitMode = mode !== undefined ? mode : routing?.mode;
-      const effectiveMode = explicitMode === 'steer' ? 'steer' : 'enqueue';
-      if (hasSendToTarget) {
-        return hostAdapter.sendToTarget(routing, {
-          text,
-          retryRequestId,
-          ...(explicitMode !== undefined ? { mode: effectiveMode } : {}),
-          ...(subject !== undefined ? { subject } : {}),
-          ...(type !== undefined ? { type } : {}),
-        });
-      }
-      if (routing?.kind === 'bot') {
-        if (!hasSendToBot) {
-          return Promise.resolve(failResult('channel_unavailable', '当前宿主适配器不支持向总管投递消息'));
-        }
-        return hostAdapter.sendToBot({
-          botId: routing.botId ?? null,
-          targetAddress: routing.targetAddress ?? null,
-          subject,
-          text,
-          type,
-          mode: effectiveMode,
-          retryRequestId,
-          environment: routing.environment ?? null,
-        });
-      }
-      return hostAdapter.send({
-        sessionId: routing?.targetAddress ?? routing?.sessionId,
-        text,
-        environment: routing?.environment ?? null,
-        now: Boolean(routing?.now || effectiveMode === 'steer'),
-        ...(explicitMode !== undefined ? { mode: effectiveMode } : {}),
-        retryRequestId,
-      });
-    },
-    canWaitForRequest: typeof hostAdapter?.waitForRequest === 'function',
-    canReadSession: typeof hostAdapter?.readSession === 'function',
-    canLaunchSession: typeof hostAdapter?.launchSession === 'function',
-    ...Object.fromEntries(['waitForRequest', 'readSession', 'listSessions', 'listProjectSessions', 'resolveWorktree', 'getLaunchCapability', 'listInstalledAgents', 'listAgentModels', 'launchSession', 'renameChatSession', 'listBots', 'getBotAvatar', 'sendToBot', 'ensureBotTools', 'notifyAcceptance', 'buildCoordinatorHint', 'createCheckpoint', 'rollbackCheckpoint', 'cleanupCheckpoint'].map(fn => [fn, typeof hostAdapter?.[fn] === 'function' ? hostAdapter[fn].bind(hostAdapter) : null])),
-  };
-}

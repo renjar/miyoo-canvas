@@ -23,6 +23,7 @@ import {
   resolveDeclaredSafeAreaMode,
 } from './safe-area-mode.mjs';
 
+/** @public */
 export { DeviceSelector, HistoryActions, SAFE_AREA_MODE_OPTIONS, deviceValue, usePropertyHistory };
 
 const scenesFields = {

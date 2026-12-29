@@ -1,5 +1,7 @@
+// @ts-check
 import { lstat, realpath } from 'node:fs/promises';
 import path from 'node:path';
+import { formatErrorMessage } from '@miyoo/schema/errors';
 import { patch, read, SCHEMA_VERSION, StoreError, write } from './schema-backup.mjs';
 import { loadProject } from './project.mjs';
 import { markAnnotationRemovedInChanges, syncAnnotationStatusEdit, unmarkAnnotationRemovedInChanges } from './changes.mjs';
@@ -12,7 +14,13 @@ import {
   DEFAULT_MAX_ANNOTATION_BYTES,
   DEFAULT_MAX_ANNOTATION_ITEMS,
 } from './edits-annotations.mjs';
+import { redactHeadersAndSecrets } from './public-proxy-policy.mjs';
 import { sanitizePublicEditResponseBody } from './public-review-guard.mjs';
+import { readJsonBody } from './runtime-utils.mjs';
+
+function logEditsError(/** @type {string} */ scope, /** @type {unknown} */ error) {
+  console.warn(`[miyoo-edits] ${scope}: ${redactHeadersAndSecrets(formatErrorMessage(error))}`);
+}
 
 export const writable = ['canvas', 'layout', 'annotations'];
 const MiB = 1024 ** 2;
@@ -25,10 +33,10 @@ const maxElementTextLength = 20000;
 const elementFields = ['id', 'kind', 'scene', 'text', 'fontSize', 'color', 'src', 'alt', 'naturalWidth', 'naturalHeight'];
 const elementPatchFields = ['scene', 'text', 'fontSize', 'color', 'src', 'alt', 'naturalWidth', 'naturalHeight'];
 const nodeFields = ['x', 'y', 'w', 'h', 'collapsed'];
-const object = value => value !== null && typeof value === 'object' && !Array.isArray(value);
+const object = (/** @type {unknown} */ value) => value !== null && typeof value === 'object' && !Array.isArray(value);
 
 class EditError extends Error {
-  constructor(status, diagnostics) {
+  constructor(/** @type {number} */ status, /** @type {any[]} */ diagnostics) {
     super(diagnostics[0].message);
     this.status = status;
     if (status === 428) this.code = diagnostics[0].code;
@@ -36,27 +44,28 @@ class EditError extends Error {
   }
 }
 
-function reject(status, code, path, message) {
+/** @returns {never} */
+function reject(/** @type {number} */ status, /** @type {string} */ code, /** @type {string} */ path, /** @type {string} */ message) {
   throw new EditError(status, [{ level: 'error', code, path, message }]);
 }
 
-function requireObject(value, fields, at, extensions = false) {
+function requireObject(/** @type {any} */ value, /** @type {string[]} */ fields, /** @type {string} */ at, extensions = false) {
   if (!object(value) || Object.keys(value).some(key => !fields.includes(key) && !(extensions && key.startsWith('x-')))) {
     reject(422, 'PATCH_INVALID', at, '补丁字段无效');
   }
 }
 
-function requireId(value, at) {
+function requireId(/** @type {any} */ value, /** @type {string} */ at) {
   if (typeof value !== 'string' || !idPattern.test(value)) reject(422, 'PATCH_INVALID', at, 'ID 无效');
 }
 
-function requireRadius(value, at) {
+function requireRadius(/** @type {any} */ value, /** @type {string} */ at) {
   if (value !== null && !(Number.isFinite(value) && value >= 0 && value <= 512)) {
     reject(422, 'STRUCTURE_INVALID', at, '画板圆角必须是 0 到 512 之间的数字');
   }
 }
 
-function requireDevice(value, at) {
+function requireDevice(/** @type {any} */ value, /** @type {string} */ at) {
   requireObject(value, ['w', 'h', 'radius'], at, true);
   for (const key of ['w', 'h']) {
     if (Object.hasOwn(value, key) && !(Number.isFinite(value[key]) && value[key] > 0)) {
@@ -66,7 +75,7 @@ function requireDevice(value, at) {
   if (Object.hasOwn(value, 'radius')) requireRadius(value.radius, at + '/radius');
 }
 
-function mergeContext(target, patch, at) {
+function mergeContext(/** @type {any} */ target, /** @type {any} */ patch, /** @type {string} */ at) {
   requireObject(patch, contextFields, at, true);
   for (const key of ['host', 'clientType', 'version']) {
     if (Object.hasOwn(patch, key) && patch[key] !== null && typeof patch[key] !== 'string') {
@@ -136,24 +145,24 @@ function mergeContext(target, patch, at) {
   return Object.keys(next).length ? next : null;
 }
 
-function requireText(value, at, allowEmpty = false) {
+function requireText(/** @type {any} */ value, /** @type {string} */ at, allowEmpty = false) {
   if (typeof value !== 'string' || (!allowEmpty && !value.trim())) reject(422, 'PATCH_INVALID', at, '评论内容不能为空');
 }
 
-function assignFields(target, changes) {
+function assignFields(/** @type {any} */ target, /** @type {any} */ changes) {
   for (const [key, value] of Object.entries(changes)) {
     if (value === null) delete target[key];
     else target[key] = value;
   }
 }
 
-function validateDeviceChange(value, at) {
+function validateDeviceChange(/** @type {any} */ value, /** @type {string} */ at) {
   if (value !== undefined && value !== null && (typeof value !== 'string' || value === '')) {
     requireDevice(value, at);
   }
 }
 
-function applySceneChanges(target, rawChanges, at) {
+function applySceneChanges(/** @type {any} */ target, /** @type {any} */ rawChanges, /** @type {string} */ at) {
   requireObject(rawChanges, sceneFields, at);
   // 自定义设备尺寸的局部修改保留该设备对象里的扩展字段。
   const changes = { ...rawChanges };
@@ -176,7 +185,7 @@ function applySceneChanges(target, rawChanges, at) {
   assignFields(target, changes);
 }
 
-function resolveRestoredItems(entries, list, existingIds, at) {
+function resolveRestoredItems(/** @type {any} */ entries, /** @type {any[]} */ list, /** @type {Set<string>} */ existingIds, /** @type {string} */ at) {
   if (!Array.isArray(entries)) reject(422, 'PATCH_INVALID', at, '恢复列表格式无效');
   const sorted = [...entries].sort((a, b) => (a?.index ?? 0) - (b?.index ?? 0));
   for (const entry of sorted) {
@@ -195,7 +204,7 @@ function resolveRestoredItems(entries, list, existingIds, at) {
   }
 }
 
-function validateElement(element, at) {
+function validateElement(/** @type {any} */ element, /** @type {string} */ at) {
   requireObject(element, elementFields, at, true);
   requireId(element.id, at + '/id');
   if (element.kind !== 'text' && element.kind !== 'image') {
@@ -222,7 +231,7 @@ function validateElement(element, at) {
   }
 }
 
-function collectCanvasIds(data) {
+function collectCanvasIds(/** @type {any} */ data) {
   const existingIds = new Set();
   for (const type of ['groups', 'pages', 'scenes', 'links', 'elements']) {
     for (const entry of data[type] ?? []) {
@@ -232,31 +241,31 @@ function collectCanvasIds(data) {
   return existingIds;
 }
 
-function resolveDeleteIds(ids, existingList, at, missingMessage) {
+function resolveDeleteIds(/** @type {any} */ ids, /** @type {any[]} */ existingList, /** @type {string} */ at, /** @type {string} */ missingMessage) {
   if (!Array.isArray(ids) || !ids.length) reject(422, 'PATCH_INVALID', at, missingMessage);
   const deletedIds = new Set();
   for (const id of ids) {
     requireId(id, at);
     deletedIds.add(id);
   }
-  const existing = new Set((existingList ?? []).map(item => item?.id).filter(Boolean));
+  const existing = new Set((existingList ?? []).map((/** @type {any} */ item) => item?.id).filter(Boolean));
   for (const id of deletedIds) {
     if (!existing.has(id)) reject(422, 'PATCH_TARGET_MISSING', at, '目标已不存在');
   }
   return deletedIds;
 }
 
-function removeScenesById(data, deletedIds) {
-  data.scenes = (data.scenes ?? []).filter(item => !deletedIds.has(item?.id));
+function removeScenesById(/** @type {any} */ data, /** @type {Set<string>} */ deletedIds) {
+  data.scenes = (data.scenes ?? []).filter((/** @type {any} */ item) => !deletedIds.has(item?.id));
   for (const item of data.scenes) {
     if (item?.variantOf && deletedIds.has(item.variantOf)) delete item.variantOf;
   }
   if (Array.isArray(data.links)) {
-    data.links = data.links.filter(link => !deletedIds.has(link?.from) && !deletedIds.has(link?.to));
+    data.links = data.links.filter((/** @type {any} */ link) => !deletedIds.has(link?.from) && !deletedIds.has(link?.to));
   }
 }
 
-function restoreScenesPayload(data, body, existingIds) {
+function restoreScenesPayload(/** @type {any} */ data, /** @type {any} */ body, /** @type {Set<string>} */ existingIds) {
   if (data.scenes !== undefined && !Array.isArray(data.scenes)) {
     reject(422, 'STRUCTURE_INVALID', '/canvas.json/scenes', '现有场景列表格式无效');
   }
@@ -275,13 +284,13 @@ function restoreScenesPayload(data, body, existingIds) {
       if (!object(entry)) reject(422, 'PATCH_INVALID', '/canvas.json/scenes', '变体关联格式无效');
       requireId(entry.id, '/canvas.json/scenes');
       requireId(entry.variantOf, '/canvas.json/scenes');
-      const target = data.scenes.find(item => item?.id === entry.id);
+      const target = data.scenes.find((/** @type {any} */ item) => item?.id === entry.id);
       if (target) target.variantOf = entry.variantOf;
     }
   }
 }
 
-function editCanvas(data, body) {
+function editCanvas(/** @type {any} */ data, /** @type {any} */ body) {
   if (object(body) && typeof body.op === 'string' && GROUP_OPS.has(body.op)) {
     applyGroupOp(data, body, { object, reject, requireObject, requireId, assignFields, collectCanvasIds, removeScenesById, resolveRestoredItems, restoreScenesPayload });
     return;
@@ -340,7 +349,7 @@ function editCanvas(data, body) {
       const deletedElementIds = hasElementIds ? resolveDeleteIds(body.elementIds, data.elements, '/canvas.json/elements', '请指定要删除的元素 ID') : null;
       if (deletedSceneIds) removeScenesById(data, deletedSceneIds);
       if (deletedElementIds) {
-        data.elements = (data.elements ?? []).filter(item => !deletedElementIds.has(item?.id));
+        data.elements = (data.elements ?? []).filter((/** @type {any} */ item) => !deletedElementIds.has(item?.id));
       }
       return;
     }
@@ -383,7 +392,7 @@ function editCanvas(data, body) {
       if (data.elements !== undefined && !Array.isArray(data.elements)) {
         reject(422, 'STRUCTURE_INVALID', '/canvas.json/elements', '现有元素列表格式无效');
       }
-      const target = data.elements?.find(item => item?.id === body.id);
+      const target = data.elements?.find((/** @type {any} */ item) => item?.id === body.id);
       if (!target) reject(422, 'PATCH_TARGET_MISSING', '/canvas.json/elements', '目标已不存在');
       if (target.kind === 'text' && Object.hasOwn(body.changes, 'text')) {
         if (typeof body.changes.text !== 'string') {
@@ -419,11 +428,11 @@ function editCanvas(data, body) {
         requireId(id, '/canvas.json/elements');
         deletedIds.add(id);
       }
-      const existing = new Set((data.elements ?? []).map(item => item?.id).filter(Boolean));
+      const existing = new Set((data.elements ?? []).map((/** @type {any} */ item) => item?.id).filter(Boolean));
       for (const id of deletedIds) {
         if (!existing.has(id)) reject(422, 'PATCH_TARGET_MISSING', '/canvas.json/elements', '目标已不存在');
       }
-      data.elements = (data.elements ?? []).filter(item => !deletedIds.has(item?.id));
+      data.elements = (data.elements ?? []).filter((/** @type {any} */ item) => !deletedIds.has(item?.id));
       return;
     }
     if (body.op === 'restoreElements') {
@@ -445,7 +454,7 @@ function editCanvas(data, body) {
         reject(422, 'STRUCTURE_INVALID', '/canvas.json/links', '现有连线列表格式无效');
       }
       const deletedIds = resolveDeleteIds(body.ids, data.links, '/canvas.json/links', '请指定要删除的连线 ID');
-      data.links = (data.links ?? []).filter(item => !deletedIds.has(item?.id));
+      data.links = (data.links ?? []).filter((/** @type {any} */ item) => !deletedIds.has(item?.id));
       return;
     }
     if (body.op === 'restoreLinks') {
@@ -478,7 +487,7 @@ function editCanvas(data, body) {
       requireId(entry.scene, at + '/scene');
       if (seen.has(entry.scene)) reject(422, 'PATCH_INVALID', at + '/scene', '批量修改包含重复场景 ID');
       seen.add(entry.scene);
-      const sceneIndex = data.scenes?.findIndex(item => item?.id === entry.scene) ?? -1;
+      const sceneIndex = data.scenes?.findIndex((/** @type {any} */ item) => item?.id === entry.scene) ?? -1;
       const target = data.scenes?.[sceneIndex];
       if (!target) reject(422, 'PATCH_TARGET_MISSING', '/canvas.json/scenes', '目标已不存在');
       applySceneChanges(target, entry.changes, '/canvas.json/scenes/' + sceneIndex);
@@ -528,7 +537,7 @@ function editCanvas(data, body) {
   requireId(id, at);
   requireObject(body.changes, scene ? sceneFields : ['label', 'labelPosition'], at);
   if (data[list] !== undefined && !Array.isArray(data[list])) reject(422, 'STRUCTURE_INVALID', at, '目标列表格式无效');
-  const index = data[list]?.findIndex(item => item?.id === id) ?? -1;
+  const index = data[list]?.findIndex((/** @type {any} */ item) => item?.id === id) ?? -1;
   const target = data[list]?.[index];
   if (!target) reject(422, 'PATCH_TARGET_MISSING', at, '目标已不存在');
   if (scene) applySceneChanges(target, body.changes, at + '/' + index);
@@ -544,7 +553,7 @@ function editCanvas(data, body) {
   }
 }
 
-function editLayout(data, body) {
+function editLayout(/** @type {any} */ data, /** @type {any} */ body) {
   requireObject(body, ['nodes'], '/layout.json');
   if (!object(body.nodes)) reject(422, 'PATCH_INVALID', '/layout.json/nodes', '请提供布局节点补丁');
   if (data.nodes !== undefined && !object(data.nodes)) reject(422, 'STRUCTURE_INVALID', '/layout.json/nodes', '现有节点格式无效');
@@ -568,7 +577,7 @@ function editLayout(data, body) {
   }
 }
 
-async function editAnnotations(data, body, media, options = {}) {
+async function editAnnotations(/** @type {any} */ data, /** @type {any} */ body, /** @type {any} */ media, /** @type {any} */ options = {}) {
   return applyAnnotationEdit(data, body, media, {
     requireObject,
     requireId,
@@ -580,9 +589,10 @@ async function editAnnotations(data, body, media, options = {}) {
   });
 }
 
+/** @type {Record<string, any>} */
 const edit = { canvas: editCanvas, layout: editLayout, annotations: editAnnotations };
 
-async function safeTarget(descDir, name) {
+async function safeTarget(/** @type {string} */ descDir, /** @type {string} */ name) {
   const file = path.join(descDir, name + '.json');
   const directory = await lstat(descDir);
   if (!directory.isDirectory() || await realpath(descDir) !== descDir) {
@@ -590,41 +600,33 @@ async function safeTarget(descDir, name) {
   }
   let entry;
   try { entry = await lstat(file); } catch (error) {
-    if (error.code !== 'ENOENT') throw error;
+    if (/** @type {NodeJS.ErrnoException} */ (error)?.code !== 'ENOENT') throw error;
   }
   if (entry && !entry.isFile()) reject(403, 'PATH_FORBIDDEN', '', '描述文件必须是普通文件');
   return file;
 }
 
-async function readBody(request, size) {
-  const limit = size * MiB;
-  const tooLarge = () => reject(413, 'BODY_TOO_LARGE', '', '请求体超过 ' + size + ' MiB');
-  if (Number(request.headers['content-length']) > limit) tooLarge();
-  const chunks = [];
-  let length = 0;
-  for await (const chunk of request.iterator({ destroyOnReturn: false })) {
-    length += chunk.length;
-    if (length > limit) tooLarge();
-    chunks.push(chunk);
-  }
-  try {
-    const raw = new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks));
-    return JSON.parse(raw);
-  } catch {
-    reject(422, 'PATCH_INVALID', '', '请求体不是有效的 UTF-8 JSON');
-  }
+function readBody(/** @type {any} */ request, /** @type {number} */ size) {
+  return readJsonBody(request, /** @type {any} */ ({
+    maxBytes: size * MiB,
+    tooLargeMessage: '请求体超过 ' + size + ' MiB',
+    onError: (/** @type {number} */ status, /** @type {string} */ message, /** @type {string} */ kind) => {
+      reject(status, kind === 'too_large' ? 'BODY_TOO_LARGE' : 'PATCH_INVALID', '', message);
+    },
+  }));
 }
 
-async function latest(file) {
+async function latest(/** @type {string} */ file) {
   try {
     const { data, etag } = await read(file);
     return { data, etag };
   } catch (error) {
-    if (error.code === 'ENOENT' || error instanceof StoreError) return { data: null, etag: null };
+    if (/** @type {NodeJS.ErrnoException} */ (error)?.code === 'ENOENT' || error instanceof StoreError) return { data: null, etag: null };
     throw error;
   }
 }
 
+/** @param {any} request @param {{ projectDir: string, profileDir: string | null | undefined, descDir: string, name: string, origin: string, media: any, verifyPageToken?: any, requirePageToken?: boolean, publicActor?: any, skipChangesSync?: boolean, withInternalWrite?: any, events?: any, maxAnnotationItems?: number, maxAnnotationBytes?: number }} opts */
 export async function editDocument(
   request,
   {
@@ -638,11 +640,16 @@ export async function editDocument(
     requirePageToken = false,
     publicActor = null,
     skipChangesSync = false,
+    withInternalWrite = null,
+    events = null,
     maxAnnotationItems = DEFAULT_MAX_ANNOTATION_ITEMS,
     maxAnnotationBytes = DEFAULT_MAX_ANNOTATION_BYTES,
   },
 ) {
   let file;
+  const internalWrite = typeof withInternalWrite === 'function'
+    ? withInternalWrite
+    : (events?.withInternalWrite ?? events?.stateEngine?.withInternalWrite ?? null);
   try {
     if (request.headers.origin !== origin) reject(403, 'ORIGIN_FORBIDDEN', '', 'Origin 不匹配');
     if (!writable.includes(name)) reject(403, 'PATH_FORBIDDEN', '', '不能写入此路径');
@@ -658,8 +665,9 @@ export async function editDocument(
     const body = await readBody(request, name === 'annotations' ? 6 : 1);
     async function save() {
       file = await safeTarget(descDir, name);
-      let diagnostics, previous;
-      const mutate = async data => {
+      /** @type {any} */ let diagnostics = null;
+      /** @type {any} */ let previous = null;
+      const mutate = async (/** @type {any} */ data) => {
         await safeTarget(descDir, name);
         previous = data;
         const next = structuredClone(data);
@@ -668,16 +676,16 @@ export async function editDocument(
           assertAnnotationBytesQuota(next, maxAnnotationBytes, reject);
         }
         const result = await loadProject(projectDir, profileDir, { name, data: next, original: data, originalEtag: expectedEtag });
-        const errorKey = issue => JSON.stringify([issue.path.split('/')[1], issue.path, issue.code]);
-        const existing = new Set(result.previousDiagnostics.filter(issue => issue.level === 'error').map(errorKey));
-        const added = result.diagnostics.filter(issue => issue.level === 'error' && !existing.has(errorKey(issue)));
+        const errorKey = (/** @type {any} */ issue) => JSON.stringify([issue.path.split('/')[1], issue.path, issue.code]);
+        const existing = new Set(result.previousDiagnostics.filter((/** @type {any} */ issue) => issue.level === 'error').map(errorKey));
+        const added = result.diagnostics.filter((/** @type {any} */ issue) => issue.level === 'error' && !existing.has(errorKey(issue)));
         if (added.length) throw new EditError(422, added);
         diagnostics = result.diagnostics;
         return next;
       };
       let result;
       if (expectedEtag === null && name !== 'canvas') {
-        const current = await latest(file);
+        const current = await latest(file ?? path.join(descDir, name + '.json'));
         if (current.etag !== null) return { status: 409, body: { code: 'ETAG_CONFLICT', ...current } };
         result = await write(file, await mutate({ schema: SCHEMA_VERSION }), { expectedEtag });
       } else {
@@ -695,27 +703,28 @@ export async function editDocument(
               }, { expectedEtag: etag });
               break;
             } catch (error) {
-              if (error.code !== 'ETAG_CONFLICT' || !error.currentEtag) throw error;
-              etag = error.currentEtag;
+              const e = /** @type {any} */ (error);
+              if (e?.code !== 'ETAG_CONFLICT' || !e.currentEtag) throw error;
+              etag = e.currentEtag;
             }
           }
         } catch (error) {
-          console.error('[miyoo-edits] 无法清理过期未引用媒体', error.message);
+          console.error('[miyoo-edits] 无法清理过期未引用媒体', formatErrorMessage(error));
         }
       }
       const targets = name === 'canvas'
         ? (typeof body.scene === 'string' ? [body.scene]
           : typeof body.scene?.id === 'string' ? [body.scene.id]
-          : Array.isArray(body.scenes) ? body.scenes.map(item => item?.scene ?? item?.item?.id).filter(Boolean)
+          : Array.isArray(body.scenes) ? body.scenes.map((/** @type {any} */ item) => item?.scene ?? item?.item?.id).filter(Boolean)
           : undefined)
         : name === 'layout' ? Object.keys(body.nodes).filter(id => body.nodes[id] !== null) : undefined;
       const deletedNote = name === 'annotations' && body.op === 'delete'
-        ? previous?.items?.find(entry => entry?.id === body.id) ?? null
+        ? /** @type {any} */ (previous)?.items?.find((/** @type {any} */ entry) => entry?.id === body.id) ?? null
         : null;
       const statusEdit = !skipChangesSync && name === 'annotations' && body.op === 'update' && ['open', 'resolved'].includes(body.changes.status);
       const changesMutated = statusEdit && await syncAnnotationStatusEdit(projectDir, {
         id: body.id, status: body.changes.status, etag: result.etag,
-        previousStatus: previous.items?.find(item => item.id === body.id)?.status,
+        previousStatus: /** @type {any} */ (previous)?.items?.find((/** @type {any} */ item) => item.id === body.id)?.status,
       });
       return {
         status: 200,
@@ -726,40 +735,50 @@ export async function editDocument(
         appliedPatch: body,
       };
     }
-    const knownPublicDirs = [projectDir, profileDir].filter(Boolean);
-    const finalize = res => (publicActor && res?.body
+    const knownPublicDirs = [projectDir, profileDir].filter(/** @type {(v: string | null | undefined) => v is string} */ (v => Boolean(v)));
+    const finalize = (/** @type {any} */ res) => (publicActor && res?.body
       ? { ...res, body: sanitizePublicEditResponseBody(res.body, { knownDirs: knownPublicDirs }) }
       : res);
-    const saved = await (name === 'annotations' ? media.transaction(save) : save());
+    const runSave = () => (name === 'annotations' ? media.transaction(save) : save());
+    const saved = await (typeof internalWrite === 'function'
+      ? internalWrite(name === 'annotations' && !skipChangesSync ? [name, 'changes'] : [name], runSave)
+      : runSave());
     if (!skipChangesSync && saved.status === 200 && name === 'annotations' && body.op === 'delete') {
-      const removal = await markAnnotationRemovedInChanges({
+      const removal = await markAnnotationRemovedInChanges(/** @type {any} */ ({
         projectDir,
         annotationId: body.id,
         noteText: saved.deletedNote?.text,
-      }).catch(() => ({ changed: false }));
+      })).catch(error => {
+        logEditsError('markAnnotationRemovedInChanges', error);
+        return { changed: false };
+      });
       if (removal.changed) saved.changesMutated = true;
     }
     if (!skipChangesSync && saved.status === 200 && name === 'annotations' && body.op === 'restore' && body.item?.id) {
-      const restored = await unmarkAnnotationRemovedInChanges({
+      const restored = await unmarkAnnotationRemovedInChanges(/** @type {any} */ ({
         projectDir,
         annotationId: body.item.id,
-      }).catch(() => ({ changed: false }));
+      })).catch(error => {
+        logEditsError('unmarkAnnotationRemovedInChanges', error);
+        return { changed: false };
+      });
       if (restored.changed) saved.changesMutated = true;
     }
     return finalize(saved);
   } catch (error) {
-    const knownPublicDirs = [projectDir, profileDir].filter(Boolean);
-    const finalizeErr = res => (publicActor && res?.body
+    const knownPublicDirs = [projectDir, profileDir].filter(/** @type {(v: string | null | undefined) => v is string} */ (v => Boolean(v)));
+    const finalizeErr = (/** @type {any} */ res) => (publicActor && res?.body
       ? { ...res, body: sanitizePublicEditResponseBody(res.body, { knownDirs: knownPublicDirs }) }
       : res);
     if (error instanceof EditError) {
       const { status, code, diagnostics } = error;
       return finalizeErr({ status, body: { ...(code && { code }), diagnostics } });
     }
-    if (error.code === 'ETAG_CONFLICT') {
-      await safeTarget(descDir, name);
-      const current = await latest(file);
-      return finalizeErr({ status: 409, body: { code: 'ETAG_CONFLICT', ...current, etag: current.etag ?? error.currentEtag } });
+    const err = /** @type {any} */ (error);
+    if (err?.code === 'ETAG_CONFLICT') {
+      const targetFile = await safeTarget(descDir, name);
+      const current = await latest(file ?? targetFile);
+      return finalizeErr({ status: 409, body: { code: 'ETAG_CONFLICT', ...current, etag: current.etag ?? err.currentEtag } });
     }
     if (error instanceof StoreError && error.code !== 'LOCK_TIMEOUT') {
       return finalizeErr({ status: 422, body: { diagnostics: [{

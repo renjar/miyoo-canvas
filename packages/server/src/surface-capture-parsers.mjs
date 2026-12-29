@@ -1,3 +1,4 @@
+// @ts-check
 import { devicePresets } from '@miyoo/schema/layout';
 import { DEFAULT_MINIAPP_DESIGN_WIDTH, convertSurfaceUnit } from '@miyoo/schema/surface-model';
 import { validateUiNodeTree } from '@miyoo/schema/ui-node-tree';
@@ -6,18 +7,20 @@ const MAX_UI_NODES = 500;
 const PNG_MAGIC = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 const JPEG_SOF_MARKERS = new Set([0xc0, 0xc1, 0xc2, 0xc3, 0xc5, 0xc6, 0xc7, 0xc9, 0xca, 0xcb, 0xcd, 0xce, 0xcf]);
 
+/** @param {unknown} value */
 function round1(value) {
   return Math.round(Number(value) * 10) / 10;
 }
 
+/** @param {string} message @returns {never} */
 function failFormat(message) {
-  const error = new Error(message);
-  error.code = 'INVALID_IMAGE_FORMAT';
+  const error = Object.assign(new Error(message), { code: 'INVALID_IMAGE_FORMAT' });
   throw error;
 }
 
 /**
  * 纯 Buffer 魔数校验并读取 PNG / JPEG / WebP 像素宽高，拒绝伪造图片。
+ * @param {Buffer} buffer
  */
 export function readImageDimensions(buffer) {
   if (!Buffer.isBuffer(buffer) || buffer.length < 16) {
@@ -74,6 +77,7 @@ export function readImageDimensions(buffer) {
   failFormat('不支持的图片格式（仅支持 PNG / JPEG / WebP）');
 }
 
+/** @type {Array<[RegExp, string, number]>} */
 const MODEL_PRESET_RULES = [
   [/iphone\s*16\s*pro\s*max/i, 'iphone-16-pro-max', 3],
   [/iphone\s*16\s*pro/i, 'iphone-16-pro', 3],
@@ -92,23 +96,26 @@ const MODEL_PRESET_RULES = [
 
 /**
  * 根据机型名称、像素宽高和 DPI 自动匹配最贴近的 MiYoo 设备预设及 `dpr`。
+ * @param {{ platform?: string, modelName?: string, pixelWidth?: number, pixelHeight?: number, densityDpi?: number }} [params]
  */
 export function matchDevicePreset({ platform = 'ios', modelName = '', pixelWidth = 0, pixelHeight = 0, densityDpi = 0 } = {}) {
   const modelText = String(modelName ?? '');
+  const presets = /** @type {Record<string, any>} */ (devicePresets);
   for (const [pattern, presetId, presetDpr] of MODEL_PRESET_RULES) {
-    if (pattern.test(modelText) && devicePresets[presetId]) {
-      const p = devicePresets[presetId];
+    if (pattern.test(modelText) && presets[presetId]) {
+      const p = presets[presetId];
       const dpr = densityDpi > 0 ? densityDpi / 160 : (pixelWidth > 0 ? round1(pixelWidth / p.w) : presetDpr);
       return { device: presetId, viewport: { w: p.w, h: p.h }, dpr: dpr > 0 ? dpr : presetDpr };
     }
   }
   const fallbackDpr = densityDpi > 0 ? densityDpi / 160 : (platform === 'ios' ? 3 : 2.75);
   if (pixelWidth > 0 && pixelHeight > 0) {
+    /** @type {{ id: string, preset: any, dpr: number, diff: number } | null} */
     let best = null;
     for (const candidateDpr of densityDpi > 0 ? [fallbackDpr] : [3, 2.625, 2.75, 2]) {
       const lw = pixelWidth / candidateDpr;
       const lh = pixelHeight / candidateDpr;
-      for (const [id, preset] of Object.entries(devicePresets)) {
+      for (const [id, preset] of Object.entries(presets)) {
         if (preset.category === 'pc') continue;
         const diff = Math.abs(preset.w - lw) + Math.abs(preset.h - lh);
         if (!best || diff < best.diff) best = { id, preset, dpr: candidateDpr, diff };
@@ -122,10 +129,11 @@ export function matchDevicePreset({ platform = 'ios', modelName = '', pixelWidth
     return { device: { w, h, radius: 32 }, viewport: { w, h }, dpr: round1(fallbackDpr) };
   }
   const defId = platform === 'android' ? 'pixel-8' : 'iphone-15-pro';
-  const defPreset = devicePresets[defId];
+  const defPreset = presets[defId];
   return { device: defId, viewport: { w: defPreset.w, h: defPreset.h }, dpr: round1(fallbackDpr) };
 }
 
+/** @param {unknown} [rawClass] @param {boolean} [clickable] */
 function mapWidgetRole(rawClass = '', clickable = false) {
   const lower = String(rawClass).toLowerCase();
   if (/button|btn/.test(lower)) return 'button';
@@ -137,6 +145,7 @@ function mapWidgetRole(rawClass = '', clickable = false) {
   return clickable ? 'button' : 'view';
 }
 
+/** @param {unknown} value */
 function decodeXmlAttr(value) {
   return String(value ?? '')
     .replaceAll('&quot;', '"')
@@ -146,13 +155,14 @@ function decodeXmlAttr(value) {
     .replaceAll('&amp;', '&');
 }
 
+/** @param {any} rawTree @param {string} label */
 function finalizeTree(rawTree, label) {
   const validated = validateUiNodeTree(rawTree);
-  if (!validated.valid) {
-    const err = new Error(`${label} 校验失败：${validated.errors[0]?.message ?? '结构无效'}`);
-    err.code = 'UI_TREE_INVALID';
-    err.errors = validated.errors;
-    throw err;
+  if (!validated.valid || !validated.tree) {
+    throw Object.assign(new Error(`${label} 校验失败：${validated.errors[0]?.message ?? '结构无效'}`), {
+      code: 'UI_TREE_INVALID',
+      errors: validated.errors,
+    });
   }
   return {
     version: 1,
@@ -160,7 +170,7 @@ function finalizeTree(rawTree, label) {
     ...(validated.tree.platform ? { platform: validated.tree.platform } : {}),
     unit: validated.tree.unit,
     ...(validated.tree.viewport ? { viewport: validated.tree.viewport } : {}),
-    nodes: validated.tree.nodes.map(({ hasChildren: _drop, order: _ord, depth: _dep, sourceRef, nativeLocator, parentId, testId, accessibilityId, ...node }) => ({
+    nodes: validated.tree.nodes.map(/** @param {any} item */ ({ hasChildren: _drop, order: _ord, depth: _dep, sourceRef, nativeLocator, parentId, testId, accessibilityId, ...node }) => ({
       ...node,
       ...(parentId ? { parentId } : {}),
       ...(testId ? { testId } : {}),
@@ -173,16 +183,18 @@ function finalizeTree(rawTree, label) {
 
 /**
  * 线性解析 Android `uiautomator dump` XML 为 `dp` 单位 `UiNodeTree`（零外部 XML 依赖，防 XXE/ReDoS）。
+ * @param {string} xmlText
+ * @param {{ viewport?: { w: number, h: number }, dpr?: number }} [opts]
  */
 export function parseAndroidUiAutomatorXml(xmlText, { viewport = { w: 412, h: 915 }, dpr = 2.625 } = {}) {
   const text = String(xmlText ?? '');
   if (!text.includes('<node')) {
-    const err = new Error('Android 控件树 XML 中未找到 <node> 元素');
-    err.code = 'UI_TREE_INVALID';
-    throw err;
+    throw Object.assign(new Error('Android 控件树 XML 中未找到 <node> 元素'), { code: 'UI_TREE_INVALID' });
   }
   const safeDpr = Number.isFinite(dpr) && dpr > 0 ? dpr : 1;
+  /** @type {any[]} */
   const nodes = [];
+  /** @type {string[]} */
   const stack = [];
   const tagRe = /<(\/?)node\b([^>]*?)(\/?)>/g;
   const attrRe = /([a-zA-Z0-9_:-]+)="([^"]*)"/g;
@@ -193,6 +205,7 @@ export function parseAndroidUiAutomatorXml(xmlText, { viewport = { w: 412, h: 91
     const selfClosing = match[3] === '/';
     if (isClose) { stack.pop(); continue; }
     if (nodes.length >= MAX_UI_NODES) break;
+    /** @type {Record<string, string>} */
     const attrs = {};
     for (const a of match[2].matchAll(attrRe)) attrs[a[1]] = decodeXmlAttr(a[2]);
     const bm = /^\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\]$/.exec(attrs.bounds ?? '');
@@ -236,13 +249,17 @@ export function parseAndroidUiAutomatorXml(xmlText, { viewport = { w: 412, h: 91
 
 /**
  * 解析鸿蒙 `uitest dumpLayout` JSON 为 `vp` 单位 `UiNodeTree`。
+ * @param {any} raw
+ * @param {{ viewport?: { w: number, h: number }, dpr?: number }} [opts]
  */
 export function parseHarmonyArkUiLayoutJson(raw, { viewport = { w: 390, h: 844 }, dpr = 3 } = {}) {
   const data = typeof raw === 'string' ? JSON.parse(raw) : raw;
   const safeDpr = Number.isFinite(dpr) && dpr > 0 ? dpr : 1;
+  /** @type {any[]} */
   const nodes = [];
   let seq = 0;
 
+  /** @param {any} node @param {string | null} parentId */
   function walk(node, parentId) {
     if (!node || typeof node !== 'object' || nodes.length >= MAX_UI_NODES) return;
     const attrs = node.attributes ?? node;
@@ -281,13 +298,17 @@ export function parseHarmonyArkUiLayoutJson(raw, { viewport = { w: 390, h: 844 }
 
 /**
  * 解析 iOS `idb ui describe-all --json` 或无障碍 JSON 为 `pt` 单位 `UiNodeTree`。
+ * @param {any} raw
+ * @param {{ viewport?: { w: number, h: number } }} [opts]
  */
 export function parseIosAccessibilityTree(raw, { viewport = { w: 393, h: 852 } } = {}) {
   const data = typeof raw === 'string' ? JSON.parse(raw) : raw;
   const list = Array.isArray(data) ? data : (Array.isArray(data?.elements) ? data.elements : [data]);
+  /** @type {any[]} */
   const nodes = [];
   let seq = 0;
 
+  /** @param {any} item @param {string | null} parentId */
   function walk(item, parentId) {
     if (!item || typeof item !== 'object' || nodes.length >= MAX_UI_NODES) return;
     const frame = item.frame ?? item.bounds ?? item.rect;
@@ -328,6 +349,9 @@ export function parseIosAccessibilityTree(raw, { viewport = { w: 393, h: 852 } }
 
 /**
  * 自动识别标准 `UiNodeTree` JSON、Android XML、鸿蒙 `uitest` JSON、iOS 无障碍 JSON 或节点数组。
+ * @param {any} rawTextOrObject
+ * @param {Record<string, any>} [options]
+ * @returns {any}
  */
 export function parseAutoUiTreeInput(rawTextOrObject, options = {}) {
   if (typeof rawTextOrObject === 'string') {
@@ -360,6 +384,7 @@ export function parseAutoUiTreeInput(rawTextOrObject, options = {}) {
   return finalizeTree(rawTextOrObject, 'UiNodeTree');
 }
 
+/** @type {Array<[RegExp, string]>} */
 const MINIAPP_TAB_ICONS = [
   [/首页|home|主页|推荐/i, 'Home'],
   [/分类|category|发现|grid|全部/i, 'LayoutGrid'],
@@ -373,6 +398,7 @@ const MINIAPP_TAB_ICONS = [
   [/门店|店铺|store|shop/i, 'Store'],
 ];
 
+/** @param {string} [text] */
 function guessTabIcon(text = '') {
   for (const [pattern, icon] of MINIAPP_TAB_ICONS) {
     if (pattern.test(text)) return icon;
@@ -380,14 +406,17 @@ function guessTabIcon(text = '') {
   return 'LayoutGrid';
 }
 
+/** @param {unknown} [raw] */
 function normalizeEntryPage(raw = '') {
   return String(raw).trim().replace(/^\/+/, '').replace(/\.(?:wxml|json|js|ts|axml|swan|ttml)$/i, '');
 }
 
 /**
  * 解析小程序 `project.config.json`、`app.json` 与目标页面 `.json` 配置。
+ * @param {{ projectConfig?: any, appConfig?: any, pageConfig?: any, entryPath?: string }} [params]
  */
 export function parseMiniappProjectConfigs({ projectConfig = null, appConfig = null, pageConfig = null, entryPath = '' } = {}) {
+  /** @type {string[]} */
   const pages = [];
   for (const p of Array.isArray(appConfig?.pages) ? appConfig.pages : []) {
     if (typeof p === 'string' && p.trim()) pages.push(normalizeEntryPage(p));
@@ -413,7 +442,7 @@ export function parseMiniappProjectConfigs({ projectConfig = null, appConfig = n
   let tabBar = null;
   const rawTabs = Array.isArray(appConfig?.tabBar?.list) ? appConfig.tabBar.list : [];
   if (rawTabs.length >= 2 && rawTabs.length <= 5) {
-    const items = rawTabs.map((item, idx) => {
+    const items = rawTabs.map(/** @param {any} item @param {number} idx */ (item, idx) => {
       const pagePath = normalizeEntryPage(item?.pagePath ?? '');
       const label = String(item?.text ?? `Tab ${idx + 1}`).trim() || `Tab ${idx + 1}`;
       return {
@@ -423,7 +452,7 @@ export function parseMiniappProjectConfigs({ projectConfig = null, appConfig = n
         ...(pagePath ? { path: '/' + pagePath } : {}),
       };
     });
-    const activeItem = items.find(item => item.path === '/' + resolvedEntry);
+    const activeItem = items.find(/** @param {any} item */ item => item.path === '/' + resolvedEntry);
     tabBar = { items, ...(activeItem ? { active: activeItem.id } : {}) };
   }
 
@@ -449,12 +478,15 @@ export function parseMiniappProjectConfigs({ projectConfig = null, appConfig = n
 
 /**
  * 从 `.wxml` 源码提取核心交互/文本节点作为离线参考地标（含 `sourceRef` 行号，用于未提供真机几何树时的源码锚定）。
+ * @param {string} wxmlText
+ * @param {{ filePath?: string, designWidth?: number, viewport?: { w: number, h: number }, navigationStyle?: string }} [opts]
  */
 export function extractWxmlLandmarks(wxmlText, { filePath = 'page.wxml', designWidth = DEFAULT_MINIAPP_DESIGN_WIDTH, viewport = { w: 375, h: 812 }, navigationStyle = 'default' } = {}) {
   const lines = String(wxmlText ?? '').split(/\r?\n/);
   const nodes = [];
   const startY = navigationStyle === 'custom' ? 48 : 96;
   const dw = Number.isFinite(designWidth) && designWidth > 0 ? designWidth : DEFAULT_MINIAPP_DESIGN_WIDTH;
+  /** @param {number} px */
   const toRpx = px => round1(convertSurfaceUnit(px, 'px', 'rpx', { w: viewport.w, designWidth: dw }));
   const tagRe = /<(button|input|navigator|text|image|view)\b([^>]*)>([^<]*)/i;
   let seq = 0;

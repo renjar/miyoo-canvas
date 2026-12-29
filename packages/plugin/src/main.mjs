@@ -1,7 +1,9 @@
+// @ts-check
 import { spawn } from 'node:child_process';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { formatErrorMessage, isExpectedErrorCode } from '@miyoo/schema/errors';
 import {
   canvasOriginFor,
   fetchServerStatus,
@@ -24,6 +26,7 @@ import {
 import { categorizeReleaseNotes, loadPluginChangelog } from './changelog-helper.mjs';
 import { ensureServerForOpen, extractCliError, openSystemUrl, runExec } from './canvas-open-helper.mjs';
 import { writeClipboardText } from './clipboard-helper.mjs';
+import { logPluginError } from './plugin-log.mjs';
 import {
   ensureRuntimeDropped,
   parseTempRuntimeOwnerPid,
@@ -50,10 +53,18 @@ export {
 const CANVAS_ORIGIN = canvasOriginFor(SERVER_PORT);
 const ORCA_FALLBACK = '/Applications/Orca.app/Contents/Resources/bin/orca';
 const HERE = path.dirname(fileURLToPath(import.meta.url));
+const MISSING_PATH_CODES = /** @type {const} */ (['ENOENT', 'ENOTDIR']);
+/** @type {Set<ReturnType<typeof setInterval> | ReturnType<typeof setTimeout>>} */
 const activeTimers = new Set();
 
+/**
+ * @param {string[]} args
+ * @param {Parameters<typeof runExec>[2]} [opts]
+ * @returns {Promise<import('./canvas-open-helper.mjs').ExecResult & { attempts: import('./canvas-open-helper.mjs').ExecResult[] }>}
+ */
 export async function runOrcaCli(args, opts = {}) {
   const cliOpts = { maxOutputBytes: null, maxBuffer: 2 * 1024 * 1024, ...opts };
+  /** @type {import('./canvas-open-helper.mjs').ExecResult[]} */
   const attempts = [];
   for (const cmd of ['orca', ORCA_FALLBACK]) {
     const result = await runExec(cmd, args, cliOpts);
@@ -62,16 +73,23 @@ export async function runOrcaCli(args, opts = {}) {
       return { ...result, attempts };
     }
   }
-  const last = attempts[attempts.length - 1] ?? { ok: false, code: 'ENOENT', stdout: '', stderr: 'orca not found' };
+  const last = attempts[attempts.length - 1] ?? { cmd: ORCA_FALLBACK, args, ok: false, code: 'ENOENT', stdout: '', stderr: 'orca not found' };
   return { ...last, attempts };
 }
 
+/**
+ * @param {string | null} [preferredKey]
+ * @returns {Promise<Record<string, any> | null>}
+ */
 async function resolveInstalledPluginInfo(preferredKey = process.env.ORCA_PLUGIN_KEY?.trim() || null) {
   const res = await runOrcaCli(['plugin', 'list', '--json']);
   if (!res.ok) return null;
   return parseOrcaPluginList(res.stdout, { preferredKey });
 }
 
+/**
+ * @returns {Promise<{ pluginKey: string, fromEnv: boolean, info: Record<string, any> | null }>}
+ */
 async function resolvePluginKey() {
   const fromEnv = process.env.ORCA_PLUGIN_KEY?.trim();
   if (fromEnv) {
@@ -80,27 +98,49 @@ async function resolvePluginKey() {
   }
   const info = await resolveInstalledPluginInfo(null);
   if (info?.pluginKey) {
-    return { pluginKey: info.pluginKey, fromEnv: false, info };
+    return { pluginKey: String(info.pluginKey), fromEnv: false, info };
   }
   return { pluginKey: DEFAULT_PLUGIN_KEY, fromEnv: false, info: null };
 }
 
+/**
+ * @param {string} receiptPath
+ * @param {{ currentVersion?: string, hasUpdate?: boolean }} [options]
+ * @returns {Promise<Record<string, any> | null>}
+ */
 async function readUpdateReceipt(receiptPath, { currentVersion = RUNTIME_VERSION, hasUpdate = false } = {}) {
   try {
     const raw = await readFile(receiptPath, 'utf8');
     const data = JSON.parse(raw);
     return normalizeUpdateReceipt(data, { currentVersion, hasUpdate });
-  } catch {
+  } catch (error) {
+    if (!isExpectedErrorCode(error, MISSING_PATH_CODES)) {
+      logPluginError('读取更新回执失败', error);
+    }
     return null;
   }
 }
 
+/**
+ * @param {any} orca
+ */
 export default async function activate(orca) {
   const runtimeInfo = await ensureRuntimeDropped(PLUGIN_ROOT);
   const serverScript = path.join(runtimeInfo.runtime, 'server', 'server.mjs');
   const canvasDist = path.join(runtimeInfo.runtime, 'canvas-dist');
   const changelogData = await loadPluginChangelog(PLUGIN_ROOT, RUNTIME_VERSION);
 
+  /** @type {{
+   *   checking: boolean,
+   *   checkedAt: number | null,
+   *   latestVersion: string | null,
+   *   latestTag: string | null,
+   *   notes: string,
+   *   releaseUrl: string | null,
+   *   source: string | null,
+   *   hasUpdate: boolean,
+   *   error: string | null,
+   * }} */
   const remoteState = {
     checking: false,
     checkedAt: null,
@@ -112,10 +152,12 @@ export default async function activate(orca) {
     hasUpdate: false,
     error: null,
   };
+  /** @type {Promise<typeof remoteState> | null} */
   let remoteCheckPromise = null;
   let updateInFlight = false;
+  /** @type {Record<string, any> | null} */
   let pluginInfoCache = null;
-  const receiptPath = path.join(miyooHome(), 'plugin-update-receipt.json');
+  const receiptPath = path.join(miyooHome(undefined), 'plugin-update-receipt.json');
 
   const controller = createServerController({
     orca,
@@ -127,10 +169,16 @@ export default async function activate(orca) {
     getUpdateState: () => remoteState,
   });
 
+  /**
+   * @param {any} [statusOverride]
+   */
   async function buildPanelState(statusOverride = null) {
     const status = statusOverride ?? await fetchServerStatus(CANVAS_ORIGIN);
     if (!pluginInfoCache) {
-      pluginInfoCache = await resolveInstalledPluginInfo().catch(() => null);
+      pluginInfoCache = await resolveInstalledPluginInfo().catch((/** @type {unknown} */ error) => {
+        logPluginError('解析已安装插件信息失败', error);
+        return null;
+      });
     }
     const receipt = await readUpdateReceipt(receiptPath, {
       currentVersion: RUNTIME_VERSION,
@@ -161,13 +209,16 @@ export default async function activate(orca) {
     };
   }
 
+  /**
+   * @param {any} [statusOverride]
+   */
   async function notifyPanelState(statusOverride = null) {
     if (!orca?.panels?.post) return;
     try {
       const payload = await buildPanelState(statusOverride);
       await orca.panels.post('miyoo.stateChanged', payload);
     } catch (error) {
-      orca.log?.(`panels.post failed: ${error?.message ?? error}`);
+      orca.log?.(`panels.post failed: ${formatErrorMessage(error)}`);
     }
   }
 
@@ -183,8 +234,8 @@ export default async function activate(orca) {
         });
         remoteState.checkedAt = res.checkedAt ?? Date.now();
         if (res.ok) {
-          remoteState.latestVersion = res.version;
-          remoteState.latestTag = res.tag;
+          remoteState.latestVersion = res.version ?? null;
+          remoteState.latestTag = res.tag ?? null;
           remoteState.notes = res.notes ?? '';
           remoteState.releaseUrl = res.url ?? null;
           remoteState.source = res.source ?? null;
@@ -194,7 +245,7 @@ export default async function activate(orca) {
           remoteState.error = res.error ?? 'check_failed';
         }
       } catch (error) {
-        remoteState.error = error?.message ?? String(error);
+        remoteState.error = formatErrorMessage(error);
       } finally {
         remoteState.checking = false;
         remoteCheckPromise = null;
@@ -209,7 +260,7 @@ export default async function activate(orca) {
   try {
     await controller.ensureServerRunning();
   } catch (error) {
-    orca.log(`initial server start failed: ${error?.message ?? error}`);
+    orca.log(`initial server start failed: ${formatErrorMessage(error)}`);
   }
   await controller.refreshStatusBar();
 
@@ -218,7 +269,7 @@ export default async function activate(orca) {
       await controller.checkAndRestartIfNeeded();
       await controller.refreshStatusBar();
     } catch (error) {
-      orca.log(`heartbeat error: ${error?.message ?? error}`);
+      orca.log(`heartbeat error: ${formatErrorMessage(error)}`);
     }
   }, 60000);
   heartbeat.unref?.();
@@ -242,7 +293,7 @@ export default async function activate(orca) {
     if (!res.ok && resolved.fromEnv) {
       const info = await resolveInstalledPluginInfo();
       if (info?.pluginKey && info.pluginKey !== resolved.pluginKey) {
-        res = await runOrcaCli(['plugin', 'open', info.pluginKey, '--panel', 'miyoo-status', '--json']);
+        res = await runOrcaCli(['plugin', 'open', String(info.pluginKey), '--panel', 'miyoo-status', '--json']);
       }
     }
     return JSON.stringify({ ok: Boolean(res.ok), pluginKey: resolved.pluginKey, attempts: res.attempts }, null, 2);
@@ -260,10 +311,19 @@ export default async function activate(orca) {
     }, null, 2);
   });
 
+  /**
+   * @param {import('./server-controller.mjs').ActiveWorkspace | null} workspace
+   * @returns {Promise<string>}
+   */
   async function resolveOpenUrl(workspace) {
     const status = await fetchServerStatus(CANVAS_ORIGIN);
     if (workspace?.path && Array.isArray(status?.projects)) {
-      const location = await resolveProjectLocation(workspace.path).catch(() => null);
+      const location = await resolveProjectLocation(workspace.path).catch((/** @type {unknown} */ error) => {
+        if (!isExpectedErrorCode(error, MISSING_PATH_CODES)) {
+          logPluginError('解析打开链接项目路径失败', error);
+        }
+        return null;
+      });
       if (location?.root) {
         for (const item of status.projects) {
           if (item?.slug && item?.projectDir && await samePath(item.projectDir, location.root)) {
@@ -346,29 +406,44 @@ export default async function activate(orca) {
 
     orca.panels.handle('miyoo.openOrcaTab', async () => openCanvasInOrcaTab());
     orca.panels.handle('miyoo.openSystem', async () => openCanvasInSystemBrowser());
-    orca.panels.handle('miyoo.copyText', async (input) => {
+    orca.panels.handle('miyoo.copyText', async (/** @type {{ text?: unknown } | undefined} */ input) => {
       const text = typeof input?.text === 'string' ? input.text : '';
       return writeClipboardText(text);
     });
 
     orca.panels.handle('miyoo.checkEnvironment', async () => {
       const [status, workspace] = await Promise.all([
-        fetchServerStatus(CANVAS_ORIGIN).catch(() => null),
-        readActiveWorkspace(orca).catch(() => null),
+        fetchServerStatus(CANVAS_ORIGIN).catch((/** @type {unknown} */ error) => {
+          logPluginError('检查画布服务状态失败', error);
+          return null;
+        }),
+        readActiveWorkspace(orca).catch((/** @type {unknown} */ error) => {
+          logPluginError('读取当前工作区失败', error);
+          return null;
+        }),
       ]);
-      const candidates = [workspace?.path, status?.projectDir].filter(Boolean);
+      const candidates = [workspace?.path, status?.projectDir].filter((item) => typeof item === 'string' && item.length > 0);
+      /** @type {string | null} */
       let projectDir = null;
       for (const candidate of candidates) {
-        const location = await resolveProjectLocation(candidate).catch(() => null);
+        const location = await resolveProjectLocation(candidate).catch((/** @type {unknown} */ error) => {
+          if (!isExpectedErrorCode(error, MISSING_PATH_CODES)) {
+            logPluginError('解析环境体检项目路径失败', error);
+          }
+          return null;
+        });
         const root = location?.root ?? null;
         if (!root) continue;
-        const isStarter = await isBuiltinExampleProject(root, { pluginRoot: PLUGIN_ROOT }).catch(() => false);
+        const isStarter = await isBuiltinExampleProject(root, { pluginRoot: PLUGIN_ROOT }).catch((/** @type {unknown} */ error) => {
+          logPluginError('检查内置示例项目失败', error);
+          return false;
+        });
         if (!isStarter) {
           projectDir = root;
           break;
         }
       }
-      const report = await diagnoseSurfaceEnvironment({ projectDir });
+      const report = await diagnoseSurfaceEnvironment({ projectDir: /** @type {any} */ (projectDir) });
       return {
         ok: true,
         checkedAt: Date.now(),
@@ -381,7 +456,7 @@ export default async function activate(orca) {
       };
     });
 
-    orca.panels.handle('miyoo.runUpdate', async (input) => {
+    orca.panels.handle('miyoo.runUpdate', async (/** @type {{ targetVersion?: unknown } | undefined} */ input) => {
       if (updateInFlight) {
         return { ok: false, status: 'in_progress', message: '正在更新中，请勿重复操作。' };
       }
@@ -453,17 +528,30 @@ export default async function activate(orca) {
   }
 }
 
+/**
+ * @param {{
+ *   findNode?: typeof findSystemNode,
+ *   baseEnv?: NodeJS.ProcessEnv,
+ *   runnerScript?: string,
+ *   pluginKey?: string,
+ *   receiptPath?: string,
+ *   fromVersion?: string,
+ *   targetVersion?: string | null,
+ *   preferredCwd?: string,
+ * }} [options]
+ */
 export function buildUpdateRunnerLaunch({
   findNode = findSystemNode,
   baseEnv = process.env,
   runnerScript = path.join(HERE, 'update-runner.mjs'),
-  pluginKey,
-  receiptPath,
+  pluginKey = DEFAULT_PLUGIN_KEY,
+  receiptPath = '',
   fromVersion = RUNTIME_VERSION,
   targetVersion = null,
-  preferredCwd,
+  preferredCwd = undefined,
 } = {}) {
   const node = findNode();
+  /** @type {NodeJS.ProcessEnv} */
   const env = { ...baseEnv, ...node.env };
   if (!node.env?.ELECTRON_RUN_AS_NODE) delete env.ELECTRON_RUN_AS_NODE;
   const args = [
@@ -481,7 +569,7 @@ export function buildUpdateRunnerLaunch({
     args,
     spawnOpts: {
       detached: true,
-      stdio: 'ignore',
+      stdio: /** @type {'ignore'} */ ('ignore'),
       env,
       ...(safeCwd ? { cwd: safeCwd } : {}),
     },

@@ -1,14 +1,17 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { cp, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { projectIdFor } from '../../server/src/project-location.mjs';
+import { start } from '../../server/src/server.mjs';
 import { hoverDesignLink, runDesignStates, runLinkZoomStates, runSelectionLabelZoomStates, sampleOriginalGlassEdges, states } from './design-states.mjs';
 import { agentPalette } from '../src/agents/agent-palette.mjs';
 import { sceneNavIcons } from '../src/workspace/scene-nav-icons.mjs';
 import { iconSourceViolations } from './icon-source.mjs';
 import { iconNetwork, morphKinds, verifyIconState } from './icon-motion.mjs';
 import { startGalleryServer } from './gallery.mjs';
-import { withBrowser } from './cdp.mjs';
+import { removeTempDir, withBrowser } from './cdp.mjs';
+import { DOM_GEOMETRY_SELECTORS, DOM_GEOMETRY_TOLERANCE, NARROW_VIEWPORTS, evaluateDomGeometry } from './dom-geometry.mjs';
 
 // 固定快照，取自 DESIGN.md 的 colors 前置表和 Dark mode 表。
 const lightTokens = ["#F2F2F4", "#FAFAFB", "#FFFFFF", "#E4E4E6", "#EFEFF0", "#787880", "#18181B", "#52525B", "#6B6B74", "#A1A1AA",
@@ -83,7 +86,7 @@ const checks = ['size', 'weight', 'radius', 'color', 'spacing', 'contrast', 'hie
   'linkStrokeConstant', 'linkEndpointRoles', 'selectionLabelConstant',
   'canvasBottom', 'fullWidthLine', 'draftHeading', 'boardTitle', 'panelPadding', 'noSelectionPanel', 'panelInstructions', 'panelHeaderCenter', 'glass', 'panelStructure', 'glassMaterial', 'toolIconContrast', 'floatEdge', 'minimalBorder', 'dashedGuide', 'p20Tokens', 'shortcutGuide', 'sceneNavHierarchy',
   'iconSource', 'iconSize', 'iconMorph', 'sceneIconMap', 'flowLayout', 'linkOcclusion', 'backlinkRoute', 'linkEndpoint', 'linkPortSpacing', 'linkLabelVisible', 'linkSelfLoop', 'linkAdornments', 'boardDraggable', 'boardContent', 'dragRoute', 'edgeStripContent', 'handoffFooter', 'slowLoading', 'buttonShape', 'shortcutNotation', 'stickyCoverage', 'cornerActions',
-  'reviewRowStructure', 'reviewRowStates', 'boardTitleFit', 'panelFirstRow', 'keycapReadability', 'fillHierarchy', 'panelGrid', 'dynamicFill'];
+  'reviewRowStructure', 'reviewRowStates', 'boardTitleFit', 'panelFirstRow', 'keycapReadability', 'fillHierarchy', 'panelGrid', 'dynamicFill', 'domGeometry'];
 for (const item of exemptions) {
   assert.ok(item.selector?.trim() && item.source?.trim() && item.reason?.trim(), '豁免须写明选择器、来源和原因');
   assert.ok(item.checks?.length && item.checks.every(check => checks.includes(check)), '豁免检查项有效');
@@ -1483,6 +1486,13 @@ if (counterexample === "--self-test-palette") {
 const strict = args.includes('--strict');
 const reboundOnly = args.includes('--rebound-only');
 const loadingOnly = args.includes('--loading-only');
+const domGeometryOnly = args.includes('--dom-geometry');
+const selfTestDomGeometry = args.includes('--self-test-dom-geometry');
+const domGeometryConfig = {
+  tolerance: DOM_GEOMETRY_TOLERANCE,
+  selectors: DOM_GEOMETRY_SELECTORS,
+  checkOverflow: true,
+};
 let theme = 'light';
 const subset = [];
 for (let index = 0; index < args.length; index++) {
@@ -1490,8 +1500,8 @@ for (let index = 0; index < args.length; index++) {
   if (arg === '--theme') {
     theme = args[++index];
     assert.ok(['light', 'dark'].includes(theme), '--theme 须指定 light 或 dark');
-  } else if (arg !== counterexample && arg !== '--strict' && arg !== '--rebound-only' && arg !== '--loading-only') {
-    assert.ok(states.includes(arg), '参数为 --strict、--theme light|dark 或截图状态');
+  } else if (arg !== counterexample && arg !== '--strict' && arg !== '--rebound-only' && arg !== '--loading-only' && arg !== '--dom-geometry' && arg !== '--self-test-dom-geometry') {
+    assert.ok(states.includes(arg), '参数为 --strict、--theme light|dark、--dom-geometry、--self-test-dom-geometry 或截图状态');
     subset.push(arg);
   }
 }
@@ -1603,6 +1613,13 @@ async function inspectState(browser, { state, width, height, drawer, variant, la
     await Promise.allSettled(transitions.map(animation => animation.finished));
   });
   const result = await browser.evaluate(measure, state, palette, exemptions, checks, morphKinds, sceneNavIcons, data, glassSurfaces, variant, reboundId, buttonCategories, reviewRow, borderWhitelist, { ...motionTokens, ...edgeTokens[theme] });
+  const domGeometry = await browser.evaluate(evaluateDomGeometry, domGeometryConfig);
+  result.domGeometry = domGeometry;
+  if (domGeometry.violations.length) {
+    result.violations.domGeometry += domGeometry.violations.length;
+    result.details.domGeometry = [...(result.details.domGeometry ?? []), ...domGeometry.violations];
+    if (!result.failed.includes('domGeometry')) result.failed.push('domGeometry');
+  }
   if (result.failed.length) console.log('异常详情', state, variant, JSON.stringify(result.details));
   const sticky = await checkStickyCoverage(browser, state, variant);
   if (sticky.info.length) result.stickyCoverageSamples = sticky.info;
@@ -1920,7 +1937,124 @@ async function inspectSelectionLabelZoom(browser, { state, width, height, theme,
   console.log(`${theme} 选中标签缩放 ${Math.round(zoom * 100)}%`, JSON.stringify({ ...measurement, violations }));
 }
 
-if (!reboundOnly && !loadingOnly && counterexample !== '--self-test-selection-label') await runDesignStates(directory, inspectState, stateCounterexample ? [stateCounterexample.state] : subset.length ? subset : states, {
+async function runDomGeometryCheck() {
+  const temporary = await mkdtemp(path.join(tmpdir(), 'miyoo-dom-geo-check-'));
+  const project = path.join(temporary, 'project');
+  const profileDir = path.join(temporary, 'profile');
+  const browserProfile = path.join(temporary, 'chrome');
+  let app;
+  try {
+    await Promise.all([
+      cp(new URL('../test/fixtures/dense-v0/canvas/', import.meta.url), path.join(project, 'canvas'), { recursive: true }),
+      mkdir(profileDir, { recursive: true }),
+    ]);
+    await writeFile(path.join(profileDir, 'profile.json'), JSON.stringify({
+      schema: 'miyoo/0',
+      id: projectIdFor(await realpath(project)),
+      services: [],
+    }));
+    app = await start({ port: 0, project, profile: profileDir });
+    const url = `${app.origin}/${app.slug}`;
+    const viewports = [
+      [1440, 900, false, 'desktop'],
+      ...NARROW_VIEWPORTS.map(([w, h]) => [w, h, false, 'narrow']),
+    ];
+    await withBrowser(browserProfile, async browser => {
+      await browser.call('Emulation.setEmulatedMedia', {
+        features: [
+          { name: 'prefers-reduced-motion', value: 'reduce' },
+          { name: 'prefers-color-scheme', value: theme },
+        ],
+      });
+      for (const [width, height, mobile, variant] of viewports) {
+        await browser.call('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile });
+        await browser.call('Page.navigate', { url });
+        await browser.wait('[data-testid="workspace-root"]');
+        await browser.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+        const result = await browser.evaluate(evaluateDomGeometry, domGeometryConfig);
+        report.push({
+          theme,
+          state: 'dom-geometry',
+          width,
+          height,
+          variant,
+          checked: result.checked,
+          viewport: result.viewport,
+          violations: { domGeometry: result.violations.length },
+          failed: result.violations.length ? ['domGeometry'] : [],
+          details: { domGeometry: result.violations },
+        });
+        console.log(`${theme} dom-geometry ${width}x${height}${variant === 'narrow' ? ' 窄屏' : ''}`, JSON.stringify({ checked: result.checked, viewport: result.viewport, violations: result.violations.length }));
+        if (result.violations.length) console.log('DOM 几何违例', JSON.stringify(result.violations));
+      }
+    });
+  } finally {
+    await app?.close();
+    await removeTempDir(temporary);
+  }
+}
+
+async function runDomGeometrySelfTest() {
+  const profile = await mkdtemp(path.join(tmpdir(), 'miyoo-dom-geo-selftest-'));
+  try {
+    await withBrowser(profile, async browser => {
+      await browser.call('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: false });
+      await browser.call('Page.navigate', { url: 'about:blank' });
+      await browser.evaluate(() => {
+        const meta = document.createElement('meta');
+        meta.name = 'viewport';
+        meta.content = 'width=device-width, initial-scale=1';
+        document.head.append(meta);
+        document.body.style.margin = '0';
+        const root = document.createElement('div');
+        root.id = 'dom-geometry-selftest';
+        root.innerHTML = [
+          '<button type="button" class="agent-avatar-button" style="position:relative;display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;padding:0;border:0;">',
+          '  <span style="display:block;width:24px;height:24px;transform:translateX(4px);background:#009BFF;"></span>',
+          '</button>',
+          '<div data-selected="true" style="position:relative;width:120px;height:32px;overflow:visible;">',
+          '  <span style="display:block;width:140px;height:24px;background:#388360;"></span>',
+          '</div>',
+          '<div style="width:480px;height:20px;background:#F24822;"></div>',
+        ].join('');
+        document.body.append(root);
+      });
+      await browser.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      const bad = await browser.evaluate(evaluateDomGeometry, domGeometryConfig);
+      assert.equal(bad.viewport?.width, 390, `自测视口宽度应为 390，实际为 ${bad.viewport?.width}`);
+      const kinds = new Set(bad.violations.map(item => item.kind));
+      const requiredKinds = ['avatarChildOverflow', 'avatarCenterOffset', 'selectedChildOverflow', 'horizontalOverflow'];
+      const missing = requiredKinds.filter(kind => !kinds.has(kind));
+      if (missing.length) {
+        throw new Error(`DOM 几何反例自测漏拦：${missing.join(', ')}；实际捕获：${JSON.stringify(bad.violations)}`);
+      }
+      await browser.evaluate(() => document.getElementById('dom-geometry-selftest')?.remove());
+      await browser.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      const clean = await browser.evaluate(evaluateDomGeometry, domGeometryConfig);
+      assert.equal(clean.violations.length, 0, `清理反例 DOM 后应为 0 违例，实际：${JSON.stringify(clean.violations)}`);
+      report.push({
+        theme,
+        state: 'self-test-dom-geometry',
+        width: 390,
+        height: 844,
+        violations: { domGeometry: 0 },
+        capturedKinds: [...kinds].sort(),
+        failed: [],
+      });
+      console.log('DOM 几何反例自测通过', JSON.stringify({ capturedKinds: [...kinds].sort(), cleanedViolations: clean.violations.length }));
+    });
+  } finally {
+    await rm(profile, { recursive: true, force: true });
+  }
+}
+
+if (selfTestDomGeometry) {
+  await runDomGeometrySelfTest();
+}
+if (domGeometryOnly) {
+  await runDomGeometryCheck();
+}
+if (!reboundOnly && !loadingOnly && !domGeometryOnly && !selfTestDomGeometry && counterexample !== '--self-test-selection-label') await runDesignStates(directory, inspectState, stateCounterexample ? [stateCounterexample.state] : subset.length ? subset : states, {
   drawers: !stateCounterexample, theme, verifyLinks: strict, panelVariants: true, dragChecks: strict, verifyBoards: true,
   ...(stateCounterexample && { sizes: [[1440, 900]] }),
 });
@@ -1973,6 +2107,8 @@ const filename = path.join(directory, 'design-census.json');
 await writeFile(filename, JSON.stringify({ theme, palette: { light: lightTokens, dark: darkTokens, agents: agentPalette }, tokenViolations,
   thresholds: { size: [11, 12, 13, 15], weight: [400, 500, 600], spacing: 0.05,
     contrast: { default: 4.5, reverseGlassForSecondaryAndTertiary: 3 }, colorDeltaE: 2, hierarchy: 3, sceneDirectoryHierarchy: 4, emptyHeight: 136 }, report }, null, 2) + '\n');
-if (tokenViolations.length) console.log("色表违例", JSON.stringify(tokenViolations));
+if (!domGeometryOnly && !selfTestDomGeometry && tokenViolations.length) console.log("色表违例", JSON.stringify(tokenViolations));
 console.log('普查报告 ' + filename);
-if (tokenViolations.length || (strict || counterexample || reboundOnly || loadingOnly || process.env.MIYOO_FILL_CONTROL_OVERRIDE) && report.some(result => result.failed.length)) process.exitCode = 1;
+if (domGeometryOnly || selfTestDomGeometry) {
+  if (report.some(result => result.failed.length)) process.exitCode = 1;
+} else if (tokenViolations.length || (strict || counterexample || reboundOnly || loadingOnly || process.env.MIYOO_FILL_CONTROL_OVERRIDE) && report.some(result => result.failed.length)) process.exitCode = 1;

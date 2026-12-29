@@ -1,3 +1,4 @@
+// @ts-check
 const LOOPBACK_IPS = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1']);
 const MAX_BUCKETS = 4096;
 
@@ -18,6 +19,9 @@ const DEFAULT_LIMITS = {
 
 /**
  * 提取请求客户端 IP。仅当直连来源为本机反向代理且启用 trustProxy 时读取最右端 X-Forwarded-For，防客户端伪造最左端。
+ * @param {any} request
+ * @param {{ trustProxy?: boolean }} [options]
+ * @returns {string}
  */
 export function extractClientIp(request, { trustProxy = false } = {}) {
   const remote = request?.socket?.remoteAddress || 'unknown';
@@ -25,7 +29,7 @@ export function extractClientIp(request, { trustProxy = false } = {}) {
     const xff = request.headers?.['x-forwarded-for'];
     if (typeof xff === 'string' && xff.trim()) {
       const parts = xff.split(',').map(part => part.trim()).filter(Boolean);
-      if (parts.length) return parts.at(-1);
+      if (parts.length) return parts.at(-1) ?? remote;
     }
     const realIp = request.headers?.['x-real-ip'];
     if (typeof realIp === 'string' && realIp.trim()) return realIp.trim();
@@ -35,8 +39,10 @@ export function extractClientIp(request, { trustProxy = false } = {}) {
 
 /**
  * 有界内存单 IP 速率限制与 SSE/WebSocket 并发连接限制器（零外部依赖）。
+ * @param {Record<string, any>} [overrides]
  */
 export function createRateLimiter(overrides = {}) {
+  /** @type {Record<string, any>} */
   const limits = {
     auth: { ...DEFAULT_LIMITS.auth, ...(overrides.auth ?? {}) },
     adminAuth: { ...DEFAULT_LIMITS.adminAuth, ...(overrides.adminAuth ?? {}) },
@@ -56,20 +62,32 @@ export function createRateLimiter(overrides = {}) {
       : DEFAULT_LIMITS.wsConcurrent,
   };
 
+  /** @type {Map<string, { count: number, resetAt: number }>} */
   const windows = new Map();
+  /** @type {Map<string, number>} */
   const sseByIp = new Map();
+  /** @type {Map<string, number>} */
   const wsByIp = new Map();
 
+  /** @param {number} now */
   function sweepExpired(now) {
     if (windows.size < MAX_BUCKETS) return;
     for (const [key, entry] of windows) {
       if (entry.resetAt <= now) windows.delete(key);
     }
     while (windows.size >= MAX_BUCKETS) {
-      windows.delete(windows.keys().next().value);
+      const oldest = windows.keys().next().value;
+      if (oldest === undefined) break;
+      windows.delete(oldest);
     }
   }
 
+  /**
+   * @param {string} bucket
+   * @param {string} ip
+   * @param {number} [now]
+   * @returns {{ allowed: true, remaining?: number } | { allowed: false, retryAfterSec: number }}
+   */
   function check(bucket, ip, now = Date.now()) {
     const rule = limits[bucket];
     if (!rule) return { allowed: true };
@@ -89,6 +107,12 @@ export function createRateLimiter(overrides = {}) {
     return { allowed: true, remaining: rule.max - entry.count };
   }
 
+  /**
+   * @param {Map<string, number>} counterMap
+   * @param {number} maxConcurrent
+   * @param {string} ip
+   * @returns {{ allowed: true, release: () => void } | { allowed: false }}
+   */
   function acquireConcurrent(counterMap, maxConcurrent, ip) {
     const key = ip || 'unknown';
     const current = counterMap.get(key) ?? 0;
@@ -109,10 +133,12 @@ export function createRateLimiter(overrides = {}) {
     };
   }
 
+  /** @param {string} ip */
   function acquireSse(ip) {
     return acquireConcurrent(sseByIp, limits.sseConcurrent, ip);
   }
 
+  /** @param {string} ip */
   function acquireWs(ip) {
     return acquireConcurrent(wsByIp, limits.wsConcurrent, ip);
   }

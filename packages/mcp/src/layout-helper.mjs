@@ -1,8 +1,8 @@
+// @ts-check
 import {
   BOARD_HEADING_HEIGHT,
   computeAutoPosition as sharedComputeAutoPosition,
   computeLayoutAvoidance,
-  DEFAULT_MAX_BOARDS_PER_ROW,
   devicePresets,
   mergeSectionAutoExpand,
   resolveBoardSize,
@@ -13,13 +13,13 @@ import {
 export const COL_GAP = STANDARD_COL_GAP;
 export const ROW_GAP = STANDARD_ROW_GAP;
 export const HEADING_HEIGHT = BOARD_HEADING_HEIGHT;
-export const MAX_BOARDS_PER_ROW = DEFAULT_MAX_BOARDS_PER_ROW;
 export const DEVICE_PRESETS = devicePresets;
 
 export { computeLayoutAvoidance, mergeSectionAutoExpand, resolveBoardSize };
 
+/** @param {Record<string, any>} options */
 export function computeAutoPosition(options) {
-  return sharedComputeAutoPosition({
+  return /** @type {any} */ (sharedComputeAutoPosition)({
     colGap: COL_GAP,
     rowGap: ROW_GAP,
     headingHeight: HEADING_HEIGHT,
@@ -27,6 +27,12 @@ export function computeAutoPosition(options) {
   });
 }
 
+/**
+ * @param {Map<string, any>} containerRowStates
+ * @param {string} parentKey
+ * @param {Array<Record<string, any>>} progressiveScenes
+ * @param {Record<string, any>} draftLayout
+ */
 export function resolveContainerRowState(containerRowStates, parentKey, progressiveScenes, draftLayout) {
   let state = containerRowStates.get(parentKey);
   if (state) return state;
@@ -56,6 +62,12 @@ export function resolveContainerRowState(containerRowStates, parentKey, progress
   return state;
 }
 
+/**
+ * @param {{ rowIndexById: Map<string, number>, rowYByIndex: Map<number, number> }} state
+ * @param {string} boardIdValue
+ * @param {number} y
+ * @param {number | null} [preferredRow]
+ */
 export function recordPlacedRow(state, boardIdValue, y, preferredRow = null) {
   const tolerance = HEADING_HEIGHT + ROW_GAP;
   for (const [idx, yVal] of state.rowYByIndex) {
@@ -64,7 +76,7 @@ export function recordPlacedRow(state, boardIdValue, y, preferredRow = null) {
       return;
     }
   }
-  const assigned = Number.isInteger(preferredRow) && preferredRow >= 0 && !state.rowYByIndex.has(preferredRow)
+  const assigned = typeof preferredRow === 'number' && Number.isInteger(preferredRow) && preferredRow >= 0 && !state.rowYByIndex.has(preferredRow)
     ? preferredRow
     : (state.rowYByIndex.size ? Math.max(...state.rowYByIndex.keys()) + 1 : 0);
   state.rowYByIndex.set(assigned, y);

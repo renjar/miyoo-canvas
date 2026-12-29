@@ -1,9 +1,11 @@
+// @ts-check
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { readdir } from 'node:fs/promises';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
+import { ignoreExpectedError } from '@miyoo/schema/errors';
 import { buildToolExecEnv } from './surface-capture.mjs';
 
 const execFileAsync = promisify(execFile);
@@ -32,6 +34,7 @@ export const RED_LINE_POLICY = Object.freeze({
   ]),
 });
 
+/** @type {Readonly<Record<string, string>>} */
 export const STATUS_BADGES = Object.freeze({
   ready: '已就绪',
   auto_fixable: '可自动拉起',
@@ -40,10 +43,13 @@ export const STATUS_BADGES = Object.freeze({
   unsupported_os: '系统不支持',
 });
 
+/** @param {unknown} stdout */
 export function parseSimctlAvailable(stdout) {
   try {
     const parsed = JSON.parse(String(stdout ?? '{}'));
+    /** @type {any[]} */
     const booted = [];
+    /** @type {any[]} */
     const available = [];
     for (const [runtime, list] of Object.entries(parsed?.devices ?? {})) {
       if (!Array.isArray(list)) continue;
@@ -70,9 +76,11 @@ export function parseSimctlAvailable(stdout) {
 
 /**
  * 去除设备对象中仅限服务端内部使用的本机绝对路径与时间戳元数据。
+ * @param {any} dev
  */
 export function toPublicDeviceInfo(dev) {
   if (!dev || typeof dev !== 'object') return dev;
+  /** @type {Record<string, any>} */
   const out = {
     id: dev.id,
     name: dev.name || dev.id,
@@ -88,6 +96,7 @@ export function toPublicDeviceInfo(dev) {
 
 /**
  * 对可用 iOS 模拟器进行排序：iPhone 机型优先、最近使用时间倒序优先。
+ * @param {any[]} [devices]
  */
 export function sortIosCandidates(devices = []) {
   return [...devices].sort((a, b) => {
@@ -100,9 +109,13 @@ export function sortIosCandidates(devices = []) {
   });
 }
 
+/** @param {unknown} stdout */
 export function parseAdbDeviceStates(stdout) {
+  /** @type {any[]} */
   const online = [];
+  /** @type {any[]} */
   const unauthorized = [];
+  /** @type {any[]} */
   const offline = [];
   const lines = String(stdout ?? '').split(/\r?\n/).slice(1);
   for (const line of lines) {
@@ -121,6 +134,7 @@ export function parseAdbDeviceStates(stdout) {
   return { online, unauthorized, offline };
 }
 
+/** @param {unknown} stdout */
 export function parseAvdList(stdout) {
   return String(stdout ?? '')
     .split(/\r?\n/)
@@ -128,6 +142,7 @@ export function parseAvdList(stdout) {
     .filter(l => l && !l.startsWith('INFO') && AVD_NAME_RE.test(l));
 }
 
+/** @param {unknown} stdout */
 export function parseHdcTargets(stdout) {
   return String(stdout ?? '')
     .split(/\r?\n/)
@@ -136,10 +151,12 @@ export function parseHdcTargets(stdout) {
     .map(id => ({ id, name: id, platform: 'harmony' }));
 }
 
+/** @param {any} payload */
 function computePlanHash(payload) {
   return createHash('sha256').update(JSON.stringify(payload)).digest('hex');
 }
 
+/** @param {string} toolId @param {Record<string, any>} installers @param {string} [platform] */
 export function buildToolInstallPlan(toolId, installers, platform = process.platform) {
   if (!ALLOWED_TOOL_IDS.has(toolId)) return null;
   if (toolId === 'ios_idb') {
@@ -204,8 +221,9 @@ export function buildToolInstallPlan(toolId, installers, platform = process.plat
   return null;
 }
 
+/** @param {any} rawPlan */
 export function finalizeConsentPlan(rawPlan) {
-  const commands = rawPlan.steps.map(([cmd, args]) => [cmd, ...args].join(' '));
+  const commands = rawPlan.steps.map(/** @param {[string, string[]]} pair */ ([cmd, args]) => [cmd, ...args].join(' '));
   const planHash = computePlanHash({ toolId: rawPlan.toolId, steps: rawPlan.steps });
   return {
     toolId: rawPlan.toolId,
@@ -218,10 +236,19 @@ export function finalizeConsentPlan(rawPlan) {
   };
 }
 
+/**
+ * @param {string} id
+ * @param {string} surface
+ * @param {string} title
+ * @param {string} why
+ * @param {string[]} steps
+ * @param {string} [resumeHint]
+ */
 export function makeGuide(id, surface, title, why, steps, resumeHint = '完成后告诉我“继续”，我将重新体检并继续上墙。') {
   return { id, surface, title, why, steps, resumeHint };
 }
 
+/** @param {string} key @param {Record<string, any>} checks @param {Set<string>} relevanceSet */
 export function resolveSurfaceStatus(key, checks, relevanceSet) {
   const relevant = relevanceSet.size === 0 || relevanceSet.has(key);
   let status = 'ready';
@@ -251,6 +278,7 @@ export function resolveSurfaceStatus(key, checks, relevanceSet) {
   };
 }
 
+/** @param {string} cmd @param {string[]} args @param {Record<string, any>} [options] */
 export function defaultExecFile(cmd, args, options = {}) {
   return execFileAsync(cmd, args, {
     timeout: PROBE_TIMEOUT_MS,
@@ -261,11 +289,13 @@ export function defaultExecFile(cmd, args, options = {}) {
   });
 }
 
+/** @param {any} execFileImpl @param {string} cmd @param {string[]} args @param {number} [timeout] */
 export function runProbe(execFileImpl, cmd, args, timeout = PROBE_TIMEOUT_MS) {
   const fn = execFileImpl ?? defaultExecFile;
   return fn(cmd, args, { timeout, maxBuffer: 4 * 1024 * 1024 });
 }
 
+/** @param {unknown} deviceId */
 export function assertSafeDeviceId(deviceId) {
   if (deviceId === undefined || deviceId === null || deviceId === '') return null;
   const text = String(deviceId).trim();
@@ -275,12 +305,14 @@ export function assertSafeDeviceId(deviceId) {
   return text;
 }
 
+/** @param {unknown} bundleId */
 export function assertSafeBundleId(bundleId) {
   if (bundleId === undefined || bundleId === null || bundleId === '') return null;
   const text = String(bundleId).trim();
   return BUNDLE_ID_RE.test(text) ? text : null;
 }
 
+/** @param {unknown} raw */
 export function formatStderrTail(raw) {
   const text = String(raw ?? '').trim();
   if (!text) return '';
@@ -289,6 +321,7 @@ export function formatStderrTail(raw) {
   return sliced.length > MAX_STDERR_TAIL_CHARS ? sliced.slice(-MAX_STDERR_TAIL_CHARS) : sliced;
 }
 
+/** @param {string} current @param {unknown} chunk */
 export function appendStderrTail(current, chunk) {
   const combined = `${current}${String(chunk ?? '')}`;
   return combined.length > MAX_STDERR_TAIL_CHARS * 2
@@ -296,22 +329,22 @@ export function appendStderrTail(current, chunk) {
     : combined;
 }
 
+/** @param {string} message @param {{ code?: string, status?: number, detail?: string }} [opts] */
 export function makeLaunchError(message, { code = 'APP_LAUNCH_FAILED', status = 500, detail = '' } = {}) {
-  const err = new Error(message);
-  err.code = code;
-  err.status = status;
-  if (detail) err.detail = detail;
-  return err;
+  return Object.assign(new Error(message), { code, status, ...(detail ? { detail } : {}) });
 }
 
+/** @param {any} err */
 export function extractCmdErrorText(err) {
   return String(err?.stderr || err?.stdout || err?.message || '').trim();
 }
 
+/** @param {string} text */
 export function isIosAppNotInstalledError(text) {
   return /no such (?:file|bundle|application)|unable to find application|not installed|FBSOpenApplicationServiceErrorDomain.*code\s*=?\s*4|The application could not be found|No matching application/i.test(text);
 }
 
+/** @param {unknown} stdout @param {unknown} stderr */
 export function extractAdbAmStartError(stdout, stderr) {
   const combined = `${String(stdout ?? '')}\n${String(stderr ?? '')}`.trim();
   if (/(?:^|\n)\s*(?:Error(?:\s+type\s+\d+)?:|java\.lang\.[A-Za-z]*Exception|Activity class \{[^}]+\} does not exist|unable to resolve Intent)/i.test(combined)) {
@@ -322,6 +355,9 @@ export function extractAdbAmStartError(stdout, stderr) {
 
 /**
  * 检查目标 bundleId 是否已安装在指定 iOS 模拟器（关机态通过容器 metadata.plist 快查，开机态优先 get_app_container）。
+ * @param {any} execFileImpl
+ * @param {any} device
+ * @param {unknown} bundleId
  */
 export async function probeIosBundleInstalled(execFileImpl, device, bundleId) {
   const safeBundle = assertSafeBundleId(bundleId);
@@ -336,7 +372,7 @@ export async function probeIosBundleInstalled(execFileImpl, device, bundleId) {
 
   if (device.dataPath && !execFileImpl) {
     const appsDir = path.join(device.dataPath, 'Containers', 'Bundle', 'Application');
-    const uuids = await readdir(appsDir).catch(() => []);
+    const uuids = await ignoreExpectedError(readdir(appsDir), ['ENOENT', 'ENOTDIR', 'EACCES'], []);
     for (const uuid of uuids) {
       const containerDir = path.join(appsDir, uuid);
       const metaPlist = path.join(containerDir, '.com.apple.mobile_container_manager.metadata.plist');
@@ -344,7 +380,7 @@ export async function probeIosBundleInstalled(execFileImpl, device, bundleId) {
         const { stdout } = await defaultExecFile('plutil', ['-extract', 'MCMMetadataIdentifier', 'raw', metaPlist], { timeout: 2000 });
         if (String(stdout ?? '').trim() === safeBundle) return true;
       } catch {
-        const entries = await readdir(containerDir).catch(() => []);
+        const entries = await ignoreExpectedError(readdir(containerDir), ['ENOENT', 'ENOTDIR', 'EACCES'], []);
         const appBundle = entries.find(name => name.endsWith('.app'));
         if (!appBundle) continue;
         try {
@@ -366,13 +402,14 @@ export async function probeIosBundleInstalled(execFileImpl, device, bundleId) {
 
 /**
  * 为目标 bundleId 挑选最优 iOS 模拟器（显式指定 > 已开机已安装 > 关机已安装 > 任意已开机 > 最近使用 iPhone）。
+ * @param {Record<string, any>} [params]
  */
 export async function selectIosSimulator({ booted = [], available = [], deviceId, bundleId, execFileImpl } = {}) {
   const safeId = assertSafeDeviceId(deviceId);
   if (safeId) {
-    const bootedMatch = booted.find(d => d.id === safeId);
+    const bootedMatch = booted.find(/** @param {any} d */ d => d.id === safeId);
     if (bootedMatch) return { device: bootedMatch, alreadyBooted: true, matchedBundle: false };
-    return { device: available.find(d => d.id === safeId) ?? null, alreadyBooted: false, matchedBundle: false };
+    return { device: available.find(/** @param {any} d */ d => d.id === safeId) ?? null, alreadyBooted: false, matchedBundle: false };
   }
   const safeBundle = assertSafeBundleId(bundleId);
   const sortedBooted = sortIosCandidates(booted);
@@ -393,6 +430,7 @@ export async function selectIosSimulator({ booted = [], available = [], deviceId
   return { device: sortedAvailable[0] ?? null, alreadyBooted: false, matchedBundle: false };
 }
 
+/** @param {any} execFileImpl @param {string} deviceId */
 export async function isAndroidBootCompleted(execFileImpl, deviceId) {
   try {
     const { stdout } = await runProbe(execFileImpl, 'adb', ['-s', deviceId, 'shell', 'getprop', 'sys.boot_completed']);
@@ -402,6 +440,7 @@ export async function isAndroidBootCompleted(execFileImpl, deviceId) {
   }
 }
 
+/** @param {Record<string, any>} params */
 export async function waitForAndroidBoot({
   execFileImpl,
   preferredId,
@@ -414,6 +453,7 @@ export async function waitForAndroidBoot({
 }) {
   const deadline = Date.now() + maxWaitMs;
   let lastSeenState = 'not_detected';
+  /** @param {string} status @param {string} text */
   const makeErr = (status, text) => {
     const stderrTail = formatStderrTail(getStderrTail?.());
     return {
@@ -460,6 +500,7 @@ export async function waitForAndroidBoot({
 
 /**
  * 主动唤起 macOS Simulator.app 窗口（仅在用户明确点击「打开窗口」时调用）。
+ * @param {{ execFileImpl?: any, platform?: string }} [opts]
  */
 export async function openIosSimulatorWindow({ execFileImpl, platform = process.platform } = {}) {
   if (platform !== 'darwin') {
@@ -469,35 +510,63 @@ export async function openIosSimulatorWindow({ execFileImpl, platform = process.
     await runProbe(execFileImpl, 'open', ['-a', 'Simulator'], 10_000);
     return { ok: true, platform: 'ios', action: 'open-window' };
   } catch (err) {
-    return { ok: false, status: 'error', message: `无法打开 Simulator 窗口：${formatStderrTail(err?.stderr || err?.message) || '未知错误'}` };
+    const e = /** @type {any} */ (err);
+    return { ok: false, status: 'error', message: `无法打开 Simulator 窗口：${formatStderrTail(e?.stderr || e?.message) || '未知错误'}` };
   }
 }
 
 /**
  * 轻量只读探测本机原生模拟器与设备状态（零宿主绝对路径透出）。
+ * @param {{ execFileImpl?: any, platform?: string }} [opts]
  */
 export async function probeNativeSimulators({ execFileImpl, platform = process.platform } = {}) {
   const isDarwin = platform === 'darwin';
   let xcodePath = '';
   let iosSimctlOk = false;
+  /** @type {{ booted: any[], available: any[] }} */
   let iosDevices = { booted: [], available: [] };
   let iosError = '';
   let adbAvailable = false;
+  /** @type {{ online: any[], unauthorized: any[], offline: any[] }} */
   let androidStates = { online: [], unauthorized: [], offline: [] };
+  /** @type {string[]} */
   let androidAvds = [];
   let hdcAvailable = false;
+  /** @type {any[]} */
   let harmonyTargets = [];
   const tasks = [
-    runProbe(execFileImpl, 'adb', ['devices', '-l']).then(({ stdout }) => { adbAvailable = true; androidStates = parseAdbDeviceStates(stdout); }).catch(() => {}),
-    runProbe(execFileImpl, 'emulator', ['-list-avds']).then(({ stdout }) => { androidAvds = parseAvdList(stdout); }).catch(() => {}),
-    runProbe(execFileImpl, 'hdc', ['list', 'targets']).then(({ stdout }) => { hdcAvailable = true; harmonyTargets = parseHdcTargets(stdout); }).catch(() => {}),
+    (async () => {
+      try {
+        const { stdout } = await runProbe(execFileImpl, 'adb', ['devices', '-l']);
+        adbAvailable = true;
+        androidStates = parseAdbDeviceStates(stdout);
+      } catch { /* adb 不可用视为未安装 */ }
+    })(),
+    (async () => {
+      try {
+        const { stdout } = await runProbe(execFileImpl, 'emulator', ['-list-avds']);
+        androidAvds = parseAvdList(stdout);
+      } catch { /* emulator 不可用视为无 AVD */ }
+    })(),
+    (async () => {
+      try {
+        const { stdout } = await runProbe(execFileImpl, 'hdc', ['list', 'targets']);
+        hdcAvailable = true;
+        harmonyTargets = parseHdcTargets(stdout);
+      } catch { /* hdc 不可用视为未安装 */ }
+    })(),
   ];
   if (isDarwin) {
     tasks.push(
-      runProbe(execFileImpl, 'xcode-select', ['-p']).then(({ stdout }) => { xcodePath = String(stdout ?? '').trim(); }).catch(() => {}),
+      (async () => {
+        try {
+          const { stdout } = await runProbe(execFileImpl, 'xcode-select', ['-p']);
+          xcodePath = String(stdout ?? '').trim();
+        } catch { /* xcode-select 不可用 */ }
+      })(),
       runProbe(execFileImpl, 'xcrun', ['simctl', 'list', 'devices', 'available', '-j'])
-        .then(({ stdout }) => { iosSimctlOk = true; iosDevices = parseSimctlAvailable(stdout); })
-        .catch(err => { iosError = formatStderrTail(err?.stderr || err?.message); }),
+        .then(/** @param {any} res */ ({ stdout }) => { iosSimctlOk = true; iosDevices = parseSimctlAvailable(stdout); })
+        .catch(/** @param {any} err */ err => { iosError = formatStderrTail(err?.stderr || err?.message); }),
     );
   }
   await Promise.all(tasks);
@@ -511,6 +580,7 @@ export async function probeNativeSimulators({ execFileImpl, platform = process.p
     ? '检测到 Android 设备未授权 USB 调试，请在手机上点击允许'
     : '';
   const androidState = !androidInstalled ? 'unavailable' : (androidStates.online.length > 0 ? 'booted' : (androidAvds.length > 0 ? 'shutdown' : 'unavailable'));
+  /** @type {Record<string, any>} */
   const platforms = {
     ios: {
       installed: iosInstalled,

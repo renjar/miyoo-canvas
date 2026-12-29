@@ -21,7 +21,9 @@ export { Grid } from '@astryxdesign/core/Grid';
 export { AspectRatio } from '@astryxdesign/core/AspectRatio';
 export { StatusDot } from '@astryxdesign/core/StatusDot';
 export { DropdownMenu } from '@astryxdesign/core/DropdownMenu';
+/** @public */
 export { AlertDialog } from '@astryxdesign/core/AlertDialog';
+/** @public */
 export { DialogHeader } from '@astryxdesign/core/Dialog';
 export { Field as FormField } from '@astryxdesign/core/Field';
 export { FormLayout } from '@astryxdesign/core/FormLayout';
@@ -29,11 +31,13 @@ export { Tooltip } from '@astryxdesign/core/Tooltip';
 export { Popover } from '@astryxdesign/core/Popover';
 export { useCombobox } from '@astryxdesign/core/Selector';
 export { Slider } from '@astryxdesign/core/Slider';
+/** @public */
 export { ResizeHandle, useResizable } from '@astryxdesign/core/Resizable';
 export { percent, pixel } from '@astryxdesign/core/Resizable/utils';
 export { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl';
 export { Switch } from '@astryxdesign/core/Switch';
 export { Markdown } from '@astryxdesign/core/Markdown';
+/** @public */
 export {
   ChatComposer,
   ChatComposerInput,
@@ -46,14 +50,23 @@ export {
   ChatSendButton,
   ChatToolCalls,
 } from '@astryxdesign/core/Chat';
+/** @public */
 export { AppShell } from '@astryxdesign/core/AppShell';
+/** @public */
 export { SideNav, SideNavCollapseButton, SideNavHeading, SideNavItem, SideNavSection } from '@astryxdesign/core/SideNav';
+/** @public */
 export { Tab, TabList, TabMenu } from '@astryxdesign/core/TabList';
+/** @public */
 export { Layout, LayoutContent, LayoutFooter, LayoutHeader, LayoutPanel } from '@astryxdesign/core/Layout';
+/** @public */
 export { Table } from '@astryxdesign/core/Table';
+/** @public */
 export { Collapsible } from '@astryxdesign/core/Collapsible';
+/** @public */
 export { MetadataList, MetadataListItem } from '@astryxdesign/core/MetadataList';
+/** @public */
 export { CodeBlock } from '@astryxdesign/core/CodeBlock';
+/** @public */
 export { MiYooProvider, OverlayPortal, useMiYooTheme } from '@zhoujieh/miyoo-design';
 export { SizeProvider } from '@astryxdesign/core/SizeContext';
 export { canvasUiTheme as canvasTheme } from './icons';
@@ -143,6 +156,7 @@ export function Text({ as: Element = 'span', className, type, size, weight, colo
     data-type={type ?? (size === 'sm' ? 'body-sm' : undefined)} data-weight={weight} data-lines={maxLines} {...props} />;
 }
 export const Heading = ({ level = 2, ...props }) => <Text as={'h' + level} type="title" {...props} />;
+/** @public */
 export const Code = props => <Text as="code" type="mono" {...props} />;
 const keyNames = {
   '⌘': 'Command', '⇧': 'Shift', '⌥': 'Option', '⌃': 'Control',

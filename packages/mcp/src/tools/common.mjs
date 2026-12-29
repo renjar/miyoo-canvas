@@ -1,14 +1,15 @@
-import { createHash } from 'node:crypto';
+// @ts-check
 import { lstat, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { read, SCHEMA_VERSION, validateDocument } from '@miyoo/schema';
 import { SERVICE_ID_PATTERN } from '@miyoo/schema/board-subdomain';
+import { ignoreExpectedError, isExpectedErrorCode } from '@miyoo/schema/errors';
 import { CORE_CREDENTIAL_KEY_TOKENS } from '@miyoo/schema/redaction';
 import { localRequest, readRecentProjects, samePath } from '@miyoo/server/control';
 import { deriveBaseSlug, isValidSlug, profileDirFor, projectIdFor, resolveProjectLocation, resolveSafeLocalProfileDir, within } from '@miyoo/server/project-location';
-import { createSerialQueue, expectedOrcaAgentId, isPlainObject } from '@miyoo/server/runtime-utils';
-export { createSerialQueue };
+import { expectedOrcaAgentId, isPlainObject } from '@miyoo/server/runtime-utils';
+import { logMcpStderr } from '../stderr-log.mjs';
 
 export const MAX_STDIN_LINE_BYTES = 1024 * 1024;
 const DEFAULT_CONTAINER_LIMITS = {
@@ -46,15 +47,25 @@ export const label = { type: 'string', maxLength: 80 };
 export const serviceOriginSchema = { type: 'string', minLength: 1, maxLength: 512 };
 export const number = { type: 'number' };
 export const boolean = { type: 'boolean' };
+
+/**
+ * @param {...string} values
+ */
 export const enumeration = (...values) => ({ type: 'string', enum: values });
 
+/**
+ * @param {string} toolName
+ * @param {string} description
+ * @param {Record<string, any>} [properties]
+ * @param {string[]} [required]
+ */
 export const tool = (toolName, description, properties = {}, required = []) => ({
   name: toolName,
   description,
   inputSchema: { type: 'object', additionalProperties: false, properties, required },
 });
 
-export const object = isPlainObject;
+export const object = /** @type {(value: unknown) => value is Record<string, any>} */ (isPlainObject);
 
 const SENSITIVE_KEY_TOKENS = new Set([
   ...CORE_CREDENTIAL_KEY_TOKENS,
@@ -73,6 +84,8 @@ const SENSITIVE_KEY_SUBSTRING_RE =
 
 /**
  * Detect credential-like key names across camelCase, PascalCase, snake_case, kebab-case, and glued lowercase.
+ * @param {unknown} key
+ * @returns {boolean}
  */
 export function isSensitiveKey(key) {
   if (typeof key !== 'string' || !key) return false;
@@ -90,6 +103,12 @@ export function isSensitiveKey(key) {
   return SENSITIVE_KEY_SUBSTRING_RE.test(compact);
 }
 
+/**
+ * @param {unknown} value
+ * @param {number} [minLength]
+ * @param {number} [maxLength]
+ * @returns {boolean}
+ */
 export function stringFitsLength(value, minLength = 0, maxLength = Infinity) {
   if (typeof value !== 'string') return false;
   if (value.length < minLength) return false;
@@ -107,6 +126,11 @@ export function stringFitsLength(value, minLength = 0, maxLength = Infinity) {
   return count >= minLength;
 }
 
+/**
+ * @param {unknown} value
+ * @param {Record<string, any>} schema
+ * @returns {boolean}
+ */
 function withinContainerLimits(value, schema) {
   const maxDepth = schema.maxDepth ?? DEFAULT_CONTAINER_LIMITS.maxDepth;
   const maxItems = schema.maxItems ?? DEFAULT_CONTAINER_LIMITS.maxItems;
@@ -115,11 +139,17 @@ function withinContainerLimits(value, schema) {
   const maxStringLength = schema.maxStringLength ?? DEFAULT_CONTAINER_LIMITS.maxStringLength;
 
   const state = { approxBytes: 0 };
+  /** @param {number} count */
   const addBytes = count => {
     state.approxBytes += count;
     return state.approxBytes <= maxBytes;
   };
 
+  /**
+   * @param {unknown} node
+   * @param {number} depth
+   * @returns {boolean}
+   */
   function visit(node, depth) {
     if (node === null || typeof node === 'boolean') return addBytes(5);
     if (typeof node === 'number') return Number.isFinite(node) && addBytes(24);
@@ -159,8 +189,14 @@ function withinContainerLimits(value, schema) {
   }
 }
 
+/**
+ * @param {Record<string | symbol, any>} schema
+ * @param {unknown} value
+ * @param {{ runtimePatternFailed?: boolean }} [ctx]
+ * @returns {boolean}
+ */
 function matches(schema, value, ctx) {
-  if (schema.anyOf) return schema.anyOf.some(option => matches(option, value, ctx));
+  if (schema.anyOf) return schema.anyOf.some((/** @type {any} */ option) => matches(option, value, ctx));
   if (schema.type === 'null') return value === null;
   if (schema.type === 'boolean') return typeof value === 'boolean';
   if (schema.type === 'array') {
@@ -171,7 +207,7 @@ function matches(schema, value, ctx) {
   }
   if (schema.type === 'object') {
     if (!object(value)) return false;
-    if (schema.required?.some(key => !Object.hasOwn(value, key))) return false;
+    if (schema.required?.some((/** @type {string} */ key) => !Object.hasOwn(value, key))) return false;
     if (!withinContainerLimits(value, schema)) return false;
     return Object.entries(value).every(([key, entry]) =>
       Object.hasOwn(schema.properties ?? {}, key)
@@ -179,7 +215,7 @@ function matches(schema, value, ctx) {
         : schema.additionalProperties !== false);
   }
   if (schema.type === 'number' || schema.type === 'integer') {
-    return Number.isFinite(value) && (schema.type === 'number' || Number.isInteger(value)) &&
+    return typeof value === 'number' && Number.isFinite(value) && (schema.type === 'number' || Number.isInteger(value)) &&
       value >= (schema.minimum ?? -Infinity) && value <= (schema.maximum ?? Infinity);
   }
   if (typeof value !== 'string') return false;
@@ -193,8 +229,14 @@ function matches(schema, value, ctx) {
   return true;
 }
 
+/**
+ * @param {Record<string, any>} schema
+ * @param {unknown} args
+ */
 export function checkArguments(schema, args) {
-  if (!object(args) || schema.required.some(key => !Object.hasOwn(args, key))) throw new Error('缺少必填工具参数');
+  if (!object(args) || (schema.required ?? []).some((/** @type {string} */ key) => !Object.hasOwn(args, key))) {
+    throw new Error('缺少必填工具参数');
+  }
   for (const [key, value] of Object.entries(args)) {
     const ctx = { runtimePatternFailed: false };
     if (!Object.hasOwn(schema.properties, key) || !matches(schema.properties[key], value, ctx)) {
@@ -203,23 +245,25 @@ export function checkArguments(schema, args) {
   }
 }
 
-/** Resolve safe read/write handles for `canvas/*.json` inside a project root. */
+/**
+ * Resolve safe read/write handles for `canvas/*.json` inside a project root.
+ * @param {string} rawProject
+ */
 export async function projectFiles(rawProject) {
-  const location = await resolveProjectLocation(rawProject);
+  const location = await /** @type {any} */ (resolveProjectLocation)(rawProject);
   const projectReal = await realpath(location.root);
   const directory = path.join(projectReal, 'canvas');
-  const dirEntry = await lstat(directory).catch(error => (error.code === 'ENOENT' ? null : Promise.reject(error)));
+  const dirEntry = await ignoreExpectedError(() => lstat(directory), 'ENOENT', null);
   if (dirEntry) {
     if (dirEntry.isSymbolicLink() || !dirEntry.isDirectory()) throw new Error('描述目录必须是项目内的普通目录');
     if (await realpath(directory) !== directory || !within(projectReal, directory)) {
       throw new Error('描述目录必须位于项目内');
     }
   }
+  /** @param {string} fileName */
   const fileOf = async fileName => {
     const file = path.join(directory, fileName + '.json');
-    const entry = await lstat(file).catch(error => {
-      if (error.code !== 'ENOENT') throw error;
-    });
+    const entry = await ignoreExpectedError(() => lstat(file), 'ENOENT', null);
     if (entry && (!entry.isFile() || entry.isSymbolicLink())) throw new Error('描述文件必须是普通文件：' + fileName);
     return file;
   };
@@ -228,14 +272,21 @@ export async function projectFiles(rawProject) {
   return fileOf;
 }
 
+/** @param {string} file */
 export async function readLayout(file) {
   try { return await read(file); }
   catch (error) {
-    if (error.code !== 'ENOENT') throw error;
+    if (!isExpectedErrorCode(error, 'ENOENT')) throw error;
     return { data: { schema: SCHEMA_VERSION }, etag: null };
   }
 }
 
+/**
+ * @param {string} projectRoot
+ * @param {string | undefined} profile
+ * @param {string | undefined} miyooHomeDir
+ * @returns {string}
+ */
 export function resolveEffectiveProfileDir(projectRoot, profile, miyooHomeDir) {
   const configured = typeof profile === 'string' && profile.trim()
     ? profile.trim()
@@ -243,13 +294,19 @@ export function resolveEffectiveProfileDir(projectRoot, profile, miyooHomeDir) {
   return configured ? path.resolve(configured) : profileDirFor(projectIdFor(projectRoot), miyooHomeDir);
 }
 
+/**
+ * @param {string} projectRoot
+ * @param {string | undefined} profile
+ * @param {string | undefined} miyooHomeDir
+ * @returns {Promise<{ profileDir: string | null, profile: Record<string, any> | undefined }>}
+ */
 export async function readOptionalProfile(projectRoot, profile, miyooHomeDir) {
   const rawProfileDir = resolveEffectiveProfileDir(projectRoot, profile, miyooHomeDir);
   try {
     const { projectReal, descReal, profileDir, existed } = await resolveSafeLocalProfileDir(projectRoot, rawProfileDir);
     if (!existed) return { profileDir: null, profile: undefined };
     const file = path.join(profileDir, 'profile.json');
-    const fileStat = await lstat(file).catch(err => (err.code === 'ENOENT' ? null : Promise.reject(err)));
+    const fileStat = await ignoreExpectedError(() => lstat(file), 'ENOENT', null);
     if (!fileStat || fileStat.isSymbolicLink() || !fileStat.isFile()) {
       return { profileDir: null, profile: undefined };
     }
@@ -258,26 +315,39 @@ export async function readOptionalProfile(projectRoot, profile, miyooHomeDir) {
       return { profileDir: null, profile: undefined };
     }
     return { profileDir, profile: (await read(file)).data };
-  } catch {
+  } catch (error) {
+    if (!isExpectedErrorCode(error, ['ENOENT', 'ENOTDIR'])) {
+      logMcpStderr('读取可选 profile.json 失败', error);
+    }
     return { profileDir: null, profile: undefined };
   }
 }
 
+/**
+ * @template T
+ * @param {() => Promise<T>} run
+ * @returns {Promise<T>}
+ */
 export async function retryConflict(run) {
   for (let attempt = 0; ; attempt++) {
     try { return await run(); }
     catch (error) {
-      if (error.code !== 'ETAG_CONFLICT' || attempt >= 15) throw error;
+      if (!isExpectedErrorCode(error, 'ETAG_CONFLICT') || attempt >= 15) throw error;
       await delay(5 + Math.floor(Math.random() * 15));
     }
   }
 }
 
+/** @param {Array<{ level?: string, path?: string, message?: string }>} issues */
 export function checkDiagnostics(issues) {
   const errors = issues.filter(item => item.level === 'error');
   if (errors.length) throw new Error(errors.map(item => item.path + ' ' + item.message).join('\n'));
 }
 
+/**
+ * @param {Record<string, any>} data
+ * @param {{ boardId: string, x?: number, y?: number, w?: number, h?: number }} patchPos
+ */
 export function updatePosition(data, { boardId: id, x, y, w, h }) {
   data.nodes ??= {};
   const position = Object.hasOwn(data.nodes, id) ? data.nodes[id] : { x: 0, y: 0 };
@@ -292,11 +362,15 @@ export function updatePosition(data, { boardId: id, x, y, w, h }) {
   return data;
 }
 
-/** Resolve the project slug currently bound on the running server or local profile. */
+/**
+ * Resolve the project slug currently bound on the running server or local profile.
+ * @param {{ project: string, origin: URL, profile?: string, miyooHomeDir?: string }} params
+ * @returns {Promise<string>}
+ */
 export async function resolveBoundSlug({ project, origin, profile, miyooHomeDir }) {
-  const location = await resolveProjectLocation(project);
+  const location = await /** @type {any} */ (resolveProjectLocation)(project);
   const projectRoot = location.root;
-  const projectsRes = await localRequest(origin.href, '/api/projects', { timeoutMs: 1500 });
+  const projectsRes = await /** @type {any} */ (localRequest)(origin.href, '/api/projects', { timeoutMs: 1500 });
   if (projectsRes?.status === 200 && Array.isArray(projectsRes.json?.projects)) {
     for (const item of projectsRes.json.projects) {
       if (item?.slug && item?.projectDir && await samePath(item.projectDir, projectRoot)) {
@@ -308,16 +382,21 @@ export async function resolveBoundSlug({ project, origin, profile, miyooHomeDir 
   try {
     const profileData = (await read(path.join(profileDir, 'profile.json'))).data;
     if (isValidSlug(profileData?.slug)) return profileData.slug;
-  } catch { /* profile.json 不存在或未设 slug。 */ }
+  } catch (error) {
+    if (!isExpectedErrorCode(error, ['ENOENT', 'ENOTDIR'])) {
+      logMcpStderr('解析绑定 slug 时读取 profile.json 失败', error);
+    }
+  }
   const recent = await readRecentProjects({ miyooHomeDir });
   for (const item of recent.projects) {
     if (item?.slug && item?.projectDir && await samePath(item.projectDir, projectRoot)) {
       return item.slug;
     }
   }
-  return deriveBaseSlug(projectRoot);
+  return /** @type {any} */ (deriveBaseSlug)(projectRoot);
 }
 
+/** @param {unknown} raw */
 function normalizeOrcaSessionId(raw) {
   if (typeof raw !== 'string') return null;
   const trimmed = raw.trim();
@@ -331,6 +410,10 @@ function normalizeOrcaSessionId(raw) {
   return null;
 }
 
+/**
+ * @param {{ agentId?: unknown, sessionId?: unknown }} [params]
+ * @returns {{ agentId?: string, sessionId?: string } | null}
+ */
 export function resolveTrustedCaller({ agentId: callerAgentId, sessionId } = {}) {
   const rawAgentId = callerAgentId === undefined ? process.env.MIYOO_AGENT_ID : callerAgentId;
   const resolvedAgentId = typeof rawAgentId === 'string'
@@ -350,11 +433,15 @@ export function resolveTrustedCaller({ agentId: callerAgentId, sessionId } = {})
   };
 }
 
+/**
+ * @param {{ agentId?: string, sessionId?: string } | null | undefined} trustedCaller
+ * @returns {string | null}
+ */
 export function resolveRegisteredAgentId(trustedCaller) {
   if (!trustedCaller) return null;
   if (trustedCaller.agentId) return trustedCaller.agentId;
   if (trustedCaller.sessionId) {
-    return expectedOrcaAgentId(trustedCaller.sessionId);
+    return /** @type {any} */ (expectedOrcaAgentId)(trustedCaller.sessionId);
   }
   return null;
 }

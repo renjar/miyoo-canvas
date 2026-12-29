@@ -1,3 +1,4 @@
+// @ts-check
 import {
   BRIDGE_CHANNEL,
   BRIDGE_COMMANDS,
@@ -6,23 +7,47 @@ import {
 } from '@miyoo/schema/bridge-messages';
 import { safeRandomUUID } from '@miyoo/schema/uuid';
 
-export function installNestedModule(ctx) {
-  const { bridgeURL, sandboxed } = ctx;
+/**
+ * @param {Pick<import('./bridge-env.d.ts').BridgeEnv, 'bridgeURL' | 'sandboxed' | 'rewriteEnabled' | 'cleanURL'>} env
+ * @param {import('./bridge-env.d.ts').BridgeState} state
+ * @param {Record<string, any>} [deps]
+ */
+export function createNestedModule(env, state, deps = {}) {
+  const { bridgeURL, sandboxed, rewriteEnabled, cleanURL } = env;
+  const {
+    signal,
+    find,
+    selectorOf,
+    pointerEnabled,
+    clearCommentPointer,
+    commentPointer,
+    renderMeasurement,
+    scheduleAnchors,
+  } = deps;
+  /** @type {Map<Element, any>} */
   const nestedFrames = new Map();
+  /** @type {MutationObserver | undefined} */
   let nestedObserver;
 
+  /** @param {any} record */
   function nestedMetrics(record) {
     const rect = record.frame.getBoundingClientRect(), sx = rect.width / record.frame.offsetWidth, sy = rect.height / record.frame.offsetHeight;
     return {
-      x: ctx.canvasMetrics.x + (rect.left + record.frame.clientLeft * sx) * ctx.canvasMetrics.sx,
-      y: ctx.canvasMetrics.y + (rect.top + record.frame.clientTop * sy) * ctx.canvasMetrics.sy,
-      sx: ctx.canvasMetrics.sx * sx,
-      sy: ctx.canvasMetrics.sy * sy,
-      dpr: ctx.canvasMetrics.dpr,
-      clip: ctx.canvasMetrics.clip,
+      x: state.canvasMetrics.x + (rect.left + record.frame.clientLeft * sx) * state.canvasMetrics.sx,
+      y: state.canvasMetrics.y + (rect.top + record.frame.clientTop * sy) * state.canvasMetrics.sy,
+      sx: state.canvasMetrics.sx * sx,
+      sy: state.canvasMetrics.sy * sy,
+      dpr: state.canvasMetrics.dpr,
+      clip: state.canvasMetrics.clip,
     };
   }
 
+  /**
+   * @param {any} record
+   * @param {string} cmd
+   * @param {Record<string, unknown>} [payload]
+   * @param {string} [id]
+   */
   function nestedPost(record, cmd, payload = {}, id = safeRandomUUID()) {
     if (!record.connected) return;
     try {
@@ -32,6 +57,12 @@ export function installNestedModule(ctx) {
     } catch { /* detached nested frame */ }
   }
 
+  /**
+   * @param {any} record
+   * @param {string} cmd
+   * @param {Record<string, unknown>} [payload]
+   * @returns {Promise<any>}
+   */
   function nestedRequest(record, cmd, payload) {
     if (!record.connected) throw new Error('组件页面尚未就绪');
     const id = safeRandomUUID();
@@ -45,6 +76,10 @@ export function installNestedModule(ctx) {
     });
   }
 
+  /**
+   * @param {any} record
+   * @param {{ x: number, y: number } | null | undefined} point
+   */
   function nestedPoint(record, point) {
     if (!point) return null;
     const rect = record.frame.getBoundingClientRect(), scaleX = rect.width / record.frame.offsetWidth, scaleY = rect.height / record.frame.offsetHeight;
@@ -56,21 +91,23 @@ export function installNestedModule(ctx) {
     };
   }
 
+  /** @param {boolean} active */
   function setCanvasZoomShortcuts(active) {
-    if (ctx.canvasZoomShortcuts === active) return;
-    ctx.canvasZoomShortcuts = active;
+    if (state.canvasZoomShortcuts === active) return;
+    state.canvasZoomShortcuts = active;
     for (const record of nestedFrames.values()) nestedPost(record, BRIDGE_COMMANDS.CANVAS_ZOOM_SHORTCUTS, { active });
   }
 
+  /** @param {any} record */
   function nestedNotes(record) {
-    const css = ctx.selectorOf(record.frame);
-    return ctx.notes.flatMap(note => {
+    const css = selectorOf(record.frame);
+    return state.notes.flatMap(note => {
       const frames = note?.anchor?.topology?.frames?.length
         ? note.anchor.topology.frames
         : (note?.anchor?.frames ?? []);
       const first = frames[0];
       if (!first) return [];
-      const matchesFrame = first.selector === css || ctx.find?.(first.selector) === record.frame;
+      const matchesFrame = first.selector === css || find?.(first.selector) === record.frame;
       if (!matchesFrame) return [];
       const restFrames = frames.slice(1);
       return [{
@@ -93,18 +130,20 @@ export function installNestedModule(ctx) {
     });
   }
 
+  /** @param {any} record */
   function syncNested(record) {
     if (!record.connected) return;
-    nestedPost(record, BRIDGE_COMMANDS.SET_CANVAS_TOOL, { tool: ctx.canvasTool });
-    nestedPost(record, BRIDGE_COMMANDS.CANVAS_ZOOM_SHORTCUTS, { active: ctx.canvasZoomShortcuts });
-    nestedPost(record, BRIDGE_COMMANDS.CANVAS_METRICS, { active: ctx.canvasInteractive, metrics: nestedMetrics(record) });
-    nestedPost(record, BRIDGE_COMMANDS.CANVAS_SPACE, { active: ctx.space || ctx.hostSpace });
-    nestedPost(record, BRIDGE_COMMANDS.CANVAS_PICK, { active: ctx.modifierPick });
+    nestedPost(record, BRIDGE_COMMANDS.SET_CANVAS_TOOL, { tool: state.canvasTool });
+    nestedPost(record, BRIDGE_COMMANDS.CANVAS_ZOOM_SHORTCUTS, { active: state.canvasZoomShortcuts });
+    nestedPost(record, BRIDGE_COMMANDS.CANVAS_METRICS, { active: state.canvasInteractive, metrics: nestedMetrics(record) });
+    nestedPost(record, BRIDGE_COMMANDS.CANVAS_SPACE, { active: state.space || state.hostSpace });
+    nestedPost(record, BRIDGE_COMMANDS.CANVAS_PICK, { active: state.modifierPick });
     nestedPost(record, BRIDGE_COMMANDS.SYNC_ANCHORS, { notes: nestedNotes(record) });
   }
 
+  /** @param {any} record */
   function disconnectNested(record) {
-    if (ctx.pointerOwner === record) ctx.clearCommentPointer();
+    if (state.pointerOwner === record) clearCommentPointer?.();
     record.connected = false;
     record.synced = false;
     record.points = {};
@@ -113,10 +152,11 @@ export function installNestedModule(ctx) {
       pending.reject(new Error('组件页面桥已断开'));
     }
     record.pending.clear();
-    if (ctx.activeNested === record) ctx.activeNested = null;
-    ctx.scheduleAnchors();
+    if (state.activeNested === record) state.activeNested = null;
+    scheduleAnchors?.();
   }
 
+  /** @param {any} frame */
   function sameOriginFrame(frame) {
     try {
       return !sandboxed && frame.contentDocument?.head && frame.contentWindow.origin === window.origin
@@ -124,6 +164,7 @@ export function installNestedModule(ctx) {
     } catch { return null; }
   }
 
+  /** @param {any} record */
   function nestedDocument(record) {
     const doc = sameOriginFrame(record.frame);
     if (doc !== record.document) {
@@ -141,6 +182,7 @@ export function installNestedModule(ctx) {
     }
     for (const frame of document.querySelectorAll('iframe')) {
       if (nestedFrames.has(frame)) continue;
+      /** @type {any} */
       const record = { frame, frameId: safeRandomUUID(), pending: new Map(), points: {} };
       const connect = () => {
         const doc = nestedDocument(record);
@@ -150,15 +192,15 @@ export function installNestedModule(ctx) {
         if (bridgeURL && !doc.documentElement.hasAttribute('data-miyoo-bridge') && !doc.querySelector('script[data-miyoo-canvas-origin]')) {
           const script = doc.createElement('script');
           script.dataset.miyooCanvasOrigin = window.origin;
-          if (ctx.isPc) script.dataset.miyooPc = 'true';
+          if (state.isPc) script.dataset.miyooPc = 'true';
           else {
-            const area = ctx.currentSafeArea ?? { top: 0, right: 0, bottom: 0, left: 0 };
+            const area = state.currentSafeArea ?? { top: 0, right: 0, bottom: 0, left: 0 };
             script.dataset.miyooSafeArea = JSON.stringify(area);
-            if (ctx.safeAreaMode === 'inset' || ctx.safeAreaMode === 'cover') {
-              script.dataset.miyooSafeAreaMode = ctx.safeAreaMode;
+            if (state.safeAreaMode === 'inset' || state.safeAreaMode === 'cover') {
+              script.dataset.miyooSafeAreaMode = state.safeAreaMode;
             }
           }
-          if (!ctx.rewriteEnabled) script.dataset.miyooSafeAreaRewrite = 'false';
+          if (!rewriteEnabled) script.dataset.miyooSafeAreaRewrite = 'false';
           script.src = bridgeURL;
           doc.head.append(script);
         }
@@ -177,26 +219,35 @@ export function installNestedModule(ctx) {
     scanNested();
   }
 
+  /**
+   * @param {any} record
+   * @param {string} selector
+   */
   function nestedSelector(record, selector) {
-    return 'miyoo-frame:' + JSON.stringify([ctx.selectorOf(record.frame), selector]);
+    return 'miyoo-frame:' + JSON.stringify([selectorOf(record.frame), selector]);
   }
 
+  /**
+   * @param {string} cmd
+   * @param {any} payload
+   * @param {(payload: any) => any} local
+   */
   function viaNested(cmd, payload, local) {
     if (!payload.selector?.startsWith?.('miyoo-frame:')) return local(payload);
     const [frame, selector] = JSON.parse(payload.selector.slice('miyoo-frame:'.length));
-    const record = nestedFrames.get(ctx.find(frame));
+    const record = nestedFrames.get(find(frame));
     if (!record?.connected || !nestedDocument(record)) return null;
     return nestedRequest(record, cmd, { ...payload, selector });
   }
 
   function buildNestedSafeAreaUpdate() {
-    const safeArea = ctx.currentSafeArea ?? { top: 0, right: 0, bottom: 0, left: 0 };
+    const safeArea = state.currentSafeArea ?? { top: 0, right: 0, bottom: 0, left: 0 };
     return {
       safeArea: { ...safeArea },
       deviceSafeArea: { ...safeArea },
-      isPc: Boolean(ctx.isPc),
-      theme: ctx.boardTheme === 'dark' ? 'dark' : 'light',
-      ...(ctx.safeAreaMode === 'inset' || ctx.safeAreaMode === 'cover' ? { safeAreaMode: ctx.safeAreaMode } : {}),
+      isPc: Boolean(state.isPc),
+      theme: state.boardTheme === 'dark' ? 'dark' : 'light',
+      ...(state.safeAreaMode === 'inset' || state.safeAreaMode === 'cover' ? { safeAreaMode: state.safeAreaMode } : {}),
     };
   }
 
@@ -216,6 +267,7 @@ export function installNestedModule(ctx) {
     }
   }
 
+  /** @param {any} record */
   function bindNested(record) {
     if (record.connected) return;
     record.token = safeRandomUUID();
@@ -225,12 +277,13 @@ export function installNestedModule(ctx) {
       type: BRIDGE_HOST_TYPES.INIT,
       frameId: record.frameId,
       token: record.token,
-      ...(ctx.currentSafeArea ? { initialSafeArea: buildNestedSafeAreaUpdate() } : {}),
+      ...(state.currentSafeArea ? { initialSafeArea: buildNestedSafeAreaUpdate() } : {}),
     }, window.origin);
   }
 
+  /** @param {MessageEvent} event */
   function receiveNested(event) {
-    if (!ctx.binding || sandboxed || event.origin !== window.origin) return;
+    if (!state.binding || sandboxed || event.origin !== window.origin) return;
     const data = event.data;
     if (data?.channel !== BRIDGE_CHANNEL) return;
     let record = [...nestedFrames.values()].find(item => event.source === item.frame.contentWindow);
@@ -251,7 +304,7 @@ export function installNestedModule(ctx) {
         record.synced = true;
         syncNested(record);
       }
-      ctx.scheduleAnchors();
+      scheduleAnchors?.();
     } else if (data.type === BRIDGE_PAGE_TYPES.RESPONSE) {
       const pending = record.pending.get(data.id);
       if (!pending) return;
@@ -267,19 +320,19 @@ export function installNestedModule(ctx) {
         }
         pending.resolve(result);
       }
-    } else if (data.type === BRIDGE_PAGE_TYPES.INSPECT_SELECT && (ctx.canvasTool === 'edit' || data.enterEdit === true)) {
-      ctx.activeNested = record;
-      if (data.enterEdit === true) ctx.pendingEnterEdit = true;
-      ctx.editTarget?.removeAttribute('data-miyoo-canvas-selected');
-      ctx.editTarget = null;
-      ctx.editHit = null;
-      ctx.renderMeasurement();
+    } else if (data.type === BRIDGE_PAGE_TYPES.INSPECT_SELECT && (state.canvasTool === 'edit' || data.enterEdit === true)) {
+      state.activeNested = record;
+      if (data.enterEdit === true) state.pendingEnterEdit = true;
+      state.editTarget?.removeAttribute('data-miyoo-canvas-selected');
+      state.editTarget = null;
+      state.editHit = null;
+      renderMeasurement?.();
       for (const other of nestedFrames.values()) if (other !== record) nestedPost(other, BRIDGE_COMMANDS.CLEAR_SELECTION);
       const frameEntry = {
-        selector: ctx.selectorOf(record.frame),
+        selector: selectorOf(record.frame),
         route: data.element?.anchor?.topology?.route ?? data.element?.anchor?.route ?? '/',
       };
-      const parentRoute = ctx.cleanURL();
+      const parentRoute = cleanURL();
       const nestedAnchor = data.element?.anchor
         ? {
             ...data.element.anchor,
@@ -304,26 +357,28 @@ export function installNestedModule(ctx) {
           ? { expandTarget: { ...data.element.expandTarget, selector: nestedSelector(record, data.element.expandTarget.selector) } }
           : {}),
       };
-      ctx.signal(BRIDGE_PAGE_TYPES.INSPECT_SELECT, { element, ...(data.enterEdit === true ? { enterEdit: true } : null) });
-    } else if (data.type === BRIDGE_PAGE_TYPES.COMMENT_POINTER && ctx.pointerEnabled() && record.synced) {
+      signal(BRIDGE_PAGE_TYPES.INSPECT_SELECT, { element, ...(data.enterEdit === true ? { enterEdit: true } : null) });
+    } else if (data.type === BRIDGE_PAGE_TYPES.COMMENT_POINTER && pointerEnabled?.() && record.synced) {
       const point = data.point;
       if (point === null) {
-        if (ctx.pointerOwner === record) ctx.clearCommentPointer();
+        if (state.pointerOwner === record) clearCommentPointer?.();
       } else if (Number.isFinite(point?.x) && Number.isFinite(point?.y) &&
           point.x >= 0 && point.x < record.frame.clientWidth && point.y >= 0 && point.y < record.frame.clientHeight) {
-        const mapped = nestedPoint(record, point);
+      const mapped = nestedPoint(record, point);
+      if (mapped) {
         if (data.released === true) {
           if (document.elementFromPoint(mapped.x, mapped.y) === record.frame) {
-            ctx.signal(BRIDGE_PAGE_TYPES.COMMENT_POINTER, { point: { x: mapped.x, y: mapped.y }, released: true });
+            signal(BRIDGE_PAGE_TYPES.COMMENT_POINTER, { point: { x: mapped.x, y: mapped.y }, released: true });
           }
-        } else ctx.commentPointer(mapped.x, mapped.y, record);
+        } else commentPointer?.(mapped.x, mapped.y, record);
       }
-    } else if (data.type === BRIDGE_PAGE_TYPES.ANNOTATION_ADD && ctx.canvasTool === 'comment') {
+      }
+    } else if (data.type === BRIDGE_PAGE_TYPES.ANNOTATION_ADD && state.canvasTool === 'comment') {
       const { anchor, point } = data;
-      const frameEntry = { selector: ctx.selectorOf(record.frame), route: anchor?.topology?.route ?? anchor?.route ?? '/' };
+      const frameEntry = { selector: selectorOf(record.frame), route: anchor?.topology?.route ?? anchor?.route ?? '/' };
       const nextFrames = [frameEntry, ...(anchor?.topology?.frames ?? anchor?.frames ?? [])];
-      const nextRoute = ctx.cleanURL();
-      ctx.signal(BRIDGE_PAGE_TYPES.ANNOTATION_ADD, {
+      const nextRoute = cleanURL();
+      signal(BRIDGE_PAGE_TYPES.ANNOTATION_ADD, {
         point: nestedPoint(record, point),
         anchor: {
           ...anchor,
@@ -340,42 +395,44 @@ export function installNestedModule(ctx) {
       });
     } else if (data.type === BRIDGE_PAGE_TYPES.ANCHOR_POINTS) {
       record.points = data.points;
-      ctx.scheduleAnchors(true);
+      scheduleAnchors?.(true);
     } else if (data.type === BRIDGE_PAGE_TYPES.ANCHOR_CROP) {
-      ctx.signal(BRIDGE_PAGE_TYPES.ANCHOR_CROP, { anchorId: data.anchorId, crop: data.crop });
+      signal(BRIDGE_PAGE_TYPES.ANCHOR_CROP, { anchorId: data.anchorId, crop: data.crop });
     } else if (data.type === BRIDGE_PAGE_TYPES.SHORTCUT) {
-      ctx.signal(BRIDGE_PAGE_TYPES.SHORTCUT, { key: data.key, redo: data.redo });
+      signal(BRIDGE_PAGE_TYPES.SHORTCUT, { key: data.key, redo: data.redo });
     } else if (data.type === BRIDGE_PAGE_TYPES.CANVAS_POINTER) {
-      ctx.signal(BRIDGE_PAGE_TYPES.CANVAS_POINTER, { x: data.x, y: data.y, phase: data.phase });
+      signal(BRIDGE_PAGE_TYPES.CANVAS_POINTER, { x: data.x, y: data.y, phase: data.phase });
     } else if (data.type === BRIDGE_PAGE_TYPES.CANVAS_ZOOM) {
-      ctx.signal(BRIDGE_PAGE_TYPES.CANVAS_ZOOM, {
+      signal(BRIDGE_PAGE_TYPES.CANVAS_ZOOM, {
         x: data.x, y: data.y, deltaY: data.deltaY, deltaMode: data.deltaMode,
         pageHeight: data.pageHeight, factor: data.factor, dx: data.dx, dy: data.dy,
       });
     } else if (data.type === BRIDGE_PAGE_TYPES.FOLLOW_LINK) {
-      ctx.signal(BRIDGE_PAGE_TYPES.FOLLOW_LINK, { edgeId: data.edgeId });
+      signal(BRIDGE_PAGE_TYPES.FOLLOW_LINK, { edgeId: data.edgeId });
     } else if (data.type === BRIDGE_PAGE_TYPES.LINK_ANCHOR_HOVER) {
-      ctx.signal(BRIDGE_PAGE_TYPES.LINK_ANCHOR_HOVER, { edgeId: data.edgeId ?? null });
+      signal(BRIDGE_PAGE_TYPES.LINK_ANCHOR_HOVER, { edgeId: data.edgeId ?? null });
     } else if (data.type === BRIDGE_PAGE_TYPES.SPACE) {
-      ctx.signal(BRIDGE_PAGE_TYPES.SPACE, { active: data.active === true, ...(data.reason ? { reason: data.reason } : null) });
+      signal(BRIDGE_PAGE_TYPES.SPACE, { active: data.active === true, ...(data.reason ? { reason: data.reason } : null) });
     }
   }
 
-  ctx.nestedFrames = nestedFrames;
-  ctx.nestedMetrics = nestedMetrics;
-  ctx.nestedPost = nestedPost;
-  ctx.nestedRequest = nestedRequest;
-  ctx.nestedPoint = nestedPoint;
-  ctx.setCanvasZoomShortcuts = setCanvasZoomShortcuts;
-  ctx.nestedNotes = nestedNotes;
-  ctx.syncNested = syncNested;
-  ctx.syncNestedSafeArea = syncNestedSafeArea;
-  ctx.disconnectNested = disconnectNested;
-  ctx.nestedDocument = nestedDocument;
-  ctx.scanNested = scanNested;
-  ctx.startNested = startNested;
-  ctx.nestedSelector = nestedSelector;
-  ctx.viaNested = viaNested;
-  ctx.bindNested = bindNested;
-  ctx.receiveNested = receiveNested;
+  return {
+    nestedFrames,
+    nestedMetrics,
+    nestedPost,
+    nestedRequest,
+    nestedPoint,
+    setCanvasZoomShortcuts,
+    nestedNotes,
+    syncNested,
+    syncNestedSafeArea,
+    disconnectNested,
+    nestedDocument,
+    scanNested,
+    startNested,
+    nestedSelector,
+    viaNested,
+    bindNested,
+    receiveNested,
+  };
 }

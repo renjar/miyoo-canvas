@@ -1,3 +1,4 @@
+// @ts-check
 import { createHash, createHmac, randomBytes } from 'node:crypto';
 import { safeEqualText } from './runtime-utils.mjs';
 import { assertValidPublicSessionSecret } from './cloud-config.mjs';
@@ -15,14 +16,17 @@ const MAX_REVOKED_SESSIONS = 4096;
 
 const revokedVisitorSessions = new Map();
 
+/** @param {string} [slug] */
 export function sessionCookieNameFor(slug) {
   return slug ? `${SESSION_COOKIE_NAME}_${slug}` : SESSION_COOKIE_NAME;
 }
 
+/** @param {string} [slug] */
 export function reviewerCookieNameFor(slug) {
   return slug ? `${REVIEWER_COOKIE_NAME}_${slug}` : REVIEWER_COOKIE_NAME;
 }
 
+/** @param {any} name */
 export function isInternalMiyooCookieName(name) {
   if (typeof name !== 'string' || !name) return false;
   return INTERNAL_MIYOO_COOKIE_RE.test(name.trim());
@@ -30,6 +34,7 @@ export function isInternalMiyooCookieName(name) {
 
 /**
  * 转发上游前严格剥离所有 MiYoo 评审内部 Cookie（miyoo_review_session* / miyoo_reviewer_id*），防止凭据透传给业务后端。
+ * @param {any} cookieHeader
  */
 export function stripInternalMiyooCookies(cookieHeader) {
   if (typeof cookieHeader !== 'string' || !cookieHeader) return null;
@@ -45,6 +50,7 @@ export function stripInternalMiyooCookies(cookieHeader) {
   return kept.length ? kept.join('; ') : null;
 }
 
+/** @param {any} headers */
 export function stripInternalCookiesFromHeaders(headers) {
   if (typeof headers?.cookie !== 'string') return;
   const cleaned = stripInternalMiyooCookies(headers.cookie);
@@ -54,6 +60,7 @@ export function stripInternalCookiesFromHeaders(headers) {
 
 /**
  * 过滤上游响应中试图覆盖 MiYoo 评审内部 Cookie 的 Set-Cookie 头。
+ * @param {any[]} cookies
  */
 export function filterUpstreamSetCookies(cookies) {
   return cookies.filter(cookie => {
@@ -65,16 +72,19 @@ export function filterUpstreamSetCookies(cookies) {
   });
 }
 
+/** @param {string} token */
 function tokenFingerprint(token) {
   return createHash('sha256').update(token, 'utf8').digest('hex').slice(0, 12);
 }
 
+/** @param {string} slug @param {any} projectConfig @param {any} globalSecret */
 function signingKeyFor(slug, projectConfig, globalSecret) {
   const secret = assertValidPublicSessionSecret(globalSecret);
   const material = [slug, projectConfig?.viewToken ?? '', projectConfig?.reviewToken ?? ''].join('\0');
   return createHmac('sha256', secret).update(material, 'utf8').digest();
 }
 
+/** @param {Buffer} key @param {string} slug @param {string} anonSecret */
 function deriveViewerAuthorId(key, slug, anonSecret) {
   const digest = createHmac('sha256', key)
     .update(`reviewer:${slug}:${anonSecret}`, 'utf8')
@@ -85,6 +95,7 @@ function deriveViewerAuthorId(key, slug, anonSecret) {
 
 /**
  * 服务端派生按访客隔离的 Cookie Jar 桶键（24 位 hex），严禁使用公开可见的 x-reviewer-id。
+ * @param {any} signingKey @param {any} slug @param {any} tokenFp @param {any} sid
  */
 export function deriveVisitorKey(signingKey, slug, tokenFp, sid) {
   if (
@@ -101,6 +112,7 @@ export function deriveVisitorKey(signingKey, slug, tokenFp, sid) {
     .slice(0, 24);
 }
 
+/** @param {any} visitorKey @param {any} exp @param {number} [now] */
 function revokeVisitorSession(visitorKey, exp, now = Date.now()) {
   if (typeof visitorKey !== 'string' || !visitorKey) return;
   const deadline = typeof exp === 'number' && Number.isFinite(exp) ? exp : now + DEFAULT_SESSION_TTL_MS;
@@ -117,6 +129,7 @@ function revokeVisitorSession(visitorKey, exp, now = Date.now()) {
   revokedVisitorSessions.set(visitorKey, deadline);
 }
 
+/** @param {any} visitorKey @param {number} [now] */
 function isVisitorSessionRevoked(visitorKey, now = Date.now()) {
   if (!visitorKey) return false;
   const exp = revokedVisitorSessions.get(visitorKey);
@@ -128,12 +141,14 @@ function isVisitorSessionRevoked(visitorKey, now = Date.now()) {
   return true;
 }
 
+/** @param {Buffer} key @param {any} payload */
 function signPayload(key, payload) {
   const body = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
   const sig = createHmac('sha256', key).update(body, 'utf8').digest('base64url');
   return `${body}.${sig}`;
 }
 
+/** @param {Buffer} key @param {any} raw */
 function verifySignedPayload(key, raw) {
   if (typeof raw !== 'string' || !raw) return null;
   const dot = raw.indexOf('.');
@@ -149,6 +164,7 @@ function verifySignedPayload(key, raw) {
   }
 }
 
+/** @param {any} projectConfig @param {any} candidate */
 export function matchProjectToken(projectConfig, candidate) {
   if (!projectConfig || typeof candidate !== 'string' || !candidate) return null;
   if (projectConfig.reviewToken && safeEqualText(candidate, projectConfig.reviewToken)) {
@@ -163,8 +179,10 @@ export function matchProjectToken(projectConfig, candidate) {
 /**
  * 解析请求 Cookie 头中所有与 targetName 精确匹配的候选值（按出现顺序返回数组）。
  * 用于逐一验签防同名 Cookie Tossing（如代理子域恶意 JS 前置脏 Cookie 覆盖主站 HttpOnly 会话）。
+ * @param {any} header @param {any} targetName
  */
 export function parseCookieCandidates(header, targetName) {
+  /** @type {string[]} */
   const candidates = [];
   const rawHeader = Array.isArray(header) ? header.join('; ') : header;
   if (typeof rawHeader !== 'string' || !rawHeader || typeof targetName !== 'string' || !targetName) {
@@ -181,6 +199,7 @@ export function parseCookieCandidates(header, targetName) {
   return candidates;
 }
 
+/** @param {string} name @param {string} value @param {{ cookieDomain?: string | null, secure?: boolean, ttlMs: number }} opts */
 function buildCookieHeader(name, value, { cookieDomain = null, secure, ttlMs }) {
   const domainAttr = typeof cookieDomain === 'string' && cookieDomain.includes('.')
     ? [`Domain=.${cookieDomain.replace(/^\.+/, '')}`]
@@ -196,6 +215,7 @@ function buildCookieHeader(name, value, { cookieDomain = null, secure, ttlMs }) 
   ].join('; ');
 }
 
+/** @param {string} name @param {{ cookieDomain?: string | null, secure?: boolean }} opts */
 function buildClearCookieHeader(name, { cookieDomain = null, secure = false }) {
   const domainAttr = typeof cookieDomain === 'string' && cookieDomain.includes('.')
     ? [`Domain=.${cookieDomain.replace(/^\.+/, '')}`]
@@ -214,6 +234,7 @@ function buildClearCookieHeader(name, { cookieDomain = null, secure = false }) {
 
 /**
  * 构造主动登出的清除 Cookie 头（Max-Age=0 同时清除会话与匿名归属 Cookie）。
+ * @param {{ slug: string, cookieDomain?: string | null, secure?: boolean }} opts
  */
 export function buildLogoutCookieHeaders({ slug, cookieDomain = null, secure = false }) {
   return [
@@ -225,6 +246,7 @@ export function buildLogoutCookieHeaders({ slug, cookieDomain = null, secure = f
 /**
  * 签发项目级 v2 签名会话 Cookie（含 128-bit 随机 sid 与 visitorKey，以及 commenter 匿名归属签名 Cookie）。
  * 作用域限定在画布基域及单层代理子域（Domain=.<baseDomain>），重登/切角色自动轮换新 sid 防会话固定。
+ * @param {{ slug: string, role: string, matchedToken: string, projectConfig: any, globalSecret?: string | null, cookieDomain?: string | null, secure?: boolean, existingAnonSecret?: string | null, ttlMs?: number }} opts
  */
 export function issueSessionCookie({
   slug,
@@ -268,6 +290,7 @@ export function issueSessionCookie({
   };
 }
 
+/** @param {any} request @param {{ slug: string, projectConfig: any, globalSecret?: string | null }} opts */
 function verifyExistingAnonSecret(request, { slug, projectConfig, globalSecret = null }) {
   if (!projectConfig) return null;
   const candidates = parseCookieCandidates(request?.headers?.cookie, reviewerCookieNameFor(slug));
@@ -289,6 +312,8 @@ function verifyExistingAnonSecret(request, { slug, projectConfig, globalSecret =
  * 校验项目级 v2 签名会话 Cookie（及 commenter 的匿名归属签名 Cookie）。
  * 对同名 Cookie 全候选逐一验签并采信首个合法未过期且未登出的票据，免疫跨子域 Cookie Tossing；
  * 拒认无 j 的 v1 旧票据，口令轮换、过期、篡改或跨项目重放均立即失效。
+ * @param {any} request
+ * @param {{ slug: string, projectConfig: any, globalSecret?: string | null }} opts
  */
 export function verifySessionCookie(request, { slug, projectConfig, globalSecret = null }) {
   if (!projectConfig) return null;
@@ -297,6 +322,7 @@ export function verifySessionCookie(request, { slug, projectConfig, globalSecret
   if (!sessionCandidates.length) return null;
   const key = signingKeyFor(slug, projectConfig, globalSecret);
   const now = Date.now();
+  /** @type {string | null | undefined} */
   let cachedAnonSecret;
   const resolveAnonSecret = () => {
     if (cachedAnonSecret !== undefined) return cachedAnonSecret;
@@ -348,6 +374,7 @@ export function verifySessionCookie(request, { slug, projectConfig, globalSecret
 
 /**
  * 公网评审模式代理子域（p-- / b--）访问鉴权：必须持对应项目的有效评审会话 Cookie（至少 view 角色），否则一律拒绝。
+ * @param {{ request: any, response: any, slug: string, projectConfig: any, globalSecret?: string | null, send: any }} opts
  */
 export function verifyProxySubdomainAccess({
   request,
@@ -369,6 +396,7 @@ export function verifyProxySubdomainAccess({
   return session;
 }
 
+/** @type {Record<number, string>} */
 const UPGRADE_STATUS_TEXT = {
   401: 'Unauthorized',
   403: 'Forbidden',
@@ -377,6 +405,7 @@ const UPGRADE_STATUS_TEXT = {
 
 /**
  * 拒绝代理 WebSocket Upgrade：写出标准 HTTP 错误状态并销毁 socket，防止半开悬挂连接。
+ * @param {any} socket @param {number} status @param {string} [reason]
  */
 export function rejectUpgradeSocket(socket, status, reason = UPGRADE_STATUS_TEXT[status] ?? 'Forbidden') {
   if (!socket || socket.destroyed) return;
@@ -400,6 +429,7 @@ export function rejectUpgradeSocket(socket, status, reason = UPGRADE_STATUS_TEXT
 
 /**
  * 公网评审模式代理子域（p-- / b--）WebSocket Upgrade 会话校验（与 HTTP 代理保持一致，至少 view 角色）。
+ * @param {{ request: any, socket: any, slug: string, projectConfig: any, globalSecret?: string | null }} opts
  */
 export function verifyProxyUpgradeSession({
   request,
@@ -423,6 +453,7 @@ export function verifyProxyUpgradeSession({
 /**
  * 公网评审模式代理子域 WebSocket Origin 校验与单 IP 并发连接限流。
  * 成功时返回幂等 release 函数并自动绑定 socket close/error 释放，防计数泄漏。
+ * @param {{ request: any, socket: any, expectedOrigin?: string | null, rateLimiter: any, trustProxy?: boolean }} opts
  */
 export function acquirePublicProxyUpgrade({
   request,
@@ -454,6 +485,7 @@ export function acquirePublicProxyUpgrade({
   return acquired.release;
 }
 
+/** @param {any} request */
 function extractSyncTokenFromRequest(request) {
   const auth = request.headers.authorization;
   if (typeof auth === 'string') {
@@ -467,6 +499,7 @@ function extractSyncTokenFromRequest(request) {
   return '';
 }
 
+/** @param {any} request */
 async function readAuthTokenFromBody(request) {
   const contentType = String(request.headers['content-type'] ?? '').split(';')[0].trim().toLowerCase();
   const chunks = [];
@@ -488,7 +521,13 @@ async function readAuthTokenFromBody(request) {
 }
 
 /**
+ * @typedef {{ handled: true } | { handled: false, session: any, unauthenticatedShell?: boolean, releaseSse?: (() => void) | null }} PublicAuthResult
+ */
+
+/**
  * 公网评审模式项目级鉴权、口令换 Cookie、能力门控与速率限制统一入口。
+ * @param {{ request: any, response: any, slug: string, title?: string, subpath: string, rawSearch: string, projectConfig: any, globalSecret?: string | null, cookieDomain?: string | null, syncToken?: string | null, origin: string, secure?: boolean, routeDecision: any, rateLimiter: any, trustProxy?: boolean, onLogout?: ((visitorKey: string, session: any) => any) | null, send: any, json: any }} opts
+ * @returns {Promise<PublicAuthResult>}
  */
 export async function handlePublicAuthRequest({
   request,
@@ -574,7 +613,7 @@ export async function handlePublicAuthRequest({
     try {
       token = await readAuthTokenFromBody(request);
     } catch (error) {
-      if (error?.status === 413) {
+      if (/** @type {any} */ (error)?.status === 413) {
         json(response, 413, { ok: false, message: '请求体过大' }, { Connection: 'close' });
         return { handled: true };
       }
@@ -708,6 +747,8 @@ export async function handlePublicAuthRequest({
 
 /**
  * 组合项目路由 Default-Deny 白名单与公网双口令鉴权/限流守卫。
+ * @param {any} params
+ * @returns {Promise<PublicAuthResult>}
  */
 export async function enforcePublicProjectAccess(params) {
   const routeDecision = checkPublicProjectRoute(params.request.method, params.subpath);
@@ -725,6 +766,7 @@ export async function enforcePublicProjectAccess(params) {
 
 /**
  * 公网评审模式根路径守卫：命中非白名单路径时直接写出 403/404/405 响应并返回 true。
+ * @param {{ request: any, response: any, pathname: string, send: any, json: any }} opts
  */
 export function enforcePublicRootAccess({ request, response, pathname, send, json }) {
   const rootCheck = checkPublicRootRoute(request.method, pathname);

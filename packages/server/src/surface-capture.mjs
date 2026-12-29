@@ -1,3 +1,4 @@
+// @ts-check
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { lstat, mkdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
@@ -5,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { isValidNativePresentation } from '@miyoo/schema/container';
+import { disposeQuietly, formatErrorMessage, ignoreExpectedError, isExpectedErrorCode } from '@miyoo/schema/errors';
 import {
   MINIAPP_LOCAL_SERVICE_ID,
   MINIAPP_RUNTIME_PACKAGE,
@@ -15,6 +17,7 @@ import {
   isMiniappRuntimeInstalled,
 } from './miniapp-sandbox.mjs';
 import { within } from './project-location.mjs';
+import { redactHeadersAndSecrets } from './public-redaction.mjs';
 import {
   extractWxmlLandmarks,
   matchDevicePreset,
@@ -49,6 +52,7 @@ const SAFE_BASENAME_RE = /[^a-zA-Z0-9_-]+/g;
 const MAX_SNAPSHOT_BYTES = 20 * 1024 * 1024;
 const EXEC_TIMEOUT_MS = 15_000;
 
+/** @param {unknown} deviceId */
 function assertSafeDeviceId(deviceId) {
   if (deviceId === undefined || deviceId === null || deviceId === '') return null;
   const text = String(deviceId).trim();
@@ -65,7 +69,7 @@ function defaultToolSearchDirs() {
     process.env.ANDROID_SDK_ROOT,
     path.join(home, 'Library', 'Android', 'sdk'),
     path.join(home, 'Android', 'Sdk'),
-  ].filter(Boolean);
+  ].filter(/** @param {string | undefined} v @returns {v is string} */ v => Boolean(v));
   const dirs = [
     path.join(home, '.local', 'bin'),
     '/opt/homebrew/bin',
@@ -101,6 +105,7 @@ export function buildToolExecEnv(baseEnv = process.env) {
   return env;
 }
 
+/** @param {string} cmd @param {string[]} args @param {Record<string, any>} [options] */
 function defaultExecFile(cmd, args, options = {}) {
   return execFileAsync(cmd, args, {
     timeout: EXEC_TIMEOUT_MS,
@@ -111,19 +116,39 @@ function defaultExecFile(cmd, args, options = {}) {
   });
 }
 
+/** @param {any} execFileImpl @param {string} cmd @param {string[]} args @param {Record<string, any>} [options] */
 async function runCmd(execFileImpl, cmd, args, options = {}) {
   const fn = execFileImpl ?? defaultExecFile;
   return fn(cmd, args, { timeout: EXEC_TIMEOUT_MS, maxBuffer: MAX_SNAPSHOT_BYTES + 1024 * 1024, ...options });
 }
 
+const FS_MISSING_CODES = ['ENOENT', 'ENOTDIR'];
+const EXPECTED_PROBE_MSG_RE = /\b(?:ENOENT|not\s+(?:found|installed)|No such file|command not found|unable to find utility)\b/i;
+
+/** @param {string} label @param {unknown} error */
+function logUnexpected(label, error) {
+  console.error(`[miyoo-surface-capture] ${label}: ${redactHeadersAndSecrets(formatErrorMessage(error))}`);
+}
+
+/** @param {string} label @param {unknown} error */
+function reportUnexpected(label, error) {
+  if (isExpectedErrorCode(error, FS_MISSING_CODES)) return;
+  const msg = formatErrorMessage(error);
+  if (typeof /** @type {any} */ (error)?.code === 'number' || EXPECTED_PROBE_MSG_RE.test(msg)) return;
+  console.error(`[miyoo-surface-capture] ${label}: ${redactHeadersAndSecrets(msg)}`);
+}
+
+/** @param {Promise<any>} promise @param {string} label */
+function probeQuietly(promise, label) {
+  return promise.catch(error => reportUnexpected(label, error));
+}
+
+/** @param {string} filePath */
 async function readJsonOptional(filePath) {
-  try {
+  return ignoreExpectedError(async () => {
     const raw = await readFile(filePath, 'utf8');
     return JSON.parse(raw);
-  } catch (error) {
-    if (error?.code === 'ENOENT') return null;
-    throw error;
-  }
+  }, ['ENOENT'], null);
 }
 
 /**
@@ -137,9 +162,7 @@ export function normalizeSnapshotBasename(assetBasename = 'surface', maxLength =
     .slice(0, maxLength) || 'surface';
 }
 
-/**
- * 校验并写入真机/模拟器截图到 `<projectDir>/canvas/assets/`，防符号链接逃逸与伪造非图片载荷。
- */
+/** 校验并写入截图到 canvas/assets/。 @param {{ projectDir: string, assetBasename?: string, imageBuffer: any, contentHash?: boolean }} opts */
 export async function stageSnapshotAsset({ projectDir, assetBasename = 'surface', imageBuffer, contentHash = false }) {
   if (!projectDir || typeof projectDir !== 'string') throw new Error('缺少目标项目目录 projectDir');
   const buf = Buffer.isBuffer(imageBuffer) ? imageBuffer : Buffer.from(imageBuffer ?? []);
@@ -151,13 +174,13 @@ export async function stageSnapshotAsset({ projectDir, assetBasename = 'surface'
   const fileName = `${safeBase}${hashSuffix}.${dims.ext}`;
 
   const canvasDir = path.join(projectDir, 'canvas');
-  const canvasStat = await lstat(canvasDir).catch(() => null);
+  const canvasStat = await ignoreExpectedError(() => lstat(canvasDir), FS_MISSING_CODES, null);
   if (!canvasStat || !canvasStat.isDirectory() || canvasStat.isSymbolicLink()) {
     throw new Error('目标项目缺少合法的 canvas/ 目录（不得为符号链接）');
   }
   const canvasReal = await realpath(canvasDir);
   const assetsDir = path.join(canvasReal, 'assets');
-  const assetsStat = await lstat(assetsDir).catch(err => (err.code === 'ENOENT' ? null : Promise.reject(err)));
+  const assetsStat = await ignoreExpectedError(() => lstat(assetsDir), ['ENOENT'], null);
   if (assetsStat?.isSymbolicLink()) throw new Error('canvas/assets 不得为符号链接');
   await mkdir(assetsDir, { recursive: true });
   const assetsReal = await realpath(assetsDir);
@@ -174,9 +197,11 @@ export async function stageSnapshotAsset({ projectDir, assetBasename = 'surface'
   };
 }
 
+/** @param {unknown} stdout */
 function parseIosSimctlDevices(stdout) {
   try {
     const parsed = JSON.parse(String(stdout ?? '{}'));
+    /** @type {any[]} */
     const result = [];
     for (const [runtime, list] of Object.entries(parsed?.devices ?? {})) {
       for (const dev of Array.isArray(list) ? list : []) {
@@ -186,13 +211,16 @@ function parseIosSimctlDevices(stdout) {
       }
     }
     return result;
-  } catch {
+  } catch (error) {
+    logUnexpected('解析 simctl 设备列表失败', error);
     return [];
   }
 }
 
+/** @param {unknown} stdout */
 function parseAdbDevices(stdout) {
   const lines = String(stdout ?? '').split(/\r?\n/).slice(1);
+  /** @type {any[]} */
   const out = [];
   for (const line of lines) {
     const trimmed = line.trim();
@@ -205,6 +233,7 @@ function parseAdbDevices(stdout) {
   return out;
 }
 
+/** @param {unknown} stdout */
 function parseHdcTargets(stdout) {
   return String(stdout ?? '')
     .split(/\r?\n/)
@@ -213,6 +242,7 @@ function parseHdcTargets(stdout) {
     .map(id => ({ id, name: id, platform: 'harmony' }));
 }
 
+/** @param {string} baseDir @param {string | undefined} miniappDir */
 async function resolveMiniappRoot(baseDir, miniappDir) {
   const baseReal = await realpath(baseDir);
   if (!miniappDir) return { rootDir: baseReal, relDir: '' };
@@ -228,28 +258,25 @@ async function resolveMiniappRoot(baseDir, miniappDir) {
   return { rootDir: candReal, relDir: path.relative(baseReal, candReal).replaceAll('\\', '/') };
 }
 
-/**
- * 只读探测本机已连接的 iOS 模拟器、Android 设备、HarmonyOS 设备、`idb` 能力与小程序工程页面。
- */
+/** 只读探测本机已连接的原生设备与小程序工程。 @param {Record<string, any>} [opts] */
 export async function probeSurfaceEnvironment({ projectDir, codeRoot, miniappDir, execFileImpl } = {}) {
+  /** @type {any[]} */
   const ios = [];
+  /** @type {any[]} */
   const android = [];
+  /** @type {any[]} */
   const harmony = [];
   let hasIdb = false;
 
   await Promise.all([
-    runCmd(execFileImpl, 'xcrun', ['simctl', 'list', 'devices', 'booted', '-j'])
-      .then(({ stdout }) => ios.push(...parseIosSimctlDevices(stdout)))
-      .catch(() => {}),
-    runCmd(execFileImpl, 'adb', ['devices', '-l'])
-      .then(({ stdout }) => android.push(...parseAdbDevices(stdout)))
-      .catch(() => {}),
-    runCmd(execFileImpl, 'hdc', ['list', 'targets'])
-      .then(({ stdout }) => harmony.push(...parseHdcTargets(stdout)))
-      .catch(() => {}),
-    runCmd(execFileImpl, 'idb', ['--help'])
-      .then(() => { hasIdb = true; })
-      .catch(() => {}),
+    probeQuietly(runCmd(execFileImpl, 'xcrun', ['simctl', 'list', 'devices', 'booted', '-j'])
+      .then(/** @param {any} r */ ({ stdout }) => ios.push(...parseIosSimctlDevices(stdout))), '探测已启动 iOS 模拟器失败'),
+    probeQuietly(runCmd(execFileImpl, 'adb', ['devices', '-l'])
+      .then(/** @param {any} r */ ({ stdout }) => android.push(...parseAdbDevices(stdout))), '探测 Android 设备失败'),
+    probeQuietly(runCmd(execFileImpl, 'hdc', ['list', 'targets'])
+      .then(/** @param {any} r */ ({ stdout }) => harmony.push(...parseHdcTargets(stdout))), '探测 HarmonyOS 设备失败'),
+    probeQuietly(runCmd(execFileImpl, 'idb', ['--help'])
+      .then(() => { hasIdb = true; }), '探测 idb 失败'),
   ]);
 
   let miniapp = null;
@@ -273,7 +300,8 @@ export async function probeSurfaceEnvironment({ projectDir, codeRoot, miniappDir
           pageCount: parsed.pages.length,
         };
       }
-    } catch {
+    } catch (error) {
+      reportUnexpected('探测小程序配置失败', error);
       miniapp = { detected: false };
     }
   }
@@ -286,9 +314,7 @@ export async function probeSurfaceEnvironment({ projectDir, codeRoot, miniappDir
   };
 }
 
-/**
- * 从本机已启动 iOS 模拟器采集高清截图与可选 `pt` 控件树。
- */
+/** 从本机已启动 iOS 模拟器采集截图与控件树。 @param {Record<string, any>} [opts] */
 export async function captureIosSimulatorSurface({
   projectDir,
   boardId = 'ios-page',
@@ -312,9 +338,9 @@ export async function captureIosSimulatorSurface({
   let shotBuf;
   try {
     const { stdout } = await runCmd(execFileImpl, 'xcrun', ['simctl', 'io', target.id, 'screenshot', '--type=png', localImg], { encoding: 'buffer' });
-    shotBuf = await readFile(localImg).catch(() => stdout);
+    shotBuf = await ignoreExpectedError(() => readFile(localImg), ['ENOENT'], stdout);
   } finally {
-    await rm(localImg, { force: true }).catch(() => {});
+    await disposeQuietly(() => rm(localImg, { force: true }), err => logUnexpected('清理 iOS 临时截图失败', err));
   }
   const asset = await stageSnapshotAsset({ projectDir, assetBasename: boardId, imageBuffer: shotBuf, contentHash });
   const matched = matchDevicePreset({ platform: 'ios', modelName: target.name, pixelWidth: asset.pixelWidth, pixelHeight: asset.pixelHeight });
@@ -328,7 +354,8 @@ export async function captureIosSimulatorSurface({
       resolvedTree = parseIosAccessibilityTree(axOut, { viewport: matched.viewport });
       treeCaptured = true;
       treeNote = '已通过 idb 采集 iOS 控件树';
-    } catch {
+    } catch (error) {
+      reportUnexpected('采集 iOS 控件树失败', error);
       treeCaptured = false;
       treeNote = '本机未安装或未连上 idb，本次已抓真机截图（未伪造控件节点）';
     }
@@ -372,9 +399,7 @@ export async function captureIosSimulatorSurface({
   };
 }
 
-/**
- * 从已连接的 Android 设备/模拟器采集截图、`dp` 控件树与前台 Activity。
- */
+/** 从已连接 Android 设备采集截图与控件树。 @param {Record<string, any>} [opts] */
 export async function captureAndroidAdbSurface({
   projectDir,
   boardId = 'android-page',
@@ -403,7 +428,9 @@ export async function captureAndroidAdbSurface({
     const { stdout: densOut } = await runCmd(execFileImpl, 'adb', [...base, 'shell', 'wm', 'density']);
     const m = /(?:Override|Physical)\s+density:\s*(\d+)/i.exec(String(densOut ?? ''));
     if (m) densityDpi = Number(m[1]);
-  } catch { /* 回退像素比例估算 */ }
+  } catch (error) {
+    reportUnexpected('读取 Android 屏幕密度失败', error);
+  }
 
   let detectedAppId = appId || null;
   let detectedRoute = route || null;
@@ -415,7 +442,9 @@ export async function captureAndroidAdbSurface({
         if (!detectedAppId) detectedAppId = m[1];
         if (!detectedRoute) detectedRoute = m[2];
       }
-    } catch { /* 保持默认值 */ }
+    } catch (error) {
+      reportUnexpected('读取 Android 前台 Activity 失败', error);
+    }
   }
 
   const matched = matchDevicePreset({ platform: 'android', modelName: target.name, pixelWidth: asset.pixelWidth, pixelHeight: asset.pixelHeight, densityDpi });
@@ -429,11 +458,12 @@ export async function captureAndroidAdbSurface({
       resolvedTree = parseAndroidUiAutomatorXml(xmlOut, { viewport: matched.viewport, dpr: matched.dpr });
       treeCaptured = true;
       treeNote = '已通过 uiautomator 采集 Android 控件树';
-    } catch {
+    } catch (error) {
+      reportUnexpected('采集 Android 控件树失败', error);
       treeCaptured = false;
       treeNote = '未能导出 uiautomator XML，本次已抓真机截图（未伪造控件节点）';
     } finally {
-      await runCmd(execFileImpl, 'adb', [...base, 'shell', 'rm', '-f', '/sdcard/miyoo-ui.xml']).catch(() => {});
+      await disposeQuietly(() => runCmd(execFileImpl, 'adb', [...base, 'shell', 'rm', '-f', '/sdcard/miyoo-ui.xml']), err => reportUnexpected('清理 Android 临时控件树失败', err));
     }
   }
 
@@ -476,9 +506,7 @@ export async function captureAndroidAdbSurface({
   };
 }
 
-/**
- * 从已连接的 HarmonyOS 设备/模拟器采集截图与可选 `vp` 控件树。
- */
+/** 从已连接 HarmonyOS 设备采集截图与控件树。 @param {Record<string, any>} [opts] */
 export async function captureHarmonyHdcSurface({
   projectDir,
   boardId = 'harmony-page',
@@ -508,8 +536,8 @@ export async function captureHarmonyHdcSurface({
     await runCmd(execFileImpl, 'hdc', [...base, 'file', 'recv', remoteImg, localImg]);
     shotBuf = await readFile(localImg);
   } finally {
-    await rm(localImg, { force: true }).catch(() => {});
-    await runCmd(execFileImpl, 'hdc', [...base, 'shell', 'rm', '-f', remoteImg]).catch(() => {});
+    await disposeQuietly(() => rm(localImg, { force: true }), err => logUnexpected('清理 Harmony 临时截图失败', err));
+    await disposeQuietly(() => runCmd(execFileImpl, 'hdc', [...base, 'shell', 'rm', '-f', remoteImg]), err => reportUnexpected('清理 Harmony 设备临时截图失败', err));
   }
   const asset = await stageSnapshotAsset({ projectDir, assetBasename: boardId, imageBuffer: shotBuf, contentHash });
   const matched = matchDevicePreset({ platform: 'harmony', modelName: target.name, pixelWidth: asset.pixelWidth, pixelHeight: asset.pixelHeight });
@@ -524,11 +552,12 @@ export async function captureHarmonyHdcSurface({
       resolvedTree = parseHarmonyArkUiLayoutJson(layoutOut, { viewport: matched.viewport, dpr: matched.dpr });
       treeCaptured = true;
       treeNote = '已通过 uitest 采集 HarmonyOS 控件树';
-    } catch {
+    } catch (error) {
+      reportUnexpected('采集 HarmonyOS 控件树失败', error);
       treeCaptured = false;
       treeNote = '未能导出 uitest 布局，本次已抓真机截图（未伪造控件节点）';
     } finally {
-      await runCmd(execFileImpl, 'hdc', [...base, 'shell', 'rm', '-f', '/data/local/tmp/miyoo-layout.json']).catch(() => {});
+      await disposeQuietly(() => runCmd(execFileImpl, 'hdc', [...base, 'shell', 'rm', '-f', '/data/local/tmp/miyoo-layout.json']), err => reportUnexpected('清理 Harmony 临时布局失败', err));
     }
   }
 
@@ -570,9 +599,7 @@ export async function captureHarmonyHdcSurface({
   };
 }
 
-/**
- * 解析项目内小程序工程配置并组装 `miniapp` 画板参数，自动输出右上角胶囊禁区碰撞检测报告。
- */
+/** 解析小程序工程配置并组装 miniapp 画板参数。 @param {Record<string, any>} [opts] */
 export async function prepareMiniappSurface({
   projectDir,
   codeRoot,
@@ -623,7 +650,7 @@ export async function prepareMiniappSurface({
 
     const wxmlPath = path.resolve(safeAppRoot, `${pageRel}.wxml`);
     if (!uiTree && within(safeAppRoot, wxmlPath)) {
-      const wxmlText = await readFile(wxmlPath, 'utf8').catch(() => '');
+      const wxmlText = await ignoreExpectedError(() => readFile(wxmlPath, 'utf8'), FS_MISSING_CODES, '');
       if (wxmlText) {
         const wxmlRel = path.relative(await realpath(searchBase), wxmlPath).replaceAll('\\', '/');
         wxmlNodes = extractWxmlLandmarks(wxmlText, {
@@ -668,7 +695,7 @@ export async function prepareMiniappSurface({
         resolvedPath = boardPath;
       }
     } catch (error) {
-      runtimeError = error?.message || String(error);
+      runtimeError = redactHeadersAndSecrets(formatErrorMessage(error));
     }
   }
 

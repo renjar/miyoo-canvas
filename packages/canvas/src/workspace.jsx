@@ -23,7 +23,7 @@ import { usePropertyHistory } from './board/board-properties';
 import { selectSingleBoard } from './canvas/board-selection.mjs';
 import { ShortcutGuide, useReviewShortcuts } from './review/review-tools';
 import { consumeConnectProxyResume } from './board/direct-board-connect.mjs';
-import { useFloatingPanel } from './workspace/floating-panel';
+import { useFloatingPanel } from './workspace/floating-panel.jsx';
 import { WorkspaceInspector } from './workspace/workspace-inspector';
 import { Scenes } from './workspace/scene-nav';
 import { WorkspaceShell } from './workspace/workspace-shell';

@@ -5,6 +5,7 @@ import { LUCIDE_ICON_NAME_SET } from './lucide-icon-names.mjs';
 
 export { LUCIDE_ICON_NAME_SET };
 
+/** @type {Readonly<Record<string, string>>} */
 export const LEGACY_SCENE_NAV_ICONS = Object.freeze({
   daohang: 'Navigation',
   ren: 'User',
@@ -98,6 +99,7 @@ export const SCENE_ICON_CATALOG = Object.freeze([
 
 export const SCENE_ICON_NAME_SET = new Set(SCENE_ICON_CATALOG.map(entry => entry.name));
 
+/** @param {unknown} configuredIcon */
 export function resolveSceneNavIcon(configuredIcon) {
   if (typeof configuredIcon !== 'string') return null;
   const trimmed = configuredIcon.trim();
@@ -108,10 +110,15 @@ export function resolveSceneNavIcon(configuredIcon) {
   return null;
 }
 
+/** @param {unknown} value */
 export function isValidSceneNavIcon(value) {
   return resolveSceneNavIcon(value) !== null;
 }
 
+/**
+ * @param {unknown} query
+ * @param {readonly { name: string, label?: string, keywords?: string }[]} [catalog]
+ */
 export function filterSceneIcons(query, catalog = SCENE_ICON_CATALOG) {
   const source = Array.isArray(catalog) ? catalog : SCENE_ICON_CATALOG;
   const tokens = String(query ?? '').trim().toLowerCase().split(/\s+/).filter(Boolean);

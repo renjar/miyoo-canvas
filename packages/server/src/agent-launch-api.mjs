@@ -1,3 +1,5 @@
+// @ts-check
+import { disposeQuietly } from '@miyoo/schema/errors';
 import {
   normalizeGroupKey,
   upsertAgentSession,
@@ -44,18 +46,18 @@ const NON_RETRYABLE_DISPATCH_REASONS = new Set([
   'binding_missing',
 ]);
 
-function delay(ms) {
+function delay(/** @type {number} */ ms) {
   return new Promise(resolve => setTimeout(resolve, ms));
 }
 
-function shouldRetryLaunchDispatch(notifyRes) {
+function shouldRetryLaunchDispatch(/** @type {any} */ notifyRes) {
   if (!notifyRes || notifyRes.ok) return false;
   if (notifyRes.deliveryState !== 'failed_not_sent') return false;
   const reason = typeof notifyRes.reason === 'string' ? notifyRes.reason.trim().toLowerCase() : '';
   return !NON_RETRYABLE_DISPATCH_REASONS.has(reason);
 }
 
-function isDeliverableItem(item) {
+function isDeliverableItem(/** @type {any} */ item) {
   if (!item || item.removedFromSource || item.legacyResolved) return false;
   if (item.status === 'verified') return false;
   if (item.status === 'pending') return true;
@@ -68,6 +70,7 @@ function isDeliverableItem(item) {
  * - 超出预算的条目不进入本次 prompt 与冻结批次（留在待发送，绝不静默截断后标成处理中）；
  * - 绝不包含 batchId、agentId、payloadHash 或 changes.json 文件路径。
  */
+/** @param {{ projectName?: any, items?: any[], maxChars?: number }} [opts] */
 export function buildBudgetedLaunchChangePrompt({
   projectName = null,
   items = [],
@@ -77,15 +80,15 @@ export function buildBudgetedLaunchChangePrompt({
   if (!list.length) return { prompt: null, includedItems: [], omittedItems: [] };
   const budget = Number.isInteger(maxChars) && maxChars > 0 ? maxChars : MAX_LAUNCH_PROMPT_CHARS;
   const mcpHint = '若当前会话已挂载 MiYoo MCP 工具（查找 <mcp_servers> 中 miyoo-canvas 开头的服务器名），请调用 miyoo_get_changes / miyoo_ack_changes / miyoo_report_changes 领取并逐项回报进度；若未挂载 MCP，请直接完成上述修改并回复一句做了什么。';
-  const render = subset => {
+  const render = (/** @type {any[]} */ subset) => {
     const sharedGuidances = subset
       .filter(item => item.kind === 'style' && (item.scopeMode === 'rule' || item.scopeMode === 'fallback'))
       .map(item => buildSharedStyleGuidance(item))
       .filter(Boolean);
     const directText = formatWakeupBatchMessage({
       projectName,
-      frozenItems: subset,
-      sharedGuidances,
+      frozenItems: /** @type {any} */ (subset),
+      sharedGuidances: /** @type {any} */ (sharedGuidances),
       isReminder: false,
       protocolSent: false,
       connectionMode: 'orca-direct',
@@ -93,8 +96,9 @@ export function buildBudgetedLaunchChangePrompt({
     return directText.replace(/改完回复一句做了什么。$/, mcpHint);
   };
 
+  /** @type {any[]} */ /** @type {any[]} */
   const includedItems = [];
-  let prompt = null;
+  /** @type {string | null} */ let prompt = null;
   for (const item of list) {
     const candidateItems = [...includedItems, item];
     const candidatePrompt = render(candidateItems);
@@ -109,13 +113,10 @@ export function buildBudgetedLaunchChangePrompt({
   return { prompt, includedItems, omittedItems };
 }
 
-export function buildLaunchChangePrompt({ projectName = null, items = [], maxChars = MAX_LAUNCH_PROMPT_CHARS } = {}) {
-  return buildBudgetedLaunchChangePrompt({ projectName, items, maxChars }).prompt;
-}
-
 /**
  * 构建画布反向新建 Agent 会话与动态目录查询 HTTP 路由处理器。
  */
+/** @param {Record<string, any>} deps */
 export function createAgentLaunchHandlers({
   projectDir,
   profileDir,
@@ -136,7 +137,8 @@ export function createAgentLaunchHandlers({
   readJsonBody,
   SessionApiError,
 }) {
-  const inflightByClientKey = new Map();
+  /** @type {Map<string, any>} */ const inflightByClientKey = new Map();
+  /** @type {Promise<any> | null} */
   let inflightCatalog = null;
   const inflightModelsByAgent = new Map();
   const completedByClientKey = new Map();
@@ -152,7 +154,7 @@ export function createAgentLaunchHandlers({
     }
   }
 
-  async function handleCatalog(request) {
+  async function handleCatalog(/** @type {any} */ request) {
     if (request.method !== 'GET') {
       return { status: 405, headers: { Allow: 'GET' }, body: { message: '请求方法不受支持' } };
     }
@@ -200,7 +202,7 @@ export function createAgentLaunchHandlers({
     };
   }
 
-  async function handleModels(request) {
+  async function handleModels(/** @type {any} */ request) {
     if (request.method !== 'GET') {
       return { status: 405, headers: { Allow: 'GET' }, body: { message: '请求方法不受支持' } };
     }
@@ -250,6 +252,7 @@ export function createAgentLaunchHandlers({
     };
   }
 
+  /** @param {any} body @param {{ clientLaunchId?: string | null }} [opts] */
   async function executeLaunch(body, { clientLaunchId = null } = {}) {
     if (typeof hostAdapter?.launchSession !== 'function') {
       return {
@@ -302,25 +305,28 @@ export function createAgentLaunchHandlers({
       ? body.serviceId.trim()
       : null;
     const requestedItemIds = Array.isArray(body?.itemIds)
-      ? body.itemIds.filter(id => typeof id === 'string' && id.trim()).slice(0, 100)
+      ? body.itemIds.filter((/** @type {any} */ id) => typeof id === 'string' && id.trim()).slice(0, 100)
       : [];
     const wantsDispatch = Boolean(body?.dispatchChanges) || requestedItemIds.length > 0;
 
-    let targetItems = [];
-    let projectName = null;
+    /** @type {any[]} */ let targetItems = [];
+    /** @type {string | null} */ let projectName = null;
     if (wantsDispatch) {
-      const sheet = await loadChangeSheet({
-        projectDir,
-        profileDir,
-        connectedAgents: listRoutingCandidates(),
-        hostAdapter,
-        presenceHub,
-      }).catch(() => null);
+      /** @type {any} */ let sheet = null;
+      try {
+        sheet = await loadChangeSheet({
+          projectDir,
+          profileDir,
+          connectedAgents: listRoutingCandidates(),
+          hostAdapter,
+          presenceHub,
+        });
+      } catch { sheet = null; }
       projectName = sheet?.projectName ?? null;
       const allItems = Array.isArray(sheet?.data?.items) ? sheet.data.items : [];
       if (requestedItemIds.length > 0) {
         const idSet = new Set(requestedItemIds);
-        targetItems = allItems.filter(item => idSet.has(item.id) && !item.removedFromSource && item.status !== 'verified');
+        targetItems = allItems.filter((/** @type {any} */ item) => idSet.has(item.id) && !item.removedFromSource && item.status !== 'verified');
       } else {
         targetItems = allItems.filter(isDeliverableItem);
       }
@@ -429,7 +435,7 @@ export function createAgentLaunchHandlers({
     });
 
     if (sceneChatTitle && typeof hostAdapter.renameChatSession === 'function') {
-      void hostAdapter.renameChatSession({ sessionId, name: sceneChatTitle }).catch(() => {});
+      void disposeQuietly(() => hostAdapter.renameChatSession({ sessionId, name: sceneChatTitle }));
     }
 
     if (presenceHub && effectiveBoardId && willDispatch) {
@@ -482,7 +488,7 @@ export function createAgentLaunchHandlers({
             hostAdapter,
             presenceHub,
             onMutated: notifyChangesUpdated,
-            onDirectSettled: ({ sessionId: settledSid } = {}) => clearLaunching?.(settledSid),
+            onDirectSettled: (/** @type {any} */ { sessionId: settledSid } = {}) => clearLaunching?.(settledSid),
             allowSilentResume: false,
             ...(directManager ? { directManager } : {}),
           });
@@ -500,16 +506,16 @@ export function createAgentLaunchHandlers({
         }
         notifyChangesUpdated?.();
       } catch (err) {
-        dispatchError = err?.message || '修改单发送失败，会话已创建但暂未送达首条修改单';
+        dispatchError = /** @type {Error} */ (err)?.message || '修改单发送失败，会话已创建但暂未送达首条修改单';
       }
     }
 
     const nextSnap = snapshot();
     broadcastAgents?.(nextSnap);
     if (typeof refreshFromOrca === 'function') {
-      void refreshFromOrca({ force: true }).catch(() => {});
+      void disposeQuietly(() => refreshFromOrca({ force: true }));
     }
-    const createdAgent = nextSnap.agents.find(a => a.agentId === agentId) ?? null;
+    const createdAgent = nextSnap.agents.find((/** @type {any} */ a) => a.agentId === agentId) ?? null;
 
     return {
       status: 200,
@@ -527,6 +533,7 @@ export function createAgentLaunchHandlers({
     };
   }
 
+  /** @param {any} request @param {string} origin @param {{ verifyPageToken?: any }} [opts] */
   async function handleLaunch(request, origin, { verifyPageToken } = {}) {
     if (request.method !== 'POST') {
       return { status: 405, headers: { Allow: 'POST' }, body: { message: '请求方法不受支持' } };

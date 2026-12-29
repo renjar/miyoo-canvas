@@ -1,7 +1,11 @@
+// @ts-check
 import { spawn } from 'node:child_process';
+import { closeSync, openSync, readFileSync, unlinkSync } from 'node:fs';
 import { lstat, readFile, unlink } from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
+import { disposeQuietly, formatErrorMessage, ignoreExpectedError, isExpectedErrorCode } from '@miyoo/schema/errors';
 import {
   CANVAS_HOSTNAME,
   canvasOriginFor,
@@ -18,6 +22,7 @@ import {
   readServerLock,
   statusMatchesTargetPort,
 } from './control-process.mjs';
+import { buildSanitizedOrcaEnv } from './orca-workspace.mjs';
 import {
   allocateSlugInList,
   cleanRecentProjects,
@@ -34,8 +39,39 @@ import {
   legacyProbeLockFilePath,
   lockFilePath,
 } from './project-location.mjs';
+import { redactHeadersAndSecrets } from './public-redaction.mjs';
 import { resolveSafeCwd } from './runtime-utils.mjs';
 import { RUNTIME_VERSION } from './version.mjs';
+
+const CONTROL_STDERR_TAIL_LIMIT = 2000;
+
+/**
+ * @param {string} label
+ * @param {unknown} error
+ */
+function logUnexpected(label, error) {
+  console.error(`[miyoo-control] ${label}: ${redactHeadersAndSecrets(formatErrorMessage(error))}`);
+}
+
+/**
+ * @param {string} filePath
+ * @param {string} label
+ */
+async function unlinkQuietly(filePath, label) {
+  await disposeQuietly(() => unlink(filePath), error => {
+    if (!isExpectedErrorCode(error, ['ENOENT'])) logUnexpected(label, error);
+  });
+}
+
+/**
+ * @param {number} pid
+ * @param {NodeJS.Signals} signal
+ */
+function killQuietly(pid, signal) {
+  disposeQuietly(() => process.kill(pid, signal), error => {
+    if (!isExpectedErrorCode(error, ['ESRCH'])) logUnexpected(`向进程 ${pid} 发送 ${signal} 失败`, error);
+  });
+}
 
 export const LEGACY_CANVAS_HOSTNAME = 'canvas.localhost';
 
@@ -63,6 +99,11 @@ export {
   withRegistryLock,
 };
 
+/**
+ * @param {string} primaryOrigin
+ * @param {number} port
+ * @param {{ timeoutMs?: number }} [options]
+ */
 async function probeServerStatusWithLegacyFallback(primaryOrigin, port, { timeoutMs = 1500 } = {}) {
   const primaryStatus = await fetchServerStatus(primaryOrigin, { timeoutMs });
   if (isValidStatusPayload(primaryStatus)) {
@@ -83,6 +124,11 @@ async function probeServerStatusWithLegacyFallback(primaryOrigin, port, { timeou
   return { status: primaryStatus ?? legacyStatus, origin: primaryOrigin, viaLegacyHost: false };
 }
 
+/**
+ * @param {any} lock
+ * @param {number} port
+ * @param {{ timeoutMs?: number }} [options]
+ */
 export async function verifyLockHolder(lock, port, { timeoutMs = 1000 } = {}) {
   if (!lock || typeof lock !== 'object' || !Number.isSafeInteger(lock.pid) || lock.pid <= 0) {
     return { valid: false, status: null, reason: '锁记录缺少有效 pid' };
@@ -108,6 +154,7 @@ export async function verifyLockHolder(lock, port, { timeoutMs = 1000 } = {}) {
   return { valid: true, status, reason: viaLegacyHost ? '锁持有者与旧主机名路径端口状态一致' : '锁持有者与端口状态一致' };
 }
 
+/** @param {{ origin: string, port: number, pid?: number | null, timeoutMs?: number, miyooHomeDir?: string }} options */
 async function waitForStop({ origin, port, pid, timeoutMs = 2500, miyooHomeDir }) {
   const deadline = performance.now() + timeoutMs;
   while (performance.now() < deadline) {
@@ -119,11 +166,24 @@ async function waitForStop({ origin, port, pid, timeoutMs = 2500, miyooHomeDir }
   return false;
 }
 
+/**
+ * @param {string} origin
+ * @param {string} [miyooHomeDir]
+ */
 export async function stopLegacyProbeIfPresent(origin, miyooHomeDir) {
   const port = portFromOrigin(origin);
   const legacyLockPath = legacyProbeLockFilePath(miyooHomeDir);
-  const legacyLockStat = await lstat(legacyLockPath).catch(() => null);
-  const legacyLock = legacyLockStat ? await readFile(legacyLockPath, 'utf8').then(JSON.parse).catch(() => null) : null;
+  const legacyLockStat = await ignoreExpectedError(() => lstat(legacyLockPath), ['ENOENT', 'ENOTDIR'], null);
+  let legacyLock = null;
+  if (legacyLockStat) {
+    try {
+      legacyLock = JSON.parse(await readFile(legacyLockPath, 'utf8'));
+    } catch (error) {
+      if (!isExpectedErrorCode(error, ['ENOENT']) && !(error instanceof SyntaxError)) {
+        logUnexpected('读取旧探针锁失败', error);
+      }
+    }
+  }
 
   if (legacyLock?.port !== undefined && legacyLock.port !== port) {
     return false;
@@ -141,7 +201,7 @@ export async function stopLegacyProbeIfPresent(origin, miyooHomeDir) {
   if (!portPid) {
     if (legacyLockStat && (legacyLock?.port === port || (legacyLock?.port === undefined && port === DEFAULT_SERVER_PORT) || !legacyLock || !pidAlive(legacyLock?.pid))) {
       console.error(`[miyoo-control] 清理失效旧探针锁: port=${port}, lockPid=${legacyLock?.pid ?? 'none'}, 依据=端口状态无响应且不执行 kill`);
-      await unlink(legacyLockPath).catch(() => {});
+      await unlinkQuietly(legacyLockPath, '清理失效旧探针锁失败');
     }
     return false;
   }
@@ -154,36 +214,37 @@ export async function stopLegacyProbeIfPresent(origin, miyooHomeDir) {
   if (!Number.isSafeInteger(legacyLock?.pid) || legacyLock.pid !== portPid) {
     console.error(`[miyoo-control] 旧探针锁 PID(${legacyLock?.pid ?? 'none'}) 与端口 ${port} 状态 PID(${portPid}) 不一致，跳过终止`);
     if (legacyLockStat && (legacyLock?.port === port || (legacyLock?.port === undefined && port === DEFAULT_SERVER_PORT) || !legacyLock || !pidAlive(legacyLock?.pid))) {
-      await unlink(legacyLockPath).catch(() => {});
+      await unlinkQuietly(legacyLockPath, '清理不一致旧探针锁失败');
     }
     return false;
   }
 
   if (!(await isCanvasServerPid(portPid, { allowLegacyProbe: true }))) {
     console.error(`[miyoo-control] 拒绝终止非画布服务进程: pid=${portPid}, port=${port}, 依据=isCanvasServerPid 为假`);
-    if (legacyLockStat) await unlink(legacyLockPath).catch(() => {});
+    if (legacyLockStat) await unlinkQuietly(legacyLockPath, '清理旧探针锁失败');
     return false;
   }
 
   console.error(`[miyoo-control] 发送 SIGTERM 终止旧探针服务: pid=${portPid}, port=${port}, 依据=isCanvasServerPid 为真且端口状态返回同一 pid`);
-  try { process.kill(portPid, 'SIGTERM'); } catch { /* 已退出。 */ }
+  killQuietly(portPid, 'SIGTERM');
   const deadline = performance.now() + 2500;
   while (performance.now() < deadline) {
     const stillAlive = pidAlive(portPid);
     const stillServing = Boolean(await localRequest(origin, '/status', { hostHeader: `127.0.0.1:${port}` })) || Boolean(await fetchServerStatus(origin));
     if (!stillAlive && !stillServing) {
-      await unlink(legacyLockPath).catch(() => {});
+      await unlinkQuietly(legacyLockPath, '清理已退出旧探针锁失败');
       return true;
     }
     await delay(50);
   }
   if (!pidAlive(portPid)) {
-    await unlink(legacyLockPath).catch(() => {});
+    await unlinkQuietly(legacyLockPath, '清理已退出旧探针锁失败');
     return true;
   }
   return false;
 }
 
+/** @param {{ origin?: string, lock?: any, port?: number, miyooHomeDir?: string }} [options] */
 export async function stopRunningServer({ origin, lock, port: explicitPort, miyooHomeDir } = {}) {
   const port = explicitPort ?? (origin ? portFromOrigin(origin) : (Number.isInteger(lock?.port) ? lock.port : DEFAULT_SERVER_PORT));
   const primaryOrigin = origin ?? canvasOriginFor(port);
@@ -223,12 +284,12 @@ export async function stopRunningServer({ origin, lock, port: explicitPort, miyo
       if (await isCanvasServerPid(targetPid)) {
         const hostLabel = probe.viaLegacyHost ? `旧主机名路径(${LEGACY_CANVAS_HOSTNAME})` : '当前主机名';
         console.error(`[miyoo-control] 发送 SIGTERM 终止画布服务(${hostLabel}): pid=${targetPid}, port=${port}, 依据=isCanvasServerPid 为真且 /api/status 返回同一 pid 与端口`);
-        try { process.kill(targetPid, 'SIGTERM'); } catch { /* 已退出。 */ }
+        killQuietly(targetPid, 'SIGTERM');
         if (await waitForStop({ origin: targetOrigin, port, pid: targetPid, timeoutMs: 2500, miyooHomeDir })) {
           return true;
         }
         if (!pidAlive(targetPid) && !(await fetchServerStatus(targetOrigin))) {
-          await unlink(lockFilePath(port, miyooHomeDir)).catch(() => {});
+          await unlinkQuietly(lockFilePath(port, miyooHomeDir), '清理已退出画布服务锁失败');
         }
       } else {
         console.error(`[miyoo-control] 拒绝终止进程: pid=${targetPid}, port=${port}, 依据=isCanvasServerPid 为假`);
@@ -240,13 +301,14 @@ export async function stopRunningServer({ origin, lock, port: explicitPort, miyo
 
   if (!(await fetchServerStatus(targetOrigin))) {
     if (await lockFileExists(port, miyooHomeDir)) {
-      await unlink(lockFilePath(port, miyooHomeDir)).catch(() => {});
+      await unlinkQuietly(lockFilePath(port, miyooHomeDir), '清理失效画布服务锁失败');
     }
   }
 
   return !(await fetchServerStatus(targetOrigin)) && !(await lockFileExists(port, miyooHomeDir));
 }
 
+/** @param {{ projectDir: string, profileDir?: string | null, slug?: string, title?: string, port: number, serverScript?: string, canvasDist?: string, expectedVersion?: string, extraEnv?: Record<string, string | undefined>, trackRecent?: boolean, pluginRoot?: string }} options */
 export async function ensureProjectServer({
   projectDir,
   profileDir,
@@ -275,8 +337,8 @@ export async function ensureProjectServer({
         pluginRoot,
       });
     } catch (error) {
-      if (error?.code === 'SLUG_CONFLICT') throw error;
-      registryWarning = error?.message || String(error);
+      if (/** @type {NodeJS.ErrnoException} */ (error)?.code === 'SLUG_CONFLICT') throw error;
+      registryWarning = redactHeadersAndSecrets(formatErrorMessage(error));
       console.error(`[miyoo-control] 写入项目登记表失败，已降级为仅内存登记: ${registryWarning}`);
     }
   }
@@ -292,7 +354,8 @@ export async function ensureProjectServer({
       statusMatchesTargetPort(status, port) &&
       status.version === expectedVersion &&
       supportsMultiProject) {
-    const regHeaders = lock?.token ? { 'X-Miyoo-Control-Token': lock.token } : {};
+    /** @type {Record<string, string>} */
+    const regHeaders = lock?.token ? { 'X-Miyoo-Control-Token': String(lock.token) } : {};
     const regRes = await localRequest(origin, '/api/projects/register', {
       method: 'POST',
       headers: regHeaders,
@@ -304,7 +367,7 @@ export async function ensureProjectServer({
       },
       timeoutMs: 2500,
     });
-    if (!regRes || regRes.status < 200 || regRes.status >= 300 || !regRes.json?.ok) {
+    if (!regRes || !regRes.status || regRes.status < 200 || regRes.status >= 300 || !regRes.json?.ok) {
       const reason = regRes?.json?.message || (regRes ? `HTTP ${regRes.status}` : '服务无响应');
       throw new Error(`向画布服务登记项目失败：${reason}`);
     }
@@ -329,30 +392,63 @@ export async function ensureProjectServer({
   }
 
   const node = findSystemNode();
-  const env = { ...process.env, ...extraEnv, ...node.env };
+  /** @type {Record<string, string | undefined>} */
+  const env = buildSanitizedOrcaEnv({ ...process.env, ...extraEnv, ...node.env });
   if (!node.env.ELECTRON_RUN_AS_NODE) delete env.ELECTRON_RUN_AS_NODE;
   if (canvasDist) env.MIYOO_CANVAS_DIST = canvasDist;
   env.MIYOO_IDLE_MS ??= '300000';
 
-  const args = [serverScript, '--project', projectDir, '--port', String(port), '--lock'];
+  const args = [String(serverScript), '--project', projectDir, '--port', String(port), '--lock'];
   if (profileDir) args.push('--profile', profileDir);
 
   const safeCwd = resolveSafeCwd(projectDir);
-  const child = spawn(node.cmd, args, { detached: true, stdio: 'ignore', env, ...(safeCwd ? { cwd: safeCwd } : {}) });
+  const stderrLogPath = path.join(os.tmpdir(), `miyoo-srv-boot-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.log`);
+  const stderrFd = openSync(stderrLogPath, 'w+', 0o600);
+  const readStderrTail = () => ignoreExpectedError(() => {
+    const text = readFileSync(stderrLogPath, 'utf8').trim();
+    return redactHeadersAndSecrets(text.length > CONTROL_STDERR_TAIL_LIMIT ? text.slice(-CONTROL_STDERR_TAIL_LIMIT) : text);
+  }, ['ENOENT'], '');
+  let spawnFailure = '';
+  let child;
+  try {
+    child = spawn(node.cmd, args, { detached: true, stdio: ['ignore', 'ignore', stderrFd], env, ...(safeCwd ? { cwd: safeCwd } : {}) });
+  } catch (error) {
+    disposeQuietly(() => closeSync(stderrFd));
+    disposeQuietly(() => ignoreExpectedError(() => unlinkSync(stderrLogPath), ['ENOENT', 'EBUSY', 'EPERM']));
+    throw error;
+  }
+  const onError = (/** @type {unknown} */ error) => { spawnFailure = redactHeadersAndSecrets(formatErrorMessage(error)); };
+  const onExit = (/** @type {number | null} */ code, /** @type {NodeJS.Signals | null} */ signal) => {
+    if (!spawnFailure && code !== 0) spawnFailure = `进程提前退出（code=${code ?? 'null'}, signal=${signal ?? 'none'}）`;
+  };
+  child.once?.('error', onError);
+  child.once?.('exit', onExit);
   child.unref();
 
-  const deadline = performance.now() + 6000;
-  while (performance.now() < deadline) {
-    const next = await fetchServerStatus(origin);
-    if (next?.ok) {
-      return {
-        action: hadRunningServer ? 'repointed' : 'started',
-        status: next,
-        origin,
-        ...(registryWarning && { registryWarning }),
-      };
+  try {
+    const deadline = performance.now() + 6000;
+    while (performance.now() < deadline) {
+      if (spawnFailure) {
+        const tail = readStderrTail();
+        throw new Error(`启动画布服务失败：${origin}（${spawnFailure}${tail ? `，stderr: ${tail}` : ''}）`);
+      }
+      const next = await fetchServerStatus(origin);
+      if (next?.ok) {
+        return {
+          action: hadRunningServer ? 'repointed' : 'started',
+          status: next,
+          origin,
+          ...(registryWarning && { registryWarning }),
+        };
+      }
+      await delay(50);
     }
-    await delay(50);
+    const tail = readStderrTail();
+    throw new Error(`启动画布服务超时：${origin}${tail ? `（stderr: ${tail}）` : ''}`);
+  } finally {
+    child.off?.('error', onError);
+    child.off?.('exit', onExit);
+    disposeQuietly(() => closeSync(stderrFd));
+    disposeQuietly(() => ignoreExpectedError(() => unlinkSync(stderrLogPath), ['ENOENT', 'EBUSY', 'EPERM']));
   }
-  throw new Error('启动画布服务超时：' + origin);
 }

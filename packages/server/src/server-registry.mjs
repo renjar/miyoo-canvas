@@ -1,7 +1,9 @@
+// @ts-check
 import { accessSync, constants } from 'node:fs';
 import { mkdir, readFile, realpath, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
+import { disposeQuietly, formatErrorMessage, ignoreExpectedError, isExpectedErrorCode } from '@miyoo/schema/errors';
 import { createOrcaTitleResolvers } from './agent-sessions-api.mjs';
 import { createBoardSnapshots } from './board-snapshots.mjs';
 import { reconcileInterruptedBatches, resumePendingDirectWaits } from './changes.mjs';
@@ -35,6 +37,16 @@ import { createPageTokenStore } from './snapshot-image.mjs';
 import { closeLedger } from './sqlite-ledger.mjs';
 import { readOptionalJsonFile as readOptionalJson } from './v14-routes.mjs';
 
+/** @param {string} label */
+const logServerCleanupError = label => /** @param {unknown} error */ error => {
+  console.error(`[miyoo-server] ${label}: ${redactHeadersAndSecrets(formatErrorMessage(error))}`);
+};
+
+/**
+ * @param {number} port
+ * @param {Record<string, any>} [meta]
+ * @param {string} [miyooHomeDir]
+ */
 export async function acquireLock(port, meta = {}, miyooHomeDir) {
   const lock = lockFilePath(port, miyooHomeDir);
   await mkdir(path.dirname(lock), { recursive: true });
@@ -42,16 +54,17 @@ export async function acquireLock(port, meta = {}, miyooHomeDir) {
   try {
     await writeFile(lock, payload, { flag: 'wx', mode: 0o600 });
   } catch (error) {
-    if (error.code !== 'EEXIST') throw error;
-    let raw = await readFile(lock, 'utf8').catch(() => null);
+    if (/** @type {any} */ (error).code !== 'EEXIST') throw error;
+    let raw = await ignoreExpectedError(() => readFile(lock, 'utf8'), ['ENOENT'], null);
     if (raw === '') {
       await delay(50);
-      raw = await readFile(lock, 'utf8').catch(() => null);
+      raw = await ignoreExpectedError(() => readFile(lock, 'utf8'), ['ENOENT'], null);
     }
     let held;
     try {
       held = raw ? JSON.parse(raw) : null;
-    } catch {
+    } catch (parseError) {
+      if (!(parseError instanceof SyntaxError)) throw parseError;
       held = null;
     }
     if (held) {
@@ -63,13 +76,11 @@ export async function acquireLock(port, meta = {}, miyooHomeDir) {
     } else {
       console.error(`[miyoo-server] 清理损坏或半写入的实例锁并重新获取: port=${port}`);
     }
-    await unlink(lock).catch(unlinkError => {
-      if (unlinkError.code !== 'ENOENT') throw unlinkError;
-    });
+    await ignoreExpectedError(() => unlink(lock), ['ENOENT']);
     try {
       await writeFile(lock, payload, { flag: 'wx', mode: 0o600 });
     } catch (retryError) {
-      if (retryError.code === 'EEXIST') {
+      if (/** @type {any} */ (retryError).code === 'EEXIST') {
         throw new Error('固定端口的服务实例锁已被占用');
       }
       throw retryError;
@@ -80,13 +91,14 @@ export async function acquireLock(port, meta = {}, miyooHomeDir) {
       const held = JSON.parse(await readFile(lock, 'utf8'));
       if (held.pid === process.pid && held.port === port) await unlink(lock);
     } catch (error) {
-      if (error.code !== 'ENOENT') {
-        console.error('[miyoo-server] 无法释放实例锁', redactHeadersAndSecrets(error.message));
+      if (!isExpectedErrorCode(error, ['ENOENT'])) {
+        console.error('[miyoo-server] 无法释放实例锁', redactHeadersAndSecrets(formatErrorMessage(error)));
       }
     }
   };
 }
 
+/** @param {Record<string, any>} deps */
 export function createProjectRegistryManager({
   network,
   cloudConfig,
@@ -100,21 +112,27 @@ export function createProjectRegistryManager({
   wsRegistry,
   options,
 }) {
+  /** @type {Map<string, any>} */
   const projectsBySlug = new Map();
+  /** @type {Map<string, any>} */
   const runtimes = new Map();
+  /** @type {Set<string>} */
   const reconciledProjects = new Set();
 
+  /** @param {any} meta @returns {string | undefined} */
   const resolveEffectiveProfileDir = meta => {
     if (meta.profileDir !== undefined && meta.profileDir !== null) return meta.profileDir;
     const candidate = profileDirFor(meta.projectId, capturedMiyooHome);
-    try {
+    return ignoreExpectedError(() => {
       accessSync(path.join(candidate, 'profile.json'), constants.R_OK);
       return candidate;
-    } catch {
-      return undefined;
-    }
+    }, ['ENOENT', 'ENOTDIR'], undefined);
   };
 
+  /**
+   * @param {any} meta
+   * @param {Record<string, any>} [hooks]
+   */
   const reconcileProject = async (
     meta,
     {
@@ -129,37 +147,50 @@ export function createProjectRegistryManager({
   ) => {
     if (network.isPublicReview || reconciledProjects.has(meta.projectDir)) return;
     reconciledProjects.add(meta.projectDir);
-    await reconcileInterruptedBatches({ projectDir: meta.projectDir, serverInstanceId }).catch(() => {});
+    await disposeQuietly(
+      () => reconcileInterruptedBatches(/** @type {any} */ ({ projectDir: meta.projectDir, serverInstanceId })),
+      logServerCleanupError('恢复中断批次失败'),
+    );
+    /** @param {{ sessionId?: string }} [info] */
     const onDirectSettled = ({ sessionId } = {}) => sessionsBridge?.clearLaunching?.(sessionId);
-    await resumePendingDirectWaits({
-      projectDir: meta.projectDir,
-      profileDir: resolveEffectiveProfileDir(meta),
-      hostAdapter,
-      directManager,
-      onMutated,
-      presenceHub,
-      onDirectSettled,
-      hasActiveSseClients,
-      onObserverUpdate,
-      onSessionReplaced,
-    }).catch(() => {});
+    await disposeQuietly(
+      () => resumePendingDirectWaits({
+        projectDir: meta.projectDir,
+        profileDir: resolveEffectiveProfileDir(meta),
+        hostAdapter,
+        directManager,
+        onMutated,
+        presenceHub,
+        onDirectSettled,
+        hasActiveSseClients,
+        onObserverUpdate,
+        onSessionReplaced,
+      }),
+      logServerCleanupError('恢复待处理直连等待失败'),
+    );
     const canvasDoc = descDir && sessionsBridge ? await readOptionalJson(path.join(descDir, 'canvas.json')) : null;
-    if (canvasDoc) await sessionsBridge.pruneOrphans(canvasDoc).catch(() => {});
-    if (sessionsBridge) await sessionsBridge.reconcileOrphanBuilding?.().catch(() => {});
+    if (canvasDoc) {
+      await disposeQuietly(() => sessionsBridge.pruneOrphans(canvasDoc), logServerCleanupError('清理孤儿会话失败'));
+    }
+    if (sessionsBridge) {
+      await disposeQuietly(() => sessionsBridge.reconcileOrphanBuilding?.(), logServerCleanupError('回收孤儿 building 状态失败'));
+    }
   };
 
+  /** @type {Promise<void>} */
   let registerQueue = Promise.resolve();
+  /** @param {Record<string, any>} [params] */
   const registerMeta = ({ projectDir: rawDir, profileDir: rawProfileDir, slug: explicitSlug, title: explicitTitle, isBuiltin, lastUsedAt } = {}) => {
     const run = async () => {
-      const resolvedDir = await realpath(rawDir).catch(() => path.resolve(rawDir));
+      const resolvedDir = await ignoreExpectedError(() => realpath(rawDir), ['ENOENT', 'ENOTDIR'], path.resolve(rawDir));
       const projectId = projectIdFor(resolvedDir);
       let effectiveProfileDir = rawProfileDir === undefined ? undefined : (rawProfileDir === null ? null : path.resolve(rawProfileDir));
       if (effectiveProfileDir === undefined) {
         const candidate = profileDirFor(projectId, capturedMiyooHome);
-        try {
+        effectiveProfileDir = ignoreExpectedError(() => {
           accessSync(path.join(candidate, 'profile.json'), constants.R_OK);
-          effectiveProfileDir = candidate;
-        } catch { /* 未配置本机 profile 时保持 undefined。 */ }
+          return candidate;
+        }, ['ENOENT', 'ENOTDIR'], undefined);
       }
       const profileJson = effectiveProfileDir ? await readOptionalJson(path.join(effectiveProfileDir, 'profile.json')) : null;
       const canvasJson = await readOptionalJson(path.join(resolvedDir, 'canvas', 'canvas.json'));
@@ -168,6 +199,7 @@ export function createProjectRegistryManager({
         ?? (typeof canvasJson?.title === 'string' && canvasJson.title.trim() ? canvasJson.title.trim() : null)
         ?? path.basename(resolvedDir);
 
+      /** @type {any} */
       let existingMeta = null;
       for (const candidate of projectsBySlug.values()) {
         if (await samePath(candidate.projectDir, resolvedDir)) {
@@ -206,7 +238,7 @@ export function createProjectRegistryManager({
       return meta;
     };
     const task = registerQueue.then(run, run);
-    registerQueue = task.catch(() => {});
+    registerQueue = task.then(() => undefined, () => undefined);
     return task;
   };
 
@@ -225,7 +257,9 @@ export function createProjectRegistryManager({
           isBuiltin: false,
           lastUsedAt: item.lastUsedAt,
         });
-      } catch { /* 跳过无效或已损坏的登记项。 */ }
+      } catch (error) {
+        console.warn(`[miyoo-server] 跳过无效或已损坏的登记项: ${redactHeadersAndSecrets(formatErrorMessage(error))}`);
+      }
     }
   };
 
@@ -240,6 +274,7 @@ export function createProjectRegistryManager({
     return hasRealProject ? existingMetas.filter(meta => !meta.isBuiltin) : existingMetas;
   };
 
+  /** @param {any} meta */
   const getOrLoadRuntime = async meta => {
     const existing = runtimes.get(meta.slug);
     if (existing) {
@@ -290,7 +325,9 @@ export function createProjectRegistryManager({
     const mockHitTracker = createMockHitTracker();
     const cssCache = createSafeAreaCssCache();
     const reloadEpochs = createReloadEpochStore(options.reloadEpochOptions);
+    /** @type {string | null} */
     let lastLoggedMismatch = null;
+    /** @param {any[] | undefined} diagnostics */
     const logProfileDiagnostics = diagnostics => {
       const mismatch = diagnostics?.find(item => item.code === 'PROJECT_MISMATCH');
       if (mismatch) {
@@ -337,20 +374,20 @@ export function createProjectRegistryManager({
       load,
       lastActivity: Date.now(),
       async close() {
-        events.close();
-        identityStore?.close?.();
-        mainCookieMirror?.clear();
-        mockHitTracker.clear();
-        cssCache.clear();
-        reloadEpochs.clear();
-        wsRegistry.disconnectProject(meta.slug);
-        closeLedger({ projectDir: meta.projectDir, profileDir: resolveEffectiveProfileDir(meta) });
-        await snapshots.close();
+        disposeQuietly(() => events.close(), logServerCleanupError('关闭项目事件流失败'));
+        disposeQuietly(() => identityStore?.close?.(), logServerCleanupError('关闭身份存储失败'));
+        disposeQuietly(() => mainCookieMirror?.clear(), logServerCleanupError('清理主 Cookie 镜像失败'));
+        disposeQuietly(() => mockHitTracker.clear(), logServerCleanupError('清理 Mock 命中记录失败'));
+        disposeQuietly(() => cssCache.clear(), logServerCleanupError('清理 CSS 缓存失败'));
+        disposeQuietly(() => reloadEpochs.clear(), logServerCleanupError('清理重载周期记录失败'));
+        disposeQuietly(() => wsRegistry.disconnectProject(meta.slug), logServerCleanupError('断开项目 WebSocket 失败'));
+        disposeQuietly(() => closeLedger({ projectDir: meta.projectDir, profileDir: resolveEffectiveProfileDir(meta) }), logServerCleanupError('关闭 SQLite 账本失败'));
+        await disposeQuietly(() => snapshots.close(), logServerCleanupError('关闭快照缓存失败'));
       },
     };
     runtimes.set(meta.slug, runtime);
     if (!network.isPublicReview) {
-      await events.sessionsBridge.reloadDoc().catch(() => {});
+      await disposeQuietly(() => events.sessionsBridge.reloadDoc(), logServerCleanupError('重载会话桥接文档失败'));
       await reconcileProject(meta, {
         onMutated: events.notifyChangesUpdated,
         descDir,
@@ -358,13 +395,16 @@ export function createProjectRegistryManager({
         presenceHub: events.presence,
         hasActiveSseClients: () => events.clientCount() > 0,
         onObserverUpdate: events.emitThreadStream,
-        onSessionReplaced: () => events.sessionsBridge?.reloadDoc?.().catch(() => {}),
+        onSessionReplaced: () => {
+          void disposeQuietly(() => events.sessionsBridge?.reloadDoc?.(), logServerCleanupError('替换会话后重载文档失败'));
+        },
       });
     }
     await events.prime();
     return runtime;
   };
 
+  /** @param {any} hostMatch */
   const resolveRuntimeForProxyHost = async hostMatch => {
     const hostSlug = await flatBoardRoutes.resolveSlug(hostMatch, {
       projectsBySlug,
@@ -383,6 +423,7 @@ export function createProjectRegistryManager({
     return null;
   };
 
+  /** @param {string | null | undefined} hostProjectId */
   const resolveRuntimeForLegacyHost = async hostProjectId => {
     if (!hostProjectId) return null;
     const findMeta = () => {

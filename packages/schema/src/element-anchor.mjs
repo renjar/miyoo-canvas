@@ -44,13 +44,19 @@ export const ANCHOR_TRAIL_ACTIONS = Object.freeze(['navigate', 'tap', 'scroll', 
 export const MAX_ANCHOR_TRAIL_STEPS = 20;
 export const MAX_CROP_BYTES = 16 * 1024;
 
+/** @type {Set<string>} */
 const SURFACE_UNIT_SET = new Set(SURFACE_UNITS);
+/** @type {Set<string>} */
 const VALID_TRAIL_ACTIONS = new Set(ANCHOR_TRAIL_ACTIONS);
 const VALID_TRAIL_KINDS = new Set([
   'click', 'disclosure', 'tab', 'accordion', 'popover', 'navigate',
   'tap', 'scroll', 'input',
 ]);
 
+/**
+ * @param {string} str
+ * @param {number} [seed]
+ */
 function fnv1a32(str, seed = 2166136261) {
   let hash = seed >>> 0;
   for (let i = 0; i < str.length; i += 1) {
@@ -60,21 +66,25 @@ function fnv1a32(str, seed = 2166136261) {
   return hash >>> 0;
 }
 
+/** @param {string} payload */
 function stableHash64Hex(payload) {
   const h1 = fnv1a32(payload, 0x811c9dc5);
   const h2 = fnv1a32(`${payload.length}:${payload}`, 0x9e3779b1);
   return h1.toString(16).padStart(8, '0') + h2.toString(16).padStart(8, '0');
 }
 
+/** @param {unknown} text */
 function normalizeTextForHash(text) {
   return String(text ?? '').trim().replace(/\s+/g, ' ').slice(0, 120);
 }
 
+/** @param {unknown} selector */
 function normalizeSelectorForHash(selector) {
   if (typeof selector !== 'string') return '';
   return selector.trim().replace(/\s+/g, ' ');
 }
 
+/** @param {any} raw */
 function normalizePoint(raw) {
   if (!raw || typeof raw !== 'object') return null;
   const x = Number(raw.x);
@@ -86,6 +96,7 @@ function normalizePoint(raw) {
   };
 }
 
+/** @param {any} raw */
 function isNormalizedUnitPoint(raw) {
   if (!raw || typeof raw !== 'object') return false;
   const x = Number(raw.x);
@@ -95,6 +106,7 @@ function isNormalizedUnitPoint(raw) {
 
 /**
  * 归一化自由画布世界像素坐标（严禁 clamp 到 `[0, 1]`）。
+ * @param {any} raw
  */
 export function normalizeWorldPoint(raw) {
   if (!raw || typeof raw !== 'object') return null;
@@ -110,6 +122,7 @@ export function normalizeWorldPoint(raw) {
 /**
  * 归一化路由比较键：统一执行敏感参数脱敏并剥离 `theme=light|dark` 与 `__miyoo_board`，
  * 确保画布切换深浅主题或 URL 含脱敏 token 时跨端路由比对零假失配。
+ * @param {unknown} raw
  */
 export function normalizeAnchorRouteKey(raw) {
   if (typeof raw !== 'string' || !raw.trim()) return '';
@@ -129,6 +142,7 @@ export function normalizeAnchorRouteKey(raw) {
 /**
  * 从 `ElementAnchorV2` 的 `element.bbox` + `element.point`（元素内相对落点）+ `runtime.viewport`
  * 推导画板视口归一化坐标 `[0, 1] × [0, 1]`（供静态快照兜底，严禁直接把 `element.point` 当画板坐标）。
+ * @param {any} raw
  */
 export function deriveBoardPointFromAnchor(raw) {
   if (!raw || typeof raw !== 'object') return null;
@@ -158,6 +172,7 @@ export function deriveBoardPointFromAnchor(raw) {
   });
 }
 
+/** @param {any} raw */
 function normalizeLocator(raw) {
   if (!raw || typeof raw !== 'object') return null;
   const css = typeof raw.css === 'string' && raw.css.trim()
@@ -177,6 +192,10 @@ function normalizeLocator(raw) {
   };
 }
 
+/**
+ * @param {any} rawFrames
+ * @param {any[]} [legacyFrames]
+ */
 function normalizeFrames(rawFrames, legacyFrames = []) {
   const source = Array.isArray(rawFrames) && rawFrames.length ? rawFrames : legacyFrames;
   const out = [];
@@ -195,6 +214,7 @@ function normalizeFrames(rawFrames, legacyFrames = []) {
   return out;
 }
 
+/** @param {any} step */
 function resolveTrailActionAndKind(step) {
   const rawAction = typeof step.action === 'string' ? step.action.trim().toLowerCase() : '';
   const rawKind = typeof step.kind === 'string' ? step.kind.trim().toLowerCase() : '';
@@ -215,6 +235,10 @@ function resolveTrailActionAndKind(step) {
   return { action, kind };
 }
 
+/**
+ * @param {any} rawTrail
+ * @param {string} trustDomain
+ */
 function normalizeTrail(rawTrail, trustDomain) {
   if (!Array.isArray(rawTrail)) return [];
   const out = [];
@@ -252,6 +276,10 @@ function normalizeTrail(rawTrail, trustDomain) {
   return out;
 }
 
+/**
+ * @param {any} rawScroll
+ * @param {number} [fallbackScrollY]
+ */
 function normalizeScroll(rawScroll, fallbackScrollY = 0) {
   const winX = Number.isFinite(rawScroll?.window?.x) ? Math.max(0, Math.round(rawScroll.window.x)) : 0;
   const winY = Number.isFinite(rawScroll?.window?.y)
@@ -274,6 +302,7 @@ function normalizeScroll(rawScroll, fallbackScrollY = 0) {
   return { window: { x: winX, y: winY }, containers };
 }
 
+/** @param {any} raw */
 function normalizeCropRef(raw) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
   const id = typeof raw.id === 'string' && raw.id.trim() ? raw.id.trim().slice(0, 128) : null;
@@ -293,6 +322,11 @@ function normalizeCropRef(raw) {
   };
 }
 
+/**
+ * @param {any} input
+ * @param {any} fallbackContext
+ * @param {any} nativeLocator
+ */
 function resolveAnchorSurfaceAndUnit(input, fallbackContext, nativeLocator) {
   const rawSurface = input.surfaceKind ?? input.topology?.surfaceKind ?? fallbackContext.surfaceKind ?? null;
   let surfaceKind;
@@ -323,6 +357,7 @@ function resolveAnchorSurfaceAndUnit(input, fallbackContext, nativeLocator) {
   return { surfaceKind, unit };
 }
 
+/** @param {any} nativeLoc */
 function nativeLocatorHashKey(nativeLoc) {
   if (!nativeLoc) return '';
   const idPart = nativeLoc.accessibilityId ?? nativeLoc.resourceId ?? nativeLoc.testId ?? nativeLoc.selector ?? nativeLoc.xpath ?? nativeLoc.path ?? '';
@@ -333,6 +368,8 @@ function nativeLocatorHashKey(nativeLoc) {
 
 /**
  * 计算确定性规范 `anchorId`：保证针对同一元素的 comment / style / prompt 算出完全一致的 `anchorId`（100% 兼容历史 Web 哈希）。
+ * @param {any} input
+ * @param {any} [fallbackContext]
  */
 export function computeCanonicalAnchorId(input, fallbackContext = {}) {
   const src = input && typeof input === 'object' ? input : {};
@@ -395,6 +432,8 @@ export function computeCanonicalAnchorId(input, fallbackContext = {}) {
 
 /**
  * 惰性升版器：将 v1 标注/修改单锚点或跨端原生对象无损归一化为 `ElementAnchorV2`。
+ * @param {any} raw
+ * @param {any} [fallbackContext]
  */
 export function normalizeElementAnchor(raw, fallbackContext = {}) {
   const input = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
@@ -426,8 +465,8 @@ export function normalizeElementAnchor(raw, fallbackContext = {}) {
   const rawUtilities = Array.isArray(input.element?.utilityHints) ? input.element.utilityHints : [];
   const classified = rawClasses.length || rawUtilities.length
     ? {
-        semanticClasses: rawClasses.filter(c => typeof c === 'string' && c.trim()).slice(0, 8),
-        utilityHints: rawUtilities.filter(c => typeof c === 'string' && c.trim()).slice(0, 8),
+        semanticClasses: rawClasses.filter(/** @param {unknown} c */ c => typeof c === 'string' && c.trim()).slice(0, 8),
+        utilityHints: rawUtilities.filter(/** @param {unknown} c */ c => typeof c === 'string' && c.trim()).slice(0, 8),
       }
     : classifyClasses(input.element?.classes ?? []);
 

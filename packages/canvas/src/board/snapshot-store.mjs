@@ -10,7 +10,6 @@ export const SNAPSHOT_STORE_MAX_BYTES = 80 * 1024 * 1024;
 export const SNAPSHOT_STORE_TTL_MS = 24 * 60 * 60 * 1000;
 export const LOCAL_SNAPSHOT_STALE_MS = 30 * 60 * 1000;
 export const PUBLIC_SNAPSHOT_STALE_MS = 6 * 60 * 60 * 1000;
-export const SNAPSHOT_QUALITIES = Object.freeze(['good', 'partial', 'bad']);
 
 export function normalizeStoredSnapshotQuality(quality) {
   return quality === 'partial' ? 'partial' : 'good';
@@ -663,5 +662,3 @@ export function createSnapshotStore({
     },
   };
 }
-
-export { createBoardSnapshotController } from './snapshot-controller.mjs';

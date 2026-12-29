@@ -1,4 +1,6 @@
+// @ts-check
 import { spawn } from 'node:child_process';
+import { disposeQuietly } from '@miyoo/schema/errors';
 import { normalizeAllowedHttpUrl } from './docs-browser-engine.mjs';
 import { rejectUpgradeSocket } from './public-auth.mjs';
 import { verifySameOriginAndPageToken } from './security-gateway.mjs';
@@ -11,9 +13,14 @@ const PUBLIC_FORBIDDEN_BODY = Object.freeze({
   message: '公网评审模式禁止访问内置浏览器接口',
 });
 
+/**
+ * @param {string} targetUrl
+ * @param {{ platform?: string, launch?: typeof spawn }} [options]
+ */
 async function openUrlInSystemBrowser(targetUrl, { platform = process.platform, launch = spawn } = {}) {
   const safeUrl = normalizeAllowedHttpUrl(targetUrl);
   if (!safeUrl) return { status: 400, body: { ok: false, message: '仅支持在系统浏览器打开 http:// 或 https:// 链接' } };
+  /** @type {Record<string, [string, string[]]>} */
   const commands = {
     darwin: ['open', [safeUrl]],
     linux: ['xdg-open', [safeUrl]],
@@ -37,19 +44,25 @@ async function openUrlInSystemBrowser(targetUrl, { platform = process.platform, 
       });
       child.once('error', reject);
       child.once('close', (code, signal) => {
-        if (code === 0) resolve();
+        if (code === 0) resolve(undefined);
         else reject(new Error((signal ?? `退出码 ${code}`) + (stderrTail.trim() ? `：${stderrTail.trim()}` : '')));
       });
     });
     return { status: 200, body: { ok: true } };
   } catch (error) {
-    return { status: 502, body: { ok: false, message: `无法打开系统浏览器：${error.code ?? error.message}` } };
+    const err = /** @type {NodeJS.ErrnoException} */ (error);
+    return { status: 502, body: { ok: false, message: `无法打开系统浏览器：${err.code ?? err.message}` } };
   }
 }
 
 /**
  * 处理 /{slug}/api/docs-browser/* HTTP 路由。
  * 公网评审模式一律物理拒绝 403，绝不触发本机 Chrome 探测或启动。
+ */
+/**
+ * @param {import('node:http').IncomingMessage} request
+ * @param {string} subpath
+ * @param {{ origin?: string, isPublicReview?: boolean, verifyPageToken?: ((token: string) => boolean) | null, engine?: any, openExternalUrl?: (url: string) => Promise<any> }} [options]
  */
 export async function handleDocsBrowserRoute(request, subpath, {
   origin,
@@ -62,8 +75,8 @@ export async function handleDocsBrowserRoute(request, subpath, {
     return { status: 403, body: PUBLIC_FORBIDDEN_BODY };
   }
 
-  const originErr = verifySameOriginAndPageToken(request, origin, {
-    verifyPageToken,
+  const originErr = verifySameOriginAndPageToken(request, /** @type {string} */ (origin), {
+    verifyPageToken: /** @type {any} */ (verifyPageToken),
     requirePageToken: false,
     allowFetchSiteNone: true,
     crossSiteMessage: '禁止跨站访问内置浏览器接口',
@@ -112,6 +125,7 @@ export async function handleDocsBrowserRoute(request, subpath, {
  * 处理本机同源 /api/docs-browser/ws（或 /{slug}/api/docs-browser/ws）WebSocket 升级与 CDP 双向桥接。
  * 公网评审模式物理拒绝 403，严格校验 Origin 同源与页面令牌。
  */
+/** @param {{ request?: any, socket?: any, head?: any, origin?: string, isPublicReview?: boolean, verifyPageToken?: ((token: string) => boolean) | null, engine?: any, upgrades?: Set<any> | null }} [options] */
 export function handleDocsBrowserWsUpgrade({
   request,
   socket,
@@ -133,7 +147,7 @@ export function handleDocsBrowserWsUpgrade({
     return rejectUpgradeSocket(socket, 403, 'Forbidden');
   }
   if (typeof verifyPageToken === 'function') {
-    const parsedUrl = new URL(request.url, origin);
+    const parsedUrl = new URL(request.url ?? '/', origin);
     const queryToken = parsedUrl.searchParams.get('pageToken') || '';
     if (!queryToken || !verifyPageToken(queryToken)) {
       return rejectUpgradeSocket(socket, 403, 'Forbidden');
@@ -146,12 +160,13 @@ export function handleDocsBrowserWsUpgrade({
   upgrades?.add?.(socket);
   socket.once('close', () => upgrades?.delete?.(socket));
 
+  /** @type {string | null} */
   let boundTabId = null;
-  const onEngineEvent = event => {
+  const onEngineEvent = (/** @type {any} */ event) => {
     if (ws.isOpen()) ws.send(event);
   };
 
-  ws.onMessage(async raw => {
+  ws.onMessage(async (/** @type {string | Buffer} */ raw) => {
     let msg;
     try {
       msg = JSON.parse(typeof raw === 'string' ? raw : raw.toString('utf8'));
@@ -203,10 +218,11 @@ export function handleDocsBrowserWsUpgrade({
       }
     } catch (error) {
       if (ws.isOpen()) {
+        const err = /** @type {NodeJS.ErrnoException} */ (error);
         ws.send({
           type: 'error',
-          code: error?.code || 'DOCS_BROWSER_ERROR',
-          message: error?.message || '内置浏览器操作失败',
+          code: err?.code || 'DOCS_BROWSER_ERROR',
+          message: err?.message || '内置浏览器操作失败',
         });
       }
     }
@@ -216,7 +232,7 @@ export function handleDocsBrowserWsUpgrade({
     if (boundTabId) {
       const closingId = boundTabId;
       boundTabId = null;
-      void engine.closeTab(closingId, onEngineEvent).catch(() => {});
+      void disposeQuietly(() => engine.closeTab(closingId, onEngineEvent));
     }
   });
 }

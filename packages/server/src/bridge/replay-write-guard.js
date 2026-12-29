@@ -1,3 +1,5 @@
+// @ts-check
+
 const SAFE_READ_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 const WRITE_GUARD_ALLOW_PATH_RE = /^\/(?:__miyoo\/|api\/frame-context\b)/;
 const READ_ONLY_POST_PATH_RE = /\/(?:search|query|list|find|lookup|suggest|autocomplete|preview|read)\/?$/i;
@@ -5,6 +7,7 @@ const GRAPHQL_POST_PATH_RE = /\/graphql\/?$/i;
 const GRAPHQL_WRITE_OP_RE = /\b(?:mutation|subscription)\b/i;
 const GRAPHQL_QUERY_START_RE = /^\s*(?:query\b|fragment\b|\{)/i;
 
+/** @param {string} source */
 function stripGraphqlStringsAndComments(source) {
   return source
     .replace(/"""[\s\S]*?"""/g, '""')
@@ -12,6 +15,7 @@ function stripGraphqlStringsAndComments(source) {
     .replace(/#[^\r\n]*/g, '');
 }
 
+/** @param {unknown} query */
 function isSafeGraphqlQueryString(query) {
   if (typeof query !== 'string' || !query.trim()) return false;
   const stripped = stripGraphqlStringsAndComments(query);
@@ -19,6 +23,7 @@ function isSafeGraphqlQueryString(query) {
   return GRAPHQL_QUERY_START_RE.test(stripped);
 }
 
+/** @param {unknown} body */
 function isSafeGraphqlQueryBody(body) {
   if (typeof body !== 'string' || !body.trim()) return false;
   let parsed;
@@ -37,6 +42,12 @@ function isSafeGraphqlQueryBody(body) {
   ));
 }
 
+/**
+ * @param {unknown} rawUrl
+ * @param {unknown} body
+ * @param {any} win
+ * @param {{ deferGraphqlBodyCheck?: boolean }} [options]
+ */
 function isSafeReadOnlyPost(rawUrl, body, win, { deferGraphqlBodyCheck = false } = {}) {
   try {
     const baseHref = win?.location?.href || 'http://localhost/';
@@ -57,13 +68,16 @@ function isSafeReadOnlyPost(rawUrl, body, win, { deferGraphqlBodyCheck = false }
 
 /**
  * 回放期临时禁写护栏：拦截非白名单 `POST/PUT/PATCH/DELETE` 与 `window.open`，确保 `finally` 无条件卸载。
+ * @param {any} [win]
  */
 export function installReplayWriteGuard(win = window) {
+  /** @type {Array<Record<string, unknown>>} */
   const blockedCalls = [];
   if (!win || typeof win !== 'object') {
     return { blockedCalls, release() {} };
   }
 
+  /** @param {unknown} rawUrl */
   const isAllowedUrl = rawUrl => {
     try {
       const parsed = new URL(String(rawUrl ?? ''), win.location?.href || 'http://localhost/');
@@ -78,6 +92,7 @@ export function installReplayWriteGuard(win = window) {
     const formProto = win.HTMLFormElement?.prototype ?? null;
     state = {
       refCount: 0,
+      /** @type {Set<Array<Record<string, unknown>>>} */
       listeners: new Set(),
       origFetch: typeof win.fetch === 'function' ? win.fetch : null,
       origXhrOpen: typeof win.XMLHttpRequest?.prototype?.open === 'function' ? win.XMLHttpRequest.prototype.open : null,
@@ -88,12 +103,14 @@ export function installReplayWriteGuard(win = window) {
       formProto,
       origFormSubmit: typeof formProto?.submit === 'function' ? formProto.submit : null,
       origFormRequestSubmit: typeof formProto?.requestSubmit === 'function' ? formProto.requestSubmit : null,
+      /** @type {((event: any) => void) | null} */
       submitEventGuard: null,
     };
+    /** @param {Record<string, unknown>} entry */
     const recordBlock = entry => {
       for (const sink of state.listeners) sink.push(entry);
     };
-    state.submitEventGuard = event => {
+    state.submitEventGuard = (/** @type {any} */ event) => {
       recordBlock({ api: 'form.submit-event', target: event?.target?.tagName || 'FORM' });
       if (typeof event?.preventDefault === 'function') event.preventDefault();
       if (typeof event?.stopImmediatePropagation === 'function') event.stopImmediatePropagation();
@@ -114,7 +131,7 @@ export function installReplayWriteGuard(win = window) {
       };
     }
     if (state.origFetch) {
-      win.fetch = function guardedFetch(input, init) {
+      win.fetch = function guardedFetch(/** @type {any} */ input, /** @type {any} */ init) {
         const method = String(init?.method ?? input?.method ?? 'GET').toUpperCase();
         const url = typeof input === 'string' ? input : (input?.url ?? '');
         const hasInitBody = Boolean(init && Object.prototype.hasOwnProperty.call(init, 'body'));
@@ -129,7 +146,7 @@ export function installReplayWriteGuard(win = window) {
       };
     }
     if (state.origXhrOpen) {
-      win.XMLHttpRequest.prototype.open = function guardedXhrOpen(method, url) {
+      win.XMLHttpRequest.prototype.open = function guardedXhrOpen(/** @type {unknown} */ method, /** @type {unknown} */ url) {
         const upper = String(method ?? 'GET').toUpperCase();
         const urlStr = String(url ?? '');
         const allowedPost = upper === 'POST' && isSafeReadOnlyPost(urlStr, null, win, { deferGraphqlBodyCheck: true });
@@ -142,7 +159,7 @@ export function installReplayWriteGuard(win = window) {
       };
     }
     if (state.origXhrSend) {
-      win.XMLHttpRequest.prototype.send = function guardedXhrSend(body) {
+      win.XMLHttpRequest.prototype.send = function guardedXhrSend(/** @type {unknown} */ body) {
         const meta = state.xhrMeta.get(this);
         if (meta && meta.method === 'POST' && !isAllowedUrl(meta.url)) {
           if (!isSafeReadOnlyPost(meta.url, body, win)) {
@@ -154,14 +171,14 @@ export function installReplayWriteGuard(win = window) {
       };
     }
     if (state.origOpen) {
-      win.open = function guardedWindowOpen(url) {
+      win.open = function guardedWindowOpen(/** @type {unknown} */ url) {
         recordBlock({ api: 'window.open', url: String(url ?? '') });
         return null;
       };
     }
     if (state.origSendBeacon && win.navigator) {
       try {
-        win.navigator.sendBeacon = function guardedSendBeacon(url) {
+        win.navigator.sendBeacon = function guardedSendBeacon(/** @type {unknown} */ url) {
           if (!isAllowedUrl(url)) {
             recordBlock({ api: 'sendBeacon', url: String(url ?? '') });
             return false;
@@ -198,7 +215,7 @@ export function installReplayWriteGuard(win = window) {
   };
 
   // 安全兜底：防止异常中断导致全局原型长期滞留
-  const safetyTimer = typeof setTimeout === 'function' ? setTimeout(release, 15_000) : null;
+  const safetyTimer = typeof setTimeout === 'function' ? /** @type {any} */ (setTimeout(release, 15_000)) : null;
   safetyTimer?.unref?.();
 
   return {

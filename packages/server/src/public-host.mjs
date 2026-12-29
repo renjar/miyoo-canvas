@@ -1,7 +1,9 @@
+// @ts-check
 import {
   isFlatBoardSubdomainLabel,
   parseFlatServiceSubdomainLabel,
 } from '@miyoo/schema/board-subdomain';
+import { disposeQuietly } from '@miyoo/schema/errors';
 import { CANVAS_HOSTNAME } from './control.mjs';
 
 const VALID_SERVER_MODES = new Set(['local', 'public-review']);
@@ -22,6 +24,7 @@ const LEGACY_PROXY_PREFIX_RE = new RegExp(
   `^(?:(?<previewId>${labelDotPattern})\\.)?(?<service>${labelDashPattern})--(?<projectId>${labelBase})$`,
 );
 
+/** @param {unknown} raw @returns {string} */
 function normalizeBaseDomain(raw) {
   const value = String(raw ?? CANVAS_HOSTNAME).trim().toLowerCase().replace(/\.+$/, '');
   if (!value || value.length > 253 || value.includes('..')) {
@@ -34,22 +37,25 @@ function normalizeBaseDomain(raw) {
   return value;
 }
 
+/** @param {unknown} raw @returns {'http' | 'https'} */
 function normalizeProtocol(raw) {
   const value = String(raw ?? 'http').trim().toLowerCase().replace(/:$/, '');
   if (!VALID_PROTOCOLS.has(value)) {
     throw new Error(`MIYOO_PUBLIC_PROTOCOL 仅支持 http 或 https: ${raw}`);
   }
-  return value;
+  return /** @type {'http' | 'https'} */ (value);
 }
 
+/** @param {unknown} raw @returns {'local' | 'public-review'} */
 function normalizeServerMode(raw) {
   const value = String(raw ?? 'local').trim().toLowerCase();
   if (!VALID_SERVER_MODES.has(value)) {
     throw new Error(`MIYOO_SERVER_MODE 仅支持 local 或 public-review: ${raw}`);
   }
-  return value;
+  return /** @type {'local' | 'public-review'} */ (value);
 }
 
+/** @param {unknown} raw @returns {string} */
 function normalizeBindHost(raw) {
   const value = String(raw ?? '127.0.0.1').trim();
   if (!value || /[\s/\\]/.test(value)) {
@@ -60,6 +66,9 @@ function normalizeBindHost(raw) {
 
 /**
  * 严格解析对外端口参数（1–65535 十进制整数）。
+ * @param {unknown} raw
+ * @param {string} [sourceLabel]
+ * @returns {number | undefined}
  */
 export function parsePublicPort(raw, sourceLabel = 'publicPort') {
   if (raw === undefined || raw === null) return undefined;
@@ -76,6 +85,8 @@ export function parsePublicPort(raw, sourceLabel = 'publicPort') {
 
 /**
  * 解析服务端网络、协议、基域与运行模式参数，消除硬编码 http:// 与 :boundPort。
+ * @param {Record<string, any>} [options]
+ * @param {NodeJS.ProcessEnv | Record<string, string | undefined>} [env]
  */
 export function resolveServerNetworkConfig(options = {}, env = process.env) {
   const serverMode = normalizeServerMode(
@@ -98,6 +109,7 @@ export function resolveServerNetworkConfig(options = {}, env = process.env) {
   const isPublicReview = serverMode === 'public-review';
   const useFlatSubdomains = isPublicReview || baseDomain !== CANVAS_HOSTNAME || publicProtocol === 'https';
 
+  /** @param {number} boundPort */
   function bind(boundPort) {
     const defaultPort = publicProtocol === 'https' ? 443 : 80;
     const effectivePort = publicPort !== undefined
@@ -109,6 +121,7 @@ export function resolveServerNetworkConfig(options = {}, env = process.env) {
     const origin = `${publicProtocol}://${host}`;
     const suffix = `.${baseDomain}`;
 
+    /** @param {unknown} rawHost */
     function matchHost(rawHost) {
       if (typeof rawHost !== 'string' || !rawHost) return { kind: 'invalid' };
       const match = HOST_HEADER_RE.exec(rawHost);
@@ -154,7 +167,7 @@ export function resolveServerNetworkConfig(options = {}, env = process.env) {
       }
 
       const multi = MULTI_PROXY_PREFIX_RE.exec(prefix);
-      if (multi) {
+      if (multi?.groups) {
         return {
           kind: 'multi-proxy',
           boardLabel: multi.groups.boardLabel ?? null,
@@ -167,7 +180,7 @@ export function resolveServerNetworkConfig(options = {}, env = process.env) {
       }
       if (!isPublicReview) {
         const legacy = LEGACY_PROXY_PREFIX_RE.exec(prefix);
-        if (legacy && legacy.groups.projectId.length >= 2 && legacy.groups.projectId.length <= 30) {
+        if (legacy?.groups && legacy.groups.projectId.length >= 2 && legacy.groups.projectId.length <= 30) {
           return {
             kind: 'legacy-proxy',
             previewId: legacy.groups.previewId ?? null,
@@ -181,6 +194,10 @@ export function resolveServerNetworkConfig(options = {}, env = process.env) {
       return { kind: 'invalid' };
     }
 
+    /**
+     * @param {string} baseSources
+     * @param {string | undefined | null} slug
+     */
     function buildFrameSrcCsp(baseSources, slug) {
       if (useFlatSubdomains) return baseSources || "'none'";
       const projectProxyWildcard = slug && host ? `${publicProtocol}://*.${slug}.${host}` : null;
@@ -215,14 +232,20 @@ export function resolveServerNetworkConfig(options = {}, env = process.env) {
  * 维护公网单层画板隔离子域（b--<hash12> -> slug）的 O(1) 内存路由索引。
  */
 export function createFlatBoardRouteIndex() {
+  /** @type {Map<string, string>} */
   const routes = new Map();
   return {
+    /** @param {string} slug @param {any} routing */
     sync(slug, routing) {
       for (const [label, owner] of routes) {
         if (owner === slug) routes.delete(label);
       }
       for (const label of routing?.flatBoardsByLabel?.keys?.() ?? []) routes.set(label, slug);
     },
+    /**
+     * @param {any} hostMatch
+     * @param {{ projectsBySlug: Map<string, any>, getOrLoadRuntime: (meta: any) => Promise<any>, syncRegistry: () => Promise<any>, allowRegistrySync: boolean }} ctx
+     */
     async resolveSlug(hostMatch, { projectsBySlug, getOrLoadRuntime, syncRegistry, allowRegistrySync }) {
       if (hostMatch?.slug) return hostMatch.slug;
       if (hostMatch?.kind !== 'flat-board') return null;
@@ -231,7 +254,7 @@ export function createFlatBoardRouteIndex() {
       if (allowRegistrySync) await syncRegistry();
       for (const meta of projectsBySlug.values()) {
         const rt = await getOrLoadRuntime(meta);
-        await rt.load().catch(() => null);
+        await disposeQuietly(rt.load());
         slug = routes.get(hostMatch.label) ?? null;
         if (slug) return slug;
       }
@@ -242,6 +265,7 @@ export function createFlatBoardRouteIndex() {
 
 /**
  * 处理本机历史 `<service>--<projectId>` 代理子域的 302 迁移重定向。
+ * @param {any} params
  */
 export async function handleLegacyProxyRedirect({
   request, response, hostMatch, network, host, boundNetwork, resolveRuntimeForLegacyHost, send,
@@ -258,7 +282,7 @@ export async function handleLegacyProxyRedirect({
     rt.lastActivity = Date.now();
     const loaded = await rt.load();
     const serviceSummary = loaded.routing?.summary?.services?.find(
-      item => item.id === hostMatch.service && item.proxy !== false,
+      /** @param {any} item */ item => item.id === hostMatch.service && item.proxy !== false,
     );
     if (!serviceSummary?.proxyOrigin) {
       return send(response, 421, `Host 不匹配，请使用 ${boundNetwork.origin}`);

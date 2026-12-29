@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * 浏览器端离线高清语音模型（FunASR SenseVoiceSmall int8 ONNX）与
  * onnxruntime-web WASM 浏览器运行时固定清单（所有字节数与 SHA-256 均为实测钉死）。
@@ -11,6 +12,7 @@ const SENSEVOICE_REPO = 'csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024
 const CMVN_REPO = 'lovemefan/SenseVoice-onnx';
 const ORT_DIST_PATH = `onnxruntime-web@${BROWSER_STT_ORT_VERSION}/dist`;
 
+/** @param {string} filename */
 function npmUrls(filename) {
   return Object.freeze([
     `https://cdn.jsdelivr.net/npm/${ORT_DIST_PATH}/${filename}`,
@@ -18,6 +20,7 @@ function npmUrls(filename) {
   ]);
 }
 
+/** @param {string} repo @param {string} relPath */
 function hfUrls(repo, relPath) {
   return Object.freeze([
     `https://hf-mirror.com/${repo}/resolve/main/${relPath}`,
@@ -89,6 +92,8 @@ const ALLOWED_HOST_SUFFIXES = [
 
 /**
  * 校验下载/重定向目标主机是否在官方镜像与 CDN 严格白名单内。
+ * @param {unknown} rawHostname
+ * @returns {boolean}
  */
 export function isAllowedBrowserSttHost(rawHostname) {
   if (typeof rawHostname !== 'string') return false;

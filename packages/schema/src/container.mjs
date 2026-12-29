@@ -21,14 +21,17 @@ export const MAX_NATIVE_PARAM_VALUE_LENGTH = 512;
 const DANGEROUS_NATIVE_SCHEME_RE = /^(?:javascript|vbscript|data|file|blob|about|chrome|devtools):/i;
 const NATIVE_DISALLOWED_CHARS_RE = /[\s\p{Cc}\\"'`<>|;]/u;
 const NATIVE_SCHEME_SYNTAX_RE = /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\/\S+$/;
+/** @type {Set<string>} */
 const NATIVE_PRESENTATION_SET = new Set(NATIVE_PRESENTATIONS);
 
+/** @param {unknown} value */
 export function isValidNativePresentation(value) {
   return typeof value === 'string' && NATIVE_PRESENTATION_SET.has(value);
 }
 
 /**
  * 校验原生页面路由（route）合法性：限制长度、禁控制字符/空白/引号/管道/分号、禁前导 `-` 与危险协议。
+ * @param {unknown} value
  */
 export function isValidNativeRoute(value) {
   if (typeof value !== 'string') return false;
@@ -41,6 +44,7 @@ export function isValidNativeRoute(value) {
 
 /**
  * 校验原生 Deep Link Scheme 合法性：限制长度与协议格式，严禁危险协议与控制/注入字符。
+ * @param {unknown} value
  */
 export function isValidNativeScheme(value) {
   if (typeof value !== 'string') return false;
@@ -51,11 +55,13 @@ export function isValidNativeScheme(value) {
   return NATIVE_SCHEME_SYNTAX_RE.test(value);
 }
 
+/** @param {unknown} pathValue */
 function hasForbiddenPathSegment(pathValue) {
   if (typeof pathValue !== 'string' || !pathValue) return false;
   return pathValue.split('.').some(seg => isForbiddenPrototypeKey(seg));
 }
 
+/** @type {Readonly<Record<string, Readonly<{ portrait: Readonly<{ top: number, right: number, bottom: number, left: number }>, landscape: Readonly<{ top: number, right: number, bottom: number, left: number }>, tablet: Readonly<{ top: number, right: number, bottom: number, left: number }> }>>>} */
 export const PLATFORM_DEFAULT_SAFE_AREAS = Object.freeze({
   ios: Object.freeze({
     portrait: Object.freeze({ top: 47, right: 0, bottom: 34, left: 0 }),
@@ -76,6 +82,7 @@ export const PLATFORM_DEFAULT_SAFE_AREAS = Object.freeze({
 
 const ZERO_SAFE_AREA = Object.freeze({ top: 0, right: 0, bottom: 0, left: 0 });
 
+/** @param {unknown} key */
 export function isForbiddenPrototypeKey(key) {
   return typeof key === 'string' && FORBIDDEN_PROTOTYPE_KEYS.has(key);
 }
@@ -83,9 +90,16 @@ export function isForbiddenPrototypeKey(key) {
 /**
  * 检查容器配置对象中是否包含原型污染键（__proto__ / constructor / prototype）
  * 或将原型键作为桥全局名 / 原生对象名 / 方法名 / webkitHandler 名写入。
+ * @param {any} container
+ * @param {string} [at]
  */
 export function findContainerPrototypePollution(container, at = '') {
+  /** @type {Array<{ path: string, code: string, message: string }>} */
   const hits = [];
+  /**
+   * @param {any} node
+   * @param {string} pointer
+   */
   const walk = (node, pointer) => {
     if (Array.isArray(node)) {
       node.forEach((item, index) => walk(item, `${pointer}/${index}`));
@@ -115,6 +129,10 @@ export function findContainerPrototypePollution(container, at = '') {
         hits.push({ path: pointer, code: 'PROTOTYPE_POLLUTION_FORBIDDEN', message: `容器桥 ${label} 禁止使用原型链保留名：${val}` });
       }
     }
+    /**
+     * @param {any} spec
+     * @param {string} specAt
+     */
     const checkSpecPaths = (spec, specAt) => {
       if (!spec || typeof spec !== 'object' || Array.isArray(spec)) return;
       for (const field of ['urlPath', 'routePath', 'schemePath']) {
@@ -159,10 +177,12 @@ export function findContainerPrototypePollution(container, at = '') {
   return hits;
 }
 
+/** @param {unknown} host */
 export function isAppHost(host) {
   return host === 'app-ios' || host === 'app-android' || host === 'app-harmony';
 }
 
+/** @param {any} context */
 export function boardDeclaresAppContext(context) {
   if (!context || typeof context !== 'object' || Array.isArray(context)) return false;
   if (isAppHost(context.host)) return true;
@@ -174,6 +194,8 @@ export function boardDeclaresAppContext(context) {
 /**
  * 判定服务的容器配置是否对当前画板上下文生效。
  * 前后端（proxy containerPayload、board-snapshots、canvas isAdapterApp）统一复用此函数。
+ * @param {any} container
+ * @param {any} context
  */
 export function containerMatchesContext(container, context) {
   if (!container || typeof container !== 'object' || Array.isArray(container)) return false;
@@ -185,21 +207,31 @@ export function containerMatchesContext(container, context) {
   return true;
 }
 
+/**
+ * @param {any} container
+ * @param {any} context
+ */
 export function isAppContainerActive(container, context) {
   return Boolean(container?.kind === 'app' && containerMatchesContext(container, context));
 }
 
+/** @param {unknown} value */
 export function normalizeSafeAreaMode(value) {
   if (value === 'auto' || value === 'inset' || value === 'cover') return value;
   return undefined;
 }
 
+/** @param {{ boardMode?: unknown, serviceMode?: unknown }} [options] */
 export function resolveDeclaredSafeAreaMode({ boardMode, serviceMode } = {}) {
   const board = normalizeSafeAreaMode(boardMode);
   if (board) return board;
   return normalizeSafeAreaMode(serviceMode) ?? 'auto';
 }
 
+/**
+ * @param {any} container
+ * @param {any} context
+ */
 export function isAppFullscreenActive(container, context) {
   if (!isAppContainerActive(container, context)) return false;
   const param = typeof container?.fullscreen?.param === 'string'
@@ -213,6 +245,7 @@ export function isAppFullscreenActive(container, context) {
  * - PC、原生（native-app）、小程序（miniapp）、图片/占位画板豁免，统一返回 'cover'（不内缩容器）。
  * - 显式声明 'inset' 或 'cover'（画板 context.safeAreaMode 优先于服务 service.safeAreaMode）时直接采用，无视 pageTopCollision。
  * - 声明或回退为 'auto' 时：运行态检测到顶部内容真实撞栏（pageTopCollision）一律回退 'inset'；否则按 viewport-fit=cover / fullscreen 走 'cover'，其余走 'inset'。
+ * @param {{ boardMode?: unknown, serviceMode?: unknown, pageViewportFit?: unknown, pageTopCollision?: boolean, isAppFullscreen?: boolean, isPc?: boolean, surfaceKind?: string }} [options]
  */
 export function resolveEffectiveSafeAreaMode({
   boardMode,
@@ -236,6 +269,8 @@ export function resolveEffectiveSafeAreaMode({
 /**
  * 合并项目级 canvas.json 的无凭证服务容器与安全区声明与本机 profile.json 服务配置。
  * 本机 profile.json 优先：若本机服务显式配置了 container 或 safeAreaMode，则以本机为准覆盖项目级声明。
+ * @param {any} profile
+ * @param {any} canvas
  */
 export function mergeProfileServicesWithCanvas(profile, canvas) {
   if (!profile || typeof profile !== 'object' || !Array.isArray(profile.services) || !Array.isArray(canvas?.services) || !canvas.services.length) {
@@ -244,6 +279,7 @@ export function mergeProfileServicesWithCanvas(profile, canvas) {
   const projectServices = new Map();
   for (const svc of canvas.services) {
     if (!svc || typeof svc.id !== 'string') continue;
+    /** @type {Record<string, any>} */
     const inherited = {};
     if (svc.container && typeof svc.container === 'object' && !Array.isArray(svc.container)) {
       inherited.container = svc.container;
@@ -255,7 +291,7 @@ export function mergeProfileServicesWithCanvas(profile, canvas) {
   if (!projectServices.size) return profile;
 
   let changed = false;
-  const services = profile.services.map(service => {
+  const services = profile.services.map(/** @param {any} service */ service => {
     if (!service || typeof service !== 'object') return service;
     const inherited = projectServices.get(service.id);
     if (!inherited) return service;
@@ -276,6 +312,8 @@ export function mergeProfileServicesWithCanvas(profile, canvas) {
 /**
  * 按画板设备预设或几何信息推断 App 容器客户端类型（ios / android / harmony）。
  * PC 桌面设备返回 undefined，不强行注入 App 参数。
+ * @param {any} device
+ * @returns {'ios' | 'android' | 'harmony' | undefined}
  */
 export function inferClientTypeFromDevice(device) {
   if (!device) return undefined;
@@ -303,6 +341,9 @@ export function inferClientTypeFromDevice(device) {
 
 /**
  * 解析 App 容器生效的 clientType（服务端首帧与画布运行态切机型唯一真相源）。
+ * @param {any} container
+ * @param {any} context
+ * @param {any} device
  */
 export function resolveContainerClientType(container, context, device) {
   if (!isAppContainerActive(container, context)) return undefined;
@@ -326,10 +367,16 @@ export function resolveContainerClientType(container, context, device) {
   return inferClientTypeFromDevice(device);
 }
 
+/** @param {number} val */
 function roundSafeInset(val) {
   return Number.isFinite(val) && val > 0 ? Math.round(val * 100) / 100 : 0;
 }
 
+/**
+ * @param {string} platform
+ * @param {any} geom
+ * @param {any} explicitSafeArea
+ */
 function derivePlatformSafeArea(platform, geom, explicitSafeArea) {
   const table = PLATFORM_DEFAULT_SAFE_AREAS[platform] ?? PLATFORM_DEFAULT_SAFE_AREAS.ios;
   const presetBase = geom.kind === 'tablet'
@@ -350,6 +397,7 @@ function derivePlatformSafeArea(platform, geom, explicitSafeArea) {
 /**
  * 多端统一画板容器运行时上下文唯一解析入口（Web / 小程序 / iOS / Android / HarmonyOS）。
  * 统一推导：设备几何、`isPc`、生效 `platform/clientType`、度量单位、`safeArea` 以及小程序默认 `87x32` 右上角胶囊禁区。
+ * @param {{ service?: any, board?: any, device?: any, isPc?: boolean }} [params]
  */
 export function resolveBoardRuntimeContext({ service = null, board = null, device = undefined, isPc = undefined } = {}) {
   const hasExplicitDeviceOnBoard = board?.device !== undefined || device !== undefined;
@@ -490,9 +538,12 @@ export function resolveBoardRuntimeContext({ service = null, board = null, devic
   };
 }
 
+/** @param {any} container */
 export function collectContainerTemplateVars(container) {
+  /** @type {Set<string>} */
   const vars = new Set();
   if (!container || typeof container !== 'object' || Array.isArray(container)) return vars;
+  /** @param {any} value */
   const scan = value => {
     if (typeof value === 'string') {
       for (const match of value.matchAll(/\$\{(\w+)\}/g)) {
@@ -525,6 +576,10 @@ export function collectContainerTemplateVars(container) {
   return vars;
 }
 
+/**
+ * @param {any} container
+ * @param {any[]} [activeBoards]
+ */
 export function findMissingContainerTemplateVars(container, activeBoards = []) {
   if (!container || typeof container !== 'object' || Array.isArray(container) || container.kind !== 'app') {
     return [];
@@ -533,6 +588,7 @@ export function findMissingContainerTemplateVars(container, activeBoards = []) {
   if (!referenced.size) return [];
   const defaults = container.defaults && typeof container.defaults === 'object' ? container.defaults : {};
   const boards = Array.isArray(activeBoards) ? activeBoards : [];
+  /** @type {Array<{ name: string, missingBoardIds: string[] }>} */
   const missing = [];
   for (const name of referenced) {
     if (BUILTIN_CONTAINER_TEMPLATE_VARS.has(name)) continue;
@@ -562,6 +618,12 @@ export function findMissingContainerTemplateVars(container, activeBoards = []) {
   return missing;
 }
 
+/**
+ * @param {any} canvas
+ * @param {any} profile
+ * @param {any} overrides
+ * @param {{ deviceGeometry?: any, resolveBoardDefaults: any, applyOverrides: any }} helpers
+ */
 export function diagnoseMissingContainerTemplateVars(canvas, profile, overrides, { deviceGeometry: resolveGeom, resolveBoardDefaults, applyOverrides }) {
   const warnings = [];
   const effectiveCanvas = canvas && overrides ? applyOverrides(canvas, overrides) : canvas;

@@ -1,9 +1,11 @@
+// @ts-check
 import { execFile } from 'node:child_process';
 import { statSync } from 'node:fs';
 import { lstat, readFile } from 'node:fs/promises';
 import http from 'node:http';
 import path from 'node:path';
 import { promisify } from 'node:util';
+import { ignoreExpectedError } from '@miyoo/schema/errors';
 import {
   DEFAULT_SERVER_PORT,
   legacyLockFilePath,
@@ -40,10 +42,12 @@ const VALUE_NODE_FLAGS = new Set([
 const ENTRY_SUFFIX_RE = /(?:^|\/)(?:packages\/server\/(?:(?:src|dist)\/)?server\.mjs|runtime\/(?:(?:current|releases\/[^/]+)\/)?server\/server\.mjs)$/;
 const LEGACY_ENTRY_SUFFIX_RE = /(?:^|\/)(?:packages\/server\/(?:(?:src|dist)\/)?server\.mjs|runtime\/(?:(?:current|releases\/[^/]+)\/)?server\/server\.mjs|server\/probe-server\.mjs)$/;
 
+/** @param {string} value */
 export function normalizeSlashes(value) {
   return value.replaceAll('\\', '/');
 }
 
+/** @param {string} filePath */
 function isExistingFileSync(filePath) {
   try {
     return statSync(filePath).isFile();
@@ -52,12 +56,17 @@ function isExistingFileSync(filePath) {
   }
 }
 
+/** @param {string} tok */
 function isNonScriptNodeFlag(tok) {
   if (/^--(?:eval|print|check|help|version|interactive)(?:=|$)/.test(tok)) return true;
   if (tok.startsWith('-') && !tok.startsWith('--') && /[epchvi]/.test(tok.slice(1))) return true;
   return false;
 }
 
+/**
+ * @param {string} execPath
+ * @param {string} [envText]
+ */
 function isNodeExecutable(execPath, envText = '') {
   if (!execPath) return false;
   const base = path.basename(execPath).toLowerCase();
@@ -69,11 +78,16 @@ function isNodeExecutable(execPath, envText = '') {
     /electron|orca|\.app\/Contents\//i.test(normalizeSlashes(execPath));
 }
 
+/**
+ * @param {string} scriptPath
+ * @param {boolean} [allowLegacyProbe]
+ */
 function matchesKnownEntry(scriptPath, allowLegacyProbe) {
   const re = allowLegacyProbe ? LEGACY_ENTRY_SUFFIX_RE : ENTRY_SUFFIX_RE;
   return re.test(normalizeSlashes(scriptPath));
 }
 
+/** @param {string[]} argv */
 function scriptFromArgv(argv) {
   for (let i = 1; i < argv.length; i++) {
     const tok = argv[i];
@@ -90,6 +104,10 @@ function scriptFromArgv(argv) {
   return null;
 }
 
+/**
+ * @param {string} argsLine
+ * @param {string} execPath
+ */
 function restAfterExecPath(argsLine, execPath) {
   if (!argsLine) return '';
   if (execPath && argsLine === execPath) return '';
@@ -104,6 +122,10 @@ function restAfterExecPath(argsLine, execPath) {
   return firstSpace === -1 ? '' : argsLine.slice(firstSpace + 1).trimStart();
 }
 
+/**
+ * @param {string} argsLine
+ * @param {string} execPath
+ */
 function scriptRemainderFromArgsLine(argsLine, execPath) {
   let rest = restAfterExecPath(argsLine, execPath);
   while (rest.length > 0) {
@@ -123,6 +145,7 @@ function scriptRemainderFromArgsLine(argsLine, execPath) {
   return '';
 }
 
+/** @param {{ execPath?: string, argsLine?: string, argv?: string[], envText?: string, allowLegacyProbe?: boolean }} params */
 export function matchCanvasServerCommand({ execPath, argsLine, argv, envText = '', allowLegacyProbe = false }) {
   const binary = execPath || argv?.[0] || '';
   if (!isNodeExecutable(binary, envText)) return false;
@@ -151,16 +174,21 @@ export function matchCanvasServerCommand({ execPath, argsLine, argv, envText = '
   return false;
 }
 
+/** @param {unknown} pid */
 export function pidAlive(pid) {
-  if (!Number.isSafeInteger(pid) || pid <= 0) return false;
+  if (!Number.isSafeInteger(pid) || /** @type {number} */ (pid) <= 0) return false;
   try {
-    process.kill(pid, 0);
+    process.kill(/** @type {number} */ (pid), 0);
     return true;
   } catch (error) {
-    return error.code === 'EPERM';
+    return /** @type {NodeJS.ErrnoException} */ (error)?.code === 'EPERM';
   }
 }
 
+/**
+ * @param {string | null | undefined} origin
+ * @param {number} [fallback]
+ */
 export function portFromOrigin(origin, fallback = DEFAULT_SERVER_PORT) {
   if (!origin) return fallback;
   try {
@@ -170,6 +198,10 @@ export function portFromOrigin(origin, fallback = DEFAULT_SERVER_PORT) {
   }
 }
 
+/**
+ * @param {number} [port]
+ * @param {string} [miyooHomeDir]
+ */
 export async function lockFileExists(port = DEFAULT_SERVER_PORT, miyooHomeDir) {
   try {
     await lstat(lockFilePath(port, miyooHomeDir));
@@ -179,6 +211,10 @@ export async function lockFileExists(port = DEFAULT_SERVER_PORT, miyooHomeDir) {
   }
 }
 
+/**
+ * @param {number} [port]
+ * @param {string} [miyooHomeDir]
+ */
 export async function readServerLock(port = DEFAULT_SERVER_PORT, miyooHomeDir) {
   try {
     return JSON.parse(await readFile(lockFilePath(port, miyooHomeDir), 'utf8'));
@@ -187,6 +223,7 @@ export async function readServerLock(port = DEFAULT_SERVER_PORT, miyooHomeDir) {
   }
 }
 
+/** @param {string} [miyooHomeDir] */
 export async function readLegacyServerLock(miyooHomeDir) {
   try {
     return JSON.parse(await readFile(legacyLockFilePath(miyooHomeDir), 'utf8'));
@@ -195,9 +232,16 @@ export async function readLegacyServerLock(miyooHomeDir) {
   }
 }
 
+/**
+ * @param {string} origin
+ * @param {string} pathname
+ * @param {{ method?: string, headers?: Record<string, string>, body?: any, hostHeader?: string, timeoutMs?: number }} [options]
+ * @returns {Promise<{ status: number | undefined, json: any, text: string } | null>}
+ */
 export function localRequest(origin, pathname, { method = 'GET', headers = {}, body, hostHeader, timeoutMs = 1500 } = {}) {
   return new Promise(resolve => {
     let settled = false;
+    /** @param {{ status: number | undefined, json: any, text: string } | null} value */
     const finish = value => {
       if (settled) return;
       settled = true;
@@ -213,6 +257,7 @@ export function localRequest(origin, pathname, { method = 'GET', headers = {}, b
     const payload = body === undefined || typeof body === 'string' || Buffer.isBuffer(body)
       ? body
       : JSON.stringify(body);
+    /** @type {Record<string, string>} */
     const reqHeaders = { Host: hostHeader ?? parsed.host, ...headers };
     if (payload !== undefined && !Object.keys(reqHeaders).some(k => k.toLowerCase() === 'content-type')) {
       reqHeaders['Content-Type'] = 'application/json';
@@ -225,6 +270,7 @@ export function localRequest(origin, pathname, { method = 'GET', headers = {}, b
       method,
       headers: reqHeaders,
     }, res => {
+      /** @type {Buffer[]} */
       const chunks = [];
       res.on('data', chunk => chunks.push(chunk));
       res.on('end', () => {
@@ -240,11 +286,19 @@ export function localRequest(origin, pathname, { method = 'GET', headers = {}, b
   });
 }
 
+/**
+ * @param {string} origin
+ * @param {{ timeoutMs?: number }} [options]
+ */
 export async function fetchServerStatus(origin, { timeoutMs = 1500 } = {}) {
   const res = await localRequest(origin, '/api/status', { timeoutMs });
   return res?.status === 200 ? res.json : null;
 }
 
+/**
+ * @param {number} pid
+ * @param {{ allowLegacyProbe?: boolean }} [options]
+ */
 export async function isCanvasServerPid(pid, { allowLegacyProbe = false } = {}) {
   if (!pidAlive(pid)) return false;
 
@@ -253,7 +307,7 @@ export async function isCanvasServerPid(pid, { allowLegacyProbe = false } = {}) 
       const rawCmdline = await readFile(`/proc/${pid}/cmdline`);
       const argv = rawCmdline.toString('utf8').split('\0');
       if (argv.length && argv.at(-1) === '') argv.pop();
-      const rawEnv = await readFile(`/proc/${pid}/environ`, 'utf8').catch(() => '');
+      const rawEnv = await ignoreExpectedError(() => readFile(`/proc/${pid}/environ`, 'utf8'), ['ENOENT', 'EACCES', 'EPERM', 'ESRCH'], '');
       return matchCanvasServerCommand({ execPath: argv[0], argv, envText: rawEnv, allowLegacyProbe });
     } catch { /* 回退到 ps。 */ }
   }
@@ -285,9 +339,13 @@ export async function isCanvasServerPid(pid, { allowLegacyProbe = false } = {}) 
     let envText = '';
     const base = path.basename(execPath).toLowerCase();
     if (base !== 'node' && base !== 'node.exe') {
-      const envOut = await execFileAsync('ps', ['-ww', '-E', '-p', String(pid), '-o', 'command='], { timeout: 2000 })
-        .then(res => res.stdout.trim())
-        .catch(() => '');
+      let envOut = '';
+      try {
+        const res = await execFileAsync('ps', ['-ww', '-E', '-p', String(pid), '-o', 'command='], { timeout: 2000 });
+        envOut = res.stdout.trim();
+      } catch {
+        envOut = '';
+      }
       if (envOut.startsWith(argsLine)) {
         envText = envOut.slice(argsLine.length);
       }
@@ -300,15 +358,24 @@ export async function isCanvasServerPid(pid, { allowLegacyProbe = false } = {}) 
 
 export const CANVAS_HOSTNAME = 'miyoo.localhost';
 
+/**
+ * @param {number} port
+ * @param {string} [hostname]
+ */
 export function canvasOriginFor(port, hostname = CANVAS_HOSTNAME) {
   return `http://${hostname}:${port}`;
 }
 
+/**
+ * @param {any} status
+ * @param {number} targetPort
+ */
 export function statusMatchesTargetPort(status, targetPort) {
   if (!status || typeof status !== 'object') return false;
   return status.port === targetPort;
 }
 
+/** @param {any} status */
 export function isValidStatusPayload(status) {
   return Boolean(status?.ok && Number.isSafeInteger(status.pid));
 }

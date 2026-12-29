@@ -1,3 +1,4 @@
+// @ts-check
 import { randomBytes, randomUUID } from 'node:crypto';
 import { accessSync, constants } from 'node:fs';
 import { readFile } from 'node:fs/promises';
@@ -5,6 +6,7 @@ import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
+import { disposeQuietly } from '@miyoo/schema/errors';
 import { assertValidPublicSessionSecret, loadCloudConfig } from './cloud-config.mjs';
 import { cleanRecentProjects, isBuiltinExampleProject } from './control.mjs';
 import { createDocsBrowserEngine } from './docs-browser-engine.mjs';
@@ -50,6 +52,11 @@ export {
 };
 
 const defaultPort = DEFAULT_SERVER_PORT;
+/**
+ * @param {string[]} candidates
+ * @param {string} relFile
+ * @param {number} [fallbackIndex]
+ */
 function firstReadable(candidates, relFile, fallbackIndex = 0) {
   for (const dir of candidates) {
     try {
@@ -67,8 +74,9 @@ const resolveCanvasDist = () => firstReadable([
   fileURLToPath(new URL('../canvas-dist/', import.meta.url)),
   fileURLToPath(new URL('../canvas/dist/', import.meta.url)),
   fileURLToPath(new URL('../../canvas/dist/', import.meta.url)),
-].filter(Boolean), 'index.html', -1);
+].filter(/** @param {string | undefined} v @returns {v is string} */ v => Boolean(v)), 'index.html', -1);
 
+/** @type {Record<string, string>} */
 const types = {
   '.html': 'text/html; charset=utf-8',
   '.css': 'text/css; charset=utf-8',
@@ -78,6 +86,7 @@ const types = {
   '.gif': 'image/gif', '.webp': 'image/webp', '.avif': 'image/avif', '.ico': 'image/x-icon',
 };
 
+/** @type {import('./server-types-b.d.mts').SendFn} */
 const send = (response, status, body, headers = {}) => {
   const hasContentType = Object.keys(headers).some(key => key.toLowerCase() === 'content-type');
   const nextHeaders = typeof body === 'string' && !hasContentType
@@ -86,6 +95,7 @@ const send = (response, status, body, headers = {}) => {
   response.writeHead(status, nextHeaders);
   response.end(body);
 };
+/** @type {import('./server-types-b.d.mts').JsonFn} */
 const json = (response, status, body, headers) => send(
   response,
   status,
@@ -95,6 +105,7 @@ const json = (response, status, body, headers) => send(
 
 const validControlToken = safeEqualText;
 
+/** @param {Record<string, any>} [options] */
 export async function start(options = {}) {
   const network = resolveServerNetworkConfig(options);
   const {
@@ -119,12 +130,23 @@ export async function start(options = {}) {
   const dist = options.dist ?? resolveCanvasDist();
   const controlToken = randomBytes(32).toString('hex');
   const serverInstanceId = randomUUID();
-  let release, host, boundNetwork, idleTimer, server;
+  /** @type {(() => Promise<void>) | undefined} */
+  let release;
+  /** @type {string | undefined} */
+  let host;
+  /** @type {any} */
+  let boundNetwork;
+  /** @type {NodeJS.Timeout | undefined} */
+  let idleTimer;
+  /** @type {http.Server} */
+  let server;
   let lastActivity = Date.now(), closing = false;
+  /** @type {Set<any>} */
   const proxyResponses = new Set();
   const frames = createFrameContexts();
   const flatBoardRoutes = createFlatBoardRouteIndex();
   const wsRegistry = createPublicWsRegistry();
+  /** @type {any} */
   let publicAdminHandler;
 
   const {
@@ -156,7 +178,7 @@ export async function start(options = {}) {
     try {
       await cleanRecentProjects({ miyooHomeDir: capturedMiyooHome });
     } catch (error) {
-      console.warn(`[miyoo-server] 清理项目登记表失败，已跳过继续启动: ${redactHeadersAndSecrets(error?.message ?? String(error))}`);
+      console.warn(`[miyoo-server] 清理项目登记表失败，已跳过继续启动: ${redactHeadersAndSecrets(/** @type {any} */ (error)?.message ?? String(error))}`);
     }
     await syncRegistry();
   } else {
@@ -185,6 +207,7 @@ export async function start(options = {}) {
     isPublicReview: network.isPublicReview,
   });
 
+  /** @param {any} response @param {{ pageToken?: string | null, sources?: string, connectSources?: string | null }} [opts] */
   const serveHtml = async (response, { pageToken = null, sources = "'none'", connectSources = null } = {}) => {
     const file = path.join(dist, 'index.html');
     let body = await readFile(file);
@@ -208,28 +231,39 @@ export async function start(options = {}) {
   const handleProjectRequest = createProjectRequestHandler({
     network,
     cloudConfig,
-    rateLimiter,
-    capturedMiyooHome,
-    serverInstanceId,
-    controlToken,
-    validControlToken,
-    hostAdapter,
-    directManager,
-    voiceSummarizer,
-    browserSttManager,
-    docsBrowserEngine,
-    frames,
-    wsRegistry,
-    runtimes,
-    getOrLoadRuntime,
-    resolveEffectiveProfileDir,
-    getBoundNetwork: () => boundNetwork,
-    getHost: () => host,
-    getServerPort: () => server?.address()?.port ?? null,
-    serveHtml,
-    send,
-    json,
-    types,
+    security: {
+      controlToken,
+      validControlToken,
+      rateLimiter,
+    },
+    services: {
+      hostAdapter,
+      directManager,
+      voiceSummarizer,
+      browserSttManager,
+      docsBrowserEngine,
+      frames,
+      wsRegistry,
+    },
+    runtime: {
+      capturedMiyooHome,
+      serverInstanceId,
+      runtimes,
+      getOrLoadRuntime,
+      resolveEffectiveProfileDir,
+      getBoundNetwork: () => boundNetwork,
+      getHost: () => host,
+      getServerPort: () => {
+        const addr = server?.address();
+        return addr && typeof addr === 'object' ? addr.port : null;
+      },
+    },
+    http: {
+      serveHtml,
+      send,
+      json,
+      types,
+    },
     options,
   });
 
@@ -246,6 +280,7 @@ export async function start(options = {}) {
     json,
   });
 
+  /** @type {() => Promise<void>} */
   let close;
   server = http.createServer(async (request, response) => {
     response.setHeader('X-Content-Type-Options', 'nosniff');
@@ -257,9 +292,10 @@ export async function start(options = {}) {
       return send(response, 421, boundNetwork ? `Host 不匹配，请使用 ${boundNetwork.origin}` : 'Host 不匹配');
     }
     if (!release) return send(response, 503, '服务正在启动');
-    const qIdx = request.url.indexOf('?');
-    const rawPath = qIdx === -1 ? request.url : request.url.slice(0, qIdx);
-    const rawSearch = qIdx === -1 ? '' : request.url.slice(qIdx + 1);
+    const reqUrl = request.url ?? '/';
+    const qIdx = reqUrl.indexOf('?');
+    const rawPath = qIdx === -1 ? reqUrl : reqUrl.slice(0, qIdx);
+    const rawSearch = qIdx === -1 ? '' : reqUrl.slice(qIdx + 1);
     let pathname;
     try {
       pathname = decodeURIComponent(rawPath);
@@ -301,7 +337,7 @@ export async function start(options = {}) {
         const resolved = resolveProxyTarget(routing, hostMatch.canonicalHost, rt.events.previews.active());
         if (resolved.kind === 'preview-offline') return send(response, 503, '预览未登记或已下线');
         if (resolved.kind === 'invalid') return send(response, 421, `Host 不匹配，请使用 ${boundNetwork.origin}`);
-        const resolvedBoardContext = resolveProxyBoardContext(loaded, resolved.service, resolved.preview, request.url, request.headers.referer, resolved.board?.id);
+        const resolvedBoardContext = resolveProxyBoardContext(loaded, resolved.service, resolved.preview, reqUrl, request.headers.referer, resolved.board?.id);
         const boardContext = {
           ...resolvedBoardContext,
           ...buildScenarioProxyContext({
@@ -327,8 +363,11 @@ export async function start(options = {}) {
           isPublicReview: network.isPublicReview,
           cssCache: rt.cssCache,
           frames,
-          resolveFrame: id => resolveProxyBoardContext(loaded, resolved.service, resolved.preview, request.url, null, id),
+          /** @param {string} id */
+          resolveFrame: id => resolveProxyBoardContext(loaded, resolved.service, resolved.preview, reqUrl, null, id),
+          /** @param {string} serviceId */
           onOversized: serviceId => rt.events.markOversized(serviceId),
+          /** @param {string} serviceId @param {boolean} includeShared @param {any} meta */
           onAuthChanged: (serviceId, includeShared, meta) => (meta?.isolatedBoardId ? rt.snapshots.invalidateBoard?.(meta.isolatedBoardId) : rt.snapshots.notifyAuthChanged?.(serviceId, includeShared)),
         };
         return proxyRequest(request, response, resolved.service, routing, boardContext);
@@ -350,16 +389,21 @@ export async function start(options = {}) {
           crossSiteMessage: '禁止跨站访问状态接口',
         });
         if (originErr) return json(response, originErr.status, originErr.body);
-        const primaryRt = primaryMeta ? await getOrLoadRuntime(primaryMeta).catch(() => null) : null;
+        let primaryRt = null;
+        if (primaryMeta) {
+          try { primaryRt = await getOrLoadRuntime(primaryMeta); } catch { primaryRt = null; }
+        }
         const data = primaryRt
-          ? await primaryRt.load().catch(error => ({ diagnostics: [{ level: 'error', path: '/', code: 'LOAD_ERROR', message: redactOutboundPayload(error.message) }] }))
+          ? await primaryRt.load().catch(/** @param {any} error */ error => ({ diagnostics: [{ level: 'error', path: '/', code: 'LOAD_ERROR', message: redactOutboundPayload(error.message) }] }))
           : { diagnostics: [] };
         const projects = await listProjectsPayload();
+        const addr = server.address();
+        const boundPortNum = addr && typeof addr === 'object' ? addr.port : port;
         return json(response, 200, {
           ok: true,
           version: RUNTIME_VERSION,
           pid: process.pid,
-          port: server.address().port,
+          port: boundPortNum,
           origin: boundNetwork.origin,
           slug: primaryMeta?.slug ?? null,
           projectDir: primaryMeta?.projectDir ?? null,
@@ -412,8 +456,8 @@ export async function start(options = {}) {
             title: body.title,
           });
         } catch (error) {
-          if (error?.code === 'SLUG_CONFLICT') {
-            return json(response, 409, { ok: false, code: 'SLUG_CONFLICT', message: error.message });
+          if (/** @type {any} */ (error)?.code === 'SLUG_CONFLICT') {
+            return json(response, 409, { ok: false, code: 'SLUG_CONFLICT', message: /** @type {any} */ (error).message });
           }
           throw error;
         }
@@ -481,10 +525,11 @@ export async function start(options = {}) {
       }
       return send(response, 404, '路径不存在');
     } catch (error) {
+      const err = /** @type {any} */ (error);
       if (response.headersSent) return response.destroy();
-      if (error.status === 413) return json(response, 413, { message: error.message }, { Connection: 'close' });
-      if (error.code === 'ENOENT') return send(response, 404, '文件不存在');
-      console.error('[miyoo-server]', redactHeadersAndSecrets(error.message));
+      if (err?.status === 413) return json(response, 413, { message: err.message }, { Connection: 'close' });
+      if (err?.code === 'ENOENT') return send(response, 404, '文件不存在');
+      console.error('[miyoo-server]', redactHeadersAndSecrets(err?.message ?? String(error)));
       return send(response, 500, '文件操作失败');
     }
   });
@@ -501,7 +546,7 @@ export async function start(options = {}) {
       }
       const slug = docsWsMatch[1] || null;
       const rt = slug ? runtimes.get(slug) : null;
-      handleDocsBrowserWsUpgrade({
+      handleDocsBrowserWsUpgrade(/** @type {any} */ ({
         request,
         socket,
         head,
@@ -510,7 +555,7 @@ export async function start(options = {}) {
         verifyPageToken: rt?.verifyPageToken ?? null,
         engine: docsBrowserEngine,
         upgrades,
-      });
+      }));
       return;
     }
     void handleWsUpgradeRequest({
@@ -535,11 +580,11 @@ export async function start(options = {}) {
     closing = true;
     clearInterval(idleTimer);
     handleProjectRequest.dispose?.();
-    await docsBrowserEngine?.dispose?.().catch(() => {});
+    await disposeQuietly(() => docsBrowserEngine?.dispose?.());
     directManager.close();
-    await browserSttManager.cancelDownload().catch(() => {});
+    await disposeQuietly(() => browserSttManager.cancelDownload());
     for (const rt of runtimes.values()) {
-      await rt.close().catch(() => {});
+      await disposeQuietly(() => rt.close());
     }
     runtimes.clear();
     closeAllLedgers();
@@ -549,7 +594,7 @@ export async function start(options = {}) {
     for (const socket of upgrades) socket.destroy();
     if (server.listening) {
       server.closeIdleConnections?.();
-      await new Promise((resolve, reject) => server.close(error => (error ? reject(error) : resolve())));
+      await new Promise((resolve, reject) => server.close(error => (error ? reject(error) : resolve(undefined))));
     }
     await release?.();
   };
@@ -557,9 +602,10 @@ export async function start(options = {}) {
   try {
     await new Promise((resolve, reject) => {
       server.once('error', reject);
-      server.listen(port, network.bindHost, resolve);
+      server.listen(port, network.bindHost, () => resolve(undefined));
     });
-    const boundPort = server.address().port;
+    const addr = server.address();
+    const boundPort = addr && typeof addr === 'object' ? addr.port : port;
     boundNetwork = network.bind(boundPort);
     host = boundNetwork.host;
     release = lock
@@ -580,7 +626,7 @@ export async function start(options = {}) {
       for (const [slug, rt] of runtimes) {
         if (rt.events.clientCount() === 0 && now - rt.lastActivity > projectIdleMs) {
           runtimes.delete(slug);
-          void rt.close().catch(() => {});
+          void disposeQuietly(() => rt.close());
         }
       }
       if (Number.isFinite(idleMs) && idleMs > 0) {
@@ -592,20 +638,21 @@ export async function start(options = {}) {
   } catch (error) {
     clearInterval(idleTimer);
     handleProjectRequest.dispose?.();
-    await docsBrowserEngine?.dispose?.().catch(() => {});
+    await disposeQuietly(() => docsBrowserEngine?.dispose?.());
     directManager.close();
     for (const rt of runtimes.values()) {
-      await rt.close().catch(() => {});
+      await disposeQuietly(() => rt.close());
     }
     runtimes.clear();
     closeAllLedgers();
     if (server.listening) server.close();
     throw error;
   }
+  const finalAddr = server.address();
   return {
     server,
     directManager,
-    port: server.address().port,
+    port: finalAddr && typeof finalAddr === 'object' ? finalAddr.port : port,
     origin: boundNetwork.origin,
     slug: primaryMeta?.slug ?? null,
     projectDir: primaryMeta?.projectDir ?? null,
@@ -618,7 +665,7 @@ export async function start(options = {}) {
 
 async function main() {
   ensureSafeProcessCwd();
-  const dist = resolveCanvasDist();
+  const dist = resolveCanvasDist() ?? '';
   await readFile(path.join(dist, 'index.html'));
   const { values } = parseArgs({
     options: {

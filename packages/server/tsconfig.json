@@ -1,0 +1,24 @@
+{
+  "extends": "../../tsconfig.node.json",
+  "compilerOptions": {
+    "composite": true,
+    "checkJs": true,
+    "rootDir": "src",
+    "outDir": "../../.artifacts/types/server",
+    "tsBuildInfoFile": "../../.artifacts/types/server/tsconfig.tsbuildinfo"
+  },
+  "include": [
+    "src/**/*.mjs",
+    "src/**/*.js",
+    "src/**/*.ts",
+    "src/**/*.mts",
+    "src/**/*.d.ts",
+    "src/**/*.d.mts"
+  ],
+  "exclude": [
+    "src/bridge/**"
+  ],
+  "references": [
+    { "path": "../schema" }
+  ]
+}

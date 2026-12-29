@@ -1,5 +1,7 @@
+// @ts-check
 import { lstat, realpath } from 'node:fs/promises';
 import path from 'node:path';
+import { formatErrorMessage } from '@miyoo/schema/errors';
 import { applyDraftOperation } from './changes-drafts.mjs';
 import { buildFrozenSnapshotItem } from './changes-prompt.mjs';
 import {
@@ -13,13 +15,19 @@ import {
   readAllDeliveryReceipts,
   resolveHostAdapter,
 } from './host-wakeup.mjs';
+import { mutateProjectDocument, runPureDocumentMutation } from './mutation-coordinator.mjs';
 import { projectIdFor, within } from './project-location.mjs';
+import { redactHeadersAndSecrets } from './public-proxy-policy.mjs';
 import { isPlainObject as isObject } from './runtime-utils.mjs';
 import { patch, read, SCHEMA_VERSION, StoreError, validateDocument, write } from './schema-backup.mjs';
 
+function logChangesStoreError(/** @type {string} */ scope, /** @type {unknown} */ error) {
+  console.warn(`[miyoo-changes-store] ${scope}: ${redactHeadersAndSecrets(formatErrorMessage(error))}`);
+}
+
 export const activeInFlightDeliveries = new Set();
 export const readBatchTimestamps = new Map();
-export const readBatchKey = (projectId, batchId) => `${projectId}:${batchId}`;
+export const readBatchKey = (/** @type {string} */ projectId, /** @type {string} */ batchId) => `${projectId}:${batchId}`;
 
 const forbiddenCanvasKeys = new Set([
   'command', 'cmd', 'shell', 'exec', 'url', 'webhook', 'webhookUrl',
@@ -28,6 +36,7 @@ const forbiddenCanvasKeys = new Set([
 ]);
 
 export class ChangesError extends Error {
+  /** @param {number} status @param {string} code @param {string} message @param {Record<string, any>} [details] */
   constructor(status, code, message, details = {}) {
     super(message);
     this.name = 'ChangesError';
@@ -37,20 +46,22 @@ export class ChangesError extends Error {
   }
 }
 
-export function reject(status, code, message, details) {
+/** @returns {never} */
+export function reject(/** @type {number} */ status, /** @type {string} */ code, /** @type {string} */ message, /** @type {Record<string, any> | undefined} */ details = undefined) {
   throw new ChangesError(status, code, message, details);
 }
 
-function isPidAlive(pid) {
+function isPidAlive(/** @type {number} */ pid) {
   if (!Number.isInteger(pid) || pid <= 0) return false;
   try {
     process.kill(pid, 0);
     return true;
   } catch (error) {
-    return error?.code !== 'ESRCH';
+    return /** @type {NodeJS.ErrnoException} */ (error)?.code !== 'ESRCH';
   }
 }
 
+/** @param {any} batch @param {{ serverInstanceId?: any, nowMs?: number }} [opts] */
 function isStaleInFlightBatch(batch, { serverInstanceId = null, nowMs = Date.now() } = {}) {
   if (!batch || (batch.status !== BATCH_STATUS.PREPARING && batch.status !== BATCH_STATUS.SENDING)) {
     return false;
@@ -66,7 +77,7 @@ function isStaleInFlightBatch(batch, { serverInstanceId = null, nowMs = Date.now
   return false;
 }
 
-export function restoreItemFromNotSentBatch(item, now) {
+export function restoreItemFromNotSentBatch(/** @type {any} */ item, /** @type {string} */ now) {
   const rev = item.revision ?? 1;
   const delivered = item.deliveredRevision ?? 0;
   const restoreDone = delivered > 0 && delivered >= rev && !item.hasUnverifiedFollowUp;
@@ -80,13 +91,14 @@ export function restoreItemFromNotSentBatch(item, now) {
   };
 }
 
+/** @param {any} doc @param {{ serverInstanceId?: any, now?: string }} [opts] */
 export function reconcileInFlightDoc(doc, { serverInstanceId = null, now = new Date().toISOString() } = {}) {
   const batches = Array.isArray(doc?.batches) ? doc.batches : [];
   const nowMs = Date.parse(now) || Date.now();
   const stalePreparingIds = new Set();
   let changed = false;
 
-  const nextBatches = batches.map(batch => {
+  const nextBatches = batches.map((/** @type {any} */ batch) => {
     if (!isStaleInFlightBatch(batch, { serverInstanceId, nowMs })) return batch;
     changed = true;
     if (batch.status === BATCH_STATUS.PREPARING) {
@@ -112,7 +124,7 @@ export function reconcileInFlightDoc(doc, { serverInstanceId = null, now = new D
   });
 
   if (!changed) return { changed: false, doc };
-  const nextItems = (doc.items ?? []).map(item => (
+  const nextItems = (doc.items ?? []).map((/** @type {any} */ item) => (
     stalePreparingIds.has(item.activeBatchId) ? restoreItemFromNotSentBatch(item, now) : item
   ));
   return {
@@ -121,7 +133,7 @@ export function reconcileInFlightDoc(doc, { serverInstanceId = null, now = new D
   };
 }
 
-export async function assertSafeProjectDir(projectDir) {
+export async function assertSafeProjectDir(/** @type {string} */ projectDir) {
   const projectReal = await realpath(projectDir);
   const descDir = path.join(projectReal, 'canvas');
   const descStat = await lstat(descDir).catch(err => (err.code === 'ENOENT' ? null : Promise.reject(err)));
@@ -132,7 +144,7 @@ export async function assertSafeProjectDir(projectDir) {
   if (!within(projectReal, descReal)) {
     reject(403, 'PATH_FORBIDDEN', '描述目录越出项目根目录');
   }
-  const safeFile = async name => {
+  const safeFile = async (/** @type {string} */ name) => {
     const file = path.join(descReal, `${name}.json`);
     const entry = await lstat(file).catch(err => (err.code === 'ENOENT' ? null : Promise.reject(err)));
     if (entry && (entry.isSymbolicLink() || !entry.isFile())) {
@@ -150,6 +162,7 @@ export async function assertSafeProjectDir(projectDir) {
   };
 }
 
+/** @param {{ projectReal: string, profileDir?: string | null, projectId: string }} opts */
 export async function readSafeProfile({ projectReal, profileDir, projectId }) {
   if (!profileDir) return null;
   const profileStat = await lstat(profileDir).catch(err => (err.code === 'ENOENT' ? null : Promise.reject(err)));
@@ -174,16 +187,17 @@ export async function readSafeProfile({ projectReal, profileDir, projectId }) {
   return data;
 }
 
+/** @param {string} file @returns {Promise<any>} */
 export async function readOptionalDoc(file) {
   try {
     return await read(file);
   } catch (error) {
-    if (error.code === 'ENOENT') return null;
+    if (/** @type {NodeJS.ErrnoException} */ (error)?.code === 'ENOENT') return null;
     throw error;
   }
 }
 
-export function emptyChangesDoc(projectId) {
+export function emptyChangesDoc(/** @type {string} */ projectId) {
   return {
     schema: SCHEMA_VERSION,
     projectId,
@@ -193,8 +207,9 @@ export function emptyChangesDoc(projectId) {
   };
 }
 
-export function sanitizeAttachmentSummary(att) {
+export function sanitizeAttachmentSummary(/** @type {any} */ att) {
   if (!isObject(att)) return null;
+  /** @type {Record<string, any>} */
   const out = {};
   if (att.id !== undefined) out.id = att.id;
   if (att.kind !== undefined) out.kind = att.kind;
@@ -203,10 +218,10 @@ export function sanitizeAttachmentSummary(att) {
   return out;
 }
 
-export const makeFrozenSnapshotItem = (item, hydratedAnnotationsById) =>
+export const makeFrozenSnapshotItem = (/** @type {any} */ item, /** @type {any} */ hydratedAnnotationsById) =>
   buildFrozenSnapshotItem(item, hydratedAnnotationsById, { sanitizeAttachmentSummary });
 
-function assertValidChangesSchema(doc) {
+function assertValidChangesSchema(/** @type {any} */ doc) {
   const issues = validateDocument('changes', doc);
   const errors = issues.filter(item => item.level === 'error');
   if (errors.length) {
@@ -214,6 +229,7 @@ function assertValidChangesSchema(doc) {
   }
 }
 
+/** @param {{ changesFile: string, projectId: string, expectedEtag: string | null, mutator: (doc: any) => any }} opts */
 export async function saveChangesWithEtag({ changesFile, projectId, expectedEtag, mutator }) {
   if (expectedEtag === null) {
     const existing = await readOptionalDoc(changesFile);
@@ -235,20 +251,52 @@ export async function saveChangesWithEtag({ changesFile, projectId, expectedEtag
   }, { expectedEtag });
 }
 
-export async function retryAtomicChanges({ changesFile, projectId, mutator }) {
-  for (let attempt = 0; attempt < 12; attempt++) {
-    const existing = await readOptionalDoc(changesFile);
-    const etag = existing ? existing.etag : null;
-    try {
-      return await saveChangesWithEtag({ changesFile, projectId, expectedEtag: etag, mutator });
-    } catch (error) {
-      if (error instanceof StoreError && error.code === 'ETAG_CONFLICT' && attempt < 11) continue;
-      throw error;
-    }
-  }
-  throw new StoreError('LOCK_TIMEOUT', '并发更新修改单重试耗尽');
+/** @param {{ changesFile: string, projectId: string, withInternalWrite?: any, mutator: (doc: any, ctx?: any) => any, maxAttempts?: number }} opts */
+export async function mutateAtomicChanges({
+  changesFile,
+  projectId,
+  withInternalWrite = null,
+  mutator,
+  maxAttempts = 12,
+}) {
+  return mutateProjectDocument({
+    filePath: changesFile,
+    docs: ['changes'],
+    withInternalWrite,
+    createInitialDoc: () => emptyChangesDoc(projectId),
+    validateDoc: next => {
+      if (next?.projectId && next.projectId !== projectId) {
+        reject(403, 'PROJECT_MISMATCH', 'changes.json 的 projectId 与当前项目不一致');
+      }
+      assertValidChangesSchema(next);
+    },
+    mutator: async (current, ctx) => {
+      if (current?.projectId && current.projectId !== projectId) {
+        reject(403, 'PROJECT_MISMATCH', 'changes.json 的 projectId 与当前项目不一致');
+      }
+      return mutator(current, ctx);
+    },
+    maxAttempts,
+  });
 }
 
+/** @param {{ changesFile: string, projectId: string, mutator: (doc: any) => any, withInternalWrite?: any }} opts */
+export async function retryAtomicChanges({ changesFile, projectId, mutator, withInternalWrite = null }) {
+  const result = await runPureDocumentMutation({
+    withInternalWrite,
+    docs: ['changes'],
+    maxAttempts: 12,
+    runAttempt: async () => {
+      const existing = await readOptionalDoc(changesFile);
+      const etag = existing ? existing.etag : null;
+      const saved = await saveChangesWithEtag({ changesFile, projectId, expectedEtag: etag, mutator });
+      return { persisted: true, doc: saved.data, etag: saved.etag, decision: null };
+    },
+  });
+  return { data: result.doc, etag: result.etag };
+}
+
+/** @param {string} file @param {(annotations: any, etag: string | null) => any} action */
 export async function withLockedAnnotations(file, action) {
   for (let attempt = 0; ; attempt++) {
     const source = await readOptionalDoc(file);
@@ -261,11 +309,12 @@ export async function withLockedAnnotations(file, action) {
       }, { expectedEtag: source.etag });
       return;
     } catch (error) {
-      if (entered || error.code !== 'ETAG_CONFLICT' || attempt >= 11) throw error;
+      if (entered || /** @type {NodeJS.ErrnoException} */ (error)?.code !== 'ETAG_CONFLICT' || attempt >= 11) throw error;
     }
   }
 }
 
+/** @param {{ projectId: string, changesFile: string, annotationsFile: string, event?: any }} opts */
 export async function persistCommentResolutions({ projectId, changesFile, annotationsFile, event }) {
   return retryAtomicChanges({
     projectId,
@@ -276,22 +325,52 @@ export async function persistCommentResolutions({ projectId, changesFile, annota
       const edit = event && event.etag === source?.etag ? event : null;
       const synced = syncCommentResolutions(current, source?.data, now, edit);
       if (edit?.status !== 'open') return synced;
-      const target = synced.items?.find(item => item.kind === 'comment' && item.annotationId === edit.id);
+      const target = synced.items?.find((/** @type {any} */ item) => item.kind === 'comment' && item.annotationId === edit.id);
       if (!target?.legacyResolved || target.removedFromSource || target.status === CHANGE_STATUS.VERIFIED) return synced;
-      const batch = synced.batches?.find(entry => entry.batchId === target.activeBatchId);
+      const batch = synced.batches?.find((/** @type {any} */ entry) => entry.batchId === target.activeBatchId);
       if ([BATCH_STATUS.PREPARING, BATCH_STATUS.SENDING, BATCH_STATUS.UNCONFIRMED].includes(batch?.status)) return synced;
-      const items = synced.items.map(item => (item === target ? { ...item, legacyStatus: 'open' } : item));
+      const items = synced.items.map((/** @type {any} */ item) => (item === target ? { ...item, legacyStatus: 'open' } : item));
       return applyDraftOperation({ ...synced, items }, { op: 'reopen', id: target.id }, { projectId, now, reject });
     },
   });
 }
 
-export async function lockBatchInFlightMutation({ changesFile, annotationsFile, projectId, batchId, mutator }) {
+/** @param {{ changesFile: string, annotationsFile?: string, projectId: string, batchId: string, mutator: (doc: any) => any, pure?: boolean, withInternalWrite?: any }} opts */
+export async function lockBatchInFlightMutation({
+  changesFile,
+  annotationsFile,
+  projectId,
+  batchId,
+  mutator,
+  pure = false,
+  withInternalWrite = null,
+}) {
   let registered = false;
   try {
+    if (pure) {
+      const outcome = await mutateAtomicChanges({
+        changesFile,
+        projectId,
+        withInternalWrite,
+        mutator: async current => {
+          if (registered) {
+            activeInFlightDeliveries.delete(batchId);
+            registered = false;
+          }
+          const step = await mutator(current);
+          if (!step?.abort) {
+            activeInFlightDeliveries.add(batchId);
+            registered = true;
+          }
+          return step;
+        },
+      });
+      return { data: outcome.doc, etag: outcome.etag, persisted: outcome.persisted, decision: outcome.decision };
+    }
     return await retryAtomicChanges({
       changesFile,
       projectId,
+      withInternalWrite,
       mutator: async current => {
         if (registered) {
           activeInFlightDeliveries.delete(batchId);
@@ -305,9 +384,9 @@ export async function lockBatchInFlightMutation({ changesFile, annotationsFile, 
     });
   } catch (error) {
     if (registered) activeInFlightDeliveries.delete(batchId);
-    if (annotationsFile && ['EMPTY_DELIVERY', 'BATCH_SUPERSEDED'].includes(error.code)) {
+    if (annotationsFile && ['EMPTY_DELIVERY', 'BATCH_SUPERSEDED'].includes(/** @type {NodeJS.ErrnoException} */ (error)?.code ?? '')) {
       const previous = await readOptionalDoc(changesFile);
-      if (previous?.data.items?.some(item => item.kind === 'comment')) {
+      if (previous?.data.items?.some((/** @type {any} */ item) => item.kind === 'comment')) {
         await persistCommentResolutions({ changesFile, annotationsFile, projectId });
       }
     }
@@ -315,33 +394,34 @@ export async function lockBatchInFlightMutation({ changesFile, annotationsFile, 
   }
 }
 
+/** @param {{ projectDir: string, annotationId: string, transform: (item: any) => any }} opts */
 async function updateAnnotationRemovalFlag({ projectDir, annotationId, transform }) {
   if (typeof annotationId !== 'string' || !annotationId.trim()) return { changed: false };
-  const { projectId, changesFile } = await assertSafeProjectDir(projectDir);
+  const { projectId, changesFile } = await assertSafeProjectDir(projectDir ?? '');
   const existing = await readOptionalDoc(changesFile);
   const targetId = commentItemKey(annotationId);
-  if (!existing || !(existing.data.items ?? []).some(item => item?.id === targetId)) return { changed: false };
-  let updated = false;
-  await retryAtomicChanges({
+  if (!existing || !(existing.data.items ?? []).some((/** @type {any} */ item) => item?.id === targetId)) return { changed: false };
+  const outcome = await mutateAtomicChanges({
     changesFile,
     projectId,
     mutator: current => {
       let localChanged = false;
-      const items = (current.items ?? []).map(item => {
+      const items = (current.items ?? []).map((/** @type {any} */ item) => {
         if (item?.id !== targetId) return item;
         const next = transform(item);
         if (!next) return item;
         localChanged = true;
         return next;
       });
-      updated = localChanged;
-      return localChanged ? { ...current, items } : current;
+      if (!localChanged) return { abort: true, decision: { changed: false } };
+      return { nextDoc: { ...current, items }, decision: { changed: true } };
     },
   });
-  return { changed: updated };
+  return { changed: Boolean(outcome.persisted && outcome.decision?.changed) };
 }
 
-export const markAnnotationRemovedInChanges = ({ projectDir, annotationId, noteText, now = new Date().toISOString() } = {}) =>
+/** @param {{ projectDir?: string, annotationId?: string, noteText?: any, now?: string }} [opts] */
+export const markAnnotationRemovedInChanges = ({ projectDir = '', annotationId = '', noteText, now = new Date().toISOString() } = {}) =>
   updateAnnotationRemovalFlag({
     projectDir,
     annotationId,
@@ -355,7 +435,8 @@ export const markAnnotationRemovedInChanges = ({ projectDir, annotationId, noteT
     }),
   });
 
-export const unmarkAnnotationRemovedInChanges = ({ projectDir, annotationId, now = new Date().toISOString() } = {}) =>
+/** @param {{ projectDir?: string, annotationId?: string, now?: string }} [opts] */
+export const unmarkAnnotationRemovedInChanges = ({ projectDir = '', annotationId = '', now = new Date().toISOString() } = {}) =>
   updateAnnotationRemovalFlag({
     projectDir,
     annotationId,
@@ -364,10 +445,10 @@ export const unmarkAnnotationRemovedInChanges = ({ projectDir, annotationId, now
       : null),
   });
 
-export async function syncAnnotationStatusEdit(projectDir, event) {
+export async function syncAnnotationStatusEdit(/** @type {string} */ projectDir, /** @type {any} */ event) {
   const paths = await assertSafeProjectDir(projectDir);
   const previous = await readOptionalDoc(paths.changesFile);
-  if (!previous?.data.items?.some(item => item.annotationId === event.id)) return false;
+  if (!previous?.data.items?.some((/** @type {any} */ item) => item.annotationId === event.id)) return false;
   let changed = false;
   await withLockedAnnotations(paths.annotationsFile, async (_, etag) => {
     if (etag !== event.etag) return;
@@ -377,7 +458,7 @@ export async function syncAnnotationStatusEdit(projectDir, event) {
   return changed;
 }
 
-export function assertNoForbiddenCanvasFields(body) {
+export function assertNoForbiddenCanvasFields(/** @type {any} */ body) {
   if (!isObject(body)) reject(422, 'PATCH_INVALID', '请求体必须是 JSON 对象');
   for (const key of Object.keys(body)) {
     if (forbiddenCanvasKeys.has(key)) {
@@ -386,18 +467,19 @@ export function assertNoForbiddenCanvasFields(body) {
   }
 }
 
-export function assertProjectMatches(requestedProjectId, actualProjectId) {
+export function assertProjectMatches(/** @type {any} */ requestedProjectId, /** @type {string} */ actualProjectId) {
   if (requestedProjectId !== undefined && requestedProjectId !== null && requestedProjectId !== actualProjectId) {
     reject(403, 'PROJECT_MISMATCH', `请求项目 (${requestedProjectId}) 与当前服务端工作区 (${actualProjectId}) 不一致`);
   }
 }
 
+/** @param {{ projectDir?: string, serverInstanceId?: any, now?: string }} [opts] */
 export async function reconcileInterruptedBatches({
   projectDir,
   serverInstanceId = null,
   now = new Date().toISOString(),
 } = {}) {
-  const { projectId, changesFile } = await assertSafeProjectDir(projectDir);
+  const { projectId, changesFile } = await assertSafeProjectDir(projectDir ?? '');
   const existing = await readOptionalDoc(changesFile);
   if (!existing) return { changed: false, projectId, etag: null, data: null };
   if (existing.data.projectId && existing.data.projectId !== projectId) {
@@ -421,6 +503,7 @@ const VALID_OWNER_BATCH_STATUSES = new Set([
   BATCH_STATUS.DONE,
 ]);
 
+/** @param {{ doc?: any, deliveries?: Record<string, any>, hostAdapter?: any }} [opts] */
 export function derivePersistedBoardOwners({ doc, deliveries = {}, hostAdapter = null } = {}) {
   const adapter = resolveHostAdapter(hostAdapter);
   const batches = Array.isArray(doc?.batches) ? doc.batches : [];
@@ -464,6 +547,7 @@ export function derivePersistedBoardOwners({ doc, deliveries = {}, hostAdapter =
     }
   }
 
+  /** @type {Record<string, any>} */
   const owners = {};
   for (const [targetId, entry] of bestByTarget.entries()) {
     owners[targetId] = {
@@ -478,11 +562,15 @@ export function derivePersistedBoardOwners({ doc, deliveries = {}, hostAdapter =
   return owners;
 }
 
-export async function readPersistedBoardOwners({ projectDir, profileDir, hostAdapter = null } = {}) {
-  const { projectReal, projectId, changesFile } = await assertSafeProjectDir(projectDir);
+/** @param {{ projectDir?: string, profileDir?: any, hostAdapter?: any }} [opts] */
+export async function readPersistedBoardOwners({ projectDir = '', profileDir, hostAdapter = null } = {}) {
+  const { projectReal, projectId, changesFile } = await assertSafeProjectDir(projectDir ?? '');
   const [changesRes, deliveries] = await Promise.all([
     readOptionalDoc(changesFile),
-    readAllDeliveryReceipts({ projectDir: projectReal, profileDir }).catch(() => ({})),
+    readAllDeliveryReceipts({ projectDir: projectReal, profileDir }).catch(error => {
+      logChangesStoreError('readPersistedBoardOwners-receipts', error);
+      return {};
+    }),
   ]);
   if (!changesRes?.data) return {};
   if (changesRes.data.projectId && changesRes.data.projectId !== projectId) return {};

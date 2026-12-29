@@ -1,3 +1,4 @@
+// @ts-check
 import { resolveBoardRuntimeContext } from '@miyoo/schema/container';
 import {
   NATIVE_PLATFORMS,
@@ -14,6 +15,7 @@ import {
 
 const VALID_PLATFORMS = new Set(NATIVE_PLATFORMS);
 
+/** @param {unknown} platform */
 function assertNativePlatform(platform) {
   const normalized = normalizeNativePlatform(platform, '');
   if (!VALID_PLATFORMS.has(normalized)) {
@@ -27,8 +29,13 @@ function assertNativePlatform(platform) {
  */
 export function createNativeSurfaceRegistry({ maxCachedTrees = 64, cellSize = DEFAULT_UI_TREE_CELL_SIZE } = {}) {
   const limit = Number.isInteger(maxCachedTrees) && maxCachedTrees > 0 ? maxCachedTrees : 64;
+  /** @type {Map<string, any>} */
   const cache = new Map();
 
+  /**
+   * @param {string} boardId
+   * @param {any} entry
+   */
   function touch(boardId, entry) {
     cache.delete(boardId);
     cache.set(boardId, entry);
@@ -42,6 +49,11 @@ export function createNativeSurfaceRegistry({ maxCachedTrees = 64, cellSize = DE
     }
   }
 
+  /**
+   * @param {string} boardId
+   * @param {any} rawTree
+   * @param {Record<string, any>} [options]
+   */
   function setUiTree(boardId, rawTree, options = {}) {
     if (typeof boardId !== 'string' || !boardId.trim()) {
       throw new TypeError('boardId 必须为非空字符串');
@@ -49,6 +61,7 @@ export function createNativeSurfaceRegistry({ maxCachedTrees = 64, cellSize = DE
     const id = boardId.trim();
     const validation = options.validate ? validateUiNodeTree(rawTree, options) : null;
     if (validation && !validation.valid) {
+      /** @type {Error & { code?: string, errors?: any }} */
       const error = new Error('UiNodeTree 校验失败');
       error.code = 'UI_TREE_INVALID';
       error.errors = validation.errors;
@@ -73,6 +86,7 @@ export function createNativeSurfaceRegistry({ maxCachedTrees = 64, cellSize = DE
     return entry;
   }
 
+  /** @param {string} boardId */
   function getEntry(boardId) {
     const entry = cache.get(boardId);
     if (!entry) return null;
@@ -82,8 +96,9 @@ export function createNativeSurfaceRegistry({ maxCachedTrees = 64, cellSize = DE
 
   return {
     setUiTree,
-    getUiTree: boardId => getEntry(boardId)?.tree ?? null,
-    getSpatialIndex: boardId => getEntry(boardId)?.index ?? null,
+    getUiTree: (/** @type {string} */ boardId) => getEntry(boardId)?.tree ?? null,
+    getSpatialIndex: (/** @type {string} */ boardId) => getEntry(boardId)?.index ?? null,
+    /** @param {string} boardId */
     getMeta(boardId) {
       const entry = getEntry(boardId);
       if (!entry) return null;
@@ -96,11 +111,21 @@ export function createNativeSurfaceRegistry({ maxCachedTrees = 64, cellSize = DE
         version: entry.version,
       };
     },
+    /**
+     * @param {string} boardId
+     * @param {number} x
+     * @param {number} y
+     * @param {Record<string, any>} [options]
+     */
     hitTest(boardId, x, y, options = undefined) {
       const entry = getEntry(boardId);
       if (!entry) return null;
       return hitTestUiNodeTree(entry.index, x, y, options);
     },
+    /**
+     * @param {any} board
+     * @param {Record<string, any>} [options]
+     */
     describeBoard(board, options = {}) {
       const runtimeCtx = resolveBoardRuntimeContext({
         service: options.service ?? null,
@@ -120,7 +145,7 @@ export function createNativeSurfaceRegistry({ maxCachedTrees = 64, cellSize = DE
         hasCachedTree: Boolean(cache.has(runtimeCtx.boardId)),
       };
     },
-    deleteUiTree: boardId => cache.delete(boardId),
+    deleteUiTree: (/** @type {string} */ boardId) => cache.delete(boardId),
     clear: () => cache.clear(),
     stats: () => ({ cachedTrees: cache.size, maxCachedTrees: limit }),
   };
@@ -131,9 +156,15 @@ export function createNativeSurfaceRegistry({ maxCachedTrees = 64, cellSize = DE
  * 同一时间每种平台仅维护一个活跃附着会话，防止多个画板并发拉起多台模拟器打爆内存。
  */
 export function createLiveAttachDriverRegistry() {
+  /** @type {Map<string, any>} */
   const drivers = new Map();
+  /** @type {any} */
   let activeSession = null;
 
+  /**
+   * @param {unknown} platform
+   * @param {any} driver
+   */
   function registerLiveAttachDriver(platform, driver) {
     const key = assertNativePlatform(platform);
     if (!driver || typeof driver !== 'object' || typeof driver.attach !== 'function' || typeof driver.detach !== 'function') {
@@ -152,12 +183,14 @@ export function createLiveAttachDriverRegistry() {
     return wrapped;
   }
 
+  /** @param {unknown} platform */
   function getLiveAttachDriver(platform) {
     const normalized = normalizeNativePlatform(platform, '');
     if (!VALID_PLATFORMS.has(normalized)) return null;
     return drivers.get(normalized) ?? null;
   }
 
+  /** @param {unknown} platform */
   function unregisterLiveAttachDriver(platform) {
     const normalized = normalizeNativePlatform(platform, '');
     if (!VALID_PLATFORMS.has(normalized)) return false;
@@ -190,12 +223,17 @@ export function createLiveAttachDriverRegistry() {
     return prev;
   }
 
+  /**
+   * @param {any} board
+   * @param {Record<string, any>} [options]
+   */
   async function attachBoard(board, options = {}) {
     const boardId = typeof board?.id === 'string' ? board.id.trim() : '';
     if (!boardId) throw new TypeError('attachBoard 需要非空 board.id');
     const platform = assertNativePlatform(options.platform ?? board?.source?.platform ?? 'ios');
     const driver = drivers.get(platform);
     if (!driver) {
+      /** @type {Error & { code?: string }} */
       const error = new Error(`未注册 ${platform} 实时画面流驱动`);
       error.code = 'LIVE_ATTACH_DRIVER_MISSING';
       throw error;
@@ -222,6 +260,7 @@ export function createLiveAttachDriverRegistry() {
     return activeSession;
   }
 
+  /** @param {string} [boardId] */
   async function detachBoard(boardId) {
     if (!activeSession || (boardId && activeSession.boardId !== boardId)) return null;
     return detachActive();
@@ -243,7 +282,5 @@ const defaultDriverRegistry = createLiveAttachDriverRegistry();
 export const registerLiveAttachDriver = defaultDriverRegistry.registerLiveAttachDriver;
 export const getLiveAttachDriver = defaultDriverRegistry.getLiveAttachDriver;
 export const unregisterLiveAttachDriver = defaultDriverRegistry.unregisterLiveAttachDriver;
+/** @public */
 export const listLiveAttachDrivers = defaultDriverRegistry.listLiveAttachDrivers;
-export const attachNativeSurface = defaultDriverRegistry.attachBoard;
-export const detachNativeSurface = defaultDriverRegistry.detachBoard;
-export const getActiveNativeSession = defaultDriverRegistry.getActiveSession;

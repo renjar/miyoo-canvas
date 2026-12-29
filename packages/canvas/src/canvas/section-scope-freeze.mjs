@@ -105,16 +105,6 @@ export function planReparentOriginUpdates({ moves, sceneById, groupsById, pageId
   return { originGroupUpdates, pendingOriginOps };
 }
 
-export function setSessionOriginParent(groupId, sceneId, pageId) {
-  if (!groupId || !sceneId || !pageId) return;
-  let map = sessionOriginParents.get(groupId);
-  if (!map) {
-    map = new Map();
-    sessionOriginParents.set(groupId, map);
-  }
-  map.set(sceneId, pageId);
-}
-
 export function deleteSessionOriginParent(groupId, sceneId) {
   const map = sessionOriginParents.get(groupId);
   if (!map) return;

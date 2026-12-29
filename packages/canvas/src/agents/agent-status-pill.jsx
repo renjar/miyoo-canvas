@@ -265,7 +265,3 @@ export function triggerAgentTitlesRefresh(minIntervalMs = AGENT_REFRESH_THROTTLE
   lastAgentRefreshAt = now;
   void fetch(projectUrl('/api/agents/refresh'), { method: 'POST' }).catch(() => {});
 }
-
-export function resetAgentRefreshThrottleForTest() {
-  lastAgentRefreshAt = 0;
-}

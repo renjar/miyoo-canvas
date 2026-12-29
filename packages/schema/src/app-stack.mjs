@@ -7,6 +7,7 @@ export const MAX_STACK_DEPTH = 8;
 export const MAX_MOUNTED_LAYERS = 3;
 export const TAB_BAR_HEIGHT = 49;
 
+/** @param {any} device */
 export function tabBarTotalHeight(device) {
   const bottom = Number.isFinite(device?.bottom) && device.bottom > 0 ? device.bottom : 0;
   return TAB_BAR_HEIGHT + bottom;
@@ -16,19 +17,29 @@ let nextLayerSeq = 1;
 const createLayerId = () => 'layer-' + (nextLayerSeq++);
 
 // 服务的容器适配器声明了「App」时，画板就是一个 App 容器（match: 'explicit-app' 时仅对显式声明 app-ios/app-android/app-harmony 的画板生效）；画板上显式写 host: browser 可关闭。
+/**
+ * @param {any} board
+ * @param {any} source
+ */
 export function isAdapterApp(board, source) {
   return isAppContainerActive(source?.container, board?.context);
 }
 
 // App 容器默认全屏，状态栏与底部横条透明叠在页面上；显式设置 context.host: browser 可关闭。
+/**
+ * @param {any} board
+ * @param {any} source
+ */
 export function isAdapterDriven(board, source) {
   return Boolean(isAdapterApp(board, source) && isAppDevice(board?.device));
 }
 
+/** @param {any} device */
 export function isAppDevice(device) {
   return Boolean(device && !device.isPc && (device.kind === 'phone' || device.kind === 'tablet'));
 }
 
+/** @param {unknown} value */
 export function isValidTabPath(value) {
   if (typeof value !== 'string' || !value.startsWith('/') || value.startsWith('//')) return false;
   if (/[\s\u0000-\u001f\u007f\\]/.test(value)) return false;
@@ -40,6 +51,7 @@ export function isValidTabPath(value) {
   }
 }
 
+/** @param {any} rawTabBar */
 export function normalizeTabBar(rawTabBar) {
   if (!rawTabBar || typeof rawTabBar !== 'object' || Array.isArray(rawTabBar)) return null;
   if (!Array.isArray(rawTabBar.items) || rawTabBar.items.length < 2 || rawTabBar.items.length > 5) return null;
@@ -82,6 +94,10 @@ export function normalizeTabBar(rawTabBar) {
   };
 }
 
+/**
+ * @param {any} board
+ * @param {any} source
+ */
 export function isAppTabBarActive(board, source) {
   return Boolean(
     (isAppHost(board?.context?.host) || isAdapterApp(board, source)) &&
@@ -91,6 +107,10 @@ export function isAppTabBarActive(board, source) {
   );
 }
 
+/**
+ * @param {any} board
+ * @param {any} source
+ */
 export function isStackActive(board, source) {
   return Boolean(
     (isAppHost(board?.context?.host) || isAdapterApp(board, source)) &&
@@ -100,6 +120,10 @@ export function isStackActive(board, source) {
   );
 }
 
+/**
+ * @param {string | null | undefined} targetUrl
+ * @param {any} source
+ */
 export function applySourceTheme(targetUrl, source) {
   if (!targetUrl) return null;
   try {
@@ -113,11 +137,15 @@ export function applySourceTheme(targetUrl, source) {
   }
 }
 
+/**
+ * @param {unknown} tabPath
+ * @param {any} source
+ */
 export function resolveTabUrl(tabPath, source) {
   if (!isValidTabPath(tabPath) || !source?.url) return null;
   try {
     const base = new URL(source.url);
-    const resolved = new URL(tabPath, base.origin);
+    const resolved = new URL(/** @type {string} */ (tabPath), base.origin);
     if (resolved.origin !== base.origin || resolved.username || resolved.password) return null;
     return applySourceTheme(resolved.href, source);
   } catch {
@@ -125,11 +153,17 @@ export function resolveTabUrl(tabPath, source) {
   }
 }
 
+/** @param {any} tabBar */
 function tabBarSignature(tabBar) {
   if (!tabBar) return '';
-  return JSON.stringify({ active: tabBar.activeId, items: tabBar.items.map(item => [item.id, item.path ?? null]) });
+  return JSON.stringify({ active: tabBar.activeId, items: tabBar.items.map(/** @param {any} item */ item => [item.id, item.path ?? null]) });
 }
 
+/**
+ * @param {any} baseUrl
+ * @param {any} tabBar
+ * @param {{ stackActive?: boolean }} [options]
+ */
 export function createStackState(baseUrl, tabBar, options = {}) {
   return {
     baseUrl,
@@ -146,6 +180,10 @@ export function createStackState(baseUrl, tabBar, options = {}) {
   };
 }
 
+/**
+ * @param {any} state
+ * @param {{ baseUrl: any, tabBar: any, stackActive?: boolean }} config
+ */
 export function syncStackConfig(state, { baseUrl, tabBar, stackActive }) {
   if (!state || state.baseUrl !== baseUrl) {
     return createStackState(baseUrl, tabBar, { stackActive });
@@ -188,6 +226,10 @@ export function syncStackConfig(state, { baseUrl, tabBar, stackActive }) {
   };
 }
 
+/**
+ * @param {any} state
+ * @param {{ url: string, route?: any, source?: any, presentation?: string, maxDepth?: number, maxMounted?: number }} options
+ */
 export function pushStackLayer(state, { url, route = null, source = null, presentation = 'push', maxDepth = MAX_STACK_DEPTH, maxMounted = MAX_MOUNTED_LAYERS }) {
   if (!state || !state.stackActive || typeof url !== 'string' || !url) return state;
   if (state.layers.length >= maxDepth) {
@@ -207,6 +249,10 @@ export function pushStackLayer(state, { url, route = null, source = null, presen
   };
 }
 
+/**
+ * @param {any} state
+ * @param {{ maxMounted?: number }} [options]
+ */
 export function popStackLayer(state, { maxMounted = MAX_MOUNTED_LAYERS } = {}) {
   if (!state || state.layers.length <= 1) return state;
   const top = state.layers[state.layers.length - 1];
@@ -224,6 +270,11 @@ export function popStackLayer(state, { maxMounted = MAX_MOUNTED_LAYERS } = {}) {
   };
 }
 
+/**
+ * @param {any} state
+ * @param {any} item
+ * @param {any} source
+ */
 export function switchStackTab(state, item, source) {
   if (!state) return state;
   const url = resolveTabUrl(item?.path, source);
@@ -243,16 +294,17 @@ export function switchStackTab(state, item, source) {
   };
 }
 
+/** @param {any} state */
 export function markStackUnloaded(state) {
   if (!state) return state;
   const nextMin = Math.max(0, state.layers.length - 1);
-  const needsCleanLayers = state.layers.some(layer => layer.animateEnter);
+  const needsCleanLayers = state.layers.some(/** @param {any} layer */ layer => layer.animateEnter);
   if (state.unloaded && state.minMountedIndex === nextMin && !state.stackNotice && !state.exitingLayer && !needsCleanLayers) {
     return state;
   }
   return {
     ...state,
-    layers: needsCleanLayers ? state.layers.map(layer => (layer.animateEnter ? { ...layer, animateEnter: false } : layer)) : state.layers,
+    layers: needsCleanLayers ? state.layers.map(/** @param {any} layer */ layer => (layer.animateEnter ? { ...layer, animateEnter: false } : layer)) : state.layers,
     minMountedIndex: nextMin,
     exitingLayer: null,
     stackNotice: null,
@@ -260,6 +312,7 @@ export function markStackUnloaded(state) {
   };
 }
 
+/** @param {any} state */
 export function clearExitingLayer(state) {
   if (!state?.exitingLayer) return state;
   return { ...state, exitingLayer: null };

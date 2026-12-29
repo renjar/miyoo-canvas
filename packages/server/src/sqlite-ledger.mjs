@@ -1,7 +1,10 @@
+// @ts-check
 import { lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { disposeQuietly, formatErrorMessage, ignoreExpectedError } from '@miyoo/schema/errors';
 import { within } from './project-location.mjs';
+import { redactHeadersAndSecrets } from './public-proxy-policy.mjs';
 import { isPlainObject as isObject } from './runtime-utils.mjs';
 
 export const LEDGER_FILENAME = 'runtime-ledger.sqlite';
@@ -9,39 +12,58 @@ export const DEFAULT_MAX_OP_LOG = 1000;
 const SAFE_TURN_ID_RE = /^[a-zA-Z0-9._:-]{1,96}$/;
 const VALID_ACTOR_KINDS = new Set(['human', 'agent']);
 const READONLY_ERR_CODES = new Set(['EACCES', 'EROFS', 'EPERM']);
-const WAIT_BUFFER = new Int32Array(new SharedArrayBuffer(4));
+const EXPECTED_FS_ABSENT_CODES = new Set(['ENOENT', 'ENOTDIR']);
 
+/** @type {Map<string, any>} */
 const ledgerCache = new Map();
 
-function sleepSyncMs(ms) {
+/** @param {string} scope @param {unknown} error */
+function logLedgerWarning(scope, error) {
+  const detail = redactHeadersAndSecrets(formatErrorMessage(error));
+  console.warn(`[miyoo-sqlite-ledger] ${scope}: ${detail}`);
+}
+
+/** @param {string} raw @param {any} fallback @param {string | null} scope */
+function parseJsonWithWarning(raw, fallback, scope) {
   try {
-    Atomics.wait(WAIT_BUFFER, 0, 0, Math.max(1, Math.min(200, ms)));
-  } catch {
-    // 主线程若不支持 Atomics.wait 则退回自旋让步
-    const end = performance.now() + Math.min(25, ms);
-    while (performance.now() < end) { /* busy yield */ }
+    return JSON.parse(raw);
+  } catch (error) {
+    if (scope) logLedgerWarning(scope, error);
+    return fallback;
   }
 }
 
+/** @param {unknown} error */
 function isBusyError(error) {
-  const msg = String(error?.message ?? error?.errstr ?? '').toLowerCase();
-  return msg.includes('database is locked') || msg.includes('database table is locked') || error?.errcode === 5 || error?.errcode === 6;
+  const err = /** @type {any} */ (error);
+  const msg = String(err?.message ?? err?.errstr ?? '').toLowerCase();
+  return msg.includes('database is locked') || msg.includes('database table is locked') || err?.errcode === 5 || err?.errcode === 6;
 }
 
+/** @param {unknown} error */
 function isReadonlyOpenError(error) {
   if (!error) return false;
-  if (READONLY_ERR_CODES.has(error.code)) return true;
-  const msg = String(error.message ?? error.errstr ?? '').toLowerCase();
+  const err = /** @type {any} */ (error);
+  if (READONLY_ERR_CODES.has(err.code)) return true;
+  const msg = String(err.message ?? err.errstr ?? '').toLowerCase();
   return msg.includes('readonly') || msg.includes('read-only') || msg.includes('unable to open database file') || msg.includes('attempt to write a readonly database');
 }
 
-function withSqliteRetry(fn, maxAttempts = 10) {
+/**
+ * 轻量 SQLite BUSY 重试（不阻塞 Node 主线程）：
+ * 同进程本就单线程同步访问 DatabaseSync，跨进程锁竞争由 SQLite C 层 `PRAGMA busy_timeout = 3000` 退避；
+ * 此处仅针对 `SQLITE_BUSY_SNAPSHOT` 等不走 busy_timeout 的瞬态返回做有限次无自旋重试。
+ * @template T
+ * @param {() => T} fn
+ * @param {number} [maxAttempts]
+ * @returns {T}
+ */
+function withSqliteRetry(fn, maxAttempts = 4) {
   for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
     try {
       return fn();
     } catch (error) {
       if (isBusyError(error) && attempt < maxAttempts - 1) {
-        sleepSyncMs(12 * (attempt + 1));
         continue;
       }
       throw error;
@@ -55,6 +77,7 @@ function withSqliteRetry(fn, maxAttempts = 10) {
  * - 无 profileDir 时返回 `{ mode: 'memory', key }`，绝不在项目仓库写任何文件；
  * - profileDir 指向符号链接或位于 projectDir 内时抛出显式错误（防污染 Git 仓库与软链越界）；
  * - profileDir 为只读文件系统时安全降级为 `:memory:`。
+ * @param {{ projectDir?: string | null, profileDir?: string | null }} [params]
  */
 function resolveSafeLedgerTarget({ projectDir = null, profileDir = null } = {}) {
   if (!profileDir) {
@@ -62,14 +85,9 @@ function resolveSafeLedgerTarget({ projectDir = null, profileDir = null } = {}) 
     return { mode: 'memory', cacheKey: `memory:${scope}`, dbPath: ':memory:', profileReal: null };
   }
 
-  let projectReal = null;
-  if (projectDir) {
-    try {
-      projectReal = realpathSync(projectDir);
-    } catch {
-      projectReal = path.resolve(projectDir);
-    }
-  }
+  const projectReal = projectDir
+    ? ignoreExpectedError(() => realpathSync(projectDir), EXPECTED_FS_ABSENT_CODES, path.resolve(projectDir))
+    : null;
 
   const resolvedProfile = path.resolve(profileDir);
   if (projectReal && (resolvedProfile === projectReal || within(projectReal, resolvedProfile))) {
@@ -81,7 +99,7 @@ function resolveSafeLedgerTarget({ projectDir = null, profileDir = null } = {}) 
   try {
     parentStat = lstatSync(parentDir);
   } catch (error) {
-    if (error?.code !== 'ENOENT') {
+    if (/** @type {any} */ (error)?.code !== 'ENOENT') {
       if (isReadonlyOpenError(error)) {
         return { mode: 'memory', cacheKey: `readonly:${resolvedProfile}`, dbPath: ':memory:', profileReal: null };
       }
@@ -115,7 +133,7 @@ function resolveSafeLedgerTarget({ projectDir = null, profileDir = null } = {}) 
   try {
     existingDbStat = lstatSync(dbPath);
   } catch (error) {
-    if (error?.code !== 'ENOENT') throw error;
+    if (/** @type {any} */ (error)?.code !== 'ENOENT') throw error;
   }
   if (existingDbStat && (existingDbStat.isSymbolicLink() || !existingDbStat.isFile())) {
     throw new Error('运行库文件必须是普通文件');
@@ -185,6 +203,7 @@ const SCHEMA_DDL = `
   CREATE INDEX IF NOT EXISTS idx_delivery_receipts_state ON delivery_receipts(state);
 `;
 
+/** @param {string} dbPath @param {boolean} isMemory */
 function initDatabase(dbPath, isMemory) {
   const db = new DatabaseSync(dbPath);
   try {
@@ -198,11 +217,12 @@ function initDatabase(dbPath, isMemory) {
     });
     return db;
   } catch (error) {
-    try { db.close(); } catch { /* ignore close failure on init rollback */ }
+    disposeQuietly(() => db.close(), closeErr => logLedgerWarning('initDatabase-rollback-close', closeErr));
     throw error;
   }
 }
 
+/** @param {DatabaseSync} db */
 function buildStatements(db) {
   return {
     getMeta: db.prepare('SELECT value FROM ledger_meta WHERE key = ?'),
@@ -268,6 +288,10 @@ function buildStatements(db) {
   };
 }
 
+/**
+ * @param {any} ledger
+ * @param {string | null} [profileReal]
+ */
 export function absorbLegacyThreadFiles(ledger, profileReal = ledger?.profileReal) {
   if (!ledger || ledger.legacyMigrated || !profileReal) return 0;
   ledger.legacyMigrated = true;
@@ -276,31 +300,17 @@ export function absorbLegacyThreadFiles(ledger, profileReal = ledger?.profileRea
   if (metaHit?.value === '1' && existingCount > 0) return 0;
 
   const threadsDir = path.join(profileReal, 'threads');
-  let dirStat = null;
-  try {
-    dirStat = lstatSync(threadsDir);
-  } catch {
-    dirStat = null;
-  }
+  const dirStat = ignoreExpectedError(() => lstatSync(threadsDir), EXPECTED_FS_ABSENT_CODES, null);
   if (!dirStat || dirStat.isSymbolicLink() || !dirStat.isDirectory()) {
     withSqliteRetry(() => ledger.stmts.setMeta.run('legacy_threads_migrated', '1'));
     return 0;
   }
-  let dirReal = null;
-  try {
-    dirReal = realpathSync(threadsDir);
-  } catch {
-    return 0;
-  }
-  if (!within(profileReal, dirReal)) return 0;
+  const dirReal = ignoreExpectedError(() => realpathSync(threadsDir), EXPECTED_FS_ABSENT_CODES, null);
+  if (!dirReal || !within(profileReal, dirReal)) return 0;
 
-  let entries = [];
-  try {
-    entries = readdirSync(dirReal, { withFileTypes: true });
-  } catch {
-    entries = [];
-  }
+  const entries = ignoreExpectedError(() => readdirSync(dirReal, { withFileTypes: true }), EXPECTED_FS_ABSENT_CODES, []);
 
+  /** @type {any[]} */
   const imported = [];
   for (const entry of entries) {
     if (!entry.isFile() || !entry.name.endsWith('.json') || entry.name === 'index.json') continue;
@@ -314,7 +324,11 @@ export function absorbLegacyThreadFiles(ledger, profileReal = ledger?.profileRea
       if (!isObject(parsed)) continue;
       const turnId = typeof parsed.turnId === 'string' && SAFE_TURN_ID_RE.test(parsed.turnId) ? parsed.turnId : rawTurnId;
       imported.push({ ...parsed, turnId });
-    } catch { /* 跳过损坏的遗留归档单文件。 */ }
+    } catch (error) {
+      if (!EXPECTED_FS_ABSENT_CODES.has(/** @type {any} */ (error)?.code)) {
+        logLedgerWarning(`skip-corrupt-legacy-thread(${entry.name})`, error);
+      }
+    }
   }
 
   withSqliteRetry(() => {
@@ -342,13 +356,17 @@ export function absorbLegacyThreadFiles(ledger, profileReal = ledger?.profileRea
       ledger.stmts.setMeta.run('legacy_threads_migrated', '1');
       ledger.db.exec('COMMIT;');
     } catch (error) {
-      try { ledger.db.exec('ROLLBACK;'); } catch { /* ignore rollback error */ }
+      disposeQuietly(() => ledger.db.exec('ROLLBACK;'));
       throw error;
     }
   });
   return imported.length;
 }
 
+/**
+ * @param {{ projectDir?: string | null, profileDir?: string | null, create?: boolean }} [params]
+ * @returns {any}
+ */
 export function openLedger({ projectDir = null, profileDir = null, create = true } = {}) {
   if (!create && !profileDir) {
     const target = resolveSafeLedgerTarget({ projectDir, profileDir: null });
@@ -358,10 +376,9 @@ export function openLedger({ projectDir = null, profileDir = null, create = true
     const resolvedProfile = path.resolve(profileDir);
     const roKey = `readonly:${resolvedProfile}`;
     if (ledgerCache.has(roKey)) return ledgerCache.get(roKey);
-    let projectReal = null;
-    if (projectDir) {
-      try { projectReal = realpathSync(projectDir); } catch { projectReal = path.resolve(projectDir); }
-    }
+    const projectReal = projectDir
+      ? ignoreExpectedError(() => realpathSync(projectDir), EXPECTED_FS_ABSENT_CODES, path.resolve(projectDir))
+      : null;
     if (projectReal && (resolvedProfile === projectReal || within(projectReal, resolvedProfile))) {
       throw new Error('对话归档与运行库目录不得位于项目仓库内');
     }
@@ -375,11 +392,11 @@ export function openLedger({ projectDir = null, profileDir = null, create = true
         throw new Error('对话归档与运行库目录不得位于项目仓库内');
       }
       const dbCandidate = path.join(profReal, LEDGER_FILENAME);
-      const hasDb = (() => { try { return lstatSync(dbCandidate).isFile(); } catch { return false; } })();
-      const hasLegacyDir = (() => { try { return lstatSync(path.join(profReal, 'threads')).isDirectory(); } catch { return false; } })();
+      const hasDb = Boolean(ignoreExpectedError(() => lstatSync(dbCandidate), EXPECTED_FS_ABSENT_CODES, null)?.isFile());
+      const hasLegacyDir = Boolean(ignoreExpectedError(() => lstatSync(path.join(profReal, 'threads')), EXPECTED_FS_ABSENT_CODES, null)?.isDirectory());
       if (!hasDb && !hasLegacyDir && !ledgerCache.has(`file:${dbCandidate}`)) return null;
     } catch (error) {
-      if (error?.code === 'ENOENT') return null;
+      if (/** @type {any} */ (error)?.code === 'ENOENT') return null;
       throw error;
     }
   }
@@ -387,11 +404,9 @@ export function openLedger({ projectDir = null, profileDir = null, create = true
   const existing = ledgerCache.get(target.cacheKey);
   if (existing) {
     if (existing.mode === 'memory') return existing;
-    try {
-      const st = statSync(existing.dbPath);
-      if (st.ino === existing.ino) return existing;
-    } catch { /* 数据库文件在测试清理后重建，关闭旧句柄重开。 */ }
-    try { existing.db.close(); } catch { /* ignore */ }
+    const st = ignoreExpectedError(() => statSync(existing.dbPath), EXPECTED_FS_ABSENT_CODES, null);
+    if (st && st.ino === existing.ino) return existing;
+    disposeQuietly(() => existing.db.close(), closeErr => logLedgerWarning('reopen-close-stale-db', closeErr));
     ledgerCache.delete(target.cacheKey);
   }
 
@@ -430,6 +445,7 @@ export function openLedger({ projectDir = null, profileDir = null, create = true
   return ledger;
 }
 
+/** @param {{ projectDir?: string | null, profileDir?: string | null }} [params] */
 export function closeLedger({ projectDir = null, profileDir = null } = {}) {
   try {
     const target = resolveSafeLedgerTarget({ projectDir, profileDir });
@@ -438,7 +454,8 @@ export function closeLedger({ projectDir = null, profileDir = null } = {}) {
     ledgerCache.delete(target.cacheKey);
     entry.db.close();
     return true;
-  } catch {
+  } catch (error) {
+    logLedgerWarning('closeLedger', error);
     return false;
   }
 }
@@ -447,26 +464,29 @@ export function closeAllLedgers() {
   let closed = 0;
   for (const [key, entry] of ledgerCache.entries()) {
     ledgerCache.delete(key);
-    try {
+    disposeQuietly(() => {
       entry.db.close();
       closed += 1;
-    } catch { /* ignore close error on shutdown */ }
+    }, error => logLedgerWarning('closeAllLedgers', error));
   }
   return closed;
 }
 
+/** @param {{ projectDir?: string | null, profileDir?: string | null, turnId: string }} params */
 export function getLedgerThreadTurn({ projectDir = null, profileDir = null, turnId }) {
   const ledger = openLedger({ projectDir, profileDir, create: false });
   if (!ledger) return null;
   const row = ledger.stmts.getTurn.get(turnId);
   if (!row?.payload_json) return null;
-  try {
-    return JSON.parse(row.payload_json);
-  } catch {
-    return null;
-  }
+  return parseJsonWithWarning(row.payload_json, null, 'getLedgerThreadTurn-parse');
 }
 
+/**
+ * @template T
+ * @param {any} ledger
+ * @param {() => T} fn
+ * @returns {T}
+ */
 function runInTransaction(ledger, fn) {
   return withSqliteRetry(() => {
     ledger.db.exec('BEGIN IMMEDIATE;');
@@ -475,12 +495,13 @@ function runInTransaction(ledger, fn) {
       ledger.db.exec('COMMIT;');
       return result;
     } catch (error) {
-      try { ledger.db.exec('ROLLBACK;'); } catch { /* ignore */ }
+      disposeQuietly(() => ledger.db.exec('ROLLBACK;'));
       throw error;
     }
   });
 }
 
+/** @param {{ projectDir?: string | null, profileDir?: string | null, payload: any, maxTurns?: number }} params */
 export function upsertLedgerThreadTurn({ projectDir = null, profileDir = null, payload, maxTurns = 300 }) {
   const ledger = openLedger({ projectDir, profileDir });
   const retentionLimit = Math.max(1, Number(maxTurns) || 300);
@@ -504,9 +525,11 @@ export function upsertLedgerThreadTurn({ projectDir = null, profileDir = null, p
   return payload;
 }
 
+/** @param {{ projectDir?: string | null, profileDir?: string | null, maxTurns?: number }} [params] */
 export function compactLedgerThreadTurns({ projectDir = null, profileDir = null, maxTurns = 300 } = {}) {
   const ledger = openLedger({ projectDir, profileDir });
   const retentionLimit = Math.max(1, Number(maxTurns) || 300);
+  /** @type {string[]} */
   const evictedTurnIds = [];
   const kept = runInTransaction(ledger, () => {
     const total = Number(ledger.stmts.countTurns.get()?.cnt ?? 0);
@@ -523,6 +546,9 @@ export function compactLedgerThreadTurns({ projectDir = null, profileDir = null,
   return { kept, evicted: evictedTurnIds.length, evictedTurnIds };
 }
 
+/**
+ * @param {{ projectDir?: string | null, profileDir?: string | null, normSessionId?: string | null, cleanAgentId?: string | null, allowedSessionIds?: Set<string> | null, anchorId?: string | null, itemId?: string | null, limit?: number }} [params]
+ */
 export function listLedgerThreadTurns({
   projectDir = null,
   profileDir = null,
@@ -550,16 +576,12 @@ export function listLedgerThreadTurns({
       continue;
     }
     if (anchorId) {
-      try {
-        const anchors = JSON.parse(row.anchor_ids_json || '[]');
-        if (!Array.isArray(anchors) || !anchors.includes(anchorId)) continue;
-      } catch { continue; }
+      const anchors = parseJsonWithWarning(row.anchor_ids_json || '[]', null, 'listLedgerThreadTurns-anchors');
+      if (!Array.isArray(anchors) || !anchors.includes(anchorId)) continue;
     }
     if (itemId) {
-      try {
-        const items = JSON.parse(row.item_ids_json || '[]');
-        if (!Array.isArray(items) || !items.includes(itemId)) continue;
-      } catch { continue; }
+      const items = parseJsonWithWarning(row.item_ids_json || '[]', null, 'listLedgerThreadTurns-items');
+      if (!Array.isArray(items) || !items.includes(itemId)) continue;
     }
     matched.push(row);
   }
@@ -568,22 +590,19 @@ export function listLedgerThreadTurns({
   const selected = matched.slice(-maxItems);
   const parsed = [];
   for (const row of selected) {
-    try {
-      const obj = JSON.parse(row.payload_json);
-      if (obj) parsed.push(obj);
-    } catch { /* skip corrupt row */ }
+    const obj = parseJsonWithWarning(row.payload_json, null, 'listLedgerThreadTurns-payload');
+    if (obj) parsed.push(obj);
   }
   return parsed;
 }
 
+/** @param {any} row */
 function parseOpRow(row) {
   if (!row) return null;
-  let command = null;
-  let footprint = null;
-  try { command = JSON.parse(row.command_json); } catch { command = row.command_json; }
-  if (row.footprint_json) {
-    try { footprint = JSON.parse(row.footprint_json); } catch { footprint = null; }
-  }
+  const command = parseJsonWithWarning(row.command_json, row.command_json, null);
+  const footprint = row.footprint_json
+    ? parseJsonWithWarning(row.footprint_json, null, 'parseOpRow-footprint')
+    : null;
   return {
     opId: Number(row.op_id),
     rev: Number(row.rev),
@@ -599,6 +618,7 @@ function parseOpRow(row) {
   };
 }
 
+/** @param {Record<string, any>} [params] */
 export function appendOpLog({
   projectDir = null, profileDir = null, actorKind = 'human', actorId = null, rev = null,
   doc = 'canvas', opType = null, sceneId = null, footprint = null, command,
@@ -607,7 +627,7 @@ export function appendOpLog({
   if (!VALID_ACTOR_KINDS.has(actorKind)) throw new TypeError(`actorKind 必须是 'human' 或 'agent'，收到: ${actorKind}`);
   if (command === undefined) throw new TypeError('appendOpLog 缺少 command 参数');
   const commandJson = typeof command === 'string' ? command : JSON.stringify(command);
-  const parsedCommand = typeof command === 'string' ? (() => { try { return JSON.parse(command); } catch { return command; } })() : command;
+  const parsedCommand = typeof command === 'string' ? parseJsonWithWarning(command, command, null) : command;
   const footprintJson = footprint === null || footprint === undefined ? null : JSON.stringify(footprint);
   const ledger = openLedger({ projectDir, profileDir });
   const cap = Math.max(10, Number(maxOps) || DEFAULT_MAX_OP_LOG);
@@ -631,6 +651,7 @@ export function appendOpLog({
   };
 }
 
+/** @param {Record<string, any>} [params] */
 export function listOpLog({
   projectDir = null, profileDir = null, actorKind = null, actorId = null,
   doc = null, sceneId = null, includeUndone = true, limit = 100,
@@ -651,6 +672,7 @@ export function listOpLog({
   return rows.map(parseOpRow).filter(Boolean);
 }
 
+/** @param {any} [firstArg] @param {Record<string, any>} [secondArg] */
 export function getOpLogSince(firstArg = {}, secondArg = {}) {
   const opts = typeof firstArg === 'number' ? { ...secondArg, sinceRev: firstArg } : (firstArg ?? {});
   const { projectDir = null, profileDir = null, sinceRev, rev, actorKind = null, includeUndone = true, limit = 500 } = opts;
@@ -667,12 +689,14 @@ export function getOpLogSince(firstArg = {}, secondArg = {}) {
   return rows.map(parseOpRow).filter(Boolean);
 }
 
+/** @param {{ projectDir?: string | null, profileDir?: string | null, opId?: number, undone?: boolean }} [params] */
 export function markOpLogUndone({ projectDir = null, profileDir = null, opId, undone = true } = {}) {
   const ledger = openLedger({ projectDir, profileDir });
   const res = withSqliteRetry(() => ledger.stmts.markOpUndone.run(undone ? 1 : 0, Number(opId)));
   return Number(res.changes) > 0;
 }
 
+/** @param {{ projectDir?: string | null, profileDir?: string | null, projectId?: string | null, receipt: any }} params */
 export function upsertLedgerDeliveryReceipt({ projectDir = null, profileDir = null, projectId = null, receipt }) {
   if (!isObject(receipt) || typeof receipt.batchId !== 'string' || !receipt.batchId) return null;
   const ledger = openLedger({ projectDir, profileDir });
@@ -698,27 +722,25 @@ export function upsertLedgerDeliveryReceipt({ projectDir = null, profileDir = nu
   return receipt;
 }
 
+/** @param {{ projectDir?: string | null, profileDir?: string | null, batchId: string }} params */
 export function getLedgerDeliveryReceipt({ projectDir = null, profileDir = null, batchId }) {
   if (typeof batchId !== 'string' || !batchId) return null;
   const ledger = openLedger({ projectDir, profileDir });
   const row = ledger.stmts.getReceipt.get(batchId);
   if (!row?.receipt_json) return null;
-  try {
-    return JSON.parse(row.receipt_json);
-  } catch {
-    return null;
-  }
+  return parseJsonWithWarning(row.receipt_json, null, 'getLedgerDeliveryReceipt-parse');
 }
 
+/** @param {{ projectDir?: string | null, profileDir?: string | null }} [params] */
 export function listLedgerDeliveryReceipts({ projectDir = null, profileDir = null } = {}) {
   const ledger = openLedger({ projectDir, profileDir });
   const rows = ledger.stmts.listReceipts.all();
+  /** @type {Record<string, any>} */
   const map = {};
   for (const row of rows) {
     if (!row?.batch_id || !row.receipt_json) continue;
-    try {
-      map[row.batch_id] = JSON.parse(row.receipt_json);
-    } catch { /* skip corrupt row */ }
+    const parsed = parseJsonWithWarning(row.receipt_json, null, `listLedgerDeliveryReceipts-parse(${row.batch_id})`);
+    if (parsed !== null) map[row.batch_id] = parsed;
   }
   return map;
 }

@@ -1,3 +1,4 @@
+// @ts-check
 import { accessSync, constants, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { withProjectParam } from './project-routing.mjs';
@@ -16,7 +17,8 @@ import { askUserTools, handleAskUserTool } from './tools/ask-user.mjs';
 import { handleRequirementBoardTool, requirementBoardTools } from './tools/requirement-board.mjs';
 import { handleStatusTool, statusTools } from './tools/status.mjs';
 
-export const toolRegistry = new Map([
+/** @type {Map<string, { spec: import('./mcp-types.mjs').McpToolSpec, handle: (toolName: string, args: Record<string, any>, ctx: import('./mcp-types.mjs').McpToolContext) => Promise<any> }>} */
+export const toolRegistry = new Map(/** @type {Array<[string, { spec: any, handle: any }]>} */ ([
   ...statusTools.map(spec => [spec.name, { spec, handle: handleStatusTool }]),
   ...boardTools.map(spec => [spec.name, { spec, handle: handleBoardTool }]),
   ...arrangeSectionTools.map(spec => [spec.name, { spec, handle: handleArrangeSectionTool }]),
@@ -30,7 +32,7 @@ export const toolRegistry = new Map([
   ...feedbackTools.map(spec => [spec.name, { spec, handle: handleFeedbackTool }]),
   ...askUserTools.map(spec => [spec.name, { spec, handle: handleAskUserTool }]),
   ...requirementBoardTools.map(spec => [spec.name, { spec, handle: handleRequirementBoardTool }]),
-]);
+]));
 
 export const TOOL_ORDER = [
   'miyoo_guide',
@@ -63,7 +65,11 @@ export const TOOL_ORDER = [
   'miyoo_upsert_metrics_snapshot',
 ];
 
-export const tools = TOOL_ORDER.map(toolName => withProjectParam(toolRegistry.get(toolName).spec));
+export const tools = TOOL_ORDER.map(toolName => {
+  const entry = toolRegistry.get(toolName);
+  if (!entry) throw new Error('未知注册工具：' + toolName);
+  return withProjectParam(entry.spec);
+});
 
 export const prompts = [
   { name: 'init', description: '读取说明书并初始化当前项目的 MiYoo 画布骨架', arguments: [] },
@@ -88,12 +94,13 @@ export function loadGuideText() {
     try {
       return readFileSync(new URL(rel, import.meta.url), 'utf8');
     } catch (error) {
-      if (error.code !== 'ENOENT') throw error;
+      if (/** @type {{ code?: unknown } | null} */ (error)?.code !== 'ENOENT') throw error;
     }
   }
   throw new Error('缺少说明书文件 guide.md');
 }
 
+/** @param {Array<string | undefined>} candidates */
 function resolveExistingPath(candidates) {
   for (const candidate of candidates) {
     if (!candidate) continue;
@@ -122,6 +129,10 @@ export function defaultCanvasDist() {
   ]);
 }
 
+/**
+ * @param {string} promptName
+ * @param {Record<string, any>} [args]
+ */
 export function renderPrompt(promptName, args = {}) {
   if (promptName === 'init') {
     return {

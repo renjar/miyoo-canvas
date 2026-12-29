@@ -1,10 +1,13 @@
+// @ts-check
 import { lstat, mkdir, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { patch, read, SCHEMA_VERSION, validate, validateDocument, write } from '@miyoo/schema';
 import { isProxiedServiceSource } from '@miyoo/schema/surface-model';
 import { localRequest } from '@miyoo/server/control';
 import { requestLoopbackEndpoint } from '@miyoo/server/loopback-http';
+import { ignoreExpectedError } from '@miyoo/schema/errors';
 import { projectIdFor, resolveProjectLocation, resolveSafeLocalProfileDir, within } from '@miyoo/server/project-location';
+import { logMcpStderr } from '../stderr-log.mjs';
 import {
   isValidIdentityId,
   normalizeCredentialCookies,
@@ -33,7 +36,6 @@ import {
   tool,
 } from './common.mjs';
 
-const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '[::1]']);
 const MAX_RECORD_BYTES = 2 * 1024 * 1024;
 
 export const scenarioTools = [
@@ -124,15 +126,17 @@ export const scenarioTools = [
   ),
 ];
 
+/** @param {{ project: string, profile?: string, miyooHomeDir?: string }} params */
+/** @param {{ project: string, profile?: string, miyooHomeDir?: string }} params */
 async function resolveSafeLocalProfileTarget({ project, profile, miyooHomeDir }) {
-  const location = await resolveProjectLocation(project);
+  const location = await /** @type {any} */ (resolveProjectLocation)(project);
   const projectReal = await realpath(location.root);
   const projectId = projectIdFor(projectReal);
   const rawProfileDir = resolveEffectiveProfileDir(projectReal, profile, miyooHomeDir);
   const { descReal, profileDir, existed } = await resolveSafeLocalProfileDir(projectReal, rawProfileDir);
   const profileFile = path.join(profileDir, 'profile.json');
   const fileStat = existed
-    ? await lstat(profileFile).catch(err => (err.code === 'ENOENT' ? null : Promise.reject(err)))
+    ? await ignoreExpectedError(() => lstat(profileFile), 'ENOENT', null)
     : null;
   if (fileStat) {
     if (fileStat.isSymbolicLink() || !fileStat.isFile()) {
@@ -146,9 +150,14 @@ async function resolveSafeLocalProfileTarget({ project, profile, miyooHomeDir })
   return { projectReal, projectId, descDir: descReal, profileDir, profileFile, exists: Boolean(fileStat) };
 }
 
+/** @param {string} canvasFile
+ * @param {string} mockId
+ * @param {string[]} boardIds
+ * @param {{ unmount?: boolean }} [options] */
 async function mountMockToBoards(canvasFile, mockId, boardIds, { unmount = false } = {}) {
   const ids = [...new Set(boardIds ?? [])];
   if (!unmount && !ids.length) return [];
+  /** @type {string[]} */
   const mounted = [];
   await retryConflict(async () => {
     mounted.length = 0;
@@ -166,7 +175,7 @@ async function mountMockToBoards(canvasFile, mockId, boardIds, { unmount = false
         }
       } else {
         for (const targetId of ids) {
-          const scene = canvas.scenes.find(item => item.id === targetId);
+          const scene = canvas.scenes.find((/** @type {any} */ item) => item.id === targetId);
           if (!scene) throw new Error('要挂载模拟方案的画板不存在：' + targetId);
           scene.data = object(scene.data) ? { ...scene.data, mock: mockId } : { mock: mockId };
           mounted.push(targetId);
@@ -178,14 +187,16 @@ async function mountMockToBoards(canvasFile, mockId, boardIds, { unmount = false
   return mounted;
 }
 
+/** @param {{ origin: string, method: string, reqPath: string, cred: any }} params */
 async function directLoopbackFetch({ origin, method, reqPath, cred }) {
   const target = URL.parse(origin);
+  /** @type {Record<string, string>} */
   const headers = { 'accept-encoding': 'identity', host: target?.host ?? '' };
   const cookies = [...normalizeCredentialCookies(cred?.cookies).entries()].map(([k, v]) => `${k}=${v}`).join('; ');
   if (cookies) headers.cookie = cookies;
   for (const [k, v] of normalizeCredentialHeaders(cred?.headers)) headers[k] = v;
 
-  return requestLoopbackEndpoint({
+  return /** @type {any} */ (requestLoopbackEndpoint)({
     origin,
     method,
     reqPath,
@@ -199,6 +210,8 @@ async function directLoopbackFetch({ origin, method, reqPath, cred }) {
   });
 }
 
+/** @param {Record<string, any>} args
+ * @param {import('../mcp-types.mjs').McpToolContext} ctx */
 async function handleManageIdentity(args, ctx) {
   const { action, identityId } = args;
   const file = await projectFiles(ctx.project);
@@ -238,7 +251,7 @@ async function handleManageIdentity(args, ctx) {
             if (item.id !== identityId && item.isDefault) delete item.isDefault;
           }
         }
-        const idx = canvas.identities.findIndex(item => item.id === identityId);
+        const idx = canvas.identities.findIndex((/** @type {any} */ item) => item.id === identityId);
         if (idx >= 0) canvas.identities[idx] = entry;
         else canvas.identities.push(entry);
         checkDiagnostics(await validate({ canvas }, { descDir: path.dirname(canvasFile), realpath }));
@@ -315,7 +328,7 @@ async function handleManageIdentity(args, ctx) {
       return patch(canvasFile, async canvas => {
         checkDiagnostics(validateDocument('canvas', canvas));
         if (Array.isArray(canvas.identities)) {
-          canvas.identities = canvas.identities.filter(item => item.id !== identityId);
+          canvas.identities = canvas.identities.filter((/** @type {any} */ item) => item.id !== identityId);
           if (!canvas.identities.length) delete canvas.identities;
         }
         for (const scene of canvas.scenes ?? []) {
@@ -331,7 +344,7 @@ async function handleManageIdentity(args, ctx) {
       project: ctx.project,
       profile: ctx.profile,
       miyooHomeDir: ctx.miyooHomeDir,
-    }).catch(() => null);
+    }).catch((/** @type {unknown} */ err) => { logMcpStderr('删除身份前读取 profile 失败', err); return null; });
     if (target?.exists) {
       await retryConflict(async () => {
         const current = await read(target.profileFile);
@@ -342,7 +355,7 @@ async function handleManageIdentity(args, ctx) {
             if (!Object.keys(draft.identities).length) delete draft.identities;
           }
         }, { expectedEtag: current.etag });
-      }).catch(() => {});
+      }).catch((/** @type {unknown} */ err) => { logMcpStderr('同步清理 profile 默认身份失败', err); });
     }
     return { deleted: identityId };
   }
@@ -350,6 +363,8 @@ async function handleManageIdentity(args, ctx) {
   throw new Error('不支持的身份操作：' + action);
 }
 
+/** @param {Record<string, any>} args
+ * @param {import('../mcp-types.mjs').McpToolContext} ctx */
 async function handleUpsertMock(args, ctx) {
   const { mockId, boardIds } = args;
   if (!isValidMockId(mockId)) throw new Error('模拟方案 ID 格式无效：' + mockId);
@@ -386,6 +401,8 @@ async function handleUpsertMock(args, ctx) {
   };
 }
 
+/** @param {Record<string, any>} args
+ * @param {import('../mcp-types.mjs').McpToolContext} ctx */
 async function handleRecordMock(args, ctx) {
   const { mockId, path: reqPath, boardId: targetBoardId, mount, boardIds } = args;
   if (!isValidMockId(mockId)) throw new Error('模拟方案 ID 格式无效：' + mockId);
@@ -406,7 +423,7 @@ async function handleRecordMock(args, ctx) {
       profile: ctx.profile,
       miyooHomeDir: ctx.miyooHomeDir,
     });
-    const res = await localRequest(ctx.origin.href, '/' + encodeURIComponent(slug) + '/api/mocks/record', {
+    const res = await /** @type {any} */ (localRequest)(ctx.origin.href, '/' + encodeURIComponent(slug) + '/api/mocks/record', {
       method: 'POST',
       body: {
         mockId,
@@ -437,22 +454,23 @@ async function handleRecordMock(args, ctx) {
     let resolvedServiceId = args.serviceId ?? null;
     let resolvedIdentityId = args.identityId ?? null;
     if (targetBoardId) {
-      const board = (canvasData.scenes ?? []).find(item => item.id === targetBoardId);
+      const board = (canvasData.scenes ?? []).find((/** @type {any} */ item) => item.id === targetBoardId);
       if (!resolvedServiceId && isProxiedServiceSource(board?.source)) resolvedServiceId = board.source.service;
       if (!resolvedIdentityId && board?.data?.identity) resolvedIdentityId = board.data.identity;
     }
-    const service = (profile?.services ?? []).find(item => item.id === resolvedServiceId);
+    const service = (profile?.services ?? []).find((/** @type {any} */ item) => item.id === resolvedServiceId);
     if (!service?.origin) {
       throw new Error('找不到已登记的服务用于录制，请传入有效的 serviceId 或先登记服务');
     }
     const cred = resolvedIdentityId ? profile?.identities?.[resolvedIdentityId] : null;
     const fetched = await directLoopbackFetch({ origin: service.origin, method, reqPath, cred });
-    const sanitized = sanitizeRecordedResponse({
+    const sanitized = /** @type {any} */ (sanitizeRecordedResponse)({
       status: fetched.status,
       headers: fetched.headers,
       body: fetched.bodyBuffer,
     });
     const parsedPath = URL.parse(reqPath, 'http://localhost');
+    if (!parsedPath) throw new Error('录制路径无效：' + reqPath);
     const ruleId = typeof args.ruleId === 'string' && args.ruleId.trim()
       ? args.ruleId.trim()
       : `recorded-${method.toLowerCase()}-${parsedPath.pathname.replace(/[^a-z0-9]+/gi, '-').replace(/^-+|-+$/g, '') || 'root'}`;
@@ -505,6 +523,9 @@ async function handleRecordMock(args, ctx) {
   };
 }
 
+/** @param {string} toolName
+ * @param {Record<string, any>} args
+ * @param {import('../mcp-types.mjs').McpToolContext} ctx */
 export async function handleScenarioTool(toolName, args, ctx) {
   if (toolName === 'miyoo_manage_identity' && args.action === 'list') {
     await ctx.waitForPendingWrite();

@@ -1,3 +1,4 @@
+// @ts-check
 import { constants, existsSync } from 'node:fs';
 import {
   access,
@@ -15,15 +16,21 @@ import {
 } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { disposeQuietly, ignoreExpectedError, isExpectedErrorCode } from '@miyoo/schema/errors';
 import { pidAlive } from '@miyoo/server/control';
 import { runtimeDir } from '@miyoo/server/project-location';
 import { RUNTIME_VERSION } from '@miyoo/server/version';
+import { logPluginError } from './plugin-log.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
+const MISSING_PATH_CODES = /** @type {const} */ (['ENOENT', 'ENOTDIR']);
+const MISSING_LINK_CODES = /** @type {const} */ (['ENOENT', 'EINVAL']);
 
 /**
  * Resolve plugin root across monorepo source (`packages/plugin/src`),
  * package build (`packages/plugin/dist`), and slim release (`worker/`).
+ * @param {string} [here]
+ * @returns {string}
  */
 export function resolvePluginRoot(here = HERE) {
   const parent = path.resolve(here, '..');
@@ -53,6 +60,10 @@ const RUNTIME_ENTRYPOINTS = ['mcp-stdio.mjs', 'guide.md', 'schema', 'server', 'c
 const DEFAULT_KEEP_RELEASES = 3;
 const DEFAULT_RELEASE_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 
+/**
+ * @param {unknown} name
+ * @returns {number | null}
+ */
 export function parseTempRuntimeOwnerPid(name) {
   if (typeof name !== 'string' || !name) return null;
   const stagingOrCurrent = /^\.?(?:staging|current\.tmp)-(\d+)(?:-|$)/.exec(name);
@@ -73,16 +84,28 @@ export function parseTempRuntimeOwnerPid(name) {
   return null;
 }
 
+/**
+ * @param {string} targetPath
+ * @returns {Promise<boolean>}
+ */
 async function existsNonEmptyReadable(targetPath) {
   try {
     await access(targetPath, constants.R_OK);
     const info = await stat(targetPath);
     return info.isFile() && info.size > 0;
-  } catch {
+  } catch (error) {
+    if (!isExpectedErrorCode(error, MISSING_PATH_CODES)) {
+      logPluginError(`检查运行时文件可读性失败 (${path.basename(targetPath)})`, error);
+    }
     return false;
   }
 }
 
+/**
+ * @param {string} srcDir
+ * @param {string} dstDir
+ * @returns {Promise<void>}
+ */
 async function copyDirFiles(srcDir, dstDir) {
   await mkdir(dstDir, { recursive: true });
   const entries = await readdir(srcDir, { withFileTypes: true });
@@ -97,8 +120,19 @@ async function copyDirFiles(srcDir, dstDir) {
   }
 }
 
+/**
+ * @param {string} dir
+ * @param {string} [prefix]
+ * @param {Set<string>} [exclude]
+ * @returns {Promise<string[]>}
+ */
 async function listRelativeFiles(dir, prefix = '', exclude = new Set()) {
-  const entries = await readdir(dir, { withFileTypes: true }).catch(() => []);
+  const entries = await ignoreExpectedError(
+    () => readdir(dir, { withFileTypes: true }),
+    MISSING_PATH_CODES,
+    /** @type {import('node:fs').Dirent[]} */ ([]),
+  );
+  /** @type {string[]} */
   const files = [];
   for (const entry of entries) {
     const rel = prefix ? `${prefix}/${entry.name}` : entry.name;
@@ -113,13 +147,19 @@ async function listRelativeFiles(dir, prefix = '', exclude = new Set()) {
   return files;
 }
 
+/**
+ * @param {string} target
+ * @param {string} linkPath
+ * @param {'dir' | 'file' | 'junction' | null | undefined} [type]
+ * @returns {Promise<void>}
+ */
 async function atomicSymlink(target, linkPath, type = undefined) {
   const dir = path.dirname(linkPath);
   const name = path.basename(linkPath);
   const tmpLink = path.join(dir, `.link.tmp-${name}-${process.pid}-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`);
-  const existing = await lstat(linkPath).catch(() => null);
+  const existing = await ignoreExpectedError(() => lstat(linkPath), MISSING_PATH_CODES, null);
   if (existing?.isSymbolicLink()) {
-    const currentTarget = await readlink(linkPath).catch(() => null);
+    const currentTarget = await ignoreExpectedError(() => readlink(linkPath), MISSING_LINK_CODES, null);
     if (currentTarget === target) return;
   }
   await symlink(target, tmpLink, type);
@@ -130,37 +170,62 @@ async function atomicSymlink(target, linkPath, type = undefined) {
   try {
     await rename(tmpLink, linkPath);
   } catch (error) {
-    await rm(tmpLink, { force: true }).catch(() => {});
+    await disposeQuietly(
+      () => rm(tmpLink, { force: true }),
+      (err) => logPluginError(`清理临时符号链接失败 (${name})`, err),
+    );
     throw error;
   }
 }
 
+/**
+ * @param {string} runtime
+ * @param {string} activeReleaseName
+ * @param {{ keepReleases?: number, releaseMaxAgeMs?: number }} [options]
+ * @returns {Promise<void>}
+ */
 async function cleanupRuntimeLeftovers(runtime, activeReleaseName, {
   keepReleases = DEFAULT_KEEP_RELEASES,
   releaseMaxAgeMs = DEFAULT_RELEASE_MAX_AGE_MS,
 } = {}) {
   const now = Date.now();
-  const topEntries = await readdir(runtime, { withFileTypes: true }).catch(() => []);
+  const topEntries = await ignoreExpectedError(
+    () => readdir(runtime, { withFileTypes: true }),
+    MISSING_PATH_CODES,
+    /** @type {import('node:fs').Dirent[]} */ ([]),
+  );
   for (const entry of topEntries) {
     const ownerPid = parseTempRuntimeOwnerPid(entry.name);
     if (!ownerPid) continue;
     const full = path.join(runtime, entry.name);
-    const info = await lstat(full).catch(() => null);
+    const info = await ignoreExpectedError(() => lstat(full), MISSING_PATH_CODES, null);
     if (!info) continue;
     if (!pidAlive(ownerPid) || now - info.mtimeMs > 5000) {
-      await rm(full, { recursive: true, force: true }).catch(() => {});
+      await disposeQuietly(
+        () => rm(full, { recursive: true, force: true }),
+        (err) => logPluginError(`清理过期临时运行时目录失败 (${entry.name})`, err),
+      );
     }
   }
 
   const releasesDir = path.join(runtime, 'releases');
-  const activeTarget = await readlink(path.join(runtime, 'current')).catch(() => null);
+  const activeTarget = await ignoreExpectedError(
+    () => readlink(path.join(runtime, 'current')),
+    MISSING_LINK_CODES,
+    null,
+  );
   const activeFromLink = activeTarget ? path.basename(activeTarget) : activeReleaseName;
-  const releases = await readdir(releasesDir, { withFileTypes: true }).catch(() => []);
+  const releases = await ignoreExpectedError(
+    () => readdir(releasesDir, { withFileTypes: true }),
+    MISSING_PATH_CODES,
+    /** @type {import('node:fs').Dirent[]} */ ([]),
+  );
+  /** @type {Array<{ name: string, full: string, mtimeMs: number }>} */
   const releaseEntries = [];
   for (const entry of releases) {
     if (!entry.isDirectory()) continue;
     const full = path.join(releasesDir, entry.name);
-    const info = await lstat(full).catch(() => null);
+    const info = await ignoreExpectedError(() => lstat(full), MISSING_PATH_CODES, null);
     if (!info) continue;
     releaseEntries.push({ name: entry.name, full, mtimeMs: info.mtimeMs });
   }
@@ -171,18 +236,41 @@ async function cleanupRuntimeLeftovers(runtime, activeReleaseName, {
     if (item.name === activeReleaseName || item.name === activeFromLink) continue;
     if (recentNames.has(item.name)) continue;
     if (now - item.mtimeMs >= releaseMaxAgeMs) {
-      await rm(item.full, { recursive: true, force: true }).catch(() => {});
+      await disposeQuietly(
+        () => rm(item.full, { recursive: true, force: true }),
+        (err) => logPluginError(`清理历史运行时版本失败 (${item.name})`, err),
+      );
     }
   }
 }
 
+/**
+ * @param {string} [pluginRoot]
+ * @param {{
+ *   version?: string,
+ *   force?: boolean,
+ *   source?: string,
+ *   commit?: string,
+ *   keepReleases?: number,
+ *   releaseMaxAgeMs?: number,
+ * }} [options]
+ * @returns {Promise<{ runtime: string, updated: boolean, version: string, release?: string }>}
+ */
 export async function ensureRuntimeDropped(pluginRoot = PLUGIN_ROOT, options = {}) {
-  const runtime = runtimeDir();
+  const runtime = runtimeDir(undefined);
   const mcpDist = path.join(pluginRoot, 'packages', 'mcp', 'dist');
   const serverDist = path.join(pluginRoot, 'packages', 'server', 'dist');
   const canvasDist = path.join(pluginRoot, 'packages', 'canvas', 'dist');
   const manifestPath = path.join(mcpDist, 'runtime-manifest.json');
-  const manifest = await readFile(manifestPath, 'utf8').then(JSON.parse).catch(() => null);
+  /** @type {{ version?: string, requiredFiles?: string[] } | null} */
+  let manifest = null;
+  try {
+    manifest = JSON.parse(await readFile(manifestPath, 'utf8'));
+  } catch (error) {
+    if (!isExpectedErrorCode(error, MISSING_PATH_CODES)) {
+      logPluginError('读取 runtime-manifest.json 失败', error);
+    }
+  }
   const targetVersion = options.version ?? manifest?.version ?? RUNTIME_VERSION;
   const force = options.force === true;
   const source = typeof options.source === 'string' && options.source.trim() ? options.source.trim() : null;
@@ -205,12 +293,18 @@ export async function ensureRuntimeDropped(pluginRoot = PLUGIN_ROOT, options = {
 
   const versionFile = path.join(runtime, 'version.json');
   const currentLink = path.join(runtime, 'current');
+  /** @type {string | null} */
   let installedVersion = null;
   try {
-    installedVersion = JSON.parse(await readFile(versionFile, 'utf8')).version;
-  } catch { /* 需要首次或重新落盘。 */ }
+    const versionData = JSON.parse(await readFile(versionFile, 'utf8'));
+    installedVersion = typeof versionData?.version === 'string' ? versionData.version : null;
+  } catch (error) {
+    if (!isExpectedErrorCode(error, MISSING_PATH_CODES)) {
+      logPluginError('读取已安装 version.json 失败，将重新落盘', error);
+    }
+  }
 
-  const currentStat = await lstat(currentLink).catch(() => null);
+  const currentStat = await ignoreExpectedError(() => lstat(currentLink), MISSING_PATH_CODES, null);
   const allPresent = hasSchemaFiles && hasServerSchemaFiles &&
     Boolean(currentStat?.isSymbolicLink()) &&
     (await Promise.all(requiredRelatives.map(rel => existsNonEmptyReadable(path.join(runtime, rel))))).every(Boolean);
@@ -264,7 +358,10 @@ export async function ensureRuntimeDropped(pluginRoot = PLUGIN_ROOT, options = {
 
     await rename(stagingDir, releaseDir);
   } catch (error) {
-    await rm(stagingDir, { recursive: true, force: true }).catch(() => {});
+    await disposeQuietly(
+      () => rm(stagingDir, { recursive: true, force: true }),
+      (err) => logPluginError('清理 staging 目录失败', err),
+    );
     throw error;
   }
 
@@ -274,7 +371,10 @@ export async function ensureRuntimeDropped(pluginRoot = PLUGIN_ROOT, options = {
     await symlink(path.join('releases', releaseName), tmpCurrent, symlinkType);
     await rename(tmpCurrent, currentLink);
   } catch (error) {
-    await rm(tmpCurrent, { force: true }).catch(() => {});
+    await disposeQuietly(
+      () => rm(tmpCurrent, { force: true }),
+      (err) => logPluginError('清理临时 current 链接失败', err),
+    );
     throw error;
   }
 

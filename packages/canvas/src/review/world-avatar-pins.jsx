@@ -87,6 +87,7 @@ export async function undoPendingStyleItems({ itemIds = [], pinId = null, change
  * - 严禁自递归 60fps `requestAnimationFrame` 空转；
  * - 仅在外部脏事件到来时合并调度 1 帧，画面静止时主线程 CPU 占用 0%。
  */
+/** @public */
 export function createEventDrivenPinScheduler(measure, {
   scheduleFrame = cb => requestAnimationFrame(cb),
   cancelFrame = id => cancelAnimationFrame(id),
@@ -144,6 +145,7 @@ function resolveSceneDockScreenPoint(pin, area, doc, { planeRect = null } = {}) 
  * 统一头像钉屏幕投影：优先走 `canvasAnchorStore + canvasCameraStore` 纯代数投影，
  * 场景级停靠钉走左栏/安全区兜底，未同步 Store 时向下兼容单测模拟 DOM。
  */
+/** @public */
 export function projectUnifiedPinToScreen(
   pin,
   area,

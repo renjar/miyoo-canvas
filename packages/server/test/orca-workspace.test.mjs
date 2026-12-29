@@ -7,6 +7,7 @@ import { ensureSafeProcessCwd, resolveSafeCwd } from '../src/runtime-utils.mjs';
 import { createOrcaHostAdapter } from '../src/host-wakeup.mjs';
 import {
   bareOrcaSessionId,
+  buildSanitizedOrcaEnv,
   createConcurrencyLimiter,
   createOrcaCliOps,
   createOrcaListCache,
@@ -18,6 +19,7 @@ import {
   parseOrcaWaitOutput,
   resolveOrcaWorktree,
   sanitizeOrcaCliErrorMessage,
+  STRIPPED_ORCA_PARENT_ENV_KEYS,
   VALID_ORCA_REQUEST_ID_RE,
 } from '../src/orca-workspace.mjs';
 
@@ -426,4 +428,120 @@ test('[业务] orca-workspace：resolveOrcaWorktree 与 createOrcaCliOps 默认�
   });
   await cli.runExec(['agent', 'list', '--json'], { cwd: missingDir });
   assert.equal('cwd' in (recordedOpts.at(-1) ?? {}), false);
+});
+
+test('[边界] #266 buildSanitizedOrcaEnv 与 createOrcaCliOps 剥离父会话/Bot 身份变量并保留本机定位变量', async () => {
+  const dirtyEnv = {
+    PATH: '/usr/bin:/bin',
+    HOME: '/tmp/home',
+    ORCA_CLI_COMMAND: 'orca',
+    ORCA_CLI_BIN_DIR: '/tmp/orca-bin',
+    ORCA_USER_DATA_PATH: '/tmp/orca-data',
+    ORCA_APP_VERSION: '1.2.3',
+    ORCA_ENVIRONMENT: 'local',
+    ORCA_PAIRING_CODE: 'pair-1',
+    ORCA_REMOTE_PAIRING: 'remote-1',
+    ORCA_AGENT_SESSION_ID: 'orca_session_id:fake-self',
+    ORCA_SESSION_ID: 'sess-1',
+    ORCA_TERMINAL_HANDLE: 'term-1',
+    ORCA_DISPATCH_ID: 'ctx-1',
+    ORCA_RUN_ID: 'run-1',
+    ORCA_BOT_ID: 'bot-wego',
+    ORCA_BOT_TOOLS_TOKEN: 'secret-tok',
+    ORCA_AGENT_SESSION_SPAWN_TOKEN: 'spawn-tok',
+    ORCA_STRUCTURED_SESSION: '1',
+    ORCA_CHAT_SCRATCH_DIR: '/tmp/scratch',
+  };
+  const clean = buildSanitizedOrcaEnv(dirtyEnv);
+  for (const key of STRIPPED_ORCA_PARENT_ENV_KEYS) {
+    assert.equal(key in clean, false, `必须剥离 ${key}`);
+  }
+  for (const keepKey of [
+    'PATH',
+    'HOME',
+    'ORCA_CLI_COMMAND',
+    'ORCA_CLI_BIN_DIR',
+    'ORCA_USER_DATA_PATH',
+    'ORCA_APP_VERSION',
+    'ORCA_ENVIRONMENT',
+    'ORCA_PAIRING_CODE',
+    'ORCA_REMOTE_PAIRING',
+  ]) {
+    assert.equal(clean[keepKey], dirtyEnv[keepKey], `必须保留 ${keepKey}`);
+  }
+
+  let receivedEnv = null;
+  const cli = createOrcaCliOps({
+    execFileImpl: async (_bin, _args, opts) => {
+      receivedEnv = opts?.env ?? null;
+      return { stdout: JSON.stringify({ ok: true, result: {} }), stderr: '' };
+    },
+  });
+  await cli.runExec(['orchestration', 'send', '--to', 'bot:probe', '--json'], { env: dirtyEnv });
+  assert.ok(receivedEnv, '应向 execFileImpl 传入清洗后的 env');
+  assert.equal('ORCA_AGENT_SESSION_ID' in receivedEnv, false);
+  assert.equal('ORCA_BOT_TOOLS_TOKEN' in receivedEnv, false);
+  assert.equal(receivedEnv.ORCA_CLI_COMMAND, 'orca');
+});
+
+test('[边界] #266 sendToBot 解析 exit 1 的 stdout JSON 错误且保持 definiteNotSent/unconfirmed 互斥', async () => {
+  const jsonErrAdapter = createOrcaHostAdapter({
+    execFileImpl: async () => {
+      throw Object.assign(new Error('Command failed: orca orchestration send'), {
+        code: 1,
+        stdout: JSON.stringify({
+          ok: false,
+          error: { code: 'runtime_error', message: 'Cannot send to self session' },
+        }),
+        stderr: '',
+      });
+    },
+  });
+  const jsonRes = await jsonErrAdapter.sendToBot({
+    targetAddress: 'bot:__probe__',
+    subject: 'probe',
+    text: 'probe',
+  });
+  assert.equal(jsonRes.ok, false);
+  assert.equal(jsonRes.definiteNotSent, true);
+  assert.equal(jsonRes.unconfirmed, false);
+  assert.equal(jsonRes.reason, 'runtime_error');
+  assert.notEqual(jsonRes.reason, '1');
+  assert.match(jsonRes.message, /Cannot send to self session/);
+
+  const stderrErrAdapter = createOrcaHostAdapter({
+    execFileImpl: async () => {
+      throw Object.assign(new Error('1'), {
+        code: 1,
+        stdout: '',
+        stderr: 'line-1\nTarget bot mailbox rejected payload',
+      });
+    },
+  });
+  const stderrRes = await stderrErrAdapter.sendToBot({
+    targetAddress: 'bot:__probe__',
+    subject: 'probe',
+    text: 'probe',
+  });
+  assert.equal(stderrRes.ok, false);
+  assert.equal(stderrRes.definiteNotSent, true);
+  assert.equal(stderrRes.unconfirmed, false);
+  assert.equal(stderrRes.reason, 'delivery_failed');
+  assert.notEqual(stderrRes.reason, '1');
+  assert.match(stderrRes.message, /Target bot mailbox rejected payload/);
+
+  const timeoutAdapter = createOrcaHostAdapter({
+    execFileImpl: async () => {
+      throw Object.assign(new Error('timed out'), { killed: true, signal: 'SIGTERM', code: 'ETIMEDOUT' });
+    },
+  });
+  const timeoutRes = await timeoutAdapter.sendToBot({
+    targetAddress: 'bot:__probe__',
+    subject: 'probe',
+    text: 'probe',
+  });
+  assert.equal(timeoutRes.ok, false);
+  assert.equal(timeoutRes.definiteNotSent, false);
+  assert.equal(timeoutRes.unconfirmed, true);
+  assert.equal(timeoutRes.reason, 'signal_interrupted');
 });

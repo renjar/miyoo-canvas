@@ -20,13 +20,28 @@ import {
   sectionParentOrigin,
 } from './section.mjs';
 
+/**
+ * @param {any} a
+ * @param {any} b
+ */
 const sameCoordinate = (a, b) => a === b || Boolean(a && b && a.x === b.x && a.y === b.y);
 
+/**
+ * @param {number} previousGap
+ * @param {number} clearance
+ * @param {number} maxGap
+ */
 function targetGap(previousGap, clearance, maxGap) {
   if (!Number.isFinite(previousGap) || previousGap < clearance) return clearance;
   return Math.min(maxGap, previousGap);
 }
 
+/**
+ * @param {{ x: number, y: number, w: number, h: number }} a
+ * @param {{ x: number, y: number, w: number, h: number }} b
+ * @param {number} clearance
+ * @param {number} headingHeight
+ */
 function overlapsWithClearance(a, b, clearance, headingHeight) {
   const expanded = boardBounds(a, clearance, headingHeight);
   const rect = boardBounds(b, 0, headingHeight);
@@ -40,6 +55,9 @@ function overlapsWithClearance(a, b, clearance, headingHeight) {
  * 局部避让纯算法：当一个或多个画板尺寸变大时，仅顺势推开右侧或下方挡路的邻居，
  * 不重排其他分组或未冲突画板；画板改小时保持邻居原地不动。
  * 返回 { positions, before, movedIds }（positions/before 均以输入坐标系为准）。
+ * @param {any[]} boards
+ * @param {any[]} resized
+ * @param {{ clearance?: number, headingHeight?: number, maxColGap?: number, maxRowGap?: number, snap?: boolean, grid?: number }} [options]
  */
 export function resolveLocalAvoidance(boards, resized, options = {}) {
   const clearance = options.clearance ?? BOARD_CLEARANCE;
@@ -53,7 +71,7 @@ export function resolveLocalAvoidance(boards, resized, options = {}) {
   for (const entry of resized ?? []) {
     if (entry?.id) resizeById.set(entry.id, entry);
   }
-  if (!resizeById.size) return { positions: {}, before: {}, movedIds: [] };
+  if (!resizeById.size) return { positions: /** @type {Record<string, any>} */ ({}), before: /** @type {Record<string, any>} */ ({}), movedIds: /** @type {string[]} */ ([]) };
 
   const state = new Map();
   const seeds = [];
@@ -77,15 +95,18 @@ export function resolveLocalAvoidance(boards, resized, options = {}) {
     if (newW > board.w || newH > board.h) seeds.push(entry);
   }
 
-  if (!seeds.length) return { positions: {}, before: {}, movedIds: [] };
+  if (!seeds.length) return { positions: /** @type {Record<string, any>} */ ({}), before: /** @type {Record<string, any>} */ ({}), movedIds: /** @type {string[]} */ ([]) };
 
+  /** @param {number} value */
   const align = value => (snap ? Math.ceil(value / grid) * grid : Math.round(value));
+  /** @param {any} a @param {any} b */
   const byOrder = (a, b) => (a.oldY - b.oldY) || (a.oldX - b.oldX);
   const queue = seeds.toSorted(byOrder);
   const queued = new Set(queue.map(item => item.id));
   const orderedPeers = [...state.values()].toSorted(byOrder);
 
   while (queue.length) {
+    /** @type {any} */
     const mover = queue.shift();
     queued.delete(mover.id);
 
@@ -132,8 +153,11 @@ export function resolveLocalAvoidance(boards, resized, options = {}) {
     }
   }
 
+  /** @type {Record<string, any>} */
   const positions = {};
+  /** @type {Record<string, any>} */
   const before = {};
+  /** @type {string[]} */
   const movedIds = [];
   for (const entry of state.values()) {
     if (entry.x === entry.oldX && entry.y === entry.oldY) continue;
@@ -147,6 +171,7 @@ export function resolveLocalAvoidance(boards, resized, options = {}) {
 /**
  * 结合画布场景模型，按父容器分组计算改尺寸后的局部避让补丁，
  * 并映射为 layout.json nodes 的局部坐标 diff（含未显式定位板的 null 回滚）。
+ * @param {{ beforeCanvas: any, afterCanvas: any, layout: any, devices?: Record<string, any>, options?: any }} params
  */
 export function computeLayoutAvoidance({ beforeCanvas, afterCanvas, layout, devices = {}, options = {} }) {
   const beforeModel = createSceneModel(beforeCanvas, layout, devices);
@@ -174,13 +199,16 @@ export function computeLayoutAvoidance({ beforeCanvas, afterCanvas, layout, devi
     }
   }
 
+  /** @type {Record<string, any>} */
   const afterPatch = {};
+  /** @type {Record<string, any>} */
   const beforePatch = {};
+  /** @type {string[]} */
   const movedIds = [];
 
   for (const [containerKey, resized] of resizedByContainer.entries()) {
     const groupBoards = beforeContainers.get(containerKey) ?? [];
-    const hasExplicitPosition = groupBoards.some(item => (
+    const hasExplicitPosition = groupBoards.some(/** @param {any} item */ item => (
       Object.hasOwn(nodes, item.id) && nodes[item.id] && Number.isFinite(nodes[item.id].x) && Number.isFinite(nodes[item.id].y)
     ));
     // 容器内全部画板均为自动流式排布时，afterModel 会按最新尺寸重排，避免把自动排布画板钉死到 layout.json。
@@ -202,6 +230,10 @@ export function computeLayoutAvoidance({ beforeCanvas, afterCanvas, layout, devi
   return { after: afterPatch, before: beforePatch, movedIds };
 }
 
+/**
+ * @param {any} model
+ * @param {any} board
+ */
 function ownerContainerOfBoard(model, board) {
   let cur = board?.parent ?? null;
   const seen = new Set();
@@ -226,6 +258,7 @@ function ownerContainerOfBoard(model, board) {
  * 右侧/下方对象顺势推开（推开分组时连同其全部子画板/子页面整体平移），支持级联推开右侧/下方邻居；
  * 不冲突对象 0px 位移，并保留原有 `w/h`。
  * 直接将避让补丁合入传入的 `beforeNodes` / `afterNodes`，返回 `{ movedIds, before, after }`。
+ * @param {{ model: any, canvas?: any, existingNodes?: Record<string, any>, originalNodes?: Record<string, any>, seedSectionIds?: string[], beforeNodes?: Record<string, any>, afterNodes?: Record<string, any>, options?: any }} params
  */
 export function resolveSectionAvoidance({
   model,
@@ -238,12 +271,13 @@ export function resolveSectionAvoidance({
   options = {},
 }) {
   const seedSet = new Set((seedSectionIds ?? []).filter(id => id && model?.sections?.has?.(id)));
-  if (!seedSet.size) return { movedIds: [], before: beforeNodes, after: afterNodes };
+  if (!seedSet.size) return { movedIds: /** @type {string[]} */ ([]), before: beforeNodes, after: afterNodes };
 
   const clearance = options.clearance ?? BOARD_CLEARANCE;
   const headingHeight = options.headingHeight ?? BOARD_HEADING_HEIGHT;
   const snap = Boolean(options.snap);
   const grid = options.grid ?? BOARD_GRID;
+  /** @param {number} value */
   const align = value => (snap ? Math.ceil(value / grid) * grid : Math.round(value));
 
   const containers = new Set();
@@ -252,7 +286,9 @@ export function resolveSectionAvoidance({
     containers.add(sec?.parent ?? null);
   }
 
+  /** @param {any} a @param {any} b */
   const byOrder = (a, b) => (a.oldY - b.oldY) || (a.oldX - b.oldX) || ((a.isSeed ? 1 : 0) - (b.isSeed ? 1 : 0)) || a.id.localeCompare(b.id);
+  /** @type {string[]} */
   const movedIds = [];
 
   for (const containerKey of containers) {
@@ -324,6 +360,7 @@ export function resolveSectionAvoidance({
     let steps = 0;
 
     while (queue.length && steps++ < maxSteps) {
+      /** @type {any} */
       const current = queue.shift();
       queued.delete(current.id);
 
@@ -400,6 +437,7 @@ export function resolveSectionAvoidance({
         const board = model.boards.get(entry.id);
         if (!board) continue;
         const localAfter = boardLocalPosition(model, board, { x: entry.x, y: entry.y });
+        /** @type {any} */
         const prev = nodeRectOf(existingNodes[entry.id]);
         if (!Object.hasOwn(beforeNodes, entry.id)) {
           beforeNodes[entry.id] = nodeRectOf(originalNodes[entry.id]);
@@ -421,6 +459,7 @@ export function resolveSectionAvoidance({
  * 画板新增、移动或改尺寸避让后，自动外扩包含越界子画板的显式 Section，
  * 并仅对本次实际发生尺寸外扩的 Section 触发同容器局部避让（不波及未外扩分组与不冲突对象）。
  * 供前端画布属性提交与 MCP 落位共同调用，保证 Section 尺寸与避让唯一口径。
+ * @param {{ beforeLayout?: any, afterCanvas?: any, afterNodes?: Record<string, any>, beforeNodes?: Record<string, any>, devices?: Record<string, any> }} params
  */
 export function mergeSectionAutoExpand({ beforeLayout, afterCanvas, afterNodes, beforeNodes, devices = {} }) {
   const existingNodes = beforeLayout?.nodes ?? {};

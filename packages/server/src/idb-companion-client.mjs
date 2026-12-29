@@ -1,3 +1,4 @@
+// @ts-check
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { accessSync, constants, rmSync } from 'node:fs';
@@ -5,6 +6,8 @@ import http2 from 'node:http2';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
+import { disposeQuietly, formatErrorMessage, ignoreExpectedError, isExpectedErrorCode } from '@miyoo/schema/errors';
+import { redactHeadersAndSecrets } from './public-redaction.mjs';
 import { buildToolExecEnv } from './surface-capture.mjs';
 
 const DEFAULT_RPC_TIMEOUT_MS = 15_000;
@@ -16,6 +19,7 @@ const DEFAULT_SWIPE_DELTA = 10.0;
 const RETRYABLE_GRPC_STATUS = new Set([13, 14]);
 const DEVICE_ID_RE = /^[A-Za-z0-9._:-]{1,128}$/;
 
+/** @type {Set<{ dispose: () => void }>} */
 const activeCompanionPools = new Set();
 let processExitHookInstalled = false;
 
@@ -26,6 +30,7 @@ function handleProcessExit() {
   activeCompanionPools.clear();
 }
 
+/** @param {{ dispose: () => void }} pool */
 function registerActivePool(pool) {
   activeCompanionPools.add(pool);
   if (!processExitHookInstalled) {
@@ -34,6 +39,7 @@ function registerActivePool(pool) {
   }
 }
 
+/** @param {{ dispose: () => void }} pool */
 function unregisterActivePool(pool) {
   activeCompanionPools.delete(pool);
   if (processExitHookInstalled && activeCompanionPools.size === 0) {
@@ -42,10 +48,12 @@ function unregisterActivePool(pool) {
   }
 }
 
+/** @param {number} ms */
 function delay(ms) {
   return new Promise(resolve => setTimeout(resolve, ms));
 }
 
+/** @param {number | bigint} value */
 function encodeVarint(value) {
   let n = BigInt(value);
   if (n < 0n) n = BigInt.asUintN(64, n);
@@ -58,25 +66,30 @@ function encodeVarint(value) {
   return Buffer.from(bytes);
 }
 
+/** @param {number} fieldNo @param {number} wireType */
 function encodeTag(fieldNo, wireType) {
   return encodeVarint((fieldNo << 3) | wireType);
 }
 
+/** @param {number} fieldNo @param {number | bigint} value */
 function encodeVarintField(fieldNo, value) {
   return Buffer.concat([encodeTag(fieldNo, 0), encodeVarint(value)]);
 }
 
+/** @param {number} fieldNo @param {number} value */
 function encodeDoubleField(fieldNo, value) {
   const buf = Buffer.allocUnsafe(8);
   buf.writeDoubleLE(Number(value), 0);
   return Buffer.concat([encodeTag(fieldNo, 1), buf]);
 }
 
+/** @param {number} fieldNo @param {Buffer | Uint8Array | string | null | undefined} payload */
 function encodeBytesField(fieldNo, payload) {
-  const buf = Buffer.isBuffer(payload) ? payload : Buffer.from(payload ?? '');
+  const buf = Buffer.isBuffer(payload) ? payload : Buffer.from(/** @type {any} */ (payload ?? ''));
   return Buffer.concat([encodeTag(fieldNo, 2), encodeVarint(buf.length), buf]);
 }
 
+/** @param {Buffer} buf @param {number} offset */
 function readVarint(buf, offset) {
   let val = 0n;
   let shift = 0n;
@@ -90,6 +103,7 @@ function readVarint(buf, offset) {
   throw new Error('protobuf varint truncated');
 }
 
+/** @param {Buffer} buf @param {number} [targetFieldNo] */
 function extractFirstBytesField(buf, targetFieldNo = 1) {
   let pos = 0;
   while (pos < buf.length) {
@@ -116,8 +130,9 @@ function extractFirstBytesField(buf, targetFieldNo = 1) {
   return Buffer.alloc(0);
 }
 
+/** @param {Buffer | Uint8Array | string | null | undefined} payload */
 function frameGrpc(payload) {
-  const buf = Buffer.isBuffer(payload) ? payload : Buffer.from(payload ?? '');
+  const buf = Buffer.isBuffer(payload) ? payload : Buffer.from(/** @type {any} */ (payload ?? ''));
   const out = Buffer.allocUnsafe(5 + buf.length);
   out[0] = 0;
   out.writeUInt32BE(buf.length, 1);
@@ -125,10 +140,12 @@ function frameGrpc(payload) {
   return out;
 }
 
+/** @param {number} x @param {number} y */
 function encodePoint(x, y) {
   return Buffer.concat([encodeDoubleField(1, x), encodeDoubleField(2, y)]);
 }
 
+/** @param {number} x @param {number} y @param {number} direction */
 function encodeTouchPressFrame(x, y, direction) {
   const touch = encodeBytesField(1, encodePoint(x, y));
   const action = encodeBytesField(1, touch);
@@ -137,6 +154,7 @@ function encodeTouchPressFrame(x, y, direction) {
   return frameGrpc(encodeBytesField(1, Buffer.concat(parts)));
 }
 
+/** @param {number} keycode @param {number} direction */
 function encodeKeyPressFrame(keycode, direction) {
   const key = encodeVarintField(1, keycode);
   const action = encodeBytesField(3, key);
@@ -145,39 +163,64 @@ function encodeKeyPressFrame(keycode, direction) {
   return frameGrpc(encodeBytesField(1, Buffer.concat(parts)));
 }
 
+const MAX_STDERR_TAIL_CHARS = 2000;
+
+/** @param {string} label @param {unknown} error */
+function logUnexpected(label, error) {
+  console.error(`[miyoo-idb-companion] ${label}: ${redactHeadersAndSecrets(formatErrorMessage(error))}`);
+}
+
+/** @param {string} current @param {any} chunk */
+function appendStderrTail(current, chunk) {
+  const next = `${current}${String(chunk ?? '')}`;
+  return next.length > MAX_STDERR_TAIL_CHARS ? next.slice(-MAX_STDERR_TAIL_CHARS) : next;
+}
+
+/** @param {unknown} tail */
+function formatStderrSuffix(tail) {
+  const cleaned = redactHeadersAndSecrets(String(tail ?? '').trim());
+  return cleaned ? ` (stderr: ${cleaned})` : '';
+}
+
+/** @param {Record<string, string | undefined>} [env] @param {string} [explicitBinary] */
 function resolveCompanionBinary(env = process.env, explicitBinary) {
+  const isExecutable = (/** @type {string} */ filePath) => ignoreExpectedError(() => {
+    accessSync(filePath, constants.X_OK);
+    return filePath;
+  }, ['ENOENT', 'EACCES', 'ENOTDIR'], null);
   if (typeof explicitBinary === 'string' && explicitBinary.trim()) {
-    try {
-      accessSync(explicitBinary.trim(), constants.X_OK);
-      return explicitBinary.trim();
-    } catch {
-      return null;
-    }
+    return isExecutable(explicitBinary.trim());
   }
   const mergedEnv = buildToolExecEnv(env);
   const dirs = String(mergedEnv.PATH ?? '').split(path.delimiter).filter(Boolean);
   for (const dir of dirs) {
-    const candidate = path.join(dir, 'idb_companion');
-    try {
-      accessSync(candidate, constants.X_OK);
-      return candidate;
-    } catch { /* 继续查找下一目录 */ }
+    const found = isExecutable(path.join(dir, 'idb_companion'));
+    if (found) return found;
   }
   return null;
 }
 
+/** @param {string} udid */
 function defaultSocketPathForUdid(udid) {
   // macOS AF_UNIX sun_path 上限 104 字节，使用短哈希避免长 UUID 超限
   const shortHash = createHash('sha1').update(String(udid)).digest('hex').slice(0, 12);
   return path.join(os.tmpdir(), `miyoo-idb-${process.pid}-${shortHash}.sock`);
 }
 
-function waitForSocket(sockPath, isExited, timeoutMs = COMPANION_READY_TIMEOUT_MS) {
+/** @param {string} sockPath @param {() => boolean} isExited @param {number} [timeoutMs] @param {() => string} [getStderrTail] @returns {Promise<void>} */
+function waitForSocket(sockPath, isExited, timeoutMs = COMPANION_READY_TIMEOUT_MS, getStderrTail = () => '') {
   const deadline = Date.now() + timeoutMs;
+  /** @type {ReturnType<typeof setTimeout> | null} */
+  let retryTimer = null;
   return new Promise((resolve, reject) => {
+    const cancelRetry = () => {
+      if (retryTimer) { clearTimeout(retryTimer); retryTimer = null; }
+    };
     const attempt = () => {
+      retryTimer = null;
       if (isExited()) {
-        reject(new Error('idb_companion 进程提前退出'));
+        cancelRetry();
+        reject(new Error(`idb_companion 进程提前退出${formatStderrSuffix(getStderrTail())}`));
         return;
       }
       const sock = net.connect(sockPath);
@@ -186,33 +229,41 @@ function waitForSocket(sockPath, isExited, timeoutMs = COMPANION_READY_TIMEOUT_M
         sock.destroy();
       };
       sock.once('connect', () => {
+        cancelRetry();
         cleanup();
-        resolve();
+        resolve(undefined);
       });
       sock.once('error', () => {
         cleanup();
         if (Date.now() >= deadline) {
-          reject(new Error(`等待 idb_companion Unix socket 超时: ${sockPath}`));
+          cancelRetry();
+          reject(new Error(`等待 idb_companion Unix socket 超时: ${sockPath}${formatStderrSuffix(getStderrTail())}`));
           return;
         }
-        setTimeout(attempt, COMPANION_POLL_MS).unref?.();
+        retryTimer = setTimeout(attempt, COMPANION_POLL_MS);
+        retryTimer.unref?.();
       });
     };
     attempt();
   });
 }
 
+/** @param {unknown} status @param {unknown} message */
 function parseGrpcError(status, message) {
   const code = Number(status);
   let decoded = String(message ?? '');
   try {
     decoded = decodeURIComponent(decoded);
-  } catch { /* 保持原文 */ }
+  } catch (err) {
+    if (!(err instanceof URIError)) logUnexpected('解码 gRPC 错误消息失败', err);
+  }
+  /** @type {Error & { grpcStatus?: number }} */
   const err = new Error(`gRPC ${Number.isFinite(code) ? code : status}: ${decoded}`.trim());
   err.grpcStatus = Number.isFinite(code) ? code : -1;
   return err;
 }
 
+/** @param {any} session @param {string} rpcPath @param {Buffer[]} frames @param {number} [timeoutMs] @returns {Promise<Buffer>} */
 function sendGrpcFrames(session, rpcPath, frames, timeoutMs = DEFAULT_RPC_TIMEOUT_MS) {
   return new Promise((resolve, reject) => {
     let settled = false;
@@ -226,12 +277,14 @@ function sendGrpcFrames(session, rpcPath, frames, timeoutMs = DEFAULT_RPC_TIMEOU
       if (settled) return;
       settled = true;
       req.close?.(http2.constants.NGHTTP2_CANCEL);
+      /** @type {Error & { grpcStatus?: number }} */
       const err = new Error(`gRPC 请求超时 (${timeoutMs}ms): ${rpcPath}`);
       err.grpcStatus = 4;
       reject(err);
     }, timeoutMs);
     timer.unref?.();
 
+    /** @param {(value: any) => void} fn @param {any} value */
     const finish = (fn, value) => {
       if (settled) return;
       settled = true;
@@ -239,18 +292,19 @@ function sendGrpcFrames(session, rpcPath, frames, timeoutMs = DEFAULT_RPC_TIMEOU
       fn(value);
     };
 
+    /** @type {Buffer[]} */
     const chunks = [];
     let grpcStatus = '0';
     let grpcMessage = '';
-    const captureHeaders = headers => {
+    const captureHeaders = (/** @type {Record<string, any>} */ headers) => {
       if (headers['grpc-status'] !== undefined) grpcStatus = String(headers['grpc-status']);
       if (headers['grpc-message'] !== undefined) grpcMessage = String(headers['grpc-message']);
     };
 
     req.on('response', captureHeaders);
     req.on('trailers', captureHeaders);
-    req.on('data', chunk => chunks.push(chunk));
-    req.on('error', err => finish(reject, err));
+    req.on('data', (/** @type {Buffer} */ chunk) => chunks.push(chunk));
+    req.on('error', (/** @type {unknown} */ err) => finish(reject, err));
     req.on('end', () => {
       if (grpcStatus !== '0') {
         finish(reject, parseGrpcError(grpcStatus, grpcMessage));
@@ -272,21 +326,24 @@ function sendGrpcFrames(session, rpcPath, frames, timeoutMs = DEFAULT_RPC_TIMEOU
   });
 }
 
+/** @param {any} entry */
 function destroyEntry(entry) {
   if (!entry) return;
-  try {
-    entry.session?.destroy();
-  } catch { /* 忽略已关闭连接 */ }
+  if (typeof entry.stderrCleanup === 'function') {
+    disposeQuietly(entry.stderrCleanup);
+    entry.stderrCleanup = null;
+  }
+  disposeQuietly(() => entry.session?.destroy(), err => logUnexpected('销毁 HTTP/2 会话失败', err));
   entry.session = null;
   if (entry.child && !entry.childExited) {
-    try {
-      entry.child.kill('SIGTERM');
-    } catch { /* 忽略已退出进程 */ }
+    disposeQuietly(() => entry.child.kill('SIGTERM'), err => {
+      if (!isExpectedErrorCode(err, ['ESRCH'])) logUnexpected('终止 idb_companion 子进程失败', err);
+    });
   }
   if (entry.ownsSocket && entry.sockPath) {
-    try {
-      rmSync(entry.sockPath, { force: true });
-    } catch { /* 忽略清理失败 */ }
+    disposeQuietly(() => rmSync(entry.sockPath, { force: true }), err => {
+      if (!isExpectedErrorCode(err, ['ENOENT'])) logUnexpected('清理 Unix socket 失败', err);
+    });
   }
 }
 
@@ -295,6 +352,7 @@ function destroyEntry(entry) {
  * 每个 iOS 模拟器 UDID 维护一个独占受管的 `idb_companion` 子进程与复用连接，
  * 避免 Python `idb` CLI 冷启动和 `simctl io screenshot` 落盘开销。
  */
+/** @param {{ spawnImpl?: any, env?: Record<string, string | undefined>, companionBinary?: string, socketPathForUdid?: (udid: string) => string }} [options] */
 export function createIdbCompanionPool({
   spawnImpl = spawn,
   env = process.env,
@@ -303,6 +361,7 @@ export function createIdbCompanionPool({
 } = {}) {
   const customSocket = typeof socketPathForUdid === 'function';
   const resolvedBinary = resolveCompanionBinary(env, companionBinary);
+  /** @type {Map<string, any>} */
   const entries = new Map();
   let disposed = false;
 
@@ -321,6 +380,7 @@ export function createIdbCompanionPool({
     return Boolean(resolvedBinary || customSocket);
   }
 
+  /** @param {string} udid */
   async function ensureEntry(udid) {
     if (!DEVICE_ID_RE.test(String(udid ?? ''))) {
       throw new Error(`设备标识格式非法：${String(udid ?? '')}`);
@@ -338,6 +398,7 @@ export function createIdbCompanionPool({
     }
 
     const sockPath = customSocket ? socketPathForUdid(udid) : defaultSocketPathForUdid(udid);
+    /** @type {any} */
     const entry = {
       udid,
       sockPath,
@@ -354,19 +415,23 @@ export function createIdbCompanionPool({
         if (!resolvedBinary) {
           throw new Error('未找到可执行的 idb_companion 二进制');
         }
-        try {
-          rmSync(sockPath, { force: true });
-        } catch { /* 忽略不存在文件 */ }
+        ignoreExpectedError(() => rmSync(sockPath, { force: true }), ['ENOENT']);
+        let stderrTail = '';
         const child = spawnImpl(resolvedBinary, ['--udid', udid, '--grpc-domain-sock', sockPath], {
           stdio: ['ignore', 'ignore', 'pipe'],
           env: buildToolExecEnv(env),
         });
+        const onStderrData = (/** @type {any} */ chunk) => { stderrTail = appendStderrTail(stderrTail, chunk); };
+        child.stderr?.on?.('data', onStderrData);
+        entry.stderrCleanup = () => {
+          child.stderr?.off?.('data', onStderrData);
+          child.stderr?.resume?.();
+        };
         entry.child = child;
         child.once?.('exit', () => { entry.childExited = true; });
         child.once?.('error', () => { entry.childExited = true; });
-        child.stderr?.resume?.();
         child.unref?.();
-        await waitForSocket(sockPath, () => entry.childExited || disposed);
+        await waitForSocket(sockPath, () => entry.childExited || disposed, COMPANION_READY_TIMEOUT_MS, () => stderrTail);
       }
 
       const session = http2.connect('http://localhost', {
@@ -393,6 +458,7 @@ export function createIdbCompanionPool({
     }
   }
 
+  /** @param {string} udid */
   async function resetTarget(udid) {
     const entry = entries.get(udid);
     if (!entry) return;
@@ -400,6 +466,7 @@ export function createIdbCompanionPool({
     destroyEntry(entry);
   }
 
+  /** @param {string} udid @param {string} rpcPath @param {Buffer[]} frames @param {number} [timeoutMs] */
   async function callWithRetry(udid, rpcPath, frames, timeoutMs = DEFAULT_RPC_TIMEOUT_MS) {
     let lastError;
     for (let attempt = 0; attempt < 2; attempt += 1) {
@@ -408,9 +475,10 @@ export function createIdbCompanionPool({
         return await sendGrpcFrames(entry.session, rpcPath, frames, timeoutMs);
       } catch (err) {
         lastError = err;
+        const grpcStatus = /** @type {{ grpcStatus?: number }} */ (err)?.grpcStatus;
         const canRetry = attempt === 0 && (
-          err?.grpcStatus === undefined
-          || RETRYABLE_GRPC_STATUS.has(err.grpcStatus)
+          grpcStatus === undefined
+          || RETRYABLE_GRPC_STATUS.has(grpcStatus)
         );
         if (!canRetry) throw err;
         await resetTarget(udid);
@@ -420,6 +488,7 @@ export function createIdbCompanionPool({
     throw lastError;
   }
 
+  /** @param {string} udid @param {{ quality?: number, scaleFactor?: number }} [options] */
   async function screenshot(udid, { quality = 0.65, scaleFactor = 0.5 } = {}) {
     const parts = [
       encodeVarintField(1, 1), // JPEG
@@ -438,6 +507,7 @@ export function createIdbCompanionPool({
    * 订阅 `idb_companion` 原生 MJPEG 推送流（24fps 帧级推送，静止时零带宽）。
    * 返回异步控制器 `{ close() }`，支持在关闭时干净发送 `Stop` 消息并结束流。
    */
+  /** @param {string} udid @param {{ fps?: number, quality?: number, scaleFactor?: number, onFrame?: (buf: Buffer) => void, onError?: (err: unknown) => void, onClose?: () => void }} [options] */
   async function openMjpegStream(udid, {
     fps = 24,
     quality = 0.62,
@@ -468,14 +538,14 @@ export function createIdbCompanionPool({
     let grpcStatus = '0';
     let grpcMessage = '';
 
-    const captureHeaders = headers => {
+    const captureHeaders = (/** @type {Record<string, any>} */ headers) => {
       if (headers['grpc-status'] !== undefined) grpcStatus = String(headers['grpc-status']);
       if (headers['grpc-message'] !== undefined) grpcMessage = String(headers['grpc-message']);
     };
 
     req.on('response', captureHeaders);
     req.on('trailers', captureHeaders);
-    req.on('data', chunk => {
+    req.on('data', (/** @type {Buffer} */ chunk) => {
       if (closed) return;
       acc = acc.length ? Buffer.concat([acc, chunk]) : Buffer.from(chunk);
       if (acc.length > 16 * 1024 * 1024) {
@@ -493,10 +563,14 @@ export function createIdbCompanionPool({
           if (data.length > 2 && data[0] === 0xff && data[1] === 0xd8) {
             onFrame?.(Buffer.from(data));
           }
-        } catch { /* 忽略异常分片，继续解析后续帧 */ }
+        } catch (err) {
+          if (!(err instanceof Error) || !/protobuf|wire type/i.test(err.message)) {
+            logUnexpected('解析 MJPEG 帧失败', err);
+          }
+        }
       }
     });
-    req.on('error', err => {
+    req.on('error', (/** @type {unknown} */ err) => {
       if (closed) return;
       closed = true;
       onError?.(err);
@@ -518,16 +592,20 @@ export function createIdbCompanionPool({
       close() {
         if (closed) return;
         closed = true;
-        try {
+        let stopped = false;
+        disposeQuietly(() => {
           req.write(frameGrpc(encodeBytesField(2, Buffer.alloc(0))));
           req.end();
-        } catch {
-          try { req.close?.(http2.constants.NGHTTP2_CANCEL); } catch { /* 忽略已关闭流 */ }
+          stopped = true;
+        });
+        if (!stopped) {
+          disposeQuietly(() => req.close?.(http2.constants.NGHTTP2_CANCEL));
         }
       },
     };
   }
 
+  /** @param {string} udid @param {number} x @param {number} y */
   async function tap(udid, x, y) {
     const frames = [
       encodeTouchPressFrame(x, y, 0),
@@ -536,6 +614,7 @@ export function createIdbCompanionPool({
     await callWithRetry(udid, '/idb.CompanionService/hid', frames);
   }
 
+  /** @param {string} udid @param {number} x1 @param {number} y1 @param {number} x2 @param {number} y2 @param {number} [durationSec] */
   async function swipe(udid, x1, y1, x2, y2, durationSec = 0.18) {
     const swipePayload = Buffer.concat([
       encodeBytesField(1, encodePoint(x1, y1)),
@@ -547,6 +626,7 @@ export function createIdbCompanionPool({
     await callWithRetry(udid, '/idb.CompanionService/hid', [frame]);
   }
 
+  /** @param {string} udid @param {number} keycode @param {{ command?: boolean }} [options] */
   async function key(udid, keycode, { command = false } = {}) {
     const frames = command
       ? [
@@ -562,12 +642,14 @@ export function createIdbCompanionPool({
     await callWithRetry(udid, '/idb.CompanionService/hid', frames);
   }
 
+  /** @param {string} udid @param {unknown} value */
   async function text(udid, value) {
     const textPayload = encodeBytesField(1, Buffer.from(String(value ?? ''), 'utf8'));
     const frame = frameGrpc(encodeBytesField(9, textPayload));
     await callWithRetry(udid, '/idb.CompanionService/hid', [frame]);
   }
 
+  /** @param {string} udid */
   async function accessibilityInfo(udid) {
     const proto = await callWithRetry(
       udid,
@@ -578,6 +660,7 @@ export function createIdbCompanionPool({
     return extractFirstBytesField(proto, 1).toString('utf8');
   }
 
+  /** @param {string} udid */
   function warmup(udid) {
     if (!isAvailable() || disposed) return Promise.resolve(false);
     return ensureEntry(udid).then(() => true);

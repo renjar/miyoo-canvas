@@ -225,3 +225,79 @@ test('checkAddedDiffRules：拦截 4 类增量违规（只扫新增 + 行），�
   assert.deepEqual(checkAddedDiffRules(okDiff), []);
   assert.deepEqual(checkAddedDiffRules(''), []);
 });
+
+test('反向拦截 5：Tarjan SCC 拦截包内循环依赖 + 同构边界锁拦截浏览器端导入 @miyoo/schema 根入口或 fs 子路径', async () => {
+  const bad = await withTempRepo({
+    'scripts/code-rules-baseline.json': emptyBaseline,
+    'packages/canvas/package.json': { name: '@miyoo/canvas', dependencies: { '@miyoo/schema': '0.1.0' } },
+    'packages/server/package.json': { name: '@miyoo/server', dependencies: { '@miyoo/schema': '0.1.0' } },
+    'packages/server/src/a.mjs': "import { b } from './b.mjs';\nexport const a = b + 1;\n",
+    'packages/server/src/b.mjs': "import { a } from './a.mjs';\nexport const b = a + 1;\n",
+    'packages/canvas/src/bad-root-schema.mjs': "import { validate } from '@miyoo/schema';\nexport { validate };\n",
+    'packages/server/src/bridge/bad-store-schema.js': "import { read } from '@miyoo/schema/store';\nexport { read };\n",
+  }, dir => codeRuleViolations(dir));
+
+  assert.ok(
+    bad.some(e => e.includes('[循环依赖]') && e.includes('packages/server/src/a.mjs') && e.includes('packages/server/src/b.mjs')),
+    JSON.stringify(bad),
+  );
+  assert.ok(
+    bad.some(e => e.includes('[同构边界]') && e.includes('packages/canvas/src/bad-root-schema.mjs') && e.includes('@miyoo/schema')),
+    JSON.stringify(bad),
+  );
+  assert.ok(
+    bad.some(e => e.includes('[同构边界]') && e.includes('packages/server/src/bridge/bad-store-schema.js') && e.includes('@miyoo/schema/store')),
+    JSON.stringify(bad),
+  );
+});
+
+test('反向拦截 6：禁止测试借 esbuild outputFiles[0].text 做正则或 includes 匹配源码，放行 base64 动态执行', async () => {
+  const bad = await withTempRepo({
+    'scripts/code-rules-baseline.json': emptyBaseline,
+    'packages/canvas/package.json': { name: '@miyoo/canvas', dependencies: {} },
+    'packages/canvas/test/direct-match.test.mjs': "assert.match(built.outputFiles[0].text, /secretFn/);\n",
+    'packages/canvas/test/alias-includes.test.mjs': "const bundle = result.outputFiles[0].text;\nassert.ok(bundle.includes('fooBar'));\n",
+    'packages/canvas/test/ok-exec.test.mjs': "const code = result.outputFiles[0].text;\nawait import(`data:text/javascript;base64,${Buffer.from(code, 'utf8').toString('base64')}`);\n",
+  }, dir => codeRuleViolations(dir));
+
+  assert.ok(
+    bad.some(e => e.includes('[行为测试]') && e.includes('direct-match.test.mjs')),
+    JSON.stringify(bad),
+  );
+  assert.ok(
+    bad.some(e => e.includes('[行为测试]') && e.includes('alias-includes.test.mjs')),
+    JSON.stringify(bad),
+  );
+  assert.ok(
+    !bad.some(e => e.includes('ok-exec.test.mjs')),
+    JSON.stringify(bad),
+  );
+});
+
+test('反向拦截 7：knip.json 完整覆盖 5 个工作区及动态入口且能真实拦截沙箱未引用导出', async () => {
+  const knipConfig = JSON.parse(await readFile(path.join(repoRoot, 'knip.json'), 'utf8'));
+  const requiredWorkspaces = ['.', 'packages/schema', 'packages/canvas', 'packages/server', 'packages/mcp', 'packages/plugin'];
+  for (const ws of requiredWorkspaces) {
+    assert.ok(knipConfig.workspaces?.[ws], `knip.json 缺少 workspace 配置：${ws}`);
+  }
+  assert.ok(knipConfig.workspaces['packages/canvas'].entry.includes('src/review/voice-browser-stt-worker.mjs'));
+  assert.ok(knipConfig.workspaces['packages/canvas'].entry.includes('src/workspace.jsx'));
+  assert.ok(knipConfig.workspaces['packages/server'].entry.includes('src/bridge/index.js'));
+  assert.ok(knipConfig.workspaces['packages/plugin'].entry.includes('src/update-runner.mjs'));
+
+  const { spawnSync } = await import('node:child_process');
+  const knipBin = path.join(repoRoot, 'node_modules/knip/bin/knip.js');
+  await withTempRepo({
+    'package.json': { name: 'sandbox', type: 'module' },
+    'knip.json': { entry: ['src/index.mjs'], project: ['src/**/*.mjs'] },
+    'src/index.mjs': "import { used } from './util.mjs';\nconsole.log(used());\n",
+    'src/util.mjs': "export function used() { return 1; }\nexport function deadUnused() { return 2; }\n",
+  }, dir => {
+    const run = spawnSync(process.execPath, [knipBin, '--no-progress', '--reporter', 'compact'], {
+      cwd: dir,
+      encoding: 'utf8',
+    });
+    assert.equal(run.status, 1, `knip 应拦截未引用导出，实际退出码 ${run.status}: ${run.stdout}${run.stderr}`);
+    assert.match(`${run.stdout}\n${run.stderr}`, /deadUnused/);
+  });
+});

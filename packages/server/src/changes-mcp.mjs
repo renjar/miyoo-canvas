@@ -1,6 +1,9 @@
+// @ts-check
 import { randomUUID } from 'node:crypto';
+import { disposeQuietly, formatErrorMessage } from '@miyoo/schema/errors';
 import { recordSessionTurn } from './agent-sessions.mjs';
 import { applyBatchPresence } from './presence.mjs';
+import { redactHeadersAndSecrets } from './public-proxy-policy.mjs';
 import { releaseQueuedBatchesForAgent } from './changes-recovery.mjs';
 import { readThreadTurn, saveThreadTurn } from './thread-store.mjs';
 import { isPlainObject as isObject } from './runtime-utils.mjs';
@@ -19,12 +22,17 @@ import {
   syncDocumentWithAnnotations,
 } from './changes-sync.mjs';
 
-function allocateFallbackTurnId(batchId) {
+function logMcpChangesError(/** @type {string} */ scope, /** @type {unknown} */ error) {
+  console.warn(`[miyoo-changes-mcp] ${scope}: ${redactHeadersAndSecrets(formatErrorMessage(error))}`);
+}
+
+function allocateFallbackTurnId(/** @type {any} */ batchId) {
   return `turn_${String(batchId || 'batch').replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 40)}_${randomUUID().slice(0, 6)}`;
 }
 
-function buildUserMessagesFromFrozenItems(frozenItems = [], createdAt = new Date().toISOString()) {
+function buildUserMessagesFromFrozenItems(/** @type {any[]} */ frozenItems = [], createdAt = new Date().toISOString()) {
   const list = Array.isArray(frozenItems) ? frozenItems : [];
+  /** @type {string[]} */
   const lines = [];
   for (const fi of list) {
     if (!fi || typeof fi !== 'object') continue;
@@ -43,7 +51,8 @@ function buildUserMessagesFromFrozenItems(frozenItems = [], createdAt = new Date
   }];
 }
 
-function summarizeMcpResults(results = []) {
+function summarizeMcpResults(/** @type {any[]} */ results = []) {
+  /** @type {string[]} */
   const summaries = [];
   for (const entry of results) {
     const text = typeof entry?.summary === 'string' ? entry.summary.trim() : '';
@@ -53,7 +62,7 @@ function summarizeMcpResults(results = []) {
   return summaries.join('\n');
 }
 
-export function createChangesMcpHandlers(deps) {
+export function createChangesMcpHandlers(/** @type {any} */ deps) {
   const {
     reject,
     assertSafeProjectDir,
@@ -71,6 +80,7 @@ export function createChangesMcpHandlers(deps) {
    * 基于受信任的启动上下文与宿主适配器校验调用方身份与本机绑定一致；
    * 绝不信任仅由工具参数自报的 agentId。
    */
+  /** @param {{ projectDir: string, profileDir?: any, batches: any[], trustedCaller: any, batchId?: string | null, hostAdapter?: any }} opts */
   async function findBatchMatch({ projectDir, profileDir, batches, trustedCaller, batchId = null, hostAdapter = null }) {
     const adapter = resolveHostAdapter(hostAdapter);
     if (!Array.isArray(batches) || !batches.length) return null;
@@ -90,13 +100,17 @@ export function createChangesMcpHandlers(deps) {
 
     for (const batch of candidates) {
       if (!adapter.canMatchBatchCandidate({ batch, trustedCaller })) continue;
-      const receipt = await readDeliveryReceipt({ projectDir, profileDir, batchId: batch.batchId }).catch(() => null);
+      const receipt = await readDeliveryReceipt({ projectDir, profileDir, batchId: batch.batchId }).catch(error => {
+        logMcpChangesError('findBatchMatch-readReceipt', error);
+        return null;
+      });
       const matched = adapter.matchBatchIdentity({ batch, receipt, trustedCaller });
       if (matched) return matched;
     }
     return null;
   }
 
+  /** @param {{ profile: any, projectId: string, requestedProjectId?: any, agentId?: any, trustedCaller: any, dynamicMatch?: any, hostAdapter?: any }} opts */
   function assertAuthorizedBoundAgent({ profile, projectId, requestedProjectId, agentId, trustedCaller, dynamicMatch = null, hostAdapter = null }) {
     assertProjectMatches(requestedProjectId, projectId);
     const adapter = resolveHostAdapter(hostAdapter);
@@ -112,6 +126,7 @@ export function createChangesMcpHandlers(deps) {
    * 仅允许绑定到当前项目的聊天 Agent 读取已授权并开始投递/已通知的冻结批次快照；
    * 绝不返回未送出草稿、preparing 中间态或已废止批次。
    */
+  /** @param {Record<string, any>} [opts] */
   async function agentGetChanges({
     projectDir,
     profileDir,
@@ -140,8 +155,8 @@ export function createChangesMcpHandlers(deps) {
       reject(403, 'PROJECT_MISMATCH', '修改单 projectId 与当前工作区不一致');
     }
 
-    const recordNotifiedRead = async batches => {
-      const notified = (batches ?? []).filter(entry => entry && entry.status === BATCH_STATUS.NOTIFIED);
+    const recordNotifiedRead = async (/** @type {any[]} */ batches) => {
+      const notified = (batches ?? []).filter((/** @type {any} */ entry) => entry && entry.status === BATCH_STATUS.NOTIFIED);
       if (!notified.length) return;
       for (const entry of notified) {
         const key = readBatchKey(projectId, entry.batchId);
@@ -154,7 +169,7 @@ export function createChangesMcpHandlers(deps) {
           projectDir: projectReal,
           profileDir,
           projectId,
-          batches: notified,
+          batches: /** @type {any} */ (notified),
           readAt: now,
         });
       }
@@ -168,7 +183,7 @@ export function createChangesMcpHandlers(deps) {
       BATCH_STATUS.DONE,
     ]);
     if (batchId !== undefined) {
-      const batch = (doc.batches ?? []).find(entry => entry.batchId === batchId);
+      const batch = (doc.batches ?? []).find((/** @type {any} */ entry) => entry.batchId === batchId);
       if (!batch) {
         reject(404, 'BATCH_NOT_FOUND', `找不到冻结批次 ${batchId}（请确认已点击「通知 Agent 修改」）`);
       }
@@ -204,10 +219,10 @@ export function createChangesMcpHandlers(deps) {
       BATCH_STATUS.UNCONFIRMED,
     ]);
     const matchingBatches = (doc.batches ?? [])
-      .filter(batch => batch.agentId === bound.agentId && activeStatuses.has(batch.status));
+      .filter((/** @type {any} */ batch) => batch.agentId === bound.agentId && activeStatuses.has(batch.status));
     await recordNotifiedRead(matchingBatches);
     const matching = matchingBatches
-      .map(batch => ({
+      .map((/** @type {any} */ batch) => ({
         batchId: batch.batchId,
         status: batch.status,
         serviceId: batch.serviceId ?? null,
@@ -229,6 +244,7 @@ export function createChangesMcpHandlers(deps) {
    * 仅在绑定 Agent 显式接单时推进已开始投递/已通知的批次与条目至 acked，幂等重复接单不重复累计 ackedCount；
    * 同步更新统一会话轮次并触发 `onObserverUpdate`（`emitThreadStream`）流式进度。
    */
+  /** @param {Record<string, any>} [opts] */
   async function agentAckChanges({
     projectDir,
     profileDir,
@@ -265,16 +281,18 @@ export function createChangesMcpHandlers(deps) {
 
     let ackedCount = 0;
     let idempotent = false;
+    /** @type {string | null} */
+    /** @type {string | null} */
     let resolvedTurnId = null;
     const saved = await retryAtomicChanges({
       changesFile,
       projectId,
-      mutator: async current => {
+      mutator: async (/** @type {any} */ current) => {
         const source = await readOptionalDoc(annotationsFile);
         current = syncCommentResolutions(current, source?.data, now);
         ackedCount = 0;
         idempotent = false;
-        const batchIndex = (current.batches ?? []).findIndex(entry => entry.batchId === batchId);
+        const batchIndex = (current.batches ?? []).findIndex((/** @type {any} */ entry) => entry.batchId === batchId);
         if (batchIndex < 0) reject(404, 'BATCH_NOT_FOUND', `找不到冻结批次 ${batchId}`);
         const batch = current.batches[batchIndex];
         if (batch.agentId !== bound.agentId) {
@@ -301,8 +319,8 @@ export function createChangesMcpHandlers(deps) {
           return current;
         }
 
-        const frozenIds = new Set((batch.frozenItems ?? []).map(fi => fi.id));
-        const nextItems = (current.items ?? []).map(item => {
+        const frozenIds = new Set((batch.frozenItems ?? []).map((/** @type {any} */ fi) => fi.id));
+        const nextItems = (current.items ?? []).map((/** @type {any} */ item) => {
           if (item.activeBatchId !== batchId && !frozenIds.has(item.id)) return item;
           if (item.activeBatchId !== batchId || item.legacyResolved) return item;
           if ([CHANGE_STATUS.ACKED, CHANGE_STATUS.DONE, CHANGE_STATUS.VERIFIED].includes(item.status)) return item;
@@ -336,7 +354,10 @@ export function createChangesMcpHandlers(deps) {
       },
     });
 
-    const existingReceipt = await readDeliveryReceipt({ projectDir: projectReal, profileDir, batchId }).catch(() => null);
+    const existingReceipt = await readDeliveryReceipt({ projectDir: projectReal, profileDir, batchId }).catch(error => {
+      logMcpChangesError('agentAckChanges-readReceipt', error);
+      return null;
+    });
     const resolvedSessionId = existingReceipt?.sessionId ?? trustedCaller?.sessionId ?? null;
     if (ackedCount > 0 && existingReceipt) {
       await saveDeliveryReceipt({
@@ -349,13 +370,16 @@ export function createChangesMcpHandlers(deps) {
           state: 'acked',
           updatedAt: now,
         },
-      }).catch(() => {});
+      }).catch(error => logMcpChangesError('agentAckChanges-saveReceipt', error));
     }
 
-    const ackedBatch = (saved.data.batches ?? []).find(entry => entry.batchId === batchId);
+    const ackedBatch = (saved.data.batches ?? []).find((/** @type {any} */ entry) => entry.batchId === batchId);
     const effectiveTurnId = ackedBatch?.turnId ?? resolvedTurnId ?? existingReceipt?.turnId ?? null;
     if (profileDir && effectiveTurnId && ackedBatch && ackedBatch.status !== BATCH_STATUS.DONE) {
-      const existingTurn = await readThreadTurn({ projectDir: projectReal, profileDir, turnId: effectiveTurnId }).catch(() => null);
+      const existingTurn = await readThreadTurn({ projectDir: projectReal, profileDir, turnId: effectiveTurnId }).catch(error => {
+        logMcpChangesError('agentAckChanges-readThreadTurn', error);
+        return null;
+      });
       const frozen = Array.isArray(ackedBatch.frozenItems) ? ackedBatch.frozenItems : [];
       const baseMessages = Array.isArray(existingTurn?.messages) && existingTurn.messages.length
         ? existingTurn.messages
@@ -369,36 +393,34 @@ export function createChangesMcpHandlers(deps) {
           batchId,
           sessionId: resolvedSessionId,
           agentId: bound.agentId,
-          itemIds: frozen.map(fi => fi?.id).filter(Boolean),
-          anchorIds: frozen.map(fi => fi?.anchorId).filter(Boolean),
+          itemIds: frozen.map((/** @type {any} */ fi) => fi?.id).filter(Boolean),
+          anchorIds: frozen.map((/** @type {any} */ fi) => fi?.anchorId).filter(Boolean),
           messages: baseMessages,
           replyExcerpt: note ? String(note).trim().slice(0, 600) : (existingTurn?.replyExcerpt ?? ''),
           status: 'running',
           source: 'mcp',
           createdAt: existingTurn?.createdAt ?? ackedBatch.frozenAt ?? now,
         },
-      }).catch(() => {});
+      }).catch(error => logMcpChangesError('agentAckChanges-saveThreadTurn', error));
     }
 
     if (ackedBatch && ackedBatch.status !== BATCH_STATUS.DONE) {
-      try {
-        onObserverUpdate?.({
-          sceneGroupId: existingReceipt?.sceneGroupId ?? null,
-          agentId: bound.agentId,
-          turnId: effectiveTurnId,
-          batchId,
-          itemId: ackedBatch.frozenItems?.[0]?.id ?? null,
-          sessionId: resolvedSessionId,
-          text: (typeof note === 'string' && note.trim()) ? note.trim() : '已接单，正在处理中…',
-          status: 'streaming',
-          updatedAt: now,
-        });
-      } catch {}
+      disposeQuietly(() => onObserverUpdate?.({
+        sceneGroupId: existingReceipt?.sceneGroupId ?? null,
+        agentId: bound.agentId,
+        turnId: effectiveTurnId,
+        batchId,
+        itemId: ackedBatch.frozenItems?.[0]?.id ?? null,
+        sessionId: resolvedSessionId,
+        text: (typeof note === 'string' && note.trim()) ? note.trim() : '已接单，正在处理中…',
+        status: 'streaming',
+        updatedAt: now,
+      }), error => logMcpChangesError('agentAckChanges-onObserverUpdate', error));
     }
 
     if (ackedBatch && ackedBatch.status !== BATCH_STATUS.DONE && (presenceHub || onPresence)) {
-      const liveById = new Map((saved.data.items ?? []).map(item => [item.id, item]));
-      const batchItems = (ackedBatch.frozenItems ?? []).map(fi => {
+      const liveById = new Map((saved.data.items ?? []).map((/** @type {any} */ item) => [item.id, item]));
+      const batchItems = (ackedBatch.frozenItems ?? []).map((/** @type {any} */ fi) => {
         const live = liveById.get(fi.id);
         return {
           ...fi,
@@ -413,9 +435,9 @@ export function createChangesMcpHandlers(deps) {
         batchId,
         items: batchItems,
       };
-      try {
+      disposeQuietly(() => {
         if (presenceHub) applyBatchPresence(presenceHub, presenceInfo);
-      } catch {}
+      }, error => logMcpChangesError('agentAckChanges-presence', error));
       if (onPresence) await onPresence(presenceInfo);
     }
 
@@ -437,6 +459,7 @@ export function createChangesMcpHandlers(deps) {
    * 逐项上报完成修改：最高仅可推进到 done（待验证），绝不可越权标为 verified；
    * 结算时将 `results[].summary` 回填至统一 `turnId`，调用 `saveThreadTurn` + `recordSessionTurn` 并写回 `item.turnId`。
    */
+  /** @param {Record<string, any>} [opts] */
   async function agentReportChanges({
     projectDir,
     profileDir,
@@ -473,18 +496,21 @@ export function createChangesMcpHandlers(deps) {
       reject(404, 'BATCH_NOT_FOUND', '当前没有已接单待回报的修改单批次');
     }
 
-    const existingReceipt = await readDeliveryReceipt({ projectDir: projectReal, profileDir, batchId }).catch(() => null);
+    const existingReceipt = await readDeliveryReceipt({ projectDir: projectReal, profileDir, batchId }).catch(error => {
+      logMcpChangesError('agentReportChanges-readReceipt', error);
+      return null;
+    });
     const resolvedSessionId = existingReceipt?.sessionId ?? trustedCaller?.sessionId ?? null;
 
-    const applied = [];
-    const ignored = [];
-    let resolvedTurnId = null;
+    /** @type {any[]} */ const applied = [];
+    /** @type {any[]} */ const ignored = [];
+    /** @type {string | null} */ let resolvedTurnId = null;
     let batchAllHandled = false;
 
     const savedReport = await retryAtomicChanges({
       changesFile,
       projectId,
-      mutator: async current => {
+      mutator: async (/** @type {any} */ current) => {
         applied.length = 0;
         ignored.length = 0;
         const [annotationsRes, canvasRes] = await Promise.all([
@@ -498,7 +524,7 @@ export function createChangesMcpHandlers(deps) {
           now,
         });
 
-        const batchIndex = (synced.batches ?? []).findIndex(entry => entry.batchId === batchId);
+        const batchIndex = (synced.batches ?? []).findIndex((/** @type {any} */ entry) => entry.batchId === batchId);
         if (batchIndex < 0) reject(404, 'BATCH_NOT_FOUND', `找不到冻结批次 ${batchId}`);
         const batch = synced.batches[batchIndex];
         if (batch.agentId !== bound.agentId) {
@@ -512,7 +538,7 @@ export function createChangesMcpHandlers(deps) {
         }
 
         resolvedTurnId = batch.turnId ?? existingReceipt?.turnId ?? allocateFallbackTurnId(batchId);
-        const frozenById = new Map((batch.frozenItems ?? []).map(fi => [fi.id, fi]));
+        const frozenById = new Map((batch.frozenItems ?? []).map((/** @type {any} */ fi) => [fi.id, fi]));
         const reportById = new Map();
         for (const entry of results) {
           if (!isObject(entry) || typeof entry.id !== 'string' || !Number.isInteger(entry.revision) || entry.revision < 1) {
@@ -524,7 +550,7 @@ export function createChangesMcpHandlers(deps) {
           reportById.set(entry.id, entry);
         }
 
-        const nextItems = synced.items.map(item => {
+        const nextItems = synced.items.map((/** @type {any} */ item) => {
           const entry = reportById.get(item.id);
           if (!entry) return item;
 
@@ -583,13 +609,13 @@ export function createChangesMcpHandlers(deps) {
         });
 
         for (const [id] of reportById) {
-          if (!synced.items.some(item => item.id === id)) {
+          if (!synced.items.some((/** @type {any} */ item) => item.id === id)) {
             ignored.push({ id, reason: 'item_not_found' });
           }
         }
 
-        const itemById = new Map(nextItems.map(item => [item.id, item]));
-        const allBatchItemsHandled = (batch.frozenItems ?? []).every(fi => {
+        const itemById = new Map(nextItems.map((/** @type {any} */ item) => [item.id, item]));
+        const allBatchItemsHandled = (batch.frozenItems ?? []).every((/** @type {any} */ fi) => {
           const live = itemById.get(fi.id);
           return !live
             || live.status === CHANGE_STATUS.VERIFIED
@@ -615,18 +641,21 @@ export function createChangesMcpHandlers(deps) {
       },
     });
 
-    const reportedBatch = (savedReport.data.batches ?? []).find(entry => entry.batchId === batchId);
+    const reportedBatch = (savedReport.data.batches ?? []).find((/** @type {any} */ entry) => entry.batchId === batchId);
     const effectiveTurnId = reportedBatch?.turnId ?? resolvedTurnId;
     if (applied.length > 0 && effectiveTurnId) {
       const appliedSet = new Set(applied);
-      const appliedResults = results.filter(r => appliedSet.has(r?.id));
+      const appliedResults = results.filter((/** @type {any} */ r) => appliedSet.has(r?.id));
       const replySummary = summarizeMcpResults(appliedResults);
       const frozen = Array.isArray(reportedBatch?.frozenItems) ? reportedBatch.frozenItems : [];
 
       if (profileDir) {
-        const existingTurn = await readThreadTurn({ projectDir: projectReal, profileDir, turnId: effectiveTurnId }).catch(() => null);
+        const existingTurn = await readThreadTurn({ projectDir: projectReal, profileDir, turnId: effectiveTurnId }).catch(error => {
+          logMcpChangesError('agentReportChanges-readThreadTurn', error);
+          return null;
+        });
         const baseMessages = Array.isArray(existingTurn?.messages) && existingTurn.messages.length
-          ? existingTurn.messages.filter(m => m?.role === 'user')
+          ? existingTurn.messages.filter((/** @type {any} */ m) => m?.role === 'user')
           : buildUserMessagesFromFrozenItems(frozen, reportedBatch?.frozenAt ?? now);
         const assistantMsg = {
           index: baseMessages.length,
@@ -647,15 +676,15 @@ export function createChangesMcpHandlers(deps) {
             batchId,
             sessionId: resolvedSessionId,
             agentId: bound.agentId,
-            itemIds: frozen.map(fi => fi?.id).filter(Boolean),
-            anchorIds: frozen.map(fi => fi?.anchorId).filter(Boolean),
+            itemIds: frozen.map((/** @type {any} */ fi) => fi?.id).filter(Boolean),
+            anchorIds: frozen.map((/** @type {any} */ fi) => fi?.anchorId).filter(Boolean),
             messages: mergedMessages,
             replyExcerpt: replySummary,
             status: batchAllHandled ? 'done' : 'running',
             source: 'mcp',
             createdAt: existingTurn?.createdAt ?? reportedBatch?.frozenAt ?? now,
           },
-        }).catch(() => {});
+        }).catch(error => logMcpChangesError('agentReportChanges-saveThreadTurn', error));
 
         if (resolvedSessionId) {
           const promptLen = typeof existingReceipt?.messageText === 'string' ? existingReceipt.messageText.length : 0;
@@ -666,7 +695,7 @@ export function createChangesMcpHandlers(deps) {
             sessionId: resolvedSessionId,
             addedTokens: Math.max(1, Math.ceil((promptLen + replySummary.length) / 3)),
             now,
-          }).catch(() => {});
+          }).catch(error => logMcpChangesError('agentReportChanges-recordSessionTurn', error));
         }
         if (existingReceipt && !existingReceipt.turnId) {
           await saveDeliveryReceipt({
@@ -678,34 +707,32 @@ export function createChangesMcpHandlers(deps) {
               turnId: effectiveTurnId,
               updatedAt: now,
             },
-          }).catch(() => {});
+          }).catch(error => logMcpChangesError('agentReportChanges-saveReceipt', error));
         }
       }
 
-      try {
-        onObserverUpdate?.({
-          sceneGroupId: existingReceipt?.sceneGroupId ?? null,
-          agentId: bound.agentId,
-          turnId: effectiveTurnId,
-          batchId,
-          itemId: applied[0] ?? reportedBatch?.frozenItems?.[0]?.id ?? null,
-          sessionId: resolvedSessionId,
-          text: replySummary,
-          status: batchAllHandled ? 'done' : 'streaming',
-          updatedAt: now,
-        });
-      } catch {}
+      disposeQuietly(() => onObserverUpdate?.({
+        sceneGroupId: existingReceipt?.sceneGroupId ?? null,
+        agentId: bound.agentId,
+        turnId: effectiveTurnId,
+        batchId,
+        itemId: applied[0] ?? reportedBatch?.frozenItems?.[0]?.id ?? null,
+        sessionId: resolvedSessionId,
+        text: replySummary,
+        status: batchAllHandled ? 'done' : 'streaming',
+        updatedAt: now,
+      }), error => logMcpChangesError('agentReportChanges-onObserverUpdate', error));
     }
 
-    const pendingBatches = (savedReport.data.batches ?? []).filter(entry => (
+    const pendingBatches = (savedReport.data.batches ?? []).filter((/** @type {any} */ entry) => (
       entry.agentId === bound.agentId
       && [BATCH_STATUS.NOTIFIED, BATCH_STATUS.SENDING, BATCH_STATUS.UNCONFIRMED].includes(entry.status)
     ));
 
     if (presenceHub || onPresence) {
       if (reportedBatch) {
-        const liveById = new Map((savedReport.data.items ?? []).map(item => [item.id, item]));
-        const batchItems = (reportedBatch.frozenItems ?? []).map(fi => {
+        const liveById = new Map((savedReport.data.items ?? []).map((/** @type {any} */ item) => [item.id, item]));
+        const batchItems = (reportedBatch.frozenItems ?? []).map((/** @type {any} */ fi) => {
           const live = liveById.get(fi.id);
           return {
             ...fi,
@@ -720,9 +747,9 @@ export function createChangesMcpHandlers(deps) {
           batchId,
           items: batchItems,
         };
-        try {
+        disposeQuietly(() => {
           if (presenceHub) applyBatchPresence(presenceHub, presenceInfo);
-        } catch {}
+        }, error => logMcpChangesError('agentReportChanges-presence', error));
         if (onPresence) await onPresence(presenceInfo);
       }
     }
@@ -737,7 +764,7 @@ export function createChangesMcpHandlers(deps) {
       ignored,
       nextStatus: applied.length > 0 ? CHANGE_STATUS.DONE : null,
       pendingBatchCount: pendingBatches.length,
-      nextBatchIds: pendingBatches.map(entry => entry.batchId),
+      nextBatchIds: pendingBatches.map((/** @type {any} */ entry) => entry.batchId),
     };
   }
 

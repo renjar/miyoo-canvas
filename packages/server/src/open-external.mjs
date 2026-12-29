@@ -1,8 +1,19 @@
+// @ts-check
 import { spawn } from 'node:child_process';
 
 const maxBodyBytes = 1024;
+/**
+ * @param {number} status
+ * @param {string} message
+ * @param {Record<string, string>} [headers]
+ */
 const failure = (status, message, headers) => ({ status, body: { message }, headers });
 
+/**
+ * @param {import('node:http').IncomingMessage} request
+ * @param {string} origin
+ * @param {{ platform?: string, launch?: typeof spawn, basePath?: string }} [options]
+ */
 export async function handleOpenExternal(request, origin, { platform = process.platform, launch = spawn, basePath = '/' } = {}) {
   const url = new URL(origin);
   if (request.headers.host !== url.host) return failure(421, 'Host 不匹配');
@@ -36,6 +47,7 @@ export async function handleOpenExternal(request, origin, { platform = process.p
   }
 
   const address = url.href;
+  /** @type {Record<string, [string, string[]]>} */
   const commands = {
     darwin: ['open', [address]],
     linux: ['xdg-open', [address]],
@@ -52,12 +64,13 @@ export async function handleOpenExternal(request, origin, { platform = process.p
       });
       child.once('error', reject);
       child.once('close', (code, signal) => {
-        if (code === 0) resolve();
+        if (code === 0) resolve(undefined);
         else reject(new Error(signal ?? `退出码 ${code}`));
       });
     });
     return { status: 200, body: { ok: true } };
   } catch (error) {
-    return failure(502, '无法打开系统浏览器：' + (error.code ?? error.message));
+    const err = /** @type {NodeJS.ErrnoException} */ (error);
+    return failure(502, '无法打开系统浏览器：' + (err.code ?? err.message));
   }
 }

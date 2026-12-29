@@ -21,6 +21,7 @@ import {
 import { resolveBoardSurfaceDriver } from './surface-drivers.mjs';
 import './surface-chrome.css';
 
+/** @public */
 export { LayerCover, resolveDeviceContentLayout, resolveEffectiveSafeAreaMode, sourceLabel };
 
 export function DeviceFrame({

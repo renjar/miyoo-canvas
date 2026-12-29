@@ -33,6 +33,7 @@ import {
 import { ChangeItemRow } from './change-sheet-row';
 import './unified-change-sheet.css';
 
+/** @public */
 export { ChangeSheetToolbarButton, ChangeSheetTriggerPill, selectRecentAgent } from './change-sheet-trigger';
 
 function decodeDisplayRoute(route) {

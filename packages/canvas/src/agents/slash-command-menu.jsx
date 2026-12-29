@@ -36,6 +36,7 @@ export { handleSlashKeyDown };
  * 键盘方向键切换激活项时仅滚动命令列表自身，确保选中行（及首行分组头）始终完全落入可视区。
  * 优先走滚动内容坐标系（offsetTop / offsetHeight / clientHeight），零 getBoundingClientRect 强制回流且天然免疫入场缩放。
  */
+/** @public */
 export function scrollSlashActiveItemIntoView(listEl, activeIndex = 0) {
   return scrollListActiveItemIntoView(listEl, activeIndex, { selector: '[data-active="true"]', pad: 4 }).scrolled;
 }

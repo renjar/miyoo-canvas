@@ -166,20 +166,49 @@ test('[鉴权] submitPublicAuthGate 仅在口令验证成功时触发 onAuthenti
   }
 });
 
-test('[鉴权] submitAttachments 上传 MP4 携带 X-Miyoo-Page-Token，prepareAttachment 同步校验可配置单文件上限', async () => {
+test('[鉴权] submitAttachments 上传 MP4 携带 X-Miyoo-Page-Token，prepareAttachment 同步校验可配置单文件上限', async t => {
   const { prepareAttachment, submitAttachments, DEFAULT_MAX_VIDEO_BYTES } = await loadBundledModule('src/review/review-attachments.jsx');
-  const { readFile } = await import('node:fs/promises');
+  const { useCanvasData } = await loadBundledModule('src/canvas/canvas-data.jsx', { shimReactDom: true, jsx: 'automatic' });
+  const { mountHook } = await import('../helpers/react-hook-harness.mjs');
 
-  // 1) canvas-data.jsx sendPatch 必须经 requestJsonResponse(..., { withPageToken: true }) 注入 X-Miyoo-Page-Token
-  const canvasDataSrc = await readFile(new URL('../../src/canvas/canvas-data.jsx', import.meta.url), 'utf8');
-  assert.match(canvasDataSrc, /requestJsonResponse\('\/api\/' \+ name,\s*\{[\s\S]*?withPageToken:\s*true/);
-
-  // 2) submitAttachments 从 meta[name="miyoo-page-token"] 读取并随 POST /api/annotations/media 携带请求头
+  // 1) canvas-data.jsx sendPatch 经 requestJsonResponse(..., { withPageToken: true }) 注入 X-Miyoo-Page-Token
+  const savedDoc = globalThis.document;
+  const savedLoc = globalThis.location;
+  const savedFetch = globalThis.fetch;
+  const patchRequests = [];
   const fakeDoc = {
     querySelector: sel => (sel === 'meta[name="miyoo-page-token"]'
       ? { getAttribute: attr => (attr === 'content' ? 'pub-page-token-xyz' : null) }
       : null),
   };
+  globalThis.document = fakeDoc;
+  globalThis.location = { pathname: '/demo/', origin: 'http://127.0.0.1:0', href: 'http://127.0.0.1:0/demo/' };
+  globalThis.fetch = async (url, init) => {
+    const target = String(url);
+    if (init?.method === 'PATCH') {
+      patchRequests.push({ url: target, init });
+      return { ok: true, status: 200, json: async () => ({ etag: 'e2', data: {} }) };
+    }
+    return {
+      ok: true,
+      status: 200,
+      json: async () => ({ runtime: { mode: 'local' }, etags: { annotations: 'e1' }, annotations: {} }),
+    };
+  };
+  t.after(() => {
+    globalThis.document = savedDoc;
+    globalThis.location = savedLoc;
+    globalThis.fetch = savedFetch;
+  });
+
+  const canvasHook = mountHook(useCanvasData);
+  await canvasHook.result.refresh();
+  await canvasHook.result.patchDocument('annotations', { note: 'ok' }, 'e1');
+  canvasHook.unmount();
+  assert.equal(patchRequests.length, 1);
+  assert.equal(patchRequests[0].init.headers['X-Miyoo-Page-Token'], 'pub-page-token-xyz');
+
+  // 2) submitAttachments 从 meta[name="miyoo-page-token"] 读取并随 POST /api/annotations/media 携带请求头
   const calls = [];
   const fakeFetch = async (url, init) => {
     calls.push({ url, init });

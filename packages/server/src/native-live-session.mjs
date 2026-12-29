@@ -1,62 +1,35 @@
+// @ts-check
 import { spawn } from 'node:child_process';
-import { mkdir, readFile, rm } from 'node:fs/promises';
-import os from 'node:os';
-import path from 'node:path';
+import { disposeQuietly, formatErrorMessage, isExpectedErrorCode } from '@miyoo/schema/errors';
 import { normalizeNativePlatform } from '@miyoo/schema/surface-model';
 import { createIdbCompanionPool } from './idb-companion-client.mjs';
+import { buildTargetSignature, createNativeDeviceDriver } from './native-live-device.mjs';
 import {
-  ANDROID_ACTIVITY_RE,
-  ASCII_PRINTABLE_RE,
-  BUNDLE_OR_APP_ID_RE,
   DEFAULT_IDLE_HIBERNATE_MS,
   DEVICE_ID_RE,
   FRAME_COALESCE_TTL_MS,
-  HARMONY_ABILITY_RE,
-  INPUT_TIMEOUT_MS,
-  IOS_FRESH_BOOT_LAUNCH_BACKOFF_MS,
-  IOS_FRESH_BOOT_LAUNCH_RETRIES,
-  IOS_LAUNCH_BACKOFF_MS,
   IOS_LAUNCH_READY_MAX_WAIT_MS,
   IOS_LAUNCH_READY_POLL_MS,
-  IOS_LAUNCH_RETRIES,
-  IOS_POST_LAUNCH_SETTLE_MS,
-  LAUNCH_TIMEOUT_MS,
-  SCHEME_RE,
-  TREE_TIMEOUT_MS,
   buildDynamicLaunchTarget,
-  clamp01,
   computeFrameEtag,
   createIdlePlatformState,
   delay,
   isMostlyBlankLiveFrame,
   makeDeviceError,
   makeNotAttachedError,
-  pipeStdin,
-  quoteForRemoteShell,
-  runCmd,
-  sanitizeLaunchArgs,
 } from './native-live-helpers.mjs';
-import {
-  parseAndroidUiAutomatorXml,
-  parseHarmonyArkUiLayoutJson,
-  parseIosAccessibilityTree,
-  readImageDimensions,
-} from './surface-capture.mjs';
-import {
-  autoPrepareSurface,
-  cleanupSurfaceResources,
-  selectIosSimulator,
-} from './surface-doctor.mjs';
-import {
-  extractAdbAmStartError,
-  extractCmdErrorText,
-  isIosAppNotInstalledError,
-  makeLaunchError,
-  parseHdcTargets,
-  parseSimctlAvailable,
-} from './surface-doctor-plans.mjs';
+import { redactHeadersAndSecrets } from './public-redaction.mjs';
+import { readImageDimensions } from './surface-capture.mjs';
+import { autoPrepareSurface, cleanupSurfaceResources } from './surface-doctor.mjs';
+import { makeLaunchError } from './surface-doctor-plans.mjs';
 
 export { isMostlyBlankLiveFrame };
+
+const autoPrepareDynamic = /** @type {(args: Record<string, any>) => Promise<any>} */ (autoPrepareSurface);
+const cleanupResourcesDynamic = /** @type {(args: Record<string, any>) => Promise<any>} */ (cleanupSurfaceResources);
+const makeLaunchErrorDynamic = /** @type {(msg: string, opts?: Record<string, any>) => Error} */ (makeLaunchError);
+const readImageDimsDynamic = /** @type {(buf: Buffer) => { width: number, height: number }} */ (readImageDimensions);
+const createCompanionPoolDynamic = /** @type {(opts: Record<string, any>) => any} */ (createIdbCompanionPool);
 
 /**
  * 每平台单共享模拟器/真机实时交互会话管理器。
@@ -64,42 +37,62 @@ export { isMostlyBlankLiveFrame };
  * - 帧抓取合并并发请求、按 SHA-1 ETag 支持 304 零字节响应；
  * - 开机/启动过程按平台去重并在后台完成，不因客户端失焦取消而被中止；
  * - 空闲超过 `idleHibernateMs` 自动断开并关闭模拟器（绝不关闭物理 USB 真机）。
+ * @param {{
+ *   execFileImpl?: any,
+ *   spawnImpl?: any,
+ *   companionPool?: any,
+ *   idleHibernateMs?: number,
+ *   checkIntervalMs?: number,
+ *   waitReadyTimeoutMs?: number,
+ *   waitReadyPollMs?: number,
+ *   frameReadyCheck?: ((frame: any, session: any) => boolean | Promise<boolean>),
+ * }} [options]
  */
 export function createNativeLiveSessionManager({
   execFileImpl, spawnImpl = spawn, companionPool,
   idleHibernateMs = DEFAULT_IDLE_HIBERNATE_MS, checkIntervalMs = 60_000,
   waitReadyTimeoutMs, waitReadyPollMs = IOS_LAUNCH_READY_POLL_MS, frameReadyCheck,
 } = {}) {
+  /** @type {Map<string, any>} */
   const sessionsByPlatform = new Map();
+  /** @type {Map<string, string>} */
   const lastLaunchedSignatureByDevice = new Map();
+  /** @type {Map<string, any>} */
   const platformStates = new Map();
+  /** @type {Map<string, Promise<any>>} */
   const inflightBootByPlatform = new Map();
+  /** @type {Map<string, { targetSignature: string, promise: Promise<any> }>} */
   const inflightAttachByPlatform = new Map();
+  /** @type {Map<string, string>} */
   const boardTargetState = new Map();
   const iosCompanion = companionPool !== undefined
     ? companionPool
-    : (execFileImpl ? null : createIdbCompanionPool({ spawnImpl }));
+    : (execFileImpl ? null : createCompanionPoolDynamic({ spawnImpl }));
+  /** @type {Set<() => void>} */
+  const activeStreamClosers = new Set();
+  /** @param {string} label @returns {(err: unknown) => void} */
+  const reportCleanup = label => err => {
+    if (!isExpectedErrorCode(err, ['ENOENT', 'ESRCH'])) console.error(`[miyoo-native-live] ${label}: ${redactHeadersAndSecrets(formatErrorMessage(err))}`);
+  };
+  /** @param {string} label @param {unknown} err */
+  const logQuiet = (label, err) => {
+    if (!isExpectedErrorCode(err, ['ENOENT', 'ENOTDIR']) && typeof (/** @type {any} */ (err)?.code) !== 'number') {
+      console.error(`[miyoo-native-live] ${label}: ${redactHeadersAndSecrets(formatErrorMessage(err))}`);
+    }
+  };
   let disposed = false;
 
-  function setPlatformState(platform, patch) {
-    const prev = platformStates.get(platform) ?? createIdlePlatformState(platform);
-    const next = { ...prev, ...patch, platform, updatedAt: Date.now() };
+  /** @param {string} platform @param {Record<string, any>} patch */
+  const setPlatformState = (platform, patch) => {
+    const next = { ...(platformStates.get(platform) ?? createIdlePlatformState(platform)), ...patch, platform, updatedAt: Date.now() };
     platformStates.set(platform, next);
     return next;
-  }
+  };
+  /** @param {string} platform */
+  const getPlatformState = platform => ({ ...(platformStates.get(platform) ?? createIdlePlatformState(platform)) });
+  const getAllPlatformStates = () => ({ ios: getPlatformState('ios'), android: getPlatformState('android'), harmony: getPlatformState('harmony') });
 
-  function getPlatformState(platform) {
-    return { ...(platformStates.get(platform) ?? createIdlePlatformState(platform)) };
-  }
-
-  function getAllPlatformStates() {
-    return {
-      ios: getPlatformState('ios'),
-      android: getPlatformState('android'),
-      harmony: getPlatformState('harmony'),
-    };
-  }
-
+  /** @type {ReturnType<typeof setInterval> | null} */
   let hibernateTimer = null;
   if (Number.isFinite(idleHibernateMs) && idleHibernateMs > 0 && Number.isFinite(checkIntervalMs) && checkIntervalMs > 0) {
     hibernateTimer = setInterval(() => {
@@ -112,19 +105,14 @@ export function createNativeLiveSessionManager({
         sessionsByPlatform.delete(platform);
         lastLaunchedSignatureByDevice.delete(session.deviceId);
         setPlatformState(platform, { phase: 'idle', message: '', error: '' });
-        if (platform === 'ios') {
-          void iosCompanion?.resetTarget?.(session.deviceId)?.catch?.(() => {});
-        }
-        void cleanupSurfaceResources({
-          surface: platform,
-          deviceId: session.deviceId,
-          execFileImpl,
-        }).catch(() => {});
+        if (platform === 'ios') void disposeQuietly(() => iosCompanion?.resetTarget?.(session.deviceId), reportCleanup('休眠重置伴生连接失败'));
+        void disposeQuietly(() => cleanupResourcesDynamic({ surface: platform, deviceId: session.deviceId, execFileImpl }), reportCleanup('休眠清理模拟器失败'));
       }
     }, checkIntervalMs);
     hibernateTimer.unref?.();
   }
 
+  /** @param {string} boardId */
   function findSessionByBoardId(boardId) {
     for (const session of sessionsByPlatform.values()) {
       if (session.boardId === boardId) return session;
@@ -132,9 +120,11 @@ export function createNativeLiveSessionManager({
     return null;
   }
 
+  /** @param {string} platform @param {{ preferredDeviceId?: string, bundleId?: string }} [opts] */
   function runSharedBoot(platform, { preferredDeviceId, bundleId } = {}) {
     const existing = inflightBootByPlatform.get(platform);
     if (existing) return existing;
+    /** @param {any} u */
     const onPhase = u => setPlatformState(platform, {
       phase: u.phase || 'booting_simulator', deviceId: u.deviceId || '', deviceName: u.deviceName || '',
       bundleId: bundleId || '', message: u.message || '', error: '',
@@ -145,13 +135,13 @@ export function createNativeLiveSessionManager({
     });
     const task = (async () => {
       try {
-        const prep = await autoPrepareSurface({ surface: platform, deviceId: preferredDeviceId, bundleId, onPhase, execFileImpl, spawnImpl });
+        const prep = await autoPrepareDynamic({ surface: platform, deviceId: preferredDeviceId, bundleId, onPhase, execFileImpl, spawnImpl });
         if (!prep.ok || !prep.device?.id) {
           const errMsg = prep.message || `未找到可用 ${platform === 'ios' ? 'iOS' : 'Android'} 模拟器`;
           throw makeDeviceError(errMsg, prep.manualGuides ?? [], { code: prep.status === 'boot_timeout' ? 'BOOT_TIMEOUT' : 'DEVICE_UNAVAILABLE' });
         }
         if (platform === 'ios' && prep.action === 'booted_ios_simulator') {
-          await iosCompanion?.resetTarget?.(prep.device.id)?.catch?.(() => {});
+          await disposeQuietly(() => iosCompanion?.resetTarget?.(prep.device.id), reportCleanup('重置新启动模拟器连接失败'));
           lastLaunchedSignatureByDevice.delete(prep.device.id);
         }
         setPlatformState(platform, { deviceId: prep.device.id, deviceName: prep.device.name || prep.device.id, error: '' });
@@ -160,7 +150,7 @@ export function createNativeLiveSessionManager({
           freshlyBooted: prep.action === 'booted_ios_simulator' || prep.action === 'booted_android_emulator',
         };
       } catch (err) {
-        const errMsg = err?.message || '模拟器启动失败';
+        const errMsg = redactHeadersAndSecrets(formatErrorMessage(err, '模拟器启动失败'));
         setPlatformState(platform, { phase: 'error', message: errMsg, error: errMsg });
         throw err;
       } finally {
@@ -171,207 +161,29 @@ export function createNativeLiveSessionManager({
     return task;
   }
 
-  async function ensureDeviceOnline(platform, preferredDeviceId, { bundleId } = {}) {
-    const safePreferred = preferredDeviceId && DEVICE_ID_RE.test(preferredDeviceId) ? preferredDeviceId : undefined;
-    if (platform === 'ios') {
-      const inflight = inflightBootByPlatform.get('ios');
-      if (inflight) return inflight;
-      try {
-        const { stdout } = await runCmd(execFileImpl, 'xcrun', ['simctl', 'list', 'devices', 'available', '-j']);
-        let parsed = parseSimctlAvailable(stdout);
-        if (parsed.booted.length === 0 && parsed.available.length === 0) {
-          const bootedRes = await runCmd(execFileImpl, 'xcrun', ['simctl', 'list', 'devices', 'booted', '-j']).catch(() => ({ stdout: '' }));
-          const bootedOnly = parseSimctlAvailable(bootedRes.stdout).booted;
-          if (bootedOnly.length > 0) parsed = { booted: bootedOnly, available: [] };
-        }
-        const { device: chosen, alreadyBooted } = await selectIosSimulator({ booted: parsed.booted, available: parsed.available, deviceId: safePreferred, bundleId, execFileImpl });
-        if (chosen && alreadyBooted) return { id: chosen.id, name: chosen.name || chosen.id };
-      } catch { /* 进入 shared boot */ }
-      return runSharedBoot('ios', { preferredDeviceId: safePreferred, bundleId });
-    }
-    if (platform === 'android') {
-      return inflightBootByPlatform.get('android') ?? runSharedBoot('android', { preferredDeviceId: safePreferred, bundleId });
-    }
-    try {
-      const { stdout } = await runCmd(execFileImpl, 'hdc', ['list', 'targets']);
-      const online = parseHdcTargets(stdout);
-      const match = safePreferred ? online.find(d => d.id === safePreferred) : online[0];
-      if (match) return match;
-    } catch { /* 无 hdc */ }
-    const msg = '未检测到在线的鸿蒙设备/模拟器，请先连接真机或启动 DevEco 模拟器';
-    setPlatformState('harmony', { phase: 'error', message: msg, error: msg });
-    throw makeDeviceError(msg);
-  }
+  const deviceDriver = createNativeDeviceDriver({
+    execFileImpl, spawnImpl, iosCompanion, setPlatformState,
+    getInflightBoot: platform => inflightBootByPlatform.get(platform),
+    runSharedBoot, lastLaunchedSignatureByDevice, logQuiet, reportCleanup,
+  });
 
-  async function runAdbAmStart(session, targetLabel, extraArgs) {
-    try {
-      const res = await runCmd(execFileImpl, 'adb', ['-s', session.deviceId, 'shell', 'am', 'start', ...extraArgs], { timeout: LAUNCH_TIMEOUT_MS });
-      const amErr = extractAdbAmStartError(res?.stdout, res?.stderr);
-      if (amErr) throw makeLaunchError(`在 Android 设备 ${session.deviceName} 上打开 ${targetLabel} 失败：${amErr}`, { detail: amErr });
-    } catch (err) {
-      if (err?.code === 'APP_LAUNCH_FAILED') throw err;
-      const detail = extractCmdErrorText(err);
-      throw makeLaunchError(`在 Android 设备 ${session.deviceName} 上打开 ${targetLabel} 失败：${detail || 'am start 执行失败'}`, { detail });
-    }
-  }
-
-  async function withIosCompanion(fn, fallback) {
-    if (iosCompanion?.isAvailable?.()) {
-      try {
-        return await fn();
-      } catch { /* 回退到 idb CLI */ }
-    }
-    return fallback();
-  }
-
-  async function navigateOrLaunch(session, board, isTargetChanged, { freshlyBooted = false, forceReload = false, launchParams = null } = {}) {
-    if (!isTargetChanged && !freshlyBooted && !forceReload) return;
-    const source = board?.source ?? {};
-    const scheme = typeof source.scheme === 'string' ? source.scheme.trim() : '';
-    const bundleOrApp = typeof source.bundleId === 'string' && source.bundleId.trim()
-      ? source.bundleId.trim() : (typeof source.appId === 'string' ? source.appId.trim() : '');
-    const route = typeof source.route === 'string' ? source.route.trim() : '';
-    const launchArgs = sanitizeLaunchArgs(source.liveAttach?.launchArgs);
-    setPlatformState(session.platform, {
-      phase: 'launching_app', deviceId: session.deviceId, deviceName: session.deviceName, bundleId: bundleOrApp,
-      message: scheme ? '正在打开目标页面…' : (bundleOrApp ? `正在打开 ${bundleOrApp}…` : '正在准备目标页面…'), error: '',
-    });
-    if (session.platform === 'ios') {
-      if (scheme && SCHEME_RE.test(scheme)) {
-        try {
-          await runCmd(execFileImpl, 'xcrun', ['simctl', 'openurl', session.deviceId, scheme], { timeout: LAUNCH_TIMEOUT_MS });
-          lastLaunchedSignatureByDevice.set(session.deviceId, session.targetSignature);
-        } catch (err) {
-          const detail = extractCmdErrorText(err);
-          throw makeLaunchError(`在模拟器 ${session.deviceName} 上打开目标页（${scheme}）失败：${detail || 'openurl 执行失败'}`, { detail });
-        }
-        return;
-      }
-      if (bundleOrApp && BUNDLE_OR_APP_ID_RE.test(bundleOrApp)) {
-        const previousSig = lastLaunchedSignatureByDevice.get(session.deviceId);
-        // 仅在显式 forceReload 或切到不同启动参数画板时终止旧进程；冷启动无需 --terminate-running-process
-        const shouldTerminate = !freshlyBooted && (forceReload || (launchArgs.length > 0 && previousSig !== undefined && previousSig !== session.targetSignature));
-        const args = ['simctl', 'launch', ...(shouldTerminate ? ['--terminate-running-process'] : []), session.deviceId, bundleOrApp, ...launchArgs];
-        const maxRetries = freshlyBooted ? IOS_FRESH_BOOT_LAUNCH_RETRIES : IOS_LAUNCH_RETRIES;
-        const backoffMs = freshlyBooted ? IOS_FRESH_BOOT_LAUNCH_BACKOFF_MS : IOS_LAUNCH_BACKOFF_MS;
-        let lastErr = null;
-        let launched = false;
-        for (let attempt = 0; attempt < maxRetries; attempt += 1) {
-          try { await runCmd(execFileImpl, 'xcrun', args, { timeout: LAUNCH_TIMEOUT_MS }); launched = true; break; } catch (err) {
-            lastErr = err;
-            if (isIosAppNotInstalledError(extractCmdErrorText(err))) break;
-            if (attempt < maxRetries - 1) await delay(backoffMs);
-          }
-        }
-        if (!launched) {
-          const detail = extractCmdErrorText(lastErr);
-          const missing = isIosAppNotInstalledError(detail);
-          throw makeLaunchError(
-            missing ? `模拟器 ${session.deviceName} 未安装目标应用 ${bundleOrApp}，请先在该模拟器安装应用或切换已安装的模拟器`
-              : `在模拟器 ${session.deviceName} 上启动应用 ${bundleOrApp} 失败：${detail || '未知错误'}`,
-            { code: missing ? 'APP_NOT_INSTALLED' : 'APP_LAUNCH_FAILED', status: missing ? 422 : 500, detail },
-          );
-        }
-        const needsReadyWait = Boolean(freshlyBooted || shouldTerminate || previousSig === undefined);
-        lastLaunchedSignatureByDevice.set(session.deviceId, session.targetSignature);
-        if (!execFileImpl && needsReadyWait) await delay(IOS_POST_LAUNCH_SETTLE_MS);
-        return { needsReadyWait };
-      }
-      return;
-    }
-    if (session.platform === 'android') {
-      if (scheme && SCHEME_RE.test(scheme)) {
-        await runAdbAmStart(session, `目标页（${scheme}）`, ['-a', 'android.intent.action.VIEW', '-d', quoteForRemoteShell(scheme)]);
-        lastLaunchedSignatureByDevice.set(session.deviceId, session.targetSignature);
-        return;
-      }
-      if (bundleOrApp && BUNDLE_OR_APP_ID_RE.test(bundleOrApp) && route && ANDROID_ACTIVITY_RE.test(route) && (route.includes('.') || route.includes('/'))) {
-        const extraArgs = ['-n', `${bundleOrApp}/${route}`];
-        if (launchParams && typeof launchParams === 'object') {
-          for (const [key, val] of Object.entries(launchParams)) {
-            extraArgs.push('--es', key, quoteForRemoteShell(String(val)));
-          }
-        }
-        await runAdbAmStart(session, `页面 ${bundleOrApp}/${route}`, extraArgs);
-        lastLaunchedSignatureByDevice.set(session.deviceId, session.targetSignature);
-      }
-      return;
-    }
-    if (bundleOrApp && BUNDLE_OR_APP_ID_RE.test(bundleOrApp) && route && HARMONY_ABILITY_RE.test(route)) {
-      await runCmd(execFileImpl, 'hdc', ['-t', session.deviceId, 'shell', 'aa', 'start', '-b', bundleOrApp, '-a', route], { timeout: LAUNCH_TIMEOUT_MS }).catch(err => {
-        const detail = extractCmdErrorText(err);
-        throw makeLaunchError(`在鸿蒙设备 ${session.deviceName} 上启动 ${bundleOrApp}/${route} 失败：${detail || 'aa start 执行失败'}`, { detail });
-      });
-      lastLaunchedSignatureByDevice.set(session.deviceId, session.targetSignature);
-    }
-  }
-
-  async function doCaptureRaw(session) {
-    if (session.platform === 'ios') {
-      if (iosCompanion?.isAvailable?.()) {
-        try {
-          const shot = await iosCompanion.screenshot(session.deviceId, { quality: 0.65, scaleFactor: 0.5 });
-          if (shot?.buffer?.length) return { buffer: shot.buffer, mime: shot.mime || 'image/jpeg' };
-        } catch { /* 回退到 simctl io screenshot */ }
-      }
-      const tmp = path.join(os.tmpdir(), `miyoo-live-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.jpg`);
-      try {
-        await runCmd(execFileImpl, 'xcrun', ['simctl', 'io', session.deviceId, 'screenshot', '--type=jpeg', tmp], { encoding: 'buffer' });
-        const buf = await readFile(tmp);
-        return { buffer: buf, mime: 'image/jpeg' };
-      } catch {
-        const pngTmp = tmp.replace(/\.jpg$/, '.png');
-        try {
-          const { stdout } = await runCmd(execFileImpl, 'xcrun', ['simctl', 'io', session.deviceId, 'screenshot', '--type=png', pngTmp], { encoding: 'buffer' });
-          const buf = await readFile(pngTmp).catch(() => stdout);
-          return { buffer: Buffer.isBuffer(buf) ? buf : Buffer.from(buf ?? []), mime: 'image/png' };
-        } finally {
-          await rm(pngTmp, { force: true }).catch(() => {});
-        }
-      } finally {
-        await rm(tmp, { force: true }).catch(() => {});
-      }
-    }
-    if (session.platform === 'android') {
-      const { stdout } = await runCmd(execFileImpl, 'adb', ['-s', session.deviceId, 'exec-out', 'screencap', '-p'], { encoding: 'buffer' });
-      return { buffer: Buffer.isBuffer(stdout) ? stdout : Buffer.from(stdout ?? []), mime: 'image/png' };
-    }
-    const remote = '/data/local/tmp/miyoo-live.jpeg';
-    const local = path.join(os.tmpdir(), `miyoo-hdc-live-${process.pid}-${Date.now()}.jpeg`);
-    await mkdir(path.dirname(local), { recursive: true });
-    try {
-      await runCmd(execFileImpl, 'hdc', ['-t', session.deviceId, 'shell', 'snapshot_display', '-f', remote]);
-      await runCmd(execFileImpl, 'hdc', ['-t', session.deviceId, 'file', 'recv', remote, local]);
-      const buf = await readFile(local);
-      return { buffer: buf, mime: 'image/jpeg' };
-    } finally {
-      await rm(local, { force: true }).catch(() => {});
-      await runCmd(execFileImpl, 'hdc', ['-t', session.deviceId, 'shell', 'rm', '-f', remote]).catch(() => {});
-    }
-  }
-
+  /** @param {{ boardId?: string, force?: boolean }} [opts] */
   async function captureFrame({ boardId, force = false } = {}) {
-    const session = findSessionByBoardId(boardId);
-    if (!session) {
-      const err = new Error(`画板 ${boardId} 尚未附着到共享模拟器`);
-      err.code = 'SESSION_NOT_ATTACHED';
-      err.status = 404;
-      throw err;
-    }
+    const session = findSessionByBoardId(boardId ?? '');
+    if (!session) throw makeNotAttachedError(boardId ?? '');
     const now = Date.now();
     session.lastActivityAt = now;
     if (!force && !session.dirty && session.lastFrameBuf && now - session.lastCapturedAt < FRAME_COALESCE_TTL_MS) {
       return { buffer: session.lastFrameBuf, mime: session.lastFrameMime, etag: session.lastFrameEtag, pixelSize: session.pixelSize };
     }
     if (session.inflightCapture) return session.inflightCapture;
-
     session.inflightCapture = (async () => {
-      const { buffer, mime } = await doCaptureRaw(session);
+      const { buffer, mime } = await deviceDriver.captureRawFrame(session);
       if (!buffer?.length) throw new Error('模拟器返回了空画面帧');
       try {
-        const dims = readImageDimensions(buffer);
+        const dims = readImageDimsDynamic(buffer);
         session.pixelSize = { w: dims.width, h: dims.height };
-      } catch { /* 保留上次已知尺寸 */ }
+      } catch (err) { logQuiet('解析画面尺寸失败，沿用上次尺寸', err); }
       const etag = computeFrameEtag(buffer);
       session.lastFrameBuf = buffer;
       session.lastFrameMime = mime;
@@ -380,26 +192,28 @@ export function createNativeLiveSessionManager({
       session.dirty = false;
       return { buffer, mime, etag, pixelSize: session.pixelSize };
     })();
-
-    try {
-      return await session.inflightCapture;
-    } finally {
-      session.inflightCapture = null;
-    }
+    try { return await session.inflightCapture; } finally { session.inflightCapture = null; }
   }
 
+  /** @param {any} session */
   async function waitForReadyLaunchFrame(session) {
-    const maxWaitMs = Number.isFinite(waitReadyTimeoutMs) && waitReadyTimeoutMs > 0 ? waitReadyTimeoutMs : IOS_LAUNCH_READY_MAX_WAIT_MS;
+    const maxWaitMs = Number.isFinite(waitReadyTimeoutMs) && (/** @type {number} */ (waitReadyTimeoutMs)) > 0
+      ? /** @type {number} */ (waitReadyTimeoutMs)
+      : IOS_LAUNCH_READY_MAX_WAIT_MS;
     const pollMs = Number.isFinite(waitReadyPollMs) && waitReadyPollMs >= 0 ? waitReadyPollMs : IOS_LAUNCH_READY_POLL_MS;
     const deadline = Date.now() + maxWaitMs;
     let lastFrame = null;
     while (true) {
-      const frame = await captureFrame({ boardId: session.boardId, force: true }).catch(() => null);
+      let frame = null;
+      try { frame = await captureFrame({ boardId: session.boardId, force: true }); } catch (err) { logQuiet('等待首帧采样失败', err); }
       if (frame) {
         lastFrame = frame;
-        const ready = typeof frameReadyCheck === 'function'
-          ? Boolean(await Promise.resolve(frameReadyCheck(frame, session)).catch(() => false))
-          : !isMostlyBlankLiveFrame(frame.buffer, frame.mime);
+        let ready = false;
+        if (typeof frameReadyCheck === 'function') {
+          try { ready = Boolean(await Promise.resolve(frameReadyCheck(frame, session))); } catch (err) { logQuiet('frameReadyCheck 回调异常', err); }
+        } else {
+          ready = !isMostlyBlankLiveFrame(frame.buffer, frame.mime);
+        }
         if (ready) return frame;
       }
       if (Date.now() >= deadline) return lastFrame;
@@ -407,52 +221,28 @@ export function createNativeLiveSessionManager({
     }
   }
 
-  function buildTargetSignature(board, boardId, dynamicTarget = null) {
-    const bundleOrApp = typeof board?.source?.bundleId === 'string' && board.source.bundleId.trim()
-      ? board.source.bundleId.trim() : (typeof board?.source?.appId === 'string' ? board.source.appId.trim() : '');
-    const launchArgs = sanitizeLaunchArgs(board?.source?.liveAttach?.launchArgs);
-    const scheme = dynamicTarget?.scheme ?? (board?.source?.scheme || '');
-    const route = dynamicTarget?.route ?? (board?.source?.route || '');
-    const params = dynamicTarget?.params ? Object.entries(dynamicTarget.params).sort(([a], [b]) => a.localeCompare(b)) : [];
-    return {
-      bundleOrApp,
-      targetSignature: JSON.stringify([boardId, bundleOrApp, scheme, route, launchArgs, params]),
-    };
-  }
-
+  /** @param {Record<string, any>} [opts] */
   async function attach({ board, viewport, forceReload = false, overrideRoute, overrideScheme, params } = {}) {
     const boardId = typeof board?.id === 'string' ? board.id.trim() : '';
     if (!boardId) throw new TypeError('attach 缺少 board.id');
     const platform = normalizeNativePlatform(board?.source?.platform, 'ios');
     const preferredDeviceId = board?.source?.liveAttach?.deviceId ?? undefined;
-    const dynamicTarget = buildDynamicLaunchTarget({
-      source: board?.source ?? {},
-      overrideRoute,
-      overrideScheme,
-      params,
-    });
+    const dynamicTarget = buildDynamicLaunchTarget({ source: board?.source ?? {}, overrideRoute, overrideScheme, params });
     const effectiveBoard = dynamicTarget.hasDynamicOverride
-      ? {
-          ...board,
-          source: {
-            ...board?.source,
-            ...(dynamicTarget.route ? { route: dynamicTarget.route } : {}),
-            ...(dynamicTarget.scheme ? { scheme: dynamicTarget.scheme } : {}),
-          },
-        }
+      ? { ...board, source: { ...board?.source, ...(dynamicTarget.route ? { route: dynamicTarget.route } : {}), ...(dynamicTarget.scheme ? { scheme: dynamicTarget.scheme } : {}) } }
       : board;
     const { bundleOrApp, targetSignature } = buildTargetSignature(effectiveBoard, boardId, dynamicTarget);
     boardTargetState.set(boardId, platform);
     const existingAttach = inflightAttachByPlatform.get(platform);
     if (!forceReload && existingAttach && existingAttach.targetSignature === targetSignature) return existingAttach.promise;
     const runAttach = async () => {
-      const device = await ensureDeviceOnline(platform, preferredDeviceId, { bundleId: bundleOrApp }).catch(err => {
+      const device = await deviceDriver.ensureDeviceOnline(platform, preferredDeviceId, { bundleId: bundleOrApp }).catch(err => {
         setPlatformState(platform, { phase: 'error', message: err?.message || '模拟器启动失败', error: err?.message || '模拟器启动失败' });
         throw err;
       });
-      // 与 simctl launch 并行预热 idb_companion 连接，首帧就绪时可立即 110ms 抓帧
+      // 与 simctl launch 并行预热 idb_companion 连接，首帧就绪时可立即抓帧
       if (platform === 'ios' && iosCompanion?.isAvailable?.() && typeof iosCompanion.warmup === 'function') {
-        void iosCompanion.warmup(device.id).catch(() => {});
+        void disposeQuietly(() => iosCompanion.warmup(device.id), reportCleanup('预热 idb_companion 失败'));
       }
       const logicalViewport = {
         w: Number(viewport?.w ?? board?.w) > 0 ? Number(viewport?.w ?? board?.w) : 393,
@@ -461,9 +251,7 @@ export function createNativeLiveSessionManager({
       const existing = sessionsByPlatform.get(platform);
       const isSameDevice = existing && existing.deviceId === device.id;
       const previousSig = lastLaunchedSignatureByDevice.get(device.id);
-      const isWarmTarget = !forceReload && !device.freshlyBooted && (
-        (isSameDevice && existing.targetSignature === targetSignature) || previousSig === targetSignature
-      );
+      const isWarmTarget = !forceReload && !device.freshlyBooted && ((isSameDevice && existing.targetSignature === targetSignature) || previousSig === targetSignature);
       const isTargetChanged = Boolean(forceReload || !isWarmTarget);
       const session = isSameDevice ? existing : {
         boardId, platform, deviceId: device.id, deviceName: device.name, targetSignature, logicalViewport,
@@ -473,22 +261,19 @@ export function createNativeLiveSessionManager({
         lastFrameBuf: null, lastFrameMime: 'image/jpeg', lastFrameEtag: null, lastCapturedAt: 0,
         dirty: true, inflightCapture: null, viewerCount: 0, lastActivityAt: Date.now(),
       };
-      Object.assign(session, {
-        boardId, targetSignature, logicalViewport, presentation: dynamicTarget.presentation,
-        lastActivityAt: Date.now(), dirty: true,
-      });
+      Object.assign(session, { boardId, targetSignature, logicalViewport, presentation: dynamicTarget.presentation, lastActivityAt: Date.now(), dirty: true });
       sessionsByPlatform.set(platform, session);
-      const launchMeta = await navigateOrLaunch(session, effectiveBoard, isTargetChanged, {
-        freshlyBooted: Boolean(device.freshlyBooted),
-        forceReload: Boolean(forceReload),
-        launchParams: dynamicTarget.params,
+      const launchMeta = await deviceDriver.navigateOrLaunch(session, effectiveBoard, isTargetChanged, {
+        freshlyBooted: Boolean(device.freshlyBooted), forceReload: Boolean(forceReload), launchParams: dynamicTarget.params,
       }).catch(err => {
         const msg = err?.message || '打开目标应用失败';
         setPlatformState(platform, { phase: 'error', deviceId: session.deviceId, deviceName: session.deviceName, bundleId: bundleOrApp, message: msg, error: msg });
         throw err;
       });
       const shouldWaitReady = Boolean(session.platform === 'ios' && launchMeta?.needsReadyWait && (!execFileImpl || waitReadyTimeoutMs !== undefined || typeof frameReadyCheck === 'function'));
-      const frame = shouldWaitReady ? await waitForReadyLaunchFrame(session) : await captureFrame({ boardId, force: true }).catch(() => null);
+      let frame = null;
+      if (shouldWaitReady) frame = await waitForReadyLaunchFrame(session);
+      else try { frame = await captureFrame({ boardId, force: true }); } catch (err) { logQuiet('附着后首帧抓取失败', err); }
       setPlatformState(platform, { phase: 'streaming', deviceId: session.deviceId, deviceName: session.deviceName, bundleId: bundleOrApp, message: '', error: '' });
       return {
         ok: true, phase: 'streaming', boardId, platform, deviceId: session.deviceId, deviceName: session.deviceName,
@@ -506,6 +291,7 @@ export function createNativeLiveSessionManager({
     }
   }
 
+  /** @param {Record<string, any>} [opts] */
   function prewarm({ board, viewport } = {}) {
     if (disposed) return Promise.resolve({ ok: false, accepted: false, reason: 'disposed' });
     const boardId = typeof board?.id === 'string' ? board.id.trim() : '';
@@ -514,166 +300,47 @@ export function createNativeLiveSessionManager({
     const st = getPlatformState(platform);
     const { targetSignature } = buildTargetSignature(board, boardId);
     const existing = sessionsByPlatform.get(platform);
-    if (
-      inflightBootByPlatform.has(platform)
-      || inflightAttachByPlatform.has(platform)
-      || st.phase === 'booting_simulator'
-      || st.phase === 'launching_app'
-      || st.phase === 'streaming'
-      || (existing && existing.targetSignature === targetSignature)
-    ) {
+    if (inflightBootByPlatform.has(platform) || inflightAttachByPlatform.has(platform)
+      || st.phase === 'booting_simulator' || st.phase === 'launching_app' || st.phase === 'streaming'
+      || (existing && existing.targetSignature === targetSignature)) {
       return Promise.resolve({ ok: true, accepted: true, reused: true, boardId, platform, status: st });
     }
     return attach({ board, viewport });
   }
 
+  /** @param {{ boardId?: string, event?: Record<string, any> }} [opts] */
   async function sendInput({ boardId, event } = {}) {
-    const session = findSessionByBoardId(boardId);
-    if (!session) throw makeNotAttachedError(boardId);
+    const session = findSessionByBoardId(boardId ?? '');
+    if (!session) throw makeNotAttachedError(boardId ?? '');
     if (!event || typeof event !== 'object') throw new Error('无效的输入事件');
     session.lastActivityAt = Date.now();
     session.lastInputAt = session.lastActivityAt;
-    const toPt = (nx, ny) => [Math.round(clamp01(nx) * session.logicalViewport.w), Math.round(clamp01(ny) * session.logicalViewport.h)];
-    const toPx = (nx, ny) => [Math.round(clamp01(nx) * session.pixelSize.w), Math.round(clamp01(ny) * session.pixelSize.h)];
-    const inputOpts = { timeout: INPUT_TIMEOUT_MS };
-
-    if (event.kind === 'tap') {
-      if (session.platform === 'ios') {
-        const [x, y] = toPt(event.x, event.y);
-        await withIosCompanion(
-          () => iosCompanion.tap(session.deviceId, x, y),
-          () => runCmd(execFileImpl, 'idb', ['ui', 'tap', '--udid', session.deviceId, String(x), String(y)], inputOpts),
-        );
-      } else {
-        const [x, y] = toPx(event.x, event.y);
-        session.lastTapPx = { x, y };
-        const cmd = session.platform === 'android'
-          ? ['adb', ['-s', session.deviceId, 'shell', 'input', 'tap', String(x), String(y)]]
-          : ['hdc', ['-t', session.deviceId, 'shell', 'uitest', 'uiInput', 'click', String(x), String(y)]];
-        await runCmd(execFileImpl, cmd[0], cmd[1], inputOpts);
-      }
-      session.dirty = true;
-      return { ok: true, kind: 'tap' };
-    }
-
-    if (event.kind === 'swipe') {
-      const durationMs = Math.max(60, Math.min(1500, Math.round(Number(event.durationMs) || 180)));
-      if (session.platform === 'ios') {
-        const [x1, y1] = toPt(event.x1, event.y1);
-        const [x2, y2] = toPt(event.x2, event.y2);
-        const durationStr = (durationMs / 1000).toFixed(2);
-        await withIosCompanion(
-          () => iosCompanion.swipe(session.deviceId, x1, y1, x2, y2, Number(durationStr)),
-          () => runCmd(execFileImpl, 'idb', ['ui', 'swipe', '--duration', durationStr, '--udid', session.deviceId, String(x1), String(y1), String(x2), String(y2)], inputOpts),
-        );
-      } else {
-        const [x1, y1] = toPx(event.x1, event.y1);
-        const [x2, y2] = toPx(event.x2, event.y2);
-        const cmd = session.platform === 'android'
-          ? ['adb', ['-s', session.deviceId, 'shell', 'input', 'swipe', String(x1), String(y1), String(x2), String(y2), String(durationMs)]]
-          : ['hdc', ['-t', session.deviceId, 'shell', 'uitest', 'uiInput', 'swipe', String(x1), String(y1), String(x2), String(y2), '600']];
-        await runCmd(execFileImpl, cmd[0], cmd[1], inputOpts);
-      }
-      session.dirty = true;
-      return { ok: true, kind: 'swipe' };
-    }
-
-    if (event.kind === 'text') {
-      const text = typeof event.text === 'string' ? event.text : '';
-      if (!text || text.length > 200) throw new Error('文本长度须在 1–200 字符之间');
-      if (session.platform === 'ios') {
-        if (ASCII_PRINTABLE_RE.test(text)) {
-          await withIosCompanion(
-            () => iosCompanion.text(session.deviceId, text),
-            () => runCmd(execFileImpl, 'idb', ['ui', 'text', '--udid', session.deviceId, '--', text], inputOpts),
-          );
-        } else {
-          await pipeStdin(spawnImpl, 'xcrun', ['simctl', 'pbcopy', session.deviceId], text);
-          await withIosCompanion(
-            () => iosCompanion.key(session.deviceId, 25, { command: true }),
-            () => runCmd(execFileImpl, 'idb', ['ui', 'key', '--command', '--udid', session.deviceId, '25'], inputOpts),
-          );
-        }
-      } else if (session.platform === 'android') {
-        if (!ASCII_PRINTABLE_RE.test(text)) throw new Error('Android 模拟输入暂仅支持 ASCII 字符，中文请直接在模拟器或真机输入法键入');
-        await runCmd(execFileImpl, 'adb', ['-s', session.deviceId, 'shell', 'input', 'text', text.replaceAll(' ', '%s')], inputOpts);
-      } else {
-        await runCmd(execFileImpl, 'hdc', ['-t', session.deviceId, 'shell', 'uitest', 'uiInput', 'inputText', String(session.lastTapPx.x), String(session.lastTapPx.y), text], inputOpts);
-      }
-      session.dirty = true;
-      return { ok: true, kind: 'text' };
-    }
-
-    if (event.kind === 'key') {
-      const key = String(event.key ?? '');
-      const keyMap = {
-        ios: { Enter: '40', Backspace: '42' },
-        android: { Enter: '66', Backspace: '67', Back: '4' },
-        harmony: { Enter: '2054', Backspace: '2055', Back: '2' },
-      };
-      const code = keyMap[session.platform]?.[key];
-      if (!code) throw new Error(`不支持的按键: ${key}`);
-      if (session.platform === 'ios') {
-        await withIosCompanion(
-          () => iosCompanion.key(session.deviceId, Number(code)),
-          () => runCmd(execFileImpl, 'idb', ['ui', 'key', '--udid', session.deviceId, code], inputOpts),
-        );
-      } else if (session.platform === 'android') {
-        await runCmd(execFileImpl, 'adb', ['-s', session.deviceId, 'shell', 'input', 'keyevent', code], inputOpts);
-      } else {
-        await runCmd(execFileImpl, 'hdc', ['-t', session.deviceId, 'shell', 'uitest', 'uiInput', 'keyEvent', code], inputOpts);
-      }
-      session.dirty = true;
-      return { ok: true, kind: 'key', key };
-    }
-    throw new Error(`不支持的输入事件类型: ${String(event.kind)}`);
+    return deviceDriver.sendDeviceInput(session, event);
   }
 
+  /** @param {{ boardId?: string, nativeSurfaces?: any }} [opts] */
   async function syncTree({ boardId, nativeSurfaces } = {}) {
-    const session = findSessionByBoardId(boardId);
-    if (!session) throw makeNotAttachedError(boardId);
+    const session = findSessionByBoardId(boardId ?? '');
+    if (!session) throw makeNotAttachedError(boardId ?? '');
     session.lastActivityAt = Date.now();
-    let tree = null;
-    if (session.platform === 'ios') {
-      const stdout = await withIosCompanion(
-        () => iosCompanion.accessibilityInfo(session.deviceId),
-        async () => (await runCmd(execFileImpl, 'idb', ['ui', 'describe-all', '--nested', '--udid', session.deviceId, '--json'], { timeout: TREE_TIMEOUT_MS })).stdout,
-      );
-      tree = parseIosAccessibilityTree(stdout, { viewport: session.logicalViewport });
-    } else if (session.platform === 'android') {
-      const dpr = session.logicalViewport.w > 0 ? session.pixelSize.w / session.logicalViewport.w : 2.75;
-      try {
-        await runCmd(execFileImpl, 'adb', ['-s', session.deviceId, 'shell', 'uiautomator', 'dump', '/sdcard/miyoo-live-ui.xml']);
-        const { stdout } = await runCmd(execFileImpl, 'adb', ['-s', session.deviceId, 'shell', 'cat', '/sdcard/miyoo-live-ui.xml']);
-        tree = parseAndroidUiAutomatorXml(stdout, { viewport: session.logicalViewport, dpr });
-      } finally {
-        await runCmd(execFileImpl, 'adb', ['-s', session.deviceId, 'shell', 'rm', '-f', '/sdcard/miyoo-live-ui.xml']).catch(() => {});
-      }
-    } else {
-      const dpr = session.logicalViewport.w > 0 ? session.pixelSize.w / session.logicalViewport.w : 3;
-      try {
-        await runCmd(execFileImpl, 'hdc', ['-t', session.deviceId, 'shell', 'uitest', 'dumpLayout', '-p', '/data/local/tmp/miyoo-live-layout.json']);
-        const { stdout } = await runCmd(execFileImpl, 'hdc', ['-t', session.deviceId, 'shell', 'cat', '/data/local/tmp/miyoo-live-layout.json']);
-        tree = parseHarmonyArkUiLayoutJson(stdout, { viewport: session.logicalViewport, dpr });
-      } finally {
-        await runCmd(execFileImpl, 'hdc', ['-t', session.deviceId, 'shell', 'rm', '-f', '/data/local/tmp/miyoo-live-layout.json']).catch(() => {});
-      }
-    }
-    if (tree && nativeSurfaces?.setUiTree) {
-      nativeSurfaces.setUiTree(boardId, tree, { version: Date.now() });
-    }
+    const tree = await deviceDriver.dumpUiTree(session);
+    if (tree && nativeSurfaces?.setUiTree) nativeSurfaces.setUiTree(boardId, tree, { version: Date.now() });
     return { ok: true, boardId, uiTree: tree, nodeCount: tree?.nodes?.length ?? 0 };
   }
 
+  /** @param {{ boardId?: string, onFrame?: (buf: Buffer, mime: string, etag: string) => void, onError?: (err: unknown) => void }} [opts] */
   function subscribeFrames({ boardId, onFrame, onError } = {}) {
-    const session = findSessionByBoardId(boardId);
-    if (!session) throw makeNotAttachedError(boardId);
+    const session = findSessionByBoardId(boardId ?? '');
+    if (!session) throw makeNotAttachedError(boardId ?? '');
     let closed = false;
+    /** @type {any} */
     let streamHandle = null;
+    /** @type {ReturnType<typeof setTimeout> | null} */
     let pollTimer = null;
     let lastPushedEtag = '';
     session.viewerCount = (session.viewerCount || 0) + 1;
     session.lastActivityAt = Date.now();
+    /** @param {Buffer} buffer @param {string} [mime] */
     const emitFrame = (buffer, mime = 'image/jpeg') => {
       if (closed || !buffer?.length) return;
       const etag = computeFrameEtag(buffer);
@@ -694,30 +361,34 @@ export function createNativeLiveSessionManager({
       };
       void tick();
     };
+    const closeSub = () => {
+      if (closed) return;
+      closed = true;
+      activeStreamClosers.delete(closeSub);
+      session.viewerCount = Math.max(0, (session.viewerCount || 1) - 1);
+      if (pollTimer) { clearTimeout(pollTimer); pollTimer = null; }
+      disposeQuietly(() => streamHandle?.close?.(), reportCleanup('关闭 MJPEG 流失败'));
+      streamHandle = null;
+    };
+    activeStreamClosers.add(closeSub);
     // 先立即推送首帧，确保静止屏幕也能 <100ms 出画面
-    void captureFrame({ boardId, force: true }).then(f => emitFrame(f.buffer, f.mime)).catch(() => {}).finally(async () => {
+    void Promise.resolve(disposeQuietly(() => captureFrame({ boardId, force: true }).then(f => emitFrame(f.buffer, f.mime)), err => { if (!closed) logQuiet('订阅首帧抓取失败', err); })).finally(async () => {
       if (closed) return;
       if (session.platform === 'ios' && typeof iosCompanion?.openMjpegStream === 'function' && iosCompanion.isAvailable?.()) {
         try {
           streamHandle = await iosCompanion.openMjpegStream(session.deviceId, {
-            fps: 24, quality: 0.62, scaleFactor: 0.5, onFrame: buf => emitFrame(buf, 'image/jpeg'),
+            fps: 24, quality: 0.62, scaleFactor: 0.5, onFrame: (/** @type {Buffer} */ buf) => emitFrame(buf, 'image/jpeg'),
             onError: () => { if (!closed) { streamHandle = null; startFallbackLoop(); } },
           });
           return;
-        } catch { /* 回退到轻量轮询推流 */ }
+        } catch (err) { logQuiet('打开 MJPEG 流失败，回退轮询', err); }
       }
       startFallbackLoop();
     });
-    return () => {
-      if (closed) return;
-      closed = true;
-      session.viewerCount = Math.max(0, (session.viewerCount || 1) - 1);
-      if (pollTimer) { clearTimeout(pollTimer); pollTimer = null; }
-      streamHandle?.close?.();
-      streamHandle = null;
-    };
+    return closeSub;
   }
 
+  /** @param {{ boardId?: string }} [opts] */
   function detach({ boardId } = {}) {
     for (const [platform, session] of sessionsByPlatform) {
       if (session.boardId === boardId) {
@@ -732,30 +403,29 @@ export function createNativeLiveSessionManager({
     return { ok: true, detached: false };
   }
 
+  /** @param {{ platform?: string, deviceId?: string, bundleId?: string }} [opts] */
   async function startSimulator({ platform, deviceId, bundleId } = {}) {
-    if (platform !== 'ios' && platform !== 'android') {
-      throw makeLaunchError(`不支持启动的平台：${String(platform)}`, { code: 'INVALID_PLATFORM', status: 400 });
-    }
+    if (platform !== 'ios' && platform !== 'android') throw makeLaunchErrorDynamic(`不支持启动的平台：${String(platform)}`, { code: 'INVALID_PLATFORM', status: 400 });
     const preferredDeviceId = deviceId && DEVICE_ID_RE.test(deviceId) ? deviceId : undefined;
     const device = await runSharedBoot(platform, { preferredDeviceId, bundleId });
     setPlatformState(platform, { phase: 'idle', deviceId: device.id, deviceName: device.name, message: '', error: '' });
     return { ok: true, platform, device };
   }
 
+  /** @param {{ platform?: string, deviceId?: string }} [opts] */
   async function stopSimulator({ platform, deviceId } = {}) {
-    if (platform !== 'ios' && platform !== 'android') {
-      throw makeLaunchError(`不支持停止的平台：${String(platform)}`, { code: 'INVALID_PLATFORM', status: 400 });
-    }
-    const res = await cleanupSurfaceResources({ surface: platform, deviceId, execFileImpl });
+    if (platform !== 'ios' && platform !== 'android') throw makeLaunchErrorDynamic(`不支持停止的平台：${String(platform)}`, { code: 'INVALID_PLATFORM', status: 400 });
+    const res = await cleanupResourcesDynamic({ surface: platform, deviceId, execFileImpl });
     for (const stopped of res.stopped ?? []) {
       lastLaunchedSignatureByDevice.delete(stopped.id);
       if (sessionsByPlatform.get(platform)?.deviceId === stopped.id) sessionsByPlatform.delete(platform);
-      if (platform === 'ios') await iosCompanion?.resetTarget?.(stopped.id)?.catch?.(() => {});
+      if (platform === 'ios') await disposeQuietly(() => iosCompanion?.resetTarget?.(stopped.id), reportCleanup('停止模拟器后重置伴生连接失败'));
     }
     setPlatformState(platform, { phase: 'idle', message: '', error: '' });
     return res;
   }
 
+  /** @param {string} boardId */
   function getBoardStatus(boardId) {
     const active = findSessionByBoardId(boardId);
     const platform = active?.platform ?? boardTargetState.get(boardId) ?? null;
@@ -776,11 +446,14 @@ export function createNativeLiveSessionManager({
       boardId: s.boardId, platform: s.platform, deviceId: s.deviceId, deviceName: s.deviceName, lastActivityAt: s.lastActivityAt,
     })),
     dispose() {
+      if (disposed) return;
       disposed = true;
       if (hibernateTimer) { clearInterval(hibernateTimer); hibernateTimer = null; }
+      for (const closeSub of [...activeStreamClosers]) disposeQuietly(closeSub, reportCleanup('关闭订阅失败'));
+      activeStreamClosers.clear();
       sessionsByPlatform.clear(); lastLaunchedSignatureByDevice.clear(); platformStates.clear();
       inflightBootByPlatform.clear(); inflightAttachByPlatform.clear(); boardTargetState.clear();
-      iosCompanion?.dispose?.();
+      disposeQuietly(() => iosCompanion?.dispose?.(), reportCleanup('释放 idb_companion 池失败'));
     },
   };
 }

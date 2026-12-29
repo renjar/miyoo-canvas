@@ -9,7 +9,9 @@
  * - 每个项目运行时独立持有实例，天然隔离多项目与多场景。
  */
 
+// @ts-check
 import { randomUUID } from 'node:crypto';
+import { disposeQuietly, isExpectedErrorCode } from '@miyoo/schema/errors';
 import { lstat, mkdir, readFile, realpath, rename, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -20,18 +22,20 @@ const JOURNAL_FILE = 'layout-write-journal.json';
 const MAX_JOURNAL_ENTRIES = 64;
 const MAX_KNOWN_ETAGS = 128;
 
-function journalPath(profileDir) {
+function journalPath(/** @type {string | null | undefined} */ profileDir) {
   return profileDir ? path.join(profileDir, JOURNAL_FILE) : null;
 }
 
 /**
  * 由 MCP 或其他合法写入方在写入 `canvas/layout.json` 后记录已知 etag 到本机 profileDir 台账。
  */
-export async function recordLayoutWriteJournal(profileDir, etag, source = 'mcp') {
+export async function recordLayoutWriteJournal(/** @type {string | null | undefined} */ profileDir, /** @type {string} */ etag, source = 'mcp') {
+  if (!profileDir) return;
   const file = journalPath(profileDir);
   if (!file || typeof etag !== 'string' || !etag) return;
   try {
     await mkdir(profileDir, { recursive: true });
+    /** @type {any[]} */
     let entries = [];
     try {
       const parsed = JSON.parse(await readFile(file, 'utf8'));
@@ -45,31 +49,32 @@ export async function recordLayoutWriteJournal(profileDir, etag, source = 'mcp')
     try {
       await rename(tmp, file);
     } catch (error) {
-      await unlink(tmp).catch(() => {});
+      await disposeQuietly(() => unlink(tmp), err => { if (!isExpectedErrorCode(err, ['ENOENT'])) console.error('[miyoo-layout-guard] 清理临时台账失败:', err); });
       throw error;
     }
   } catch { /* 本机 profileDir 不可写时静默降级，不影响主写流程。 */ }
 }
 
-async function readJournalEtags(profileDir) {
+async function readJournalEtags(/** @type {string | null | undefined} */ profileDir) {
   const file = journalPath(profileDir);
   if (!file) return [];
   try {
     const parsed = JSON.parse(await readFile(file, 'utf8'));
     if (!Array.isArray(parsed?.entries)) return [];
-    return parsed.entries.map(item => item?.etag).filter(etag => typeof etag === 'string' && etag);
+    return parsed.entries.map((/** @type {any} */ item) => item?.etag).filter((/** @type {any} */ etag) => typeof etag === 'string' && etag);
   } catch {
     return [];
   }
 }
 
-async function readJournalEtagsFromDirs(profileDirs) {
+async function readJournalEtagsFromDirs(/** @type {string[]} */ profileDirs) {
   if (!profileDirs?.length) return [];
   const lists = await Promise.all(profileDirs.map(readJournalEtags));
   return lists.flat();
 }
 
-function collectAncestorIds(ids, canvases) {
+function collectAncestorIds(/** @type {string[]} */ ids, /** @type {any[]} */ canvases) {
+  /** @type {Map<string, string>} */
   const parents = new Map();
   for (const doc of canvases) {
     if (!doc || typeof doc !== 'object') continue;
@@ -95,7 +100,7 @@ function collectAncestorIds(ids, canvases) {
   return ancestors;
 }
 
-function restoreContainerOrigin(mergedNode, beforeNode) {
+function restoreContainerOrigin(/** @type {any} */ mergedNode, /** @type {any} */ beforeNode) {
   if (!beforeNode || typeof beforeNode !== 'object') return null;
   if (!Number.isFinite(beforeNode.x) || !Number.isFinite(beforeNode.y)) return null;
   if (mergedNode && mergedNode.x === beforeNode.x && mergedNode.y === beforeNode.y) return null;
@@ -109,6 +114,7 @@ function restoreContainerOrigin(mergedNode, beforeNode) {
   return next;
 }
 
+/** @param {{ reference: any, currentCanvas: any, afterLayout: any, changedBoardIds: string[] }} params */
 function buildProtectedLayout({ reference, currentCanvas, afterLayout, changedBoardIds }) {
   const merged = afterLayout
     ? structuredClone(afterLayout)
@@ -152,6 +158,7 @@ function buildProtectedLayout({ reference, currentCanvas, afterLayout, changedBo
  * 对比变更前后的已有画板世界坐标，返回发生位移的已有画板 ID 列表（排序去重）。
  * 仅格式化空白、调整 view 相机或新增/删除画板不会计入已有画板位移。
  */
+/** @param {{ beforeCanvas: any, beforeLayout: any, afterCanvas: any, afterLayout: any, devices?: Record<string, any> }} params */
 export function diffLayoutBoardPositions({
   beforeCanvas,
   beforeLayout,
@@ -185,11 +192,12 @@ export function diffLayoutBoardPositions({
   return [...changed].sort();
 }
 
-function isSchemaValid(docName, data) {
+function isSchemaValid(/** @type {any} */ docName, /** @type {any} */ data) {
   if (data === null || data === undefined) return true;
   return validateDocument(docName, data).every(item => item.level !== 'error');
 }
 
+/** @param {string} file @param {string | null} [docName] @returns {Promise<any>} */
 async function readOptionalDocument(file, docName = null) {
   try {
     const result = await read(file);
@@ -198,13 +206,13 @@ async function readOptionalDocument(file, docName = null) {
     }
     return result;
   } catch (error) {
-    if (error.code === 'ENOENT') return { data: null, etag: null };
+    if (/** @type {NodeJS.ErrnoException} */ (error)?.code === 'ENOENT') return { data: null, etag: null };
     if (error instanceof StoreError) return { invalid: true, error };
     return { invalid: true, error };
   }
 }
 
-async function safeLayoutFile(descDir) {
+async function safeLayoutFile(/** @type {string} */ descDir) {
   const dirStat = await lstat(descDir);
   if (!dirStat.isDirectory()) {
     throw Object.assign(new Error('描述目录必须位于项目内'), { status: 403 });
@@ -213,7 +221,7 @@ async function safeLayoutFile(descDir) {
   const file = path.join(realDescDir, 'layout.json');
   let entry;
   try { entry = await lstat(file); } catch (error) {
-    if (error.code !== 'ENOENT') throw error;
+    if (/** @type {NodeJS.ErrnoException} */ (error)?.code !== 'ENOENT') throw error;
   }
   if (entry && !entry.isFile()) {
     throw Object.assign(new Error('layout.json 必须是普通文件'), { status: 403 });
@@ -221,25 +229,27 @@ async function safeLayoutFile(descDir) {
   return file;
 }
 
+/** @param {{ descDir: string, profileDir?: string | null, extraProfileDirs?: string[], hasActiveAgent?: (() => boolean) | null, onChange?: ((snap: any) => void) | null, graceMs?: number }} params */
 export function createLayoutGuard({ descDir, profileDir = null, extraProfileDirs = [], hasActiveAgent = null, onChange = null, graceMs = 25 }) {
-  const journalDirs = [...new Set([profileDir, ...(Array.isArray(extraProfileDirs) ? extraProfileDirs : [])].filter(Boolean))];
+  const journalDirs = [...new Set([profileDir, ...(Array.isArray(extraProfileDirs) ? extraProfileDirs : [])].filter(/** @type {(v: string | null) => v is string} */ (v => Boolean(v))))];
+  /** @type {Set<string>} */
   const knownEtags = new Set();
   let initialized = false;
-  let baseline = null;
-  let lastObservedEtag;
-  let lastObservedCanvasEtag;
-  let pendingKnownCanvas = null;
-  let externalState = null;
+  /** @type {any} */ let baseline = null;
+  /** @type {string | null | undefined} */ let lastObservedEtag;
+  /** @type {string | null | undefined} */ let lastObservedCanvasEtag;
+  /** @type {any} */ let pendingKnownCanvas = null;
+  /** @type {any} */ let externalState = null;
   let writeEpoch = 0;
-  let observeQueue = Promise.resolve();
+  /** @type {Promise<any>} */ let observeQueue = Promise.resolve();
 
-  const rememberEtag = etag => {
+  const rememberEtag = (/** @type {string | null | undefined} */ etag) => {
     if (typeof etag !== 'string' || !etag) return;
     knownEtags.delete(etag);
     knownEtags.add(etag);
     while (knownEtags.size > MAX_KNOWN_ETAGS) {
       const oldest = knownEtags.values().next().value;
-      knownEtags.delete(oldest);
+      if (oldest !== undefined) knownEtags.delete(oldest);
     }
   };
 
@@ -262,7 +272,7 @@ export function createLayoutGuard({ descDir, profileDir = null, extraProfileDirs
     onChange?.(snapshot());
   };
 
-  async function isKnownEtag(etag) {
+  async function isKnownEtag(/** @type {string | null | undefined} */ etag) {
     if (!etag) return false;
     if (knownEtags.has(etag)) return true;
     const journalEtags = await readJournalEtagsFromDirs(journalDirs);
@@ -295,7 +305,7 @@ export function createLayoutGuard({ descDir, profileDir = null, extraProfileDirs
     if (layoutRes.etag) rememberEtag(layoutRes.etag);
   }
 
-  function recordKnownCanvas(canvasData, canvasEtag = undefined) {
+  function recordKnownCanvas(/** @type {any} */ canvasData, /** @type {string | null | undefined} */ canvasEtag = undefined) {
     if (!canvasData || !isSchemaValid('canvas', canvasData)) return;
     writeEpoch += 1;
     const cloned = structuredClone(canvasData);
@@ -306,7 +316,7 @@ export function createLayoutGuard({ descDir, profileDir = null, extraProfileDirs
     }
   }
 
-  function recordKnownWrite(etag, data, canvas = null) {
+  function recordKnownWrite(/** @type {string | null | undefined} */ etag, /** @type {any} */ data, /** @type {any} */ canvas = null) {
     if (!isSchemaValid('layout', data)) return;
     writeEpoch += 1;
     const validCanvas = canvas && isSchemaValid('canvas', canvas) ? structuredClone(canvas) : null;
@@ -325,18 +335,18 @@ export function createLayoutGuard({ descDir, profileDir = null, extraProfileDirs
     }
   }
 
-  function recordKnownPatch(name, etag, data) {
+  function recordKnownPatch(/** @type {string} */ name, /** @type {string | null | undefined} */ etag, /** @type {any} */ data) {
     if (name === 'layout' && etag) recordKnownWrite(etag, data);
     else if (name === 'canvas' && data) recordKnownCanvas(data, etag ?? null);
   }
 
-  function observe(currentEtag, currentCanvasEtag = undefined) {
+  function observe(/** @type {string | null | undefined} */ currentEtag, /** @type {string | null | undefined} */ currentCanvasEtag = undefined) {
     const next = observeQueue.then(() => runObserve(currentEtag, currentCanvasEtag));
-    observeQueue = next.catch(() => {});
+    observeQueue = Promise.resolve(disposeQuietly(next));
     return next;
   }
 
-  async function runObserve(currentEtag, currentCanvasEtag = undefined) {
+  async function runObserve(/** @type {string | null | undefined} */ currentEtag, /** @type {string | null | undefined} */ currentCanvasEtag = undefined) {
     const epochAtStart = writeEpoch;
     const isStale = () => writeEpoch !== epochAtStart;
 
@@ -468,10 +478,11 @@ export function createLayoutGuard({ descDir, profileDir = null, extraProfileDirs
           if (isStale()) return false;
           recordKnownWrite(written.etag, written.data, currentCanvas);
         } catch (error) {
-          if (error?.code === 'ETAG_CONFLICT') {
+          const err = /** @type {{ code?: string, message?: string }} */ (error);
+          if (err?.code === 'ETAG_CONFLICT') {
             if (!isStale()) lastObservedEtag = reference?.etag;
           } else {
-            console.error('[miyoo-layout-guard] 静默护盘写回失败:', error?.message || String(error));
+            console.error('[miyoo-layout-guard] 静默护盘写回失败:', err?.message || String(error));
           }
         }
         return false;
@@ -563,6 +574,7 @@ export function createLayoutGuard({ descDir, profileDir = null, extraProfileDirs
 /**
  * 处理 `/api/layout/restore-external` 与 `/api/layout/dismiss-external` 路由。
  */
+/** @param {any} request @param {{ subpath: string, origin: string, layoutGuard: any, onRestored?: (() => void) | null }} opts */
 export async function handleLayoutGuardRoute(request, { subpath, origin, layoutGuard, onRestored = null }) {
   if (subpath !== '/api/layout/restore-external' && subpath !== '/api/layout/dismiss-external') {
     return null;
@@ -582,10 +594,11 @@ export async function handleLayoutGuardRoute(request, { subpath, origin, layoutG
     const res = await layoutGuard.dismiss();
     return { status: res.status, body: res };
   } catch (error) {
-    if (error.code === 'ETAG_CONFLICT') {
+    const err = /** @type {{ code?: string, status?: number, message?: string }} */ (error);
+    if (err.code === 'ETAG_CONFLICT') {
       return { status: 409, body: { ok: false, code: 'ETAG_CONFLICT', message: '文件在还原期间再次发生变化，请重试' } };
     }
-    const status = Number.isInteger(error.status) ? error.status : 500;
-    return { status, body: { ok: false, message: error.message || '还原布局失败' } };
+    const status = Number.isInteger(err.status) ? /** @type {number} */ (err.status) : 500;
+    return { status, body: { ok: false, message: err.message || '还原布局失败' } };
   }
 }

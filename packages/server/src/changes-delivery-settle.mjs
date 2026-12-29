@@ -1,3 +1,5 @@
+// @ts-check
+import { disposeQuietly } from '@miyoo/schema/errors';
 import {
   clearSessionProtocolSent,
   markSessionProtocolSent,
@@ -22,7 +24,7 @@ import {
 } from './thread-store.mjs';
 import { formatWakeupBatchMessage } from './wakeup-message.mjs';
 
-export function createHostDeliverySettler(deps) {
+export function createHostDeliverySettler(/** @type {any} */ deps) {
   const {
     CHANGE_STATUS,
     BATCH_STATUS,
@@ -41,7 +43,7 @@ export function createHostDeliverySettler(deps) {
     derivePersistedBoardOwners,
   } = deps;
 
-  function assertHostAdapterSupported(routing, hostAdapter) {
+  function assertHostAdapterSupported(/** @type {any} */ routing, /** @type {any} */ hostAdapter) {
     const adapter = resolveHostAdapter(hostAdapter);
     if (!adapter.canSend) {
       reject(422, 'CHANNEL_UNAVAILABLE', '当前环境未挂载可用的本地宿主唤醒适配器', {
@@ -58,8 +60,9 @@ export function createHostDeliverySettler(deps) {
     }
   }
 
-  const applyNotifiedBatchPresence = opts => applyNotifiedBatchPresenceHelper({ ...opts, BATCH_STATUS, CHANGE_STATUS });
+  const applyNotifiedBatchPresence = (/** @type {any} */ opts) => applyNotifiedBatchPresenceHelper({ ...opts, BATCH_STATUS, CHANGE_STATUS });
 
+  /** @param {Record<string, any>} opts */
   async function executeHostDeliveryAndSettle({
     projectReal,
     profileDir,
@@ -99,17 +102,18 @@ export function createHostDeliverySettler(deps) {
     isReminder = false,
     now = null,
   }) {
+    /** @type {any} */
     let hostResult = null;
     let preflightOfflineResume = false;
     let activeRouting = routing;
     let activeMessageText = messageText;
     let activeTextHash = textHash;
     const adapter = resolveHostAdapter(hostAdapter);
-    const isTargetLaunching = () => Boolean(activeRouting?.sessionId && connectedAgents.some(a => a?.sessionId === activeRouting.sessionId && a?.launching === true));
+    const isTargetLaunching = () => Boolean(activeRouting?.sessionId && connectedAgents.some((/** @type {any} */ a) => a?.sessionId === activeRouting.sessionId && a?.launching === true));
     const silentResumeAllowed = () => Boolean(allowSilentResume !== false && !isTargetLaunching());
-    const canSilentResume = res => Boolean(
+    const canSilentResume = (/** @type {any} */ res) => Boolean(
       silentResumeAllowed() && activeRouting.connectionMode === 'orca-direct' && !replayMode
-      && isRecoverableSessionOfflineError(res) && typeof adapter.launchSession === 'function',
+      && isRecoverableSessionOfflineError(res) && typeof /** @type {any} */ (adapter).launchSession === 'function',
     );
     try {
       let resolvedPreflight = null;
@@ -129,7 +133,7 @@ export function createHostDeliverySettler(deps) {
             definiteNotSent: true,
             unconfirmed: false,
             reason: 'preflight_failed',
-            message: sanitizeOrcaErrorMessage(err?.message, '宿主会话预检异常，消息尚未发出'),
+            message: sanitizeOrcaErrorMessage(/** @type {Error} */ (err)?.message, '宿主会话预检异常，消息尚未发出'),
           };
         }
         resolvedPreflight = preflight;
@@ -144,12 +148,12 @@ export function createHostDeliverySettler(deps) {
           const cropPathById = await resolveCropPathsForItems(frozenItems, { media });
           activeMessageText = formatWakeupBatchMessage({
             projectName,
-            frozenItems,
+            frozenItems: /** @type {any} */ (frozenItems),
             sharedGuidances: sharedGuidances ?? frozenItems.map(buildSharedStyleGuidance).filter(Boolean),
             isReminder,
             protocolSent,
             connectionMode: 'orca-direct',
-            cropPathById,
+            cropPathById: /** @type {any} */ (cropPathById),
           });
           activeTextHash = hashDeliveryText(activeMessageText);
         }
@@ -157,8 +161,8 @@ export function createHostDeliverySettler(deps) {
       const isDirect = activeRouting.connectionMode === 'orca-direct';
 
       const sendingNow = new Date().toISOString();
-      let delivery;
-      let directCursorBefore = null;
+      /** @type {any} */ let delivery = null;
+      /** @type {any} */ let directCursorBefore = null;
       async function sendToHost() {
         const outcome = await sendWithDirectSilentResume({
           adapter, directManager, projectReal, profileDir, projectId, batchId, routing: activeRouting,
@@ -171,39 +175,39 @@ export function createHostDeliverySettler(deps) {
         return outcome.result;
       }
 
-      function requireOwner(batch, phase) {
+      function requireOwner(/** @type {any} */ batch, /** @type {string} */ phase) {
         if (!batch || batch.status !== phase || batch.ownerPid !== process.pid ||
             batch.ownerInstanceId !== serverInstanceId || !activeInFlightDeliveries.has(batchId)) {
           reject(409, 'BATCH_SUPERSEDED', '批次已失去派发权，不能继续发送或写回旧回执');
         }
       }
 
-      const acceptedDuringReplay = batch => replayMode &&
+      const acceptedDuringReplay = (/** @type {any} */ batch) => replayMode &&
         (batch?.status === BATCH_STATUS.ACKED || batch?.status === BATCH_STATUS.DONE);
 
-      async function markSending(annotations) {
+      async function markSending(/** @type {any} */ annotations = undefined) {
         const nextLease = new Date(Date.now() + leaseMs).toISOString();
         const sending = await retryAtomicChanges({
           changesFile,
           projectId,
-          mutator: async current => {
-            const batch = current.batches.find(entry => entry.batchId === batchId);
+          mutator: async (/** @type {any} */ current) => {
+            const batch = current.batches.find((/** @type {any} */ entry) => entry.batchId === batchId);
             if (acceptedDuringReplay(batch)) return current;
             requireOwner(batch, replayMode ? BATCH_STATUS.SENDING : BATCH_STATUS.PREPARING);
-            const owned = new Map(current.items.filter(item => item.activeBatchId === batchId)
-              .map(item => [item.id, item.pendingDeliveredRevision]));
-            if (batch.frozenItems.some(item => owned.get(item.id) !== item.revision)) {
+            const owned = new Map(current.items.filter((/** @type {any} */ item) => item.activeBatchId === batchId)
+              .map((/** @type {any} */ item) => [item.id, item.pendingDeliveredRevision]));
+            if (batch.frozenItems.some((/** @type {any} */ item) => owned.get(item.id) !== item.revision)) {
               reject(409, 'BATCH_SUPERSEDED', '冻结条目已不属于当前批次，禁止重复派发');
             }
             if (!replayMode) {
               const source = annotations ?? (await readOptionalDoc(annotationsFile))?.data;
               current = syncCommentResolutions(current, source, sendingNow);
-              const resolvedIds = new Set(current.items.filter(item => item.legacyResolved).map(item => item.id));
-              if (batch.frozenItems.some(item => resolvedIds.has(item.id))) return current;
+              const resolvedIds = new Set(current.items.filter((/** @type {any} */ item) => item.legacyResolved).map((/** @type {any} */ item) => item.id));
+              if (batch.frozenItems.some((/** @type {any} */ item) => resolvedIds.has(item.id))) return current;
             }
             return {
               ...current,
-              batches: (current.batches ?? []).map(b => {
+              batches: (current.batches ?? []).map((/** @type {any} */ b) => {
                 if (b.batchId !== batchId) return b;
                 return {
                   ...b,
@@ -217,7 +221,7 @@ export function createHostDeliverySettler(deps) {
             };
           },
         });
-        const committed = sending.data.batches.find(entry => entry.batchId === batchId);
+        const committed = sending.data.batches.find((/** @type {any} */ entry) => entry.batchId === batchId);
         if (acceptedDuringReplay(committed)) return confirmedRetryResult(projectId, committed, sending.etag);
         if (committed?.status === BATCH_STATUS.PREPARING) {
           hostResult = {
@@ -230,7 +234,11 @@ export function createHostDeliverySettler(deps) {
       }
 
       if (isDirect && !replayMode && activeRouting.sessionId) {
-        directCursorBefore = await directManager.captureSessionCursor?.({ adapter, sessionId: activeRouting.sessionId, environment: activeRouting.environment ?? null }).catch(() => null);
+        try {
+          directCursorBefore = await directManager.captureSessionCursor?.({ adapter, sessionId: activeRouting.sessionId, environment: activeRouting.environment ?? null }) ?? null;
+        } catch {
+          directCursorBefore = null;
+        }
       }
 
       const effectiveTurnId = turnId ?? existingReceipt?.turnId ?? allocateBatchTurnId(batchId);
@@ -244,18 +252,18 @@ export function createHostDeliverySettler(deps) {
 
       const guardComments = hasComments && !replayMode;
       if (!hostResult) {
-        await saveDeliveryReceipt({
+        await disposeQuietly(() => saveDeliveryReceipt({
           projectDir: projectReal, profileDir, projectId,
           receipt: {
             ...(existingReceipt ?? {}), ...receiptMeta, batchId, caller, ...adapter.buildReceiptTarget(routing),
             payloadHash, textHash, messageText, requestId: existingReceipt?.requestId ?? null,
             state: 'sending', createdAt: existingReceipt?.createdAt ?? sendingNow, updatedAt: sendingNow,
           },
-        }).catch(() => {});
+        }));
 
         if (guardComments) {
           try {
-            await withLockedAnnotations(annotationsFile, async annotations => {
+            await withLockedAnnotations(annotationsFile, async (/** @type {any} */ annotations) => {
               await markSending(annotations);
               if (!hostResult) delivery = sendToHost();
             });
@@ -310,23 +318,23 @@ export function createHostDeliverySettler(deps) {
           return;
         }
         const saved = saveDeliveryReceipt({ projectDir: projectReal, profileDir, projectId, receipt });
-        await (hostResult.ok ? saved : saved.catch(() => {}));
+        await (hostResult.ok ? saved : disposeQuietly(saved));
       }
 
       const finalSaved = await retryAtomicChanges({
         changesFile,
         projectId,
-        mutator: async current => {
+        mutator: async (/** @type {any} */ current) => {
           if (!replayMode) {
             const source = await readOptionalDoc(annotationsFile);
             current = syncCommentResolutions(current, source?.data, settleNow);
           }
-          const currentBatch = (current.batches ?? []).find(b => b.batchId === batchId);
+          const currentBatch = (current.batches ?? []).find((/** @type {any} */ b) => b.batchId === batchId);
           if ([BATCH_STATUS.ACKED, BATCH_STATUS.DONE].includes(currentBatch?.status)) return current;
           requireOwner(currentBatch, delivery ? BATCH_STATUS.SENDING : BATCH_STATUS.PREPARING);
           await saveHostResult();
 
-          const batches = (current.batches ?? []).map(batch => {
+          const batches = (current.batches ?? []).map((/** @type {any} */ batch) => {
             if (batch.batchId !== batchId) return batch;
             if (hostResult.ok) {
               return {
@@ -366,7 +374,7 @@ export function createHostDeliverySettler(deps) {
           });
 
           const items = hostResult.definiteNotSent
-            ? (current.items ?? []).map(item => (
+            ? (current.items ?? []).map((/** @type {any} */ item) => (
                 item.activeBatchId === batchId ? restoreItemFromNotSentBatch(item, settleNow) : item
               ))
             : current.items;
@@ -377,8 +385,13 @@ export function createHostDeliverySettler(deps) {
 
       const annotationsRes = await readOptionalDoc(annotationsFile);
       const hydratedItems = hydrateItemsForView(finalSaved.data, annotationsRes?.data ?? null, { connectedAgents });
-      const finalBatch = finalSaved.data.batches.find(b => b.batchId === batchId);
-      const deliveries = await readAllDeliveryReceipts({ projectDir: projectReal, profileDir }).catch(() => ({}));
+      const finalBatch = finalSaved.data.batches.find((/** @type {any} */ b) => b.batchId === batchId);
+      let deliveries = {};
+      try {
+        deliveries = await readAllDeliveryReceipts({ projectDir: projectReal, profileDir });
+      } catch (err) {
+        console.warn('[miyoo-changes-settle] 读取回执失败:', /** @type {Error} */ (err)?.message ?? err);
+      }
       const boardOwners = derivePersistedBoardOwners({ doc: finalSaved.data, deliveries, hostAdapter });
 
       const isDelivered = [BATCH_STATUS.NOTIFIED, BATCH_STATUS.ACKED, BATCH_STATUS.REPLIED, BATCH_STATUS.DONE].includes(finalBatch.status);
@@ -399,9 +412,9 @@ export function createHostDeliverySettler(deps) {
         || hostResult?.raw?.result?.status === 'accepted',
       );
       if (activeRouting.kind === 'bot' && !protocolSent && hostResult?.ok) {
-        await markBotProtocolSent({ projectDir: projectReal, profileDir, projectId, bot: activeRouting }).catch(() => {});
+        await disposeQuietly(() => markBotProtocolSent(/** @type {any} */ ({ projectDir: projectReal, profileDir, projectId, bot: activeRouting })));
       } else if (!isDirect && !protocolSent && hostResult?.ok && activeRouting.sessionId) {
-        await markSessionProtocolSent({ projectDir: projectReal, profileDir, projectId, sessionId: activeRouting.sessionId, now: settleNow }).catch(() => {});
+        await disposeQuietly(() => markSessionProtocolSent({ projectDir: projectReal, profileDir, projectId, sessionId: activeRouting.sessionId, now: settleNow }));
       }
       if (!isDirect && (finalBatch.status === BATCH_STATUS.NOTIFIED || (finalBatch.status === BATCH_STATUS.UNCONFIRMED && hostAccepted))) {
         applyNotifiedBatchPresence({
@@ -422,7 +435,7 @@ export function createHostDeliverySettler(deps) {
           hasActiveSseClients, onObserverUpdate, onSessionReplaced, adapter, onMutated,
           presenceHub, onDirectSettled, retryAtomicChanges, readOptionalDoc, syncCommentResolutions,
           restoreItemFromNotSentBatch, readDeliveryReceipt, saveDeliveryReceipt,
-          onFenced: () => clearSessionProtocolSent({ projectDir: projectReal, profileDir, projectId, sessionId: activeRouting.sessionId }).catch(() => {}),
+          onFenced: () => disposeQuietly(() => clearSessionProtocolSent({ projectDir: projectReal, profileDir, projectId, sessionId: activeRouting.sessionId })),
         });
       }
       const statusCode = isDelivered
@@ -437,6 +450,7 @@ export function createHostDeliverySettler(deps) {
         projectId,
         batchId,
         deliveryState: finalBatch.deliveryState,
+        unconfirmed: finalBatch.status === BATCH_STATUS.UNCONFIRMED,
         connectionMode: isDirect ? 'orca-direct' : 'mcp',
         reason: finalBatch.errorReason,
         message: finalBatch.errorMessage || (isDirect

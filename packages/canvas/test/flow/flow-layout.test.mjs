@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { findFlowPlacement, flowLayout } from '../../src/flow/flow-layout.mjs';
+import { findFlowPlacement, flowLayout } from '@miyoo/schema/layout';
 import { createSceneModel } from '../../src/workspace/scene-model.mjs';
 
 const link = ([from, to]) => ({ from, to });

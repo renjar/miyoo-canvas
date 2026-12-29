@@ -1,10 +1,13 @@
+// @ts-check
 import { realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { read, SERVICE_ID_PATTERN, validate, validateDocument, write } from '@miyoo/schema';
 import { validateUiNodeTree } from '@miyoo/schema/ui-node-tree';
 import { recordLayoutWriteJournal } from '@miyoo/server/layout-guard';
+import { disposeQuietly } from '@miyoo/schema/errors';
 import { callMcpFastpath } from '../fastpath-client.mjs';
+import { logMcpStderr } from '../stderr-log.mjs';
 import {
   computeAutoPosition,
   mergeSectionAutoExpand,
@@ -28,8 +31,10 @@ import {
 
 const MAX_BATCH_OPS = 64;
 const ALLOWED_LINK_KINDS = new Set(['navigate', 'state', 'data', 'event']);
-const REMOVE_TARGET_MAP = Object.freeze({ board: 'scenes', link: 'links', group: 'groups', page: 'pages' });
+const REMOVE_TARGET_MAP = /** @type {Readonly<Record<string, string>>} */ (Object.freeze({ board: 'scenes', link: 'links', group: 'groups', page: 'pages' }));
 
+/** @param {any} source
+ * @param {string} id */
 export function validateSourceUiTree(source, id) {
   if (!object(source) || source.uiTree === undefined || source.uiTree === null) return;
   const surfaceKind = source.kind === 'miniapp'
@@ -42,12 +47,15 @@ export function validateSourceUiTree(source, id) {
   }
 }
 
+/** @param {any} canvas
+ * @param {string} from
+ * @param {string} to */
 function generateUniqueLinkId(canvas, from, to) {
   const existingIds = new Set([
-    ...(canvas.groups ?? []).map(x => x.id),
-    ...(canvas.pages ?? []).map(x => x.id),
-    ...(canvas.scenes ?? []).map(x => x.id),
-    ...(canvas.links ?? []).map(x => x.id),
+    ...(canvas.groups ?? []).map((/** @type {any} */ x) => x.id),
+    ...(canvas.pages ?? []).map((/** @type {any} */ x) => x.id),
+    ...(canvas.scenes ?? []).map((/** @type {any} */ x) => x.id),
+    ...(canvas.links ?? []).map((/** @type {any} */ x) => x.id),
   ]);
   const base = (`link-${from}-${to}`).toLowerCase().replace(/[^a-z0-9_-]+/g, '-').slice(0, 56).replace(/-+$/, '');
   if (!existingIds.has(base)) return base;
@@ -58,6 +66,7 @@ function generateUniqueLinkId(canvas, from, to) {
   throw new Error('无法生成唯一连线 ID');
 }
 
+/** @param {Record<string, any>} args */
 function collectBatchOps(args) {
   const ops = [];
   if (Array.isArray(args.sections)) {
@@ -81,6 +90,9 @@ function collectBatchOps(args) {
   return ops;
 }
 
+/** @param {any} draftCanvas
+ * @param {any} draftLayout
+ * @param {Record<string, any>} opArgs */
 function applyOfflineCascadeRemove(draftCanvas, draftLayout, opArgs) {
   const { id, targetType, cascade = false } = opArgs;
   if (typeof id !== 'string' || !id) throw new Error('remove 缺少 id');
@@ -88,13 +100,13 @@ function applyOfflineCascadeRemove(draftCanvas, draftLayout, opArgs) {
     throw new Error(`不支持的删除目标类型：${String(targetType)}`);
   }
   const collections = targetType ? [REMOVE_TARGET_MAP[targetType]] : ['scenes', 'links', 'pages', 'groups'];
-  const removedKind = collections.find(col => draftCanvas[col].some(item => item.id === id));
+  const removedKind = collections.find(col => draftCanvas[col].some((/** @type {any} */ item) => item.id === id));
   if (!removedKind) throw new Error(`找不到要删除的目标：${id}`);
   if (removedKind === 'groups' && cascade !== true) {
     throw new Error('删除分组需显式传入 cascade: true');
   }
   if (removedKind === 'links') {
-    draftCanvas.links = draftCanvas.links.filter(l => l.id !== id);
+    draftCanvas.links = draftCanvas.links.filter((/** @type {any} */ l) => l.id !== id);
     return { removedNodeIds: new Set(), layoutMutated: false };
   }
   if (removedKind === 'pages') {
@@ -116,10 +128,10 @@ function applyOfflineCascadeRemove(draftCanvas, draftLayout, opArgs) {
       }
     }
   }
-  draftCanvas.groups = draftCanvas.groups.filter(g => !removedNodeIds.has(g.id));
-  draftCanvas.pages = draftCanvas.pages.filter(p => !removedNodeIds.has(p.id));
-  draftCanvas.scenes = draftCanvas.scenes.filter(s => !removedNodeIds.has(s.id));
-  draftCanvas.links = draftCanvas.links.filter(l => !removedNodeIds.has(l.from) && !removedNodeIds.has(l.to));
+  draftCanvas.groups = draftCanvas.groups.filter((/** @type {any} */ g) => !removedNodeIds.has(g.id));
+  draftCanvas.pages = draftCanvas.pages.filter((/** @type {any} */ p) => !removedNodeIds.has(p.id));
+  draftCanvas.scenes = draftCanvas.scenes.filter((/** @type {any} */ s) => !removedNodeIds.has(s.id));
+  draftCanvas.links = draftCanvas.links.filter((/** @type {any} */ l) => !removedNodeIds.has(l.from) && !removedNodeIds.has(l.to));
   let layoutMutated = false;
   for (const rid of removedNodeIds) {
     if (Object.hasOwn(draftLayout.nodes, rid)) {
@@ -134,6 +146,7 @@ function applyOfflineCascadeRemove(draftCanvas, draftLayout, opArgs) {
   return { removedNodeIds, layoutMutated };
 }
 
+/** @param {{ priorCanvas: any, priorLayout: any, ops: any[], profile: any, devices: any }} params */
 function buildOfflineBatchDraft({ priorCanvas, priorLayout, ops, profile, devices }) {
   const draftCanvas = structuredClone(priorCanvas);
   const draftLayout = structuredClone(priorLayout);
@@ -161,7 +174,7 @@ function buildOfflineBatchDraft({ priorCanvas, priorLayout, ops, profile, device
     if (toolName === 'miyoo_upsert_section') {
       const id = opArgs.sectionId ?? opArgs.id;
       if (typeof id !== 'string' || !id.trim()) throw new Error('section 缺少 sectionId/id');
-      const idx = draftCanvas.groups.findIndex(g => g.id === id);
+      const idx = draftCanvas.groups.findIndex((/** @type {any} */ g) => g.id === id);
       const prev = idx >= 0 ? draftCanvas.groups[idx] : { id, kind: opArgs.kind ?? 'section' };
       const next = {
         ...prev,
@@ -189,16 +202,16 @@ function buildOfflineBatchDraft({ priorCanvas, priorLayout, ops, profile, device
       if (after !== undefined && (x !== undefined || y !== undefined)) throw new Error('after 与 x/y 不能同时传入');
       if (fields.source !== undefined) validateSourceUiTree(fields.source, id);
 
-      const idx = draftCanvas.scenes.findIndex(b => b.id === id);
+      const idx = draftCanvas.scenes.findIndex((/** @type {any} */ b) => b.id === id);
       const existing = idx >= 0 ? draftCanvas.scenes[idx] : null;
-      const afterBoard = after ? draftCanvas.scenes.find(b => b.id === after) : null;
+      const afterBoard = after ? draftCanvas.scenes.find((/** @type {any} */ b) => b.id === after) : null;
       if (after && !afterBoard) throw new Error(`after 指定的参考画板不存在：${after}`);
       const effectiveFields = { ...fields };
       if (after && !existing && effectiveFields.parent === undefined && afterBoard?.parent !== undefined) {
         effectiveFields.parent = afterBoard.parent;
       }
       if (effectiveFields.parent && (parentTitle !== undefined || parentKind !== undefined)) {
-        const hasParent = draftCanvas.groups.some(g => g.id === effectiveFields.parent) || draftCanvas.pages.some(p => p.id === effectiveFields.parent);
+        const hasParent = draftCanvas.groups.some((/** @type {any} */ g) => g.id === effectiveFields.parent) || draftCanvas.pages.some((/** @type {any} */ p) => p.id === effectiveFields.parent);
         if (!hasParent) {
           const resolvedKind = parentKind ?? 'free';
           draftCanvas.groups.push({
@@ -296,9 +309,9 @@ function buildOfflineBatchDraft({ priorCanvas, priorLayout, ops, profile, device
       const { linkId, from, to, kind, label: linkLabel, anchor } = opArgs;
       if (typeof from !== 'string' || typeof to !== 'string' || !from || !to) throw new Error('link 缺少必填字段 from / to');
       if (kind !== undefined && !ALLOWED_LINK_KINDS.has(kind)) throw new Error(`不支持的连线类型：${kind}`);
-      let idx = linkId ? draftCanvas.links.findIndex(item => item.id === linkId) : -1;
+      let idx = linkId ? draftCanvas.links.findIndex((/** @type {any} */ item) => item.id === linkId) : -1;
       if (idx < 0 && !linkId) {
-        idx = draftCanvas.links.findIndex(item => item.from === from && item.to === to && (item.kind ?? 'navigate') === (kind ?? 'navigate'));
+        idx = draftCanvas.links.findIndex((/** @type {any} */ item) => item.from === from && item.to === to && (item.kind ?? 'navigate') === (kind ?? 'navigate'));
       }
       const targetId = linkId ?? (idx >= 0 ? draftCanvas.links[idx].id : generateUniqueLinkId(draftCanvas, from, to));
       const prior = idx >= 0 ? draftCanvas.links[idx] : { id: targetId, kind: 'navigate' };
@@ -345,6 +358,7 @@ function buildOfflineBatchDraft({ priorCanvas, priorLayout, ops, profile, device
   return { draftCanvas, draftLayout, layoutChanged, applied, results, warnings };
 }
 
+/** @param {{ draftCanvas: any, draftLayout: any, profile: any, profileDir: string | null, descDir: string }} params */
 async function validateOfflineBatchDocs({ draftCanvas, draftLayout, profile, profileDir, descDir }) {
   const diagnostics = await validate(
     {
@@ -362,6 +376,10 @@ async function validateOfflineBatchDocs({ draftCanvas, draftLayout, profile, pro
   checkDiagnostics(diagnostics.filter(item => !item.path.startsWith('/profile.json')));
 }
 
+/** @param {any} file
+ * @param {Record<string, any>} args
+ * @param {string | undefined} profileOpt
+ * @param {string | undefined} miyooHomeDir */
 async function applyBatchMutateOffline(file, args, profileOpt, miyooHomeDir) {
   const ops = collectBatchOps(args);
   const canvasFile = await file('canvas');
@@ -414,7 +432,7 @@ async function applyBatchMutateOffline(file, args, profileOpt, miyooHomeDir) {
       });
     } catch (layoutErr) {
       // layout.json 落盘失败时回滚已写入的 canvas.json，避免离线双文件半写失步
-      await write(canvasFile, priorCanvas, { expectedEtag: writtenCanvas.etag }).catch(() => {});
+      await disposeQuietly(() => write(canvasFile, priorCanvas, { expectedEtag: writtenCanvas.etag }), (err) => logMcpStderr('回滚 canvas.json 失败', err));
       throw layoutErr;
     }
     if (writtenLayout && journalDir) await recordLayoutWriteJournal(journalDir, writtenLayout.etag, 'mcp');
@@ -511,6 +529,9 @@ export const batchTools = [
   ),
 ];
 
+/** @param {string} toolName
+ * @param {Record<string, any>} args
+ * @param {import('../mcp-types.mjs').McpToolContext} ctx */
 export async function handleBatchTool(toolName, args, ctx) {
   if (toolName !== 'miyoo_batch_mutate') throw new Error('未知工具：' + toolName);
   collectBatchOps(args);

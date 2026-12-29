@@ -1,4 +1,6 @@
+// @ts-check
 import { execFile } from 'node:child_process';
+import { ignoreExpectedError } from '@miyoo/schema/errors';
 import { lstat, readdir, readFile, realpath } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -18,7 +20,7 @@ export const MCP_CONFIG_UNSAFE_PATH = 'MCP_CONFIG_UNSAFE_PATH';
 
 const VALID_TRANSPORTS = new Set(['stdio', 'http', 'sse', 'streamable-http', 'websocket']);
 
-export function isSafeCapabilityId(raw) {
+export function isSafeCapabilityId(/** @type {unknown} */ raw) {
   if (typeof raw !== 'string') return false;
   const trimmed = raw.trim();
   if (!trimmed || trimmed.includes('..') || trimmed.startsWith('.') || trimmed.startsWith('/')) {
@@ -32,7 +34,7 @@ const PROMPT_TRIGGER_LEAD_RE = /^(?:(?:ACTIVATE|TRIGGER)\s+(?:this\s+skill\s+)?(
 const SKILL_RELEVANCE_EN_RE = /(?:^|[^a-z0-9])(?:astryx|motion|reactbits|chrome-devtools|frontend|prototype|figma|a11y|css|ui|design|canvas|layout|svg|tailwind|component|style)(?:$|[^a-z0-9])/i;
 const SKILL_RELEVANCE_ZH_RE = /(?:画布|设计|前端|组件|动效|浏览器|样式|原型|界面|交互)/;
 
-export function formatHumanCapabilityDescription(raw) {
+export function formatHumanCapabilityDescription(/** @type {unknown} */ raw) {
   if (typeof raw !== 'string') return '';
   const cleaned = raw
     .replace(/<[^>]*>/g, ' ')
@@ -53,11 +55,11 @@ export function formatHumanCapabilityDescription(raw) {
     : human;
 }
 
-export function sanitizeCapabilityDescription(raw) {
+export function sanitizeCapabilityDescription(/** @type {unknown} */ raw) {
   return formatHumanCapabilityDescription(raw);
 }
 
-export function scoreSkillDefaultPriority(skill) {
+export function scoreSkillDefaultPriority(/** @type {any} */ skill) {
   if (!skill || typeof skill !== 'object') return 2;
   if (skill.scope === 'project') return 0;
   const haystack = `${skill.id ?? ''} ${skill.name ?? ''} ${skill.description ?? ''}`;
@@ -67,7 +69,7 @@ export function scoreSkillDefaultPriority(skill) {
   return 2;
 }
 
-export function compareAgentSkills(a, b) {
+export function compareAgentSkills(/** @type {any} */ a, /** @type {any} */ b) {
   const rankDiff = scoreSkillDefaultPriority(a) - scoreSkillDefaultPriority(b);
   if (rankDiff !== 0) return rankDiff;
   const nameA = String(a?.name || a?.id || '');
@@ -77,7 +79,7 @@ export function compareAgentSkills(a, b) {
   return String(a?.id || '').localeCompare(String(b?.id || ''));
 }
 
-function inferTransport(rawEntry) {
+function inferTransport(/** @type {any} */ rawEntry) {
   if (!rawEntry || typeof rawEntry !== 'object' || Array.isArray(rawEntry)) return 'unknown';
   const rawType = typeof rawEntry.type === 'string'
     ? rawEntry.type.trim().toLowerCase()
@@ -94,7 +96,8 @@ function inferTransport(rawEntry) {
  * 闸门 2：路径防越界 + 严禁符号链接 + 单文件 <= 256 KB。
  * 逐段校验从 baseRootReal 到目标文件的所有路径分量，杜绝中间目录软链绕过。
  */
-async function safeReadBoundedFile(baseRootReal, relSegments, maxBytes = MAX_CAPABILITY_FILE_BYTES) {
+/** @returns {Promise<{ ok: true, content: string, mtimeMs: number } | { ok: false, code?: string, missing?: boolean }>} */
+async function safeReadBoundedFile(/** @type {string} */ baseRootReal, /** @type {string[]} */ relSegments, maxBytes = MAX_CAPABILITY_FILE_BYTES) {
   let cursor = baseRootReal;
   for (let i = 0; i < relSegments.length; i += 1) {
     const seg = relSegments[i];
@@ -106,7 +109,8 @@ async function safeReadBoundedFile(baseRootReal, relSegments, maxBytes = MAX_CAP
     try {
       st = await lstat(cursor);
     } catch (error) {
-      if (error?.code === 'ENOENT' || error?.code === 'ENOTDIR') {
+      const code = /** @type {NodeJS.ErrnoException} */ (error)?.code;
+      if (code === 'ENOENT' || code === 'ENOTDIR') {
         return { ok: false, missing: true };
       }
       return { ok: false, code: MCP_CONFIG_UNSAFE_PATH };
@@ -121,7 +125,7 @@ async function safeReadBoundedFile(baseRootReal, relSegments, maxBytes = MAX_CAP
     if (isLast) {
       if (!st.isFile()) return { ok: false, code: MCP_CONFIG_UNSAFE_PATH };
       if (st.size > maxBytes) return { ok: false, code: MCP_CONFIG_TOO_LARGE };
-      const fileReal = await realpath(cursor).catch(() => null);
+      const fileReal = await ignoreExpectedError(() => realpath(cursor), ['ENOENT', 'ENOTDIR', 'EACCES'], null);
       if (!fileReal || !within(baseRootReal, fileReal)) {
         return { ok: false, code: MCP_CONFIG_UNSAFE_PATH };
       }
@@ -139,6 +143,7 @@ async function safeReadBoundedFile(baseRootReal, relSegments, maxBytes = MAX_CAP
  * 闸门 1 + 3 + 4：Parse-and-Drop 投影，同栈即刻丢弃 env / headers / args / command / url；
  * 损坏 JSON 绝不回显原生 V8 SyntaxError.message，统一仅返回 MCP_CONFIG_INVALID_JSON。
  */
+/** @param {string} rawText @param {{ scope: string, projectRootReal?: string | null, hostProjectsMode?: boolean }} opts */
 function parseAndDropMcpServers(rawText, { scope, projectRootReal = null, hostProjectsMode = false }) {
   let parsed;
   try {
@@ -150,8 +155,9 @@ function parseAndDropMcpServers(rawText, { scope, projectRootReal = null, hostPr
     return { ok: false, code: MCP_CONFIG_INVALID_JSON, mcps: [] };
   }
 
+  /** @type {any[]} */
   const projected = [];
-  const collectMap = (serversMap, targetScope) => {
+  const collectMap = (/** @type {any} */ serversMap, /** @type {string} */ targetScope) => {
     if (!serversMap || typeof serversMap !== 'object' || Array.isArray(serversMap)) return;
     for (const [rawId, rawConfig] of Object.entries(serversMap)) {
       const id = String(rawId ?? '').trim();
@@ -181,7 +187,7 @@ function parseAndDropMcpServers(rawText, { scope, projectRootReal = null, hostPr
   return { ok: true, mcps: projected };
 }
 
-function parseSkillMarkdownHeader(content, fallbackDirName) {
+function parseSkillMarkdownHeader(/** @type {string} */ content, /** @type {string} */ fallbackDirName) {
   const head = content.slice(0, 4096);
   let name = '';
   let description = '';
@@ -205,7 +211,8 @@ function parseSkillMarkdownHeader(content, fallbackDirName) {
   };
 }
 
-async function scanProjectSkills(codeRootReal, relRootParts, warnings) {
+async function scanProjectSkills(/** @type {string} */ codeRootReal, /** @type {string[]} */ relRootParts, /** @type {any[]} */ warnings) {
+  /** @type {any[]} */
   const skills = [];
   let cursor = codeRootReal;
   for (const part of relRootParts) {
@@ -217,12 +224,12 @@ async function scanProjectSkills(codeRootReal, relRootParts, warnings) {
       return skills;
     }
   }
-  const dirReal = await realpath(cursor).catch(() => null);
+  const dirReal = await ignoreExpectedError(() => realpath(cursor), ['ENOENT', 'ENOTDIR', 'EACCES'], null);
   if (!dirReal || !within(codeRootReal, dirReal)) {
     warnings.push({ scope: 'project-skills', code: MCP_CONFIG_UNSAFE_PATH });
     return skills;
   }
-  const entries = await readdir(dirReal, { withFileTypes: true }).catch(() => []);
+  const entries = await ignoreExpectedError(() => readdir(dirReal, { withFileTypes: true }), ['ENOENT', 'ENOTDIR', 'EACCES'], []);
   for (const entry of entries) {
     if (entry.isSymbolicLink() || !entry.isDirectory()) {
       if (entry.isSymbolicLink()) warnings.push({ scope: 'project-skills', code: MCP_CONFIG_UNSAFE_PATH });
@@ -235,7 +242,7 @@ async function scanProjectSkills(codeRootReal, relRootParts, warnings) {
       }
       continue;
     }
-    const parsed = parseSkillMarkdownHeader(readRes.content, entry.name);
+    const parsed = parseSkillMarkdownHeader(readRes.content ?? '', entry.name);
     if (parsed) {
       skills.push({
         id: parsed.id,
@@ -248,6 +255,7 @@ async function scanProjectSkills(codeRootReal, relRootParts, warnings) {
   return skills;
 }
 
+/** @param {{ execFileImpl?: any, orcaBin?: string, timeoutMs?: number }} [opts] */
 async function fetchOrcaInstalledSkills({ execFileImpl = execFileAsync, orcaBin = 'orca', timeoutMs = 4000 } = {}) {
   try {
     const { stdout } = await execFileImpl(orcaBin, ['skills', 'installed', '--json'], { timeout: timeoutMs });
@@ -288,7 +296,7 @@ async function fetchOrcaInstalledSkills({ execFileImpl = execFileAsync, orcaBin 
   }
 }
 
-async function readMtimeSafe(filePath) {
+async function readMtimeSafe(/** @type {string} */ filePath) {
   try {
     const st = await lstat(filePath);
     if (st.isSymbolicLink() || !st.isFile()) return -1;
@@ -301,18 +309,20 @@ async function readMtimeSafe(filePath) {
 /**
  * 发现当前项目的可用 Skill 与已配 MCP 服务器清单（严格只读、五道密钥零泄漏铁闸）。
  */
+/** @param {Record<string, any>} [opts] */
 export async function discoverAgentCapabilities({
   codeRoot,
   homeDir = os.homedir(),
   execFileImpl = execFileAsync,
   orcaBin = 'orca',
 } = {}) {
+  /** @type {any[]} */
   const warnings = [];
   const skillsById = new Map();
   const mcpsById = new Map();
 
-  const codeRootReal = codeRoot ? await realpath(codeRoot).catch(() => null) : null;
-  const homeReal = homeDir ? await realpath(homeDir).catch(() => null) : null;
+  const codeRootReal = codeRoot ? await ignoreExpectedError(() => realpath(codeRoot), ['ENOENT', 'ENOTDIR', 'EACCES'], null) : null;
+  const homeReal = homeDir ? await ignoreExpectedError(() => realpath(homeDir), ['ENOENT', 'ENOTDIR', 'EACCES'], null) : null;
 
   const [orcaSkills, claudeSkills, agentSkills] = await Promise.all([
     fetchOrcaInstalledSkills({ execFileImpl, orcaBin }),
@@ -336,7 +346,7 @@ export async function discoverAgentCapabilities({
         if (!readRes.missing && readRes.code) warnings.push({ scope, code: readRes.code });
         continue;
       }
-      const parsed = parseAndDropMcpServers(readRes.content, { scope });
+      const parsed = parseAndDropMcpServers(readRes.content ?? '', { scope });
       if (!parsed.ok) {
         warnings.push({ scope, code: parsed.code });
         continue;
@@ -351,7 +361,7 @@ export async function discoverAgentCapabilities({
   if (homeReal) {
     const hostRes = await safeReadBoundedFile(homeReal, ['.claude.json']);
     if (hostRes.ok) {
-      const parsed = parseAndDropMcpServers(hostRes.content, {
+      const parsed = parseAndDropMcpServers(hostRes.content ?? '', {
         scope: 'host',
         projectRootReal: codeRootReal,
         hostProjectsMode: true,
@@ -375,7 +385,7 @@ export async function discoverAgentCapabilities({
   };
 }
 
-function isSameOriginUrl(headerValue, origin) {
+function isSameOriginUrl(/** @type {any} */ headerValue, /** @type {string} */ origin) {
   if (!headerValue) return true;
   try {
     return new URL(headerValue).origin === origin;
@@ -387,6 +397,7 @@ function isSameOriginUrl(headerValue, origin) {
 /**
  * 创建带 15s 内存缓存 + `.mcp.json` `mtimeMs` 自动失效的 `/api/agent-capabilities` 路由处理器。
  */
+/** @param {Record<string, any>} [opts] */
 export function createAgentCapabilitiesService({
   cacheTtlMs = CAPABILITIES_CACHE_TTL_MS,
   homeDir = os.homedir(),
@@ -396,7 +407,7 @@ export function createAgentCapabilitiesService({
 } = {}) {
   const cache = new Map();
 
-  async function getForProject({ projectId, codeRoot }) {
+  async function getForProject(/** @type {{ projectId?: any, codeRoot?: any }} */ { projectId, codeRoot }) {
     const key = projectId || codeRoot || 'default';
     const mcpMtime = codeRoot ? await readMtimeSafe(path.join(codeRoot, '.mcp.json')) : 0;
     const cursorMtime = codeRoot ? await readMtimeSafe(path.join(codeRoot, '.cursor', 'mcp.json')) : 0;
@@ -412,6 +423,7 @@ export function createAgentCapabilitiesService({
     return { ...data, cached: false };
   }
 
+  /** @param {any} request @param {{ origin?: string, meta?: any, rt?: any, isPublicReview?: boolean }} [opts] */
   async function handleRequest(request, { origin, meta, rt, isPublicReview = false } = {}) {
     // 闸门 5：公网评审物理 403，本地强制校验同源与 PageToken
     if (isPublicReview) {
@@ -427,7 +439,7 @@ export function createAgentCapabilitiesService({
     if (request.headers?.origin && request.headers.origin !== origin) {
       return { status: 403, body: { code: 'ORIGIN_FORBIDDEN', message: 'Origin 来源不匹配' } };
     }
-    if (!isSameOriginUrl(request.headers?.referer, origin)) {
+    if (!isSameOriginUrl(request.headers?.referer, origin ?? '')) {
       return { status: 403, body: { code: 'ORIGIN_FORBIDDEN', message: 'Referer 来源不匹配' } };
     }
     const pageToken = request.headers?.['x-miyoo-page-token'];

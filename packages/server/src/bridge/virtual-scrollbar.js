@@ -1,13 +1,23 @@
+// @ts-check
 // 虚拟滚动条：手机 / 平板设备隐藏桌面原生滚动条，滚动时在容器右缘展示细长叠加滚动条并渐隐。
 // PC 设备保留原生滚动条。
 const NATIVE_SCROLLBAR_CSS = '*{scrollbar-width:none!important}*::-webkit-scrollbar{display:none!important;width:0!important;height:0!important}';
 
-export function createVirtualScrollbarController(ctx) {
-  const { script, later, unlater, miyooOverlaySelector } = ctx;
+/**
+ * @param {Pick<import('./bridge-env.d.ts').BridgeEnv, 'script' | 'later' | 'unlater' | 'miyooOverlaySelector'>} env
+ * @param {Pick<import('./bridge-env.d.ts').BridgeState, 'isPc' | 'currentSafeArea' | 'boardTheme'>} state
+ */
+export function createVirtualScrollbarController(env, state) {
+  const { script, later, unlater, miyooOverlaySelector } = env;
+  /** @type {CSSStyleSheet | undefined} */
   let scrollbarSheet;
+  /** @type {HTMLStyleElement | undefined} */
   let scrollbarStyleEl;
+  /** @type {HTMLElement | undefined} */
   let vscrollHost;
+  /** @type {HTMLDivElement | undefined} */
   let vscrollThumb;
+  /** @type {any} */
   let vscrollFadeTimer = 0;
   let vscrollListening = false;
 
@@ -25,12 +35,13 @@ export function createVirtualScrollbarController(ctx) {
     vscrollHost = vscrollThumb = undefined;
   }
 
+  /** @param {Event} event */
   function show(event) {
-    if (ctx.isPc || !vscrollThumb) return;
-    const target = event.target;
+    if (state.isPc || !vscrollThumb) return;
+    const target = /** @type {any} */ (event.target);
     const isDoc = target === document || target === document.documentElement || target === document.body;
-    const el = isDoc ? (document.scrollingElement || document.documentElement) : target;
-    if (!isDoc && (!el || el.nodeType !== 1 || el.closest?.(miyooOverlaySelector))) return;
+    const el = /** @type {Element | null} */ (isDoc ? (document.scrollingElement || document.documentElement) : target);
+    if (!el || (!isDoc && (el.nodeType !== 1 || el.closest?.(miyooOverlaySelector)))) return;
     const client = isDoc ? window.innerHeight : el.clientHeight;
     const total = el.scrollHeight;
     const max = total - client;
@@ -42,8 +53,8 @@ export function createVirtualScrollbarController(ctx) {
     let bottom;
     let right;
     if (isDoc) {
-      top = ctx.currentSafeArea.top;
-      bottom = window.innerHeight - ctx.currentSafeArea.bottom;
+      top = state.currentSafeArea.top;
+      bottom = window.innerHeight - state.currentSafeArea.bottom;
       right = window.innerWidth;
     } else {
       const rect = el.getBoundingClientRect();
@@ -62,7 +73,7 @@ export function createVirtualScrollbarController(ctx) {
     const style = vscrollThumb.style;
     style.height = length + 'px';
     style.transform = `translate(${Math.round(right - 5)}px,${(trackTop + (track - length) * position).toFixed(1)}px)`;
-    style.background = ctx.boardTheme === 'dark' ? 'rgba(255,255,255,.5)' : 'rgba(0,0,0,.4)';
+    style.background = state.boardTheme === 'dark' ? 'rgba(255,255,255,.5)' : 'rgba(0,0,0,.4)';
     style.transition = 'none';
     style.opacity = '1';
     unlater(vscrollFadeTimer);
@@ -114,7 +125,7 @@ export function createVirtualScrollbarController(ctx) {
 
   function sync() {
     try {
-      if (ctx.isPc) remove();
+      if (state.isPc) remove();
       else mount();
     } catch { /* 运行环境不支持时保持原生滚动条。 */ }
   }
