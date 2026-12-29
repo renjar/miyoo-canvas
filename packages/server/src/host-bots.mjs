@@ -16,7 +16,6 @@ const MAX_BOT_JSON_BYTES = 32 * 1024;
 const BOT_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 const BOT_HOST_RE = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 const BOT_STATUS_SET = new Set(['available', 'busy', 'paused', 'offline']);
-const BOT_SEND_TYPES = new Set(['handoff', 'question', 'status']);
 const SAFE_DATA_IMAGE_RE = /^data:image\/(?:png|jpeg|webp|gif);base64,[A-Za-z0-9+/=]+$/;
 const SAFE_HTTP_URL_RE = /^https?:\/\/[^\s"'<>]+$/i;
 const SAFE_BOT_AVATAR_API_RE = /^\/api\/agents\/bots\/avatar\?[A-Za-z0-9_%=&.:-]+$/;
@@ -527,42 +526,48 @@ export function createOrcaBotOps({
     return avatar;
   }
 
-  /** @param {Record<string, any>} [opts] @returns {Promise<{ ok: true, accepted: boolean, status: any, mode: string, targetAddress: string, requestId: string | null, raw: any } | { ok: false, definiteNotSent: boolean, unconfirmed: boolean, reason: string, message: string }>} */
-  async function sendToBot({
-    botId = null,
-    targetAddress = null,
-    subject = '画板修改需求',
-    text = '',
-    type = 'handoff',
-    mode = 'enqueue',
-    item = null,
-    retryRequestId = null,
-    environment = null,
-  } = {}) {
-    const normalizedMode = mode === 'steer' ? 'steer' : 'enqueue';
-    const rawTarget = typeof targetAddress === 'string' && targetAddress.trim()
-      ? targetAddress.trim()
-      : (typeof botId === 'string' && botId.trim() ? `bot:${botId.trim()}` : '');
-    const toAddr = rawTarget.startsWith('bot:') ? rawTarget : (rawTarget ? `bot:${rawTarget}` : '');
-    if (!toAddr || toAddr.length > 160 || hasAbsoluteFsPath(toAddr)) {
+  /** @param {{ botId?: any, targetAddress?: any, environment?: any }} [opts] @returns {Promise<{ ok: true, sessionId: string, selector: string, raw: any } | { ok: false, definiteNotSent: boolean, unconfirmed: boolean, reason: string, message: string }>} */
+  async function resolveBotHomeChatSession({ botId = null, targetAddress = null, environment = null } = {}) {
+    const rawTarget = typeof targetAddress === 'string' && targetAddress.trim() ? targetAddress.trim() : (typeof botId === 'string' ? botId.trim() : '');
+    const selector = stripBotAddressPrefix(rawTarget);
+    if (!selector || selector.length > 160 || hasAbsoluteFsPath(selector)) {
       return { ok: false, definiteNotSent: true, unconfirmed: false, reason: 'invalid_bot_target', message: '总管目标地址无效' };
     }
-    const validType = BOT_SEND_TYPES.has(type) ? type : 'handoff';
-    const safeSubject = sanitizeDisplayName(subject, 80) || '画板修改需求';
-    const bodyText = String(text ?? '');
-    const args = [
-      'orchestration', 'send',
-      '--to', toAddr,
-      '--type', validType,
-      '--subject', safeSubject,
-      '--body', bodyText,
-      '--json',
-    ];
-    if (normalizedMode === 'steer') args.push('--interrupt');
-    if (Number.isInteger(item) && item > 0) args.push('--item', String(item));
+    const args = ['bot', 'chats', '--bot', selector, '--json', ...(environment && environment !== 'local' ? ['--environment', environment] : [])];
+    let parsed = null;
+    try {
+      const { stdout } = await cli.runExec(args, { timeout: timeoutMs });
+      parsed = tryParseOrcaJson(stdout);
+    } catch (error) {
+      const err = /** @type {any} */ (error);
+      return classifyOrcaBotError(error, tryParseOrcaJson(err?.stdout) ?? tryParseOrcaJson(err?.stderr));
+    }
+    if (!parsed || parsed.ok === false) {
+      return classifyOrcaBotError(new Error(parsed?.error?.message ?? parsed?.message ?? 'Orca bot chats failed'), parsed);
+    }
+    const root = isObject(parsed.result) ? parsed.result : parsed;
+    const chats = Array.isArray(root?.chats) ? root.chats.filter((/** @type {any} */ c) => isObject(c) && typeof c.id === 'string' && c.id.trim()) : [];
+    const chosen = chats.find((/** @type {any} */ c) => c.home === true && c.homeOf === 'owner')
+      ?? chats.find((/** @type {any} */ c) => c.home === true)
+      ?? chats.find((/** @type {any} */ c) => !c.closed)
+      ?? chats[0]
+      ?? null;
+    if (!chosen) return { ok: false, definiteNotSent: true, unconfirmed: false, reason: 'bot_chat_not_found', message: '未找到目标总管的可用会话' };
+    const rawId = chosen.id.trim();
+    return { ok: true, sessionId: rawId.startsWith('orca_session_id:') ? rawId : `orca_session_id:${rawId}`, selector, raw: parsed };
+  }
+
+  /** @param {Record<string, any>} [opts] @returns {Promise<{ ok: true, accepted: boolean, status: any, mode: string, targetAddress: string, requestId: string | null, raw: any } | { ok: false, definiteNotSent: boolean, unconfirmed: boolean, reason: string, message: string }>} */
+  async function sendToBot({
+    botId = null, targetAddress = null, text = '', mode = 'enqueue', retryRequestId = null, environment = null,
+  } = {}) {
+    const normalizedMode = mode === 'steer' ? 'steer' : 'enqueue';
+    const resolved = await resolveBotHomeChatSession({ botId, targetAddress, environment });
+    if (!resolved.ok) return resolved;
+    const args = ['agent', 'send', resolved.sessionId, String(text ?? ''), '--json'];
+    if (normalizedMode === 'steer') args.push('--now');
     if (retryRequestId) args.push('--retry-request', retryRequestId);
     if (environment && environment !== 'local') args.push('--environment', environment);
-
     try {
       const { stdout } = await cli.runExec(args, { timeout: timeoutMs });
       const parsed = tryParseOrcaJson(stdout);
@@ -570,22 +575,19 @@ export function createOrcaBotOps({
       if (parsed && parsed.ok === false) {
         return classifyOrcaBotError(new Error(parsed.error?.message ?? parsed.message ?? 'Orca bot send failed'), parsed);
       }
-      const requestId = typeof (result?.requestId ?? result?.request_id ?? result?.messageId ?? result?.id) === 'string'
-        ? String(result.requestId ?? result.request_id ?? result.messageId ?? result.id).trim()
-        : null;
+      const ridRaw = result?.requestId ?? result?.request_id ?? result?.messageId ?? result?.id;
       return {
         ok: true,
         accepted: true,
         status: typeof result?.status === 'string' ? result.status : 'accepted',
         mode: normalizedMode,
-        targetAddress: toAddr,
-        requestId,
+        targetAddress: `bot:${resolved.selector}`,
+        requestId: typeof ridRaw === 'string' ? ridRaw.trim() : null,
         raw: parsed,
       };
     } catch (error) {
       const err = /** @type {any} */ (error);
-      const parsed = tryParseOrcaJson(err?.stdout) ?? tryParseOrcaJson(err?.stderr);
-      return classifyOrcaBotError(error, parsed);
+      return classifyOrcaBotError(error, tryParseOrcaJson(err?.stdout) ?? tryParseOrcaJson(err?.stderr));
     }
   }
 

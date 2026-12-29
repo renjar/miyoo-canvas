@@ -662,26 +662,26 @@ test('end-to-end Bot dispatch -> recall rollback -> report -> verify acceptance 
   assert.equal(pending[0].question.includes('<<<<<<<'), false);
   assert.equal(askEvents.some(e => e.type === 'created'), true);
 
-  // Orca default adapter notifyAcceptance sends handoff and classifies conflict errors
+  // Orca default adapter notifyAcceptance resolves bot home chat then calls agent send
   const orcaCalls = [];
   const orcaAccept = createOrcaHostAdapter({
     execFileImpl: async (_bin, args) => {
       orcaCalls.push(args);
+      if (args[0] === 'bot' && args[1] === 'chats') {
+        return { stdout: JSON.stringify({ ok: true, result: { bot: { id: 'o1' }, chats: [{ id: 'home-chat-1', home: true, homeOf: 'owner', closed: false }] } }) };
+      }
       return { stdout: JSON.stringify({ ok: true, result: { requestId: 'acc-1', status: 'accepted' } }) };
     },
   });
   const orcaAcceptRes = await orcaAccept.notifyAcceptance({
     bot: { id: 'o1', name: 'OrcaBot', targetAddress: 'bot:OrcaBot' },
-    projectId,
-    boardId: 'scene-home',
-    previewId: 'prev-home',
-    itemIds: ['item-1'],
-    fallbackConflictAction: 'ask_user',
+    projectId, boardId: 'scene-home', previewId: 'prev-home', itemIds: ['item-1'], fallbackConflictAction: 'ask_user',
   });
   assert.equal(orcaAcceptRes.ok, true);
   assert.equal(orcaAcceptRes.notified, true);
-  assert.deepEqual(orcaCalls[0].slice(0, 6), ['orchestration', 'send', '--to', 'bot:OrcaBot', '--type', 'handoff']);
-  assert.equal(orcaCalls[0].some(arg => String(arg).includes('miyoo_ask_user')), true);
+  assert.deepEqual(orcaCalls[0].slice(0, 4), ['bot', 'chats', '--bot', 'OrcaBot']);
+  assert.deepEqual(orcaCalls[1].slice(0, 3), ['agent', 'send', 'orca_session_id:home-chat-1']);
+  assert.equal(orcaCalls[1].some(arg => String(arg).includes('miyoo_ask_user')), true);
 });
 
 test('notifyChanges discovers availableBots for zero-config first dispatch and falls back when remembered bot is paused', async t => {
