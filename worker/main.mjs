@@ -4,9 +4,122 @@ import { mkdir as mkdir4, readFile as readFile8, writeFile as writeFile4 } from 
 import path11 from "node:path";
 import { fileURLToPath as fileURLToPath3 } from "node:url";
 
+// ../schema/src/errors.mjs
+function isThenable(value) {
+  return value != null && (typeof value === "object" || typeof value === "function") && typeof /** @type {{ then?: unknown }} */
+  value.then === "function";
+}
+function isExpectedErrorCode(error, codes) {
+  if (error == null || typeof error !== "object" && typeof error !== "function") {
+    return false;
+  }
+  const code = (
+    /** @type {{ code?: unknown }} */
+    error.code
+  );
+  if (typeof code !== "string" || code.length === 0) return false;
+  if (typeof codes === "string") return code === codes;
+  if (codes instanceof Set) return codes.has(code);
+  for (const candidate of codes) {
+    if (candidate === code) return true;
+  }
+  return false;
+}
+function ignoreExpectedError(fnOrPromise, codes, fallback = (
+  /** @type {F} */
+  void 0
+)) {
+  if (typeof fnOrPromise === "function") {
+    let result;
+    try {
+      result = fnOrPromise();
+    } catch (error) {
+      if (isExpectedErrorCode(error, codes)) return fallback;
+      throw error;
+    }
+    if (isThenable(result)) {
+      return Promise.resolve(result).catch((error) => {
+        if (isExpectedErrorCode(error, codes)) return fallback;
+        throw error;
+      });
+    }
+    return result;
+  }
+  if (isThenable(fnOrPromise)) {
+    return Promise.resolve(fnOrPromise).catch((error) => {
+      if (isExpectedErrorCode(error, codes)) return fallback;
+      throw error;
+    });
+  }
+  throw new TypeError("ignoreExpectedError \u9700\u8981\u4F20\u5165\u51FD\u6570\u6216 Promise");
+}
+function disposeQuietly(fnOrPromise, onUnexpected = null) {
+  if (fnOrPromise == null) return void 0;
+  const report = (error) => {
+    if (typeof onUnexpected === "function") {
+      onUnexpected(error);
+    }
+  };
+  if (typeof fnOrPromise === "function") {
+    let result;
+    try {
+      result = fnOrPromise();
+    } catch (error) {
+      report(error);
+      return void 0;
+    }
+    if (isThenable(result)) {
+      return Promise.resolve(result).then(
+        () => void 0,
+        (error) => {
+          report(error);
+          return void 0;
+        }
+      );
+    }
+    return void 0;
+  }
+  if (isThenable(fnOrPromise)) {
+    return Promise.resolve(fnOrPromise).then(
+      () => void 0,
+      (error) => {
+        report(error);
+        return void 0;
+      }
+    );
+  }
+  return void 0;
+}
+function formatErrorMessage(error, fallback = "\u672A\u77E5\u9519\u8BEF") {
+  if (error instanceof Error) {
+    return error.message || error.name || fallback;
+  }
+  if (typeof error === "string") {
+    const trimmed = error.trim();
+    return trimmed || fallback;
+  }
+  if (error && typeof error === "object") {
+    const msg = (
+      /** @type {{ message?: unknown }} */
+      error.message
+    );
+    if (typeof msg === "string" && msg.trim()) return msg.trim();
+    const code = (
+      /** @type {{ code?: unknown }} */
+      error.code
+    );
+    if (typeof code === "string" && code.trim()) return code.trim();
+  }
+  if (error == null) return fallback;
+  const text = String(error);
+  return text && text !== "[object Object]" ? text : fallback;
+}
+
 // ../server/src/control.mjs
 import { spawn } from "node:child_process";
+import { closeSync, openSync, readFileSync, unlinkSync } from "node:fs";
 import { lstat as lstat4, readFile as readFile4, unlink as unlink2 } from "node:fs/promises";
+import os2 from "node:os";
 import path5 from "node:path";
 import { setTimeout as delay2 } from "node:timers/promises";
 
@@ -32,6 +145,7 @@ var RESERVED_SERVICE_IDS = Object.freeze(/* @__PURE__ */ new Set(["canvas", "www
 var SLUG_PATTERN = /^(?!xn-)(?!.*--)[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
 // ../server/src/project-location.mjs
+var EXPECTED_FS_CODES = ["ENOENT", "ENOTDIR", "EACCES", "ELOOP"];
 function within(base, target) {
   const relative = path.relative(base, target);
   return relative !== ".." && !relative.startsWith(".." + path.sep) && !path.isAbsolute(relative);
@@ -223,14 +337,14 @@ async function resolveGitRoot(targetDir) {
     const rawToplevel = rawToplevelOut.trim();
     const toplevelReal = await realpath(path.resolve(targetDir, rawToplevel));
     const commonCandidate = path.resolve(targetDir, rawCommonDir);
-    const commonStat = await lstat(commonCandidate).catch(() => null);
+    const commonStat = await ignoreExpectedError(lstat(commonCandidate), EXPECTED_FS_CODES, null);
     if (!commonStat?.isDirectory() || path.basename(commonCandidate) !== ".git") {
       return { ok: false, notice: "Git common-dir \u6307\u5411\u5F02\u5E38\uFF0C\u5DF2\u56DE\u9000\u5230\u5F53\u524D\u76EE\u5F55" };
     }
     const commonReal = await realpath(commonCandidate);
     const mainCandidate = path.dirname(commonCandidate);
-    const mainReal = await realpath(mainCandidate).catch(() => null);
-    const mainGitReal = mainReal ? await realpath(path.join(mainReal, ".git")).catch(() => null) : null;
+    const mainReal = await ignoreExpectedError(realpath(mainCandidate), EXPECTED_FS_CODES, null);
+    const mainGitReal = mainReal ? await ignoreExpectedError(realpath(path.join(mainReal, ".git")), EXPECTED_FS_CODES, null) : null;
     if (!mainReal || mainGitReal !== commonReal) {
       return { ok: false, notice: "Git \u4E3B\u68C0\u51FA\u76EE\u5F55\u6821\u9A8C\u5F02\u5E38\uFF0C\u5DF2\u56DE\u9000\u5230\u5F53\u524D\u76EE\u5F55" };
     }
@@ -322,8 +436,14 @@ function findSystemNode({
     return statSync(candidate).isFile();
   }
 } = {}) {
-  const isElectron = Boolean(versions?.electron);
-  const isBun = Boolean(versions?.bun);
+  const isElectron = Boolean(
+    /** @type {any} */
+    versions?.electron
+  );
+  const isBun = Boolean(
+    /** @type {any} */
+    versions?.bun
+  );
   if (!isElectron && !isBun && isStandardNodeExecPath(execPath)) {
     return { cmd: execPath, env: {}, how: "execPath" };
   }
@@ -349,7 +469,7 @@ function findSystemNode({
   );
 }
 function resolveSafeCwd(preferredDir, fallbackDir = homedir()) {
-  if (isReadableDir(preferredDir)) return preferredDir;
+  if (typeof preferredDir === "string" && isReadableDir(preferredDir)) return preferredDir;
   if (isReadableDir(fallbackDir)) return fallbackDir;
   const home = homedir();
   if (isReadableDir(home)) return home;
@@ -484,12 +604,20 @@ function matchCanvasServerCommand({ execPath, argsLine, argv, envText = "", allo
   return false;
 }
 function pidAlive(pid) {
-  if (!Number.isSafeInteger(pid) || pid <= 0) return false;
+  if (!Number.isSafeInteger(pid) || /** @type {number} */
+  pid <= 0) return false;
   try {
-    process.kill(pid, 0);
+    process.kill(
+      /** @type {number} */
+      pid,
+      0
+    );
     return true;
   } catch (error) {
-    return error.code === "EPERM";
+    return (
+      /** @type {NodeJS.ErrnoException} */
+      error?.code === "EPERM"
+    );
   }
 }
 function portFromOrigin(origin, fallback = DEFAULT_SERVER_PORT) {
@@ -581,7 +709,7 @@ async function isCanvasServerPid(pid, { allowLegacyProbe = false } = {}) {
       const rawCmdline = await readFile2(`/proc/${pid}/cmdline`);
       const argv = rawCmdline.toString("utf8").split("\0");
       if (argv.length && argv.at(-1) === "") argv.pop();
-      const rawEnv = await readFile2(`/proc/${pid}/environ`, "utf8").catch(() => "");
+      const rawEnv = await ignoreExpectedError(() => readFile2(`/proc/${pid}/environ`, "utf8"), ["ENOENT", "EACCES", "EPERM", "ESRCH"], "");
       return matchCanvasServerCommand({ execPath: argv[0], argv, envText: rawEnv, allowLegacyProbe });
     } catch {
     }
@@ -611,7 +739,13 @@ async function isCanvasServerPid(pid, { allowLegacyProbe = false } = {}) {
     let envText = "";
     const base = path3.basename(execPath).toLowerCase();
     if (base !== "node" && base !== "node.exe") {
-      const envOut = await execFileAsync2("ps", ["-ww", "-E", "-p", String(pid), "-o", "command="], { timeout: 2e3 }).then((res) => res.stdout.trim()).catch(() => "");
+      let envOut = "";
+      try {
+        const res = await execFileAsync2("ps", ["-ww", "-E", "-p", String(pid), "-o", "command="], { timeout: 2e3 });
+        envOut = res.stdout.trim();
+      } catch {
+        envOut = "";
+      }
       if (envOut.startsWith(argsLine)) {
         envText = envOut.slice(argsLine.length);
       }
@@ -633,6 +767,36 @@ function isValidStatusPayload(status) {
   return Boolean(status?.ok && Number.isSafeInteger(status.pid));
 }
 
+// ../server/src/orca-workspace.mjs
+import { execFile as execFile3 } from "node:child_process";
+import { promisify as promisify3 } from "node:util";
+
+// ../server/src/presence-targets.mjs
+var BUILDING_LEASE_MAX_AGE_MS = 20 * 6e4;
+
+// ../server/src/presence.mjs
+var maxBytes = 64 * 1024;
+
+// ../server/src/orca-workspace.mjs
+var execFileAsync3 = promisify3(execFile3);
+var STRIPPED_ORCA_PARENT_ENV_KEYS = Object.freeze([
+  "ORCA_AGENT_SESSION_ID",
+  "ORCA_SESSION_ID",
+  "ORCA_TERMINAL_HANDLE",
+  "ORCA_DISPATCH_ID",
+  "ORCA_RUN_ID",
+  "ORCA_BOT_ID",
+  "ORCA_BOT_TOOLS_TOKEN",
+  "ORCA_AGENT_SESSION_SPAWN_TOKEN",
+  "ORCA_STRUCTURED_SESSION",
+  "ORCA_CHAT_SCRATCH_DIR"
+]);
+function buildSanitizedOrcaEnv(baseEnv = process.env) {
+  const next = { ...baseEnv ?? {} };
+  for (const key of STRIPPED_ORCA_PARENT_ENV_KEYS) delete next[key];
+  return next;
+}
+
 // ../server/src/control-registry.mjs
 import { randomBytes } from "node:crypto";
 import { accessSync as accessSync2, constants as constants2 } from "node:fs";
@@ -640,746 +804,6 @@ import { link, lstat as lstat3, mkdir, readFile as readFile3, readlink, realpath
 import path4 from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
-var RECENT_PROJECTS_VERSION = 1;
-var MAX_RECENT_PROJECTS = 20;
-var REGISTRY_LOCK_TIMEOUT_MS = 6e3;
-var REGISTRY_LOCK_STALE_MS = 4e3;
-var recentWriteQueue = Promise.resolve();
-var LockLostError = class extends Error {
-  constructor() {
-    super("\u767B\u8BB0\u8868\u9501\u5DF2\u88AB\u5176\u4ED6\u8FDB\u7A0B\u63A5\u7BA1");
-    this.name = "LockLostError";
-  }
-};
-function resolveRepoExampleDirs() {
-  const candidates = [
-    fileURLToPath(new URL("../../../assets/starter-project/", import.meta.url)),
-    fileURLToPath(new URL("../../assets/starter-project/", import.meta.url)),
-    fileURLToPath(new URL("../test/fixtures/schema-v0/", import.meta.url))
-  ];
-  const existing = candidates.filter((dir) => {
-    try {
-      accessSync2(path4.join(dir, "canvas", "canvas.json"), constants2.R_OK);
-      return true;
-    } catch {
-      return false;
-    }
-  });
-  return existing.length ? existing : candidates;
-}
-async function samePath(a, b) {
-  if (!a && !b) return true;
-  if (!a || !b) return false;
-  try {
-    return await realpath2(a) === await realpath2(b);
-  } catch {
-    return path4.resolve(a) === path4.resolve(b);
-  }
-}
-var PLUGIN_EXAMPLE_PATH_RE = /(?:^|\/)plugins\/zhoujieh\.miyoo-(?:ux-)?canvas\/[^/]+\/(?:examples|assets\/starter-project)(?:\/|$)/i;
-var miyooPluginIds = /* @__PURE__ */ new Set(["miyoo-canvas", "miyoo-ux-canvas"]);
-var BUNDLED_EXAMPLE_SUBDIR = "schema-v0";
-var BUNDLED_STARTER_SUBDIR = "starter-project";
-var cachedInstalledPluginRoot;
-async function readInstalledPluginRoot() {
-  if (cachedInstalledPluginRoot !== void 0) return cachedInstalledPluginRoot;
-  for (const rel of ["./version.json", "../version.json"]) {
-    try {
-      const parsed = JSON.parse(await readFile3(fileURLToPath(new URL(rel, import.meta.url)), "utf8"));
-      if (typeof parsed?.pluginRoot === "string" && parsed.pluginRoot.trim()) {
-        cachedInstalledPluginRoot = parsed.pluginRoot.trim();
-        return cachedInstalledPluginRoot;
-      }
-    } catch {
-    }
-  }
-  cachedInstalledPluginRoot = null;
-  return null;
-}
-async function hasBundledPluginExampleMarker(targetPath) {
-  const resolvedTarget = path4.resolve(targetPath);
-  const baseName = path4.basename(resolvedTarget);
-  const parentDir = path4.dirname(resolvedTarget);
-  const parentName = path4.basename(parentDir);
-  if (baseName === BUNDLED_STARTER_SUBDIR && parentName === "assets") {
-    const pluginDir2 = path4.dirname(parentDir);
-    if (pluginDir2 === parentDir) return false;
-    try {
-      const parsed = JSON.parse(await readFile3(path4.join(pluginDir2, "orca-plugin.json"), "utf8"));
-      return miyooPluginIds.has(parsed?.id);
-    } catch {
-      return false;
-    }
-  }
-  if (baseName !== BUNDLED_EXAMPLE_SUBDIR || parentName !== "examples") return false;
-  const pluginDir = path4.dirname(parentDir);
-  if (pluginDir === parentDir) return false;
-  if (await lstat3(path4.join(pluginDir, ".git")).catch(() => null)) return false;
-  try {
-    const parsed = JSON.parse(await readFile3(path4.join(pluginDir, "orca-plugin.json"), "utf8"));
-    return miyooPluginIds.has(parsed?.id);
-  } catch {
-    return false;
-  }
-}
-async function isBuiltinExampleProject(projectDir, { pluginRoot } = {}) {
-  if (!projectDir || typeof projectDir !== "string" || !projectDir.trim()) return false;
-  const rawResolved = path4.resolve(projectDir);
-  const realResolved = await realpath2(projectDir).catch(() => null);
-  const linkResolved = realResolved ? null : await readlink(rawResolved).then((target) => path4.resolve(path4.dirname(rawResolved), target)).catch(() => null);
-  const pathsToCheck = [rawResolved];
-  for (const resolved of [realResolved, linkResolved]) {
-    if (resolved && !pathsToCheck.includes(resolved)) pathsToCheck.push(resolved);
-  }
-  for (const p of pathsToCheck) {
-    if (PLUGIN_EXAMPLE_PATH_RE.test(normalizeSlashes(p))) return true;
-  }
-  const candidates = [...resolveRepoExampleDirs()];
-  const installedRoot = await readInstalledPluginRoot();
-  for (const root of [pluginRoot, installedRoot]) {
-    if (typeof root === "string" && root.trim()) {
-      const trimmedRoot = root.trim();
-      candidates.push(
-        path4.join(trimmedRoot, "assets", BUNDLED_STARTER_SUBDIR),
-        path4.join(trimmedRoot, "examples", BUNDLED_EXAMPLE_SUBDIR)
-      );
-    }
-  }
-  for (const candidate of candidates) {
-    if (await samePath(projectDir, candidate)) return true;
-  }
-  for (const p of pathsToCheck) {
-    if (await hasBundledPluginExampleMarker(p)) return true;
-  }
-  return false;
-}
-async function readProfileSlug(profileDir) {
-  if (!profileDir) return null;
-  try {
-    const parsed = JSON.parse(await readFile3(path4.join(profileDir, "profile.json"), "utf8"));
-    return isValidSlug(parsed?.slug) ? parsed.slug : null;
-  } catch {
-    return null;
-  }
-}
-async function readCanvasTitle(projectDir) {
-  if (!projectDir) return null;
-  try {
-    const parsed = JSON.parse(await readFile3(path4.join(projectDir, "canvas", "canvas.json"), "utf8"));
-    return typeof parsed?.title === "string" && parsed.title.trim() ? parsed.title.trim() : null;
-  } catch {
-    return null;
-  }
-}
-async function tryAcquireLockFile(lockFile, owner) {
-  const candidate = `${lockFile}.${owner.token}.tmp`;
-  await writeFile(candidate, JSON.stringify(owner), { flag: "wx", mode: 384 });
-  try {
-    await link(candidate, lockFile);
-    return true;
-  } catch (error) {
-    if (error.code !== "EEXIST") throw error;
-    return false;
-  } finally {
-    await unlink(candidate).catch(() => {
-    });
-  }
-}
-async function readLockSnapshot(lockFile) {
-  const info = await lstat3(lockFile).catch(() => null);
-  if (!info) return null;
-  const raw = await readFile3(lockFile, "utf8").catch(() => "");
-  let parsed = null;
-  try {
-    parsed = raw ? JSON.parse(raw) : null;
-  } catch {
-    parsed = null;
-  }
-  const staleByPid = Number.isSafeInteger(parsed?.pid) && !pidAlive(parsed.pid);
-  const staleByTime = Number.isFinite(parsed?.createdAt) ? Date.now() - parsed.createdAt > REGISTRY_LOCK_STALE_MS : Date.now() - info.mtimeMs > 2e3;
-  return {
-    raw,
-    token: typeof parsed?.token === "string" && parsed.token ? parsed.token : null,
-    stale: staleByPid || staleByTime,
-    guardKey: typeof parsed?.token === "string" && parsed.token || `corrupt-${Math.floor(info.mtimeMs)}`
-  };
-}
-async function reclaimStaleLock(lockFile) {
-  const snap = await readLockSnapshot(lockFile);
-  if (!snap || !snap.stale) return false;
-  const guard = `${lockFile}.reap.${snap.guardKey}`;
-  const reaper = { pid: process.pid, createdAt: Date.now(), token: randomBytes(12).toString("hex") };
-  if (!await tryAcquireLockFile(guard, reaper)) {
-    const guardSnap = await readLockSnapshot(guard);
-    if (guardSnap?.stale) {
-      await unlink(guard).catch(() => {
-      });
-    }
-    return false;
-  }
-  try {
-    const current = await readLockSnapshot(lockFile);
-    if (!current || current.raw !== snap.raw || !current.stale) return false;
-    await unlink(lockFile).catch(() => {
-    });
-    return true;
-  } finally {
-    await unlink(guard).catch(() => {
-    });
-  }
-}
-async function withRegistryLock(miyooHomeDir, fn) {
-  const file = recentProjectsFilePath(miyooHomeDir);
-  const dir = path4.dirname(file);
-  const lockFile = file + ".lock";
-  await mkdir(dir, { recursive: true });
-  const deadline = performance.now() + REGISTRY_LOCK_TIMEOUT_MS;
-  while (true) {
-    const token = randomBytes(12).toString("hex");
-    let acquired = false;
-    while (!acquired) {
-      const owner = { pid: process.pid, createdAt: Date.now(), token };
-      if (await tryAcquireLockFile(lockFile, owner)) {
-        acquired = true;
-        break;
-      }
-      if (await reclaimStaleLock(lockFile)) continue;
-      if (performance.now() >= deadline) {
-        throw new Error("\u7B49\u5F85\u9879\u76EE\u767B\u8BB0\u8868\u9501\u8D85\u65F6");
-      }
-      await delay(15 + Math.floor(Math.random() * 15));
-    }
-    const verifyLock = async () => {
-      const held = await readFile3(lockFile, "utf8").then(JSON.parse).catch(() => null);
-      return held?.token === token;
-    };
-    try {
-      return await fn({ verifyLock });
-    } catch (error) {
-      if (error instanceof LockLostError && performance.now() < deadline) {
-        await delay(10 + Math.floor(Math.random() * 15));
-        continue;
-      }
-      throw error;
-    } finally {
-      if (await verifyLock()) {
-        await unlink(lockFile).catch(() => {
-        });
-      }
-    }
-  }
-}
-function allocateSlugInList(projectDir, existingEntries, { explicitSlug, profileSlug, matchedSlug } = {}) {
-  const taken = new Set(existingEntries.map((item) => item.slug).filter(Boolean));
-  if (explicitSlug !== void 0) {
-    const valid = deriveBaseSlug(projectDir, explicitSlug);
-    if (taken.has(valid)) {
-      const owner = existingEntries.find((item) => item.slug === valid);
-      const err = new Error(`\u9879\u76EE\u77ED\u540D\u300C${valid}\u300D\u5DF2\u88AB\u5176\u4ED6\u9879\u76EE\uFF08${owner?.projectDir ?? "\u672A\u77E5\u8DEF\u5F84"}\uFF09\u5360\u7528\uFF0C\u8BF7\u6362\u4E00\u4E2A slug`);
-      err.code = "SLUG_CONFLICT";
-      throw err;
-    }
-    return valid;
-  }
-  if (matchedSlug && isValidSlug(matchedSlug) && !taken.has(matchedSlug)) return matchedSlug;
-  if (profileSlug && isValidSlug(profileSlug) && !taken.has(profileSlug)) return profileSlug;
-  const base = deriveBaseSlug(projectDir);
-  if (!taken.has(base)) return base;
-  const parentRaw = path4.basename(path4.dirname(path4.resolve(projectDir)));
-  const parentNorm = normalizeSlugSegment(parentRaw);
-  if (parentNorm) {
-    let withParent = truncateSlug(`${parentNorm}-${base}`, SLUG_MAX_LENGTH);
-    if (withParent.startsWith("xn-")) withParent = truncateSlug("p-" + withParent, SLUG_MAX_LENGTH);
-    if (RESERVED_SLUGS.has(withParent)) withParent = truncateSlug(withParent, SLUG_MAX_LENGTH - 4) + "-app";
-    if (isValidSlug(withParent) && !taken.has(withParent)) return withParent;
-  }
-  for (let n = 2; n < 1e3; n++) {
-    const suffix = `-${n}`;
-    const candidate = truncateSlug(base, SLUG_MAX_LENGTH - suffix.length) + suffix;
-    if (isValidSlug(candidate) && !taken.has(candidate)) return candidate;
-  }
-  throw new Error("\u65E0\u6CD5\u4E3A\u9879\u76EE\u5206\u914D\u4E0D\u51B2\u7A81\u7684\u77ED\u540D\uFF1A" + projectDir);
-}
-async function readRecentProjects({ miyooHomeDir } = {}) {
-  const file = recentProjectsFilePath(miyooHomeDir);
-  try {
-    const info = await lstat3(file);
-    if (!info.isFile() || info.isSymbolicLink()) {
-      return { version: RECENT_PROJECTS_VERSION, projects: [] };
-    }
-    const parsed = JSON.parse(await readFile3(file, "utf8"));
-    if (!parsed || typeof parsed !== "object" || !Array.isArray(parsed.projects)) {
-      return { version: RECENT_PROJECTS_VERSION, projects: [] };
-    }
-    const projects = [];
-    for (const item of parsed.projects) {
-      if (!item || typeof item.projectDir !== "string" || !item.projectDir.trim()) continue;
-      const projectDir = item.projectDir;
-      let duplicate = false;
-      for (const existing of projects) {
-        if (await samePath(existing.projectDir, projectDir)) {
-          duplicate = true;
-          break;
-        }
-      }
-      if (duplicate) continue;
-      const resolvedId = typeof item.projectId === "string" && item.projectId.trim() ? item.projectId.trim() : projectIdFor(path4.resolve(projectDir));
-      const profileDir = typeof item.profileDir === "string" && item.profileDir.trim() ? item.profileDir : null;
-      const slug = isValidSlug(item.slug) ? item.slug : null;
-      const title = typeof item.title === "string" && item.title.trim() ? item.title.trim() : null;
-      projects.push({
-        slug,
-        projectId: resolvedId,
-        projectDir,
-        profileDir,
-        title,
-        lastUsedAt: typeof item.lastUsedAt === "string" && item.lastUsedAt.trim() ? item.lastUsedAt : null
-      });
-    }
-    return { version: RECENT_PROJECTS_VERSION, projects };
-  } catch {
-    return { version: RECENT_PROJECTS_VERSION, projects: [] };
-  }
-}
-async function writeRecentProjectsAtomically(file, payload, verifyLock) {
-  const dir = path4.dirname(file);
-  await mkdir(dir, { recursive: true });
-  const tmpFile = path4.join(dir, `.recent-projects.tmp-${process.pid}-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`);
-  try {
-    await writeFile(tmpFile, JSON.stringify(payload, null, 2) + "\n", { mode: 384 });
-    if (!await verifyLock()) throw new LockLostError();
-    await rename(tmpFile, file);
-  } catch (error) {
-    await unlink(tmpFile).catch(() => {
-    });
-    throw error;
-  }
-}
-async function cleanRecentProjects({ miyooHomeDir, pluginRoot } = {}) {
-  const file = recentProjectsFilePath(miyooHomeDir);
-  const preInfo = await lstat3(file).catch(() => null);
-  if (!preInfo || !preInfo.isFile() || preInfo.isSymbolicLink()) {
-    return { version: RECENT_PROJECTS_VERSION, projects: [], removed: [], cleaned: false };
-  }
-  const run = () => withRegistryLock(miyooHomeDir, async ({ verifyLock }) => {
-    const info = await lstat3(file).catch(() => null);
-    if (!info || !info.isFile() || info.isSymbolicLink()) {
-      return { version: RECENT_PROJECTS_VERSION, projects: [], removed: [], cleaned: false };
-    }
-    let parsed;
-    try {
-      parsed = JSON.parse(await readFile3(file, "utf8"));
-    } catch {
-      return { version: RECENT_PROJECTS_VERSION, projects: [], removed: [], cleaned: false };
-    }
-    if (!parsed || typeof parsed !== "object" || !Array.isArray(parsed.projects)) {
-      return { version: RECENT_PROJECTS_VERSION, projects: [], removed: [], cleaned: false };
-    }
-    const existing = await readRecentProjects({ miyooHomeDir });
-    const kept = [];
-    const removed = [];
-    for (const item of existing.projects) {
-      if (await isBuiltinExampleProject(item.projectDir, { pluginRoot })) removed.push(item);
-      else kept.push(item);
-    }
-    if (removed.length === 0 && kept.length === parsed.projects.length) {
-      return { version: RECENT_PROJECTS_VERSION, projects: kept, removed: [], cleaned: false };
-    }
-    await writeRecentProjectsAtomically(file, { version: RECENT_PROJECTS_VERSION, projects: kept }, verifyLock);
-    return { version: RECENT_PROJECTS_VERSION, projects: kept, removed, cleaned: true };
-  });
-  const task = recentWriteQueue.then(run, run);
-  recentWriteQueue = task.catch(() => {
-  });
-  return task;
-}
-function recordRecentProject({ projectDir, profileDir = null, projectId, slug, title, miyooHomeDir, pluginRoot } = {}) {
-  const run = () => withRegistryLock(miyooHomeDir, async ({ verifyLock }) => {
-    if (!projectDir || typeof projectDir !== "string" || !projectDir.trim()) return null;
-    if (await isBuiltinExampleProject(projectDir, { pluginRoot })) return null;
-    const resolvedProjectDir = await realpath2(projectDir).catch(() => path4.resolve(projectDir));
-    if (await isBuiltinExampleProject(resolvedProjectDir, { pluginRoot })) return null;
-    const resolvedProfileDir = profileDir ? await realpath2(profileDir).catch(() => path4.resolve(profileDir)) : null;
-    const resolvedProjectId = typeof projectId === "string" && projectId.trim() ? projectId.trim() : projectIdFor(resolvedProjectDir);
-    const existing = await readRecentProjects({ miyooHomeDir });
-    let matched = null;
-    const restRaw = [];
-    for (const item of existing.projects) {
-      if (!matched && await samePath(item.projectDir, resolvedProjectDir)) {
-        matched = item;
-      } else if (!await isBuiltinExampleProject(item.projectDir, { pluginRoot })) {
-        restRaw.push(item);
-      }
-    }
-    const rest = [];
-    const allocatedOthers = restRaw.filter((item) => item.slug);
-    for (const item of restRaw) {
-      if (item.slug) {
-        rest.push(item);
-        continue;
-      }
-      const itemProfileSlug = await readProfileSlug(item.profileDir);
-      let backfilledSlug = null;
-      try {
-        backfilledSlug = allocateSlugInList(item.projectDir, allocatedOthers, { profileSlug: itemProfileSlug });
-      } catch {
-        backfilledSlug = null;
-      }
-      const updatedItem = backfilledSlug ? { ...item, slug: backfilledSlug } : item;
-      if (backfilledSlug) allocatedOthers.push(updatedItem);
-      rest.push(updatedItem);
-    }
-    const profileSlug = await readProfileSlug(resolvedProfileDir);
-    const resolvedSlug = allocateSlugInList(resolvedProjectDir, rest, {
-      explicitSlug: slug,
-      profileSlug,
-      matchedSlug: matched?.slug
-    });
-    const resolvedTitle = (typeof title === "string" && title.trim() ? title.trim() : null) ?? await readCanvasTitle(resolvedProjectDir) ?? matched?.title ?? path4.basename(resolvedProjectDir);
-    const entry = {
-      slug: resolvedSlug,
-      projectId: resolvedProjectId,
-      projectDir: resolvedProjectDir,
-      profileDir: resolvedProfileDir,
-      title: resolvedTitle,
-      lastUsedAt: (/* @__PURE__ */ new Date()).toISOString()
-    };
-    const next = {
-      version: RECENT_PROJECTS_VERSION,
-      projects: [entry, ...rest].slice(0, MAX_RECENT_PROJECTS)
-    };
-    const file = recentProjectsFilePath(miyooHomeDir);
-    await writeRecentProjectsAtomically(file, next, verifyLock);
-    return entry;
-  });
-  const task = recentWriteQueue.then(run, run);
-  recentWriteQueue = task.catch(() => {
-  });
-  return task;
-}
-
-// ../server/src/version.mjs
-var RUNTIME_VERSION = "0.16.0";
-
-// ../server/src/control.mjs
-var LEGACY_CANVAS_HOSTNAME = "canvas.localhost";
-async function probeServerStatusWithLegacyFallback(primaryOrigin, port, { timeoutMs = 1500 } = {}) {
-  const primaryStatus = await fetchServerStatus(primaryOrigin, { timeoutMs });
-  if (isValidStatusPayload(primaryStatus)) {
-    return { status: primaryStatus, origin: primaryOrigin, viaLegacyHost: false };
-  }
-  const primaryHost = (() => {
-    try {
-      return new URL(primaryOrigin).hostname;
-    } catch {
-      return null;
-    }
-  })();
-  if (primaryHost === LEGACY_CANVAS_HOSTNAME) {
-    return { status: primaryStatus, origin: primaryOrigin, viaLegacyHost: false };
-  }
-  const legacyOrigin = canvasOriginFor(port, LEGACY_CANVAS_HOSTNAME);
-  const legacyStatus = await fetchServerStatus(legacyOrigin, { timeoutMs });
-  if (isValidStatusPayload(legacyStatus)) {
-    console.error(`[miyoo-control] \u901A\u8FC7\u65E7\u4E3B\u673A\u540D\u8DEF\u5F84(${LEGACY_CANVAS_HOSTNAME})\u63A2\u6D4B\u5230\u65E7\u7248\u753B\u5E03\u670D\u52A1: port=${port}, pid=${legacyStatus.pid}`);
-    return { status: legacyStatus, origin: legacyOrigin, viaLegacyHost: true };
-  }
-  return { status: primaryStatus ?? legacyStatus, origin: primaryOrigin, viaLegacyHost: false };
-}
-async function waitForStop({ origin, port, pid, timeoutMs = 2500, miyooHomeDir }) {
-  const deadline = performance.now() + timeoutMs;
-  while (performance.now() < deadline) {
-    const [status, lockPresent] = await Promise.all([fetchServerStatus(origin), lockFileExists(port, miyooHomeDir)]);
-    const alive = pid ? pidAlive(pid) : false;
-    if (!status && !alive && !lockPresent) return true;
-    await delay2(50);
-  }
-  return false;
-}
-async function stopLegacyProbeIfPresent(origin, miyooHomeDir) {
-  const port = portFromOrigin(origin);
-  const legacyLockPath = legacyProbeLockFilePath(miyooHomeDir);
-  const legacyLockStat = await lstat4(legacyLockPath).catch(() => null);
-  const legacyLock = legacyLockStat ? await readFile4(legacyLockPath, "utf8").then(JSON.parse).catch(() => null) : null;
-  if (legacyLock?.port !== void 0 && legacyLock.port !== port) {
-    return false;
-  }
-  const [legacyRes, apiStatus] = await Promise.all([
-    localRequest(origin, "/status", { hostHeader: `127.0.0.1:${port}` }),
-    fetchServerStatus(origin)
-  ]);
-  const statusPayload = legacyRes?.status === 200 && Number.isSafeInteger(legacyRes.json?.pid) ? legacyRes.json : apiStatus?.ok && Number.isSafeInteger(apiStatus.pid) ? apiStatus : null;
-  const portPid = statusPayload?.pid ?? null;
-  if (!portPid) {
-    if (legacyLockStat && (legacyLock?.port === port || legacyLock?.port === void 0 && port === DEFAULT_SERVER_PORT || !legacyLock || !pidAlive(legacyLock?.pid))) {
-      console.error(`[miyoo-control] \u6E05\u7406\u5931\u6548\u65E7\u63A2\u9488\u9501: port=${port}, lockPid=${legacyLock?.pid ?? "none"}, \u4F9D\u636E=\u7AEF\u53E3\u72B6\u6001\u65E0\u54CD\u5E94\u4E14\u4E0D\u6267\u884C kill`);
-      await unlink2(legacyLockPath).catch(() => {
-      });
-    }
-    return false;
-  }
-  if (!statusMatchesTargetPort(statusPayload, port)) {
-    console.error(`[miyoo-control] \u62D2\u7EDD\u7EC8\u6B62\u65E7\u63A2\u9488\u670D\u52A1: pid=${portPid}, port=${port}, \u4F9D\u636E=\u72B6\u6001\u7AEF\u53E3(${statusPayload?.port ?? "\u7F3A\u5931"}) \u4E0E\u76EE\u6807\u7AEF\u53E3\u4E0D\u4E00\u81F4`);
-    return false;
-  }
-  if (!Number.isSafeInteger(legacyLock?.pid) || legacyLock.pid !== portPid) {
-    console.error(`[miyoo-control] \u65E7\u63A2\u9488\u9501 PID(${legacyLock?.pid ?? "none"}) \u4E0E\u7AEF\u53E3 ${port} \u72B6\u6001 PID(${portPid}) \u4E0D\u4E00\u81F4\uFF0C\u8DF3\u8FC7\u7EC8\u6B62`);
-    if (legacyLockStat && (legacyLock?.port === port || legacyLock?.port === void 0 && port === DEFAULT_SERVER_PORT || !legacyLock || !pidAlive(legacyLock?.pid))) {
-      await unlink2(legacyLockPath).catch(() => {
-      });
-    }
-    return false;
-  }
-  if (!await isCanvasServerPid(portPid, { allowLegacyProbe: true })) {
-    console.error(`[miyoo-control] \u62D2\u7EDD\u7EC8\u6B62\u975E\u753B\u5E03\u670D\u52A1\u8FDB\u7A0B: pid=${portPid}, port=${port}, \u4F9D\u636E=isCanvasServerPid \u4E3A\u5047`);
-    if (legacyLockStat) await unlink2(legacyLockPath).catch(() => {
-    });
-    return false;
-  }
-  console.error(`[miyoo-control] \u53D1\u9001 SIGTERM \u7EC8\u6B62\u65E7\u63A2\u9488\u670D\u52A1: pid=${portPid}, port=${port}, \u4F9D\u636E=isCanvasServerPid \u4E3A\u771F\u4E14\u7AEF\u53E3\u72B6\u6001\u8FD4\u56DE\u540C\u4E00 pid`);
-  try {
-    process.kill(portPid, "SIGTERM");
-  } catch {
-  }
-  const deadline = performance.now() + 2500;
-  while (performance.now() < deadline) {
-    const stillAlive = pidAlive(portPid);
-    const stillServing = Boolean(await localRequest(origin, "/status", { hostHeader: `127.0.0.1:${port}` })) || Boolean(await fetchServerStatus(origin));
-    if (!stillAlive && !stillServing) {
-      await unlink2(legacyLockPath).catch(() => {
-      });
-      return true;
-    }
-    await delay2(50);
-  }
-  if (!pidAlive(portPid)) {
-    await unlink2(legacyLockPath).catch(() => {
-    });
-    return true;
-  }
-  return false;
-}
-async function stopRunningServer({ origin, lock, port: explicitPort, miyooHomeDir } = {}) {
-  const port = explicitPort ?? (origin ? portFromOrigin(origin) : Number.isInteger(lock?.port) ? lock.port : DEFAULT_SERVER_PORT);
-  const primaryOrigin = origin ?? canvasOriginFor(port);
-  const currentLock = lock && (lock.port === void 0 || lock.port === port) ? lock : await readServerLock(port, miyooHomeDir);
-  let probe = await probeServerStatusWithLegacyFallback(primaryOrigin, port);
-  let status = probe.status;
-  let targetOrigin = probe.origin;
-  let shutdownToken = currentLock?.token;
-  if (!shutdownToken && status?.ok) {
-    const legacy = await readLegacyServerLock(miyooHomeDir);
-    if (legacy?.pid === status.pid && (legacy.port === void 0 || legacy.port === port)) {
-      shutdownToken = legacy.token;
-    }
-  }
-  if (status?.ok && shutdownToken && (!currentLock?.pid || currentLock.pid === status.pid) && statusMatchesTargetPort(status, port)) {
-    const hostLabel = probe.viaLegacyHost ? `\u65E7\u4E3B\u673A\u540D\u8DEF\u5F84(${LEGACY_CANVAS_HOSTNAME})` : "\u5F53\u524D\u4E3B\u673A\u540D";
-    console.error(`[miyoo-control] \u53D1\u9001 /api/shutdown \u5173\u95ED\u753B\u5E03\u670D\u52A1(${hostLabel}): pid=${status.pid}, port=${port}, \u4F9D\u636E=\u63A7\u5236\u4EE4\u724C\u4E0E /api/status \u4E00\u81F4`);
-    await localRequest(targetOrigin, "/api/shutdown", {
-      method: "POST",
-      headers: { "X-Miyoo-Control-Token": shutdownToken }
-    });
-    if (await waitForStop({ origin: targetOrigin, port, pid: status.pid, timeoutMs: 2500, miyooHomeDir })) {
-      return true;
-    }
-    probe = await probeServerStatusWithLegacyFallback(primaryOrigin, port);
-    status = probe.status;
-    targetOrigin = probe.origin;
-  }
-  if (status?.ok && Number.isSafeInteger(status.pid)) {
-    if (!statusMatchesTargetPort(status, port)) {
-      console.error(`[miyoo-control] \u62D2\u7EDD\u7EC8\u6B62\u8FDB\u7A0B: pid=${status.pid}, port=${port}, \u4F9D\u636E=/api/status \u8FD4\u56DE\u7AEF\u53E3(${status.port ?? "\u7F3A\u5931"}) \u4E0E\u76EE\u6807\u7AEF\u53E3\u4E0D\u4E00\u81F4`);
-    } else {
-      const targetPid = status.pid;
-      if (await isCanvasServerPid(targetPid)) {
-        const hostLabel = probe.viaLegacyHost ? `\u65E7\u4E3B\u673A\u540D\u8DEF\u5F84(${LEGACY_CANVAS_HOSTNAME})` : "\u5F53\u524D\u4E3B\u673A\u540D";
-        console.error(`[miyoo-control] \u53D1\u9001 SIGTERM \u7EC8\u6B62\u753B\u5E03\u670D\u52A1(${hostLabel}): pid=${targetPid}, port=${port}, \u4F9D\u636E=isCanvasServerPid \u4E3A\u771F\u4E14 /api/status \u8FD4\u56DE\u540C\u4E00 pid \u4E0E\u7AEF\u53E3`);
-        try {
-          process.kill(targetPid, "SIGTERM");
-        } catch {
-        }
-        if (await waitForStop({ origin: targetOrigin, port, pid: targetPid, timeoutMs: 2500, miyooHomeDir })) {
-          return true;
-        }
-        if (!pidAlive(targetPid) && !await fetchServerStatus(targetOrigin)) {
-          await unlink2(lockFilePath(port, miyooHomeDir)).catch(() => {
-          });
-        }
-      } else {
-        console.error(`[miyoo-control] \u62D2\u7EDD\u7EC8\u6B62\u8FDB\u7A0B: pid=${targetPid}, port=${port}, \u4F9D\u636E=isCanvasServerPid \u4E3A\u5047`);
-      }
-    }
-  } else if (currentLock?.pid || await lockFileExists(port, miyooHomeDir)) {
-    console.error(`[miyoo-control] \u8DF3\u8FC7 kill \u5E76\u6309\u5931\u6548\u9501\u5904\u7406: lockPid=${currentLock?.pid ?? "none"}, port=${port}, \u4F9D\u636E=\u672A\u83B7\u53D6\u5230\u5339\u914D\u7684 /api/status \u7B2C\u4E8C\u8BC1\u636E`);
-  }
-  if (!await fetchServerStatus(targetOrigin)) {
-    if (await lockFileExists(port, miyooHomeDir)) {
-      await unlink2(lockFilePath(port, miyooHomeDir)).catch(() => {
-      });
-    }
-  }
-  return !await fetchServerStatus(targetOrigin) && !await lockFileExists(port, miyooHomeDir);
-}
-async function ensureProjectServer({
-  projectDir,
-  profileDir,
-  slug,
-  title,
-  port,
-  serverScript,
-  canvasDist,
-  expectedVersion = RUNTIME_VERSION,
-  extraEnv = {},
-  trackRecent = true,
-  pluginRoot
-}) {
-  const origin = canvasOriginFor(port);
-  const miyooHomeDir = extraEnv.MIYOO_HOME ? path5.resolve(extraEnv.MIYOO_HOME) : void 0;
-  let recordedEntry = null;
-  let registryWarning = null;
-  if (trackRecent && await hasValidCanvasProject(projectDir)) {
-    try {
-      recordedEntry = await recordRecentProject({
-        projectDir,
-        profileDir: profileDir ?? null,
-        slug,
-        title,
-        miyooHomeDir,
-        pluginRoot
-      });
-    } catch (error) {
-      if (error?.code === "SLUG_CONFLICT") throw error;
-      registryWarning = error?.message || String(error);
-      console.error(`[miyoo-control] \u5199\u5165\u9879\u76EE\u767B\u8BB0\u8868\u5931\u8D25\uFF0C\u5DF2\u964D\u7EA7\u4E3A\u4EC5\u5185\u5B58\u767B\u8BB0: ${registryWarning}`);
-    }
-  }
-  const [probe, lock, hasLockFile] = await Promise.all([
-    probeServerStatusWithLegacyFallback(origin, port),
-    readServerLock(port, miyooHomeDir),
-    lockFileExists(port, miyooHomeDir)
-  ]);
-  const status = probe.status;
-  const supportsMultiProject = Array.isArray(status?.projects);
-  if (status?.ok && !probe.viaLegacyHost && statusMatchesTargetPort(status, port) && status.version === expectedVersion && supportsMultiProject) {
-    const regHeaders = lock?.token ? { "X-Miyoo-Control-Token": lock.token } : {};
-    const regRes = await localRequest(origin, "/api/projects/register", {
-      method: "POST",
-      headers: regHeaders,
-      body: {
-        projectDir,
-        profileDir: profileDir ?? null,
-        slug: recordedEntry?.slug ?? slug,
-        title: recordedEntry?.title ?? title
-      },
-      timeoutMs: 2500
-    });
-    if (!regRes || regRes.status < 200 || regRes.status >= 300 || !regRes.json?.ok) {
-      const reason = regRes?.json?.message || (regRes ? `HTTP ${regRes.status}` : "\u670D\u52A1\u65E0\u54CD\u5E94");
-      throw new Error(`\u5411\u753B\u5E03\u670D\u52A1\u767B\u8BB0\u9879\u76EE\u5931\u8D25\uFF1A${reason}`);
-    }
-    const updatedStatus = await fetchServerStatus(origin) ?? status;
-    return {
-      action: "running",
-      status: updatedStatus,
-      origin,
-      project: regRes.json.project,
-      ...registryWarning && { registryWarning }
-    };
-  }
-  let hadRunningServer = Boolean(status);
-  if (status || hasLockFile) {
-    const stopped = await stopRunningServer({ origin, lock, port, miyooHomeDir });
-    if (!stopped) {
-      throw new Error(`\u7AEF\u53E3 ${port} \u4E0A\u7684\u65E7\u753B\u5E03\u670D\u52A1\u672A\u54CD\u5E94\u5173\u95ED\u8BF7\u6C42`);
-    }
-  } else if (await stopLegacyProbeIfPresent(origin, miyooHomeDir)) {
-    hadRunningServer = true;
-  }
-  const node = findSystemNode();
-  const env = { ...process.env, ...extraEnv, ...node.env };
-  if (!node.env.ELECTRON_RUN_AS_NODE) delete env.ELECTRON_RUN_AS_NODE;
-  if (canvasDist) env.MIYOO_CANVAS_DIST = canvasDist;
-  env.MIYOO_IDLE_MS ??= "300000";
-  const args = [serverScript, "--project", projectDir, "--port", String(port), "--lock"];
-  if (profileDir) args.push("--profile", profileDir);
-  const safeCwd = resolveSafeCwd(projectDir);
-  const child = spawn(node.cmd, args, { detached: true, stdio: "ignore", env, ...safeCwd ? { cwd: safeCwd } : {} });
-  child.unref();
-  const deadline = performance.now() + 6e3;
-  while (performance.now() < deadline) {
-    const next = await fetchServerStatus(origin);
-    if (next?.ok) {
-      return {
-        action: hadRunningServer ? "repointed" : "started",
-        status: next,
-        origin,
-        ...registryWarning && { registryWarning }
-      };
-    }
-    await delay2(50);
-  }
-  throw new Error("\u542F\u52A8\u753B\u5E03\u670D\u52A1\u8D85\u65F6\uFF1A" + origin);
-}
-
-// ../server/src/surface-doctor.mjs
-import { existsSync } from "node:fs";
-import { access, readdir } from "node:fs/promises";
-import path7 from "node:path";
-
-// ../server/src/surface-capture.mjs
-import { execFile as execFile3 } from "node:child_process";
-import { lstat as lstat5, mkdir as mkdir2, readFile as readFile5, realpath as realpath3, rm, writeFile as writeFile2 } from "node:fs/promises";
-import os2 from "node:os";
-import path6 from "node:path";
-import { promisify as promisify3 } from "node:util";
-
-// ../schema/src/surface-model.mjs
-var SURFACE_KINDS = Object.freeze(["web", "miniapp", "native-app", "image", "placeholder"]);
-var SOURCE_KINDS = Object.freeze(["url", "miniapp", "native-app", "image", "placeholder"]);
-var SURFACE_UNITS = Object.freeze(["px", "rpx", "pt", "dp", "vp"]);
-var NATIVE_PLATFORMS = Object.freeze(["ios", "android", "harmony"]);
-var NATIVE_PRESENTATIONS = Object.freeze(["page", "sheet", "modal"]);
-var DEFAULT_MINIAPP_CAPSULE = Object.freeze({
-  enabled: true,
-  width: 87,
-  height: 32,
-  top: 48,
-  right: 7
-});
-var SURFACE_KIND_SET = new Set(SURFACE_KINDS);
-var SURFACE_UNIT_SET = new Set(SURFACE_UNITS);
-var NATIVE_PLATFORM_SET = new Set(NATIVE_PLATFORMS);
-var PLATFORM_DEFAULT_UNIT = Object.freeze({
-  ios: "pt",
-  android: "dp",
-  harmony: "vp"
-});
-
-// ../schema/src/container.mjs
-var CONTAINER_MATCH_VALUES = Object.freeze(["all", "explicit-app"]);
-var SAFE_AREA_MODES = Object.freeze(["auto", "inset", "cover"]);
-var FORBIDDEN_PROTOTYPE_KEYS = Object.freeze(/* @__PURE__ */ new Set(["__proto__", "constructor", "prototype"]));
-var BUILTIN_CONTAINER_TEMPLATE_VARS = Object.freeze(/* @__PURE__ */ new Set(["top", "right", "bottom", "left"]));
-var NATIVE_PRESENTATION_SET = new Set(NATIVE_PRESENTATIONS);
-var PLATFORM_DEFAULT_SAFE_AREAS = Object.freeze({
-  ios: Object.freeze({
-    portrait: Object.freeze({ top: 47, right: 0, bottom: 34, left: 0 }),
-    landscape: Object.freeze({ top: 0, right: 47, bottom: 21, left: 47 }),
-    tablet: Object.freeze({ top: 24, right: 0, bottom: 20, left: 0 })
-  }),
-  android: Object.freeze({
-    portrait: Object.freeze({ top: 24, right: 0, bottom: 24, left: 0 }),
-    landscape: Object.freeze({ top: 24, right: 0, bottom: 24, left: 0 }),
-    tablet: Object.freeze({ top: 24, right: 0, bottom: 24, left: 0 })
-  }),
-  harmony: Object.freeze({
-    portrait: Object.freeze({ top: 38, right: 0, bottom: 28, left: 0 }),
-    landscape: Object.freeze({ top: 0, right: 38, bottom: 28, left: 38 }),
-    tablet: Object.freeze({ top: 24, right: 0, bottom: 24, left: 0 })
-  })
-});
-var ZERO_SAFE_AREA = Object.freeze({ top: 0, right: 0, bottom: 0, left: 0 });
 
 // ../schema/src/redaction.mjs
 var CORE_CREDENTIAL_KEY_TOKENS = Object.freeze([
@@ -1442,6 +866,877 @@ var CORE_SENSITIVE_KEY_EXACT = Object.freeze([
   "sid",
   "signature"
 ]);
+var CORE_JWT_RE = /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/;
+var CORE_KNOWN_TOKEN_RE = /\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}\b|\bgithub_pat_[A-Za-z0-9_]{20,}\b|\bsk-[A-Za-z0-9_-]{20,}\b|\bAKIA[0-9A-Z]{16}\b/;
+var CORE_URL_USERINFO_RE = /https?:\/\/[^/\s@]+:[^/\s@]+@/i;
+
+// ../server/src/public-redaction.mjs
+var SENSITIVE_KEY_RE = /^(?:cookie|set-cookie|authorization|proxy-authorization|x-api-key|x-auth-token|x-access-token|x-session-id|x-session-key|x-csrf-token|x-xsrf-token|viewtoken|reviewtoken|synctoken|sessionsecret|password|passwd|secret|token|apikey|accesskey|secretkey|privatekey)$/i;
+var SENSITIVE_HEADER_TEXT_RE = /\b(cookie|set-cookie|authorization|proxy-authorization|x-api-key|x-auth-token|x-access-token|x-session-id|x-session-key)\s*[:=]\s*[^\r\n;,]+/gi;
+var BEARER_OR_BASIC_RE = /\b(bearer|basic)\s+[A-Za-z0-9._~+/=-]{4,}/gi;
+var JWT_RE = /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/g;
+var KNOWN_TOKEN_RE = new RegExp(CORE_KNOWN_TOKEN_RE.source, "g");
+var URL_USERINFO_RE = new RegExp(CORE_URL_USERINFO_RE.source.replace("https?:\\/\\/", "(https?:\\/\\/)"), "gi");
+function redactHeadersAndSecrets(input, secrets = []) {
+  if (input === null || input === void 0) return input;
+  if (input instanceof Error) {
+    return redactHeadersAndSecrets(input.message, secrets);
+  }
+  if (typeof input === "string") {
+    let out = input.replace(SENSITIVE_HEADER_TEXT_RE, "$1: [REDACTED]").replace(BEARER_OR_BASIC_RE, "$1 [REDACTED]").replace(JWT_RE, "[REDACTED_JWT]").replace(KNOWN_TOKEN_RE, "[REDACTED]").replace(URL_USERINFO_RE, "$1[REDACTED]@");
+    for (const secret of Array.isArray(secrets) ? secrets : []) {
+      if (typeof secret === "string" && secret.length >= 4) {
+        out = out.split(secret).join("[REDACTED]");
+      }
+    }
+    return out;
+  }
+  if (Array.isArray(input)) {
+    return input.map((item) => redactHeadersAndSecrets(item, secrets));
+  }
+  if (typeof input === "object") {
+    const out = {};
+    for (const [key, value] of Object.entries(input)) {
+      const compactKey = key.toLowerCase().replace(/[-_\s]+/g, "");
+      if (SENSITIVE_KEY_RE.test(key) || SENSITIVE_KEY_RE.test(compactKey)) {
+        out[key] = "[REDACTED]";
+      } else {
+        out[key] = redactHeadersAndSecrets(value, secrets);
+      }
+    }
+    return out;
+  }
+  return input;
+}
+
+// ../server/src/control-registry.mjs
+var RECENT_PROJECTS_VERSION = 1;
+var MAX_RECENT_PROJECTS = 20;
+var REGISTRY_LOCK_TIMEOUT_MS = 6e3;
+var REGISTRY_LOCK_STALE_MS = 4e3;
+var FS_MISSING_CODES = ["ENOENT", "ENOTDIR"];
+var recentWriteQueue = Promise.resolve();
+function logUnexpected(label, error) {
+  console.error(`[miyoo-control-registry] ${label}: ${redactHeadersAndSecrets(formatErrorMessage(error))}`);
+}
+async function unlinkQuietly(filePath, label) {
+  await disposeQuietly(() => unlink(filePath), (error) => {
+    if (!isExpectedErrorCode(error, ["ENOENT"])) logUnexpected(label, error);
+  });
+}
+async function readJsonFileOptional(filePath, label) {
+  try {
+    const raw = await ignoreExpectedError(() => readFile3(filePath, "utf8"), FS_MISSING_CODES, null);
+    if (raw === null) return null;
+    return JSON.parse(raw);
+  } catch (error) {
+    if (error instanceof SyntaxError) {
+      logUnexpected(`${label} JSON \u635F\u574F`, error);
+      return null;
+    }
+    throw error;
+  }
+}
+var LockLostError = class extends Error {
+  constructor() {
+    super("\u767B\u8BB0\u8868\u9501\u5DF2\u88AB\u5176\u4ED6\u8FDB\u7A0B\u63A5\u7BA1");
+    this.name = "LockLostError";
+  }
+};
+function resolveRepoExampleDirs() {
+  const candidates = [
+    fileURLToPath(new URL("../../../assets/starter-project/", import.meta.url)),
+    fileURLToPath(new URL("../../assets/starter-project/", import.meta.url)),
+    fileURLToPath(new URL("../test/fixtures/schema-v0/", import.meta.url))
+  ];
+  const existing = candidates.filter((dir) => {
+    try {
+      accessSync2(path4.join(dir, "canvas", "canvas.json"), constants2.R_OK);
+      return true;
+    } catch (error) {
+      if (!isExpectedErrorCode(error, FS_MISSING_CODES)) logUnexpected("\u68C0\u67E5\u793A\u4F8B\u76EE\u5F55\u53EF\u8BFB\u6027\u5931\u8D25", error);
+      return false;
+    }
+  });
+  return existing.length ? existing : candidates;
+}
+async function samePath(a, b) {
+  if (!a && !b) return true;
+  if (!a || !b) return false;
+  try {
+    return await realpath2(a) === await realpath2(b);
+  } catch (error) {
+    if (!isExpectedErrorCode(error, FS_MISSING_CODES)) logUnexpected("\u89C4\u8303\u5316\u8DEF\u5F84\u5931\u8D25\uFF0C\u56DE\u9000 resolve \u6BD4\u8F83", error);
+    return path4.resolve(a) === path4.resolve(b);
+  }
+}
+var PLUGIN_EXAMPLE_PATH_RE = /(?:^|\/)plugins\/zhoujieh\.miyoo-(?:ux-)?canvas\/[^/]+\/(?:examples|assets\/starter-project)(?:\/|$)/i;
+var miyooPluginIds = /* @__PURE__ */ new Set(["miyoo-canvas", "miyoo-ux-canvas"]);
+var BUNDLED_EXAMPLE_SUBDIR = "schema-v0";
+var BUNDLED_STARTER_SUBDIR = "starter-project";
+var cachedInstalledPluginRoot;
+async function readInstalledPluginRoot() {
+  if (cachedInstalledPluginRoot !== void 0) return cachedInstalledPluginRoot;
+  for (const rel of ["./version.json", "../version.json"]) {
+    try {
+      const parsed = await readJsonFileOptional(fileURLToPath(new URL(rel, import.meta.url)), "\u8BFB\u53D6\u63D2\u4EF6\u7248\u672C\u4FE1\u606F");
+      if (typeof parsed?.pluginRoot === "string" && parsed.pluginRoot.trim()) {
+        cachedInstalledPluginRoot = parsed.pluginRoot.trim();
+        return cachedInstalledPluginRoot;
+      }
+    } catch (error) {
+      if (!isExpectedErrorCode(error, FS_MISSING_CODES)) logUnexpected("\u8BFB\u53D6\u63D2\u4EF6\u6839\u76EE\u5F55\u5931\u8D25", error);
+    }
+  }
+  cachedInstalledPluginRoot = null;
+  return null;
+}
+async function hasBundledPluginExampleMarker(targetPath) {
+  const resolvedTarget = path4.resolve(targetPath);
+  const baseName = path4.basename(resolvedTarget);
+  const parentDir = path4.dirname(resolvedTarget);
+  const parentName = path4.basename(parentDir);
+  if (baseName === BUNDLED_STARTER_SUBDIR && parentName === "assets") {
+    const pluginDir2 = path4.dirname(parentDir);
+    if (pluginDir2 === parentDir) return false;
+    try {
+      const parsed = await readJsonFileOptional(path4.join(pluginDir2, "orca-plugin.json"), "\u8BFB\u53D6\u63D2\u4EF6\u6E05\u5355");
+      return miyooPluginIds.has(parsed?.id);
+    } catch (error) {
+      if (!isExpectedErrorCode(error, FS_MISSING_CODES)) logUnexpected("\u68C0\u67E5\u5185\u7F6E\u793A\u4F8B\u6E05\u5355\u5931\u8D25", error);
+      return false;
+    }
+  }
+  if (baseName !== BUNDLED_EXAMPLE_SUBDIR || parentName !== "examples") return false;
+  const pluginDir = path4.dirname(parentDir);
+  if (pluginDir === parentDir) return false;
+  if (await ignoreExpectedError(() => lstat3(path4.join(pluginDir, ".git")), FS_MISSING_CODES, null)) return false;
+  try {
+    const parsed = await readJsonFileOptional(path4.join(pluginDir, "orca-plugin.json"), "\u8BFB\u53D6\u63D2\u4EF6\u6E05\u5355");
+    return miyooPluginIds.has(parsed?.id);
+  } catch (error) {
+    if (!isExpectedErrorCode(error, FS_MISSING_CODES)) logUnexpected("\u68C0\u67E5\u5185\u7F6E\u793A\u4F8B\u6E05\u5355\u5931\u8D25", error);
+    return false;
+  }
+}
+async function isBuiltinExampleProject(projectDir, { pluginRoot } = {}) {
+  if (!projectDir || typeof projectDir !== "string" || !projectDir.trim()) return false;
+  const rawResolved = path4.resolve(projectDir);
+  const realResolved = await ignoreExpectedError(() => realpath2(projectDir), FS_MISSING_CODES, null);
+  const linkResolved = realResolved ? null : await ignoreExpectedError(
+    () => readlink(rawResolved).then((target) => path4.resolve(path4.dirname(rawResolved), target)),
+    ["ENOENT", "EINVAL", "ENOTDIR"],
+    null
+  );
+  const pathsToCheck = [rawResolved];
+  for (const resolved of [realResolved, linkResolved]) {
+    if (resolved && !pathsToCheck.includes(resolved)) pathsToCheck.push(resolved);
+  }
+  for (const p of pathsToCheck) {
+    if (PLUGIN_EXAMPLE_PATH_RE.test(normalizeSlashes(p))) return true;
+  }
+  const candidates = [...resolveRepoExampleDirs()];
+  const installedRoot = await readInstalledPluginRoot();
+  for (const root of [pluginRoot, installedRoot]) {
+    if (typeof root === "string" && root.trim()) {
+      const trimmedRoot = root.trim();
+      candidates.push(
+        path4.join(trimmedRoot, "assets", BUNDLED_STARTER_SUBDIR),
+        path4.join(trimmedRoot, "examples", BUNDLED_EXAMPLE_SUBDIR)
+      );
+    }
+  }
+  for (const candidate of candidates) {
+    if (await samePath(projectDir, candidate)) return true;
+  }
+  for (const p of pathsToCheck) {
+    if (await hasBundledPluginExampleMarker(p)) return true;
+  }
+  return false;
+}
+async function readProfileSlug(profileDir) {
+  if (!profileDir) return null;
+  try {
+    const parsed = await readJsonFileOptional(path4.join(profileDir, "profile.json"), "\u8BFB\u53D6\u9879\u76EE profile.json");
+    return isValidSlug(parsed?.slug) ? parsed.slug : null;
+  } catch (error) {
+    if (!isExpectedErrorCode(error, FS_MISSING_CODES)) logUnexpected("\u8BFB\u53D6\u9879\u76EE\u77ED\u540D\u5931\u8D25", error);
+    return null;
+  }
+}
+async function readCanvasTitle(projectDir) {
+  if (!projectDir) return null;
+  try {
+    const parsed = await readJsonFileOptional(path4.join(projectDir, "canvas", "canvas.json"), "\u8BFB\u53D6\u9879\u76EE canvas.json");
+    return typeof parsed?.title === "string" && parsed.title.trim() ? parsed.title.trim() : null;
+  } catch (error) {
+    if (!isExpectedErrorCode(error, FS_MISSING_CODES)) logUnexpected("\u8BFB\u53D6\u9879\u76EE\u6807\u9898\u5931\u8D25", error);
+    return null;
+  }
+}
+async function tryAcquireLockFile(lockFile, owner) {
+  const candidate = `${lockFile}.${owner.token}.tmp`;
+  await writeFile(candidate, JSON.stringify(owner), { flag: "wx", mode: 384 });
+  try {
+    await link(candidate, lockFile);
+    return true;
+  } catch (error) {
+    if (
+      /** @type {NodeJS.ErrnoException} */
+      error?.code !== "EEXIST"
+    ) throw error;
+    return false;
+  } finally {
+    await unlinkQuietly(candidate, "\u6E05\u7406\u4E34\u65F6\u9501\u6587\u4EF6\u5931\u8D25");
+  }
+}
+async function readLockSnapshot(lockFile) {
+  const info = await ignoreExpectedError(() => lstat3(lockFile), FS_MISSING_CODES, null);
+  if (!info) return null;
+  const raw = await ignoreExpectedError(() => readFile3(lockFile, "utf8"), FS_MISSING_CODES, "");
+  let parsed = null;
+  try {
+    parsed = raw ? JSON.parse(raw) : null;
+  } catch (error) {
+    if (!(error instanceof SyntaxError)) logUnexpected("\u89E3\u6790\u767B\u8BB0\u8868\u9501\u5FEB\u7167\u5931\u8D25", error);
+    parsed = null;
+  }
+  const staleByPid = Number.isSafeInteger(parsed?.pid) && !pidAlive(parsed.pid);
+  const staleByTime = Number.isFinite(parsed?.createdAt) ? Date.now() - parsed.createdAt > REGISTRY_LOCK_STALE_MS : Date.now() - info.mtimeMs > 2e3;
+  return {
+    raw,
+    token: typeof parsed?.token === "string" && parsed.token ? parsed.token : null,
+    stale: staleByPid || staleByTime,
+    guardKey: typeof parsed?.token === "string" && parsed.token || `corrupt-${Math.floor(info.mtimeMs)}`
+  };
+}
+async function reclaimStaleLock(lockFile) {
+  const snap = await readLockSnapshot(lockFile);
+  if (!snap || !snap.stale) return false;
+  const guard = `${lockFile}.reap.${snap.guardKey}`;
+  const reaper = { pid: process.pid, createdAt: Date.now(), token: randomBytes(12).toString("hex") };
+  if (!await tryAcquireLockFile(guard, reaper)) {
+    const guardSnap = await readLockSnapshot(guard);
+    if (guardSnap?.stale) {
+      await unlinkQuietly(guard, "\u6E05\u7406\u8FC7\u671F\u56DE\u6536\u5B88\u536B\u9501\u5931\u8D25");
+    }
+    return false;
+  }
+  try {
+    const current = await readLockSnapshot(lockFile);
+    if (!current || current.raw !== snap.raw || !current.stale) return false;
+    await unlinkQuietly(lockFile, "\u6E05\u7406\u8FC7\u671F\u767B\u8BB0\u8868\u9501\u5931\u8D25");
+    return true;
+  } finally {
+    await unlinkQuietly(guard, "\u6E05\u7406\u56DE\u6536\u5B88\u536B\u9501\u5931\u8D25");
+  }
+}
+async function withRegistryLock(miyooHomeDir, fn) {
+  const file = recentProjectsFilePath(miyooHomeDir);
+  const dir = path4.dirname(file);
+  const lockFile = file + ".lock";
+  await mkdir(dir, { recursive: true });
+  const deadline = performance.now() + REGISTRY_LOCK_TIMEOUT_MS;
+  while (true) {
+    const token = randomBytes(12).toString("hex");
+    let acquired = false;
+    while (!acquired) {
+      const owner = { pid: process.pid, createdAt: Date.now(), token };
+      if (await tryAcquireLockFile(lockFile, owner)) {
+        acquired = true;
+        break;
+      }
+      if (await reclaimStaleLock(lockFile)) continue;
+      if (performance.now() >= deadline) {
+        throw new Error("\u7B49\u5F85\u9879\u76EE\u767B\u8BB0\u8868\u9501\u8D85\u65F6");
+      }
+      await delay(15 + Math.floor(Math.random() * 15));
+    }
+    const verifyLock = async () => {
+      const held = await readJsonFileOptional(lockFile, "\u6821\u9A8C\u767B\u8BB0\u8868\u9501");
+      return held?.token === token;
+    };
+    try {
+      return await fn({ verifyLock });
+    } catch (error) {
+      if (error instanceof LockLostError && performance.now() < deadline) {
+        await delay(10 + Math.floor(Math.random() * 15));
+        continue;
+      }
+      throw error;
+    } finally {
+      if (await verifyLock()) {
+        await unlinkQuietly(lockFile, "\u91CA\u653E\u767B\u8BB0\u8868\u9501\u5931\u8D25");
+      }
+    }
+  }
+}
+function allocateSlugInList(projectDir, existingEntries, { explicitSlug, profileSlug, matchedSlug } = {}) {
+  const taken = new Set(existingEntries.map((item) => item.slug).filter(Boolean));
+  if (explicitSlug !== void 0) {
+    const valid = deriveBaseSlug(projectDir, explicitSlug);
+    if (taken.has(valid)) {
+      const owner = existingEntries.find((item) => item.slug === valid);
+      const err = new Error(`\u9879\u76EE\u77ED\u540D\u300C${valid}\u300D\u5DF2\u88AB\u5176\u4ED6\u9879\u76EE\uFF08${owner?.projectDir ?? "\u672A\u77E5\u8DEF\u5F84"}\uFF09\u5360\u7528\uFF0C\u8BF7\u6362\u4E00\u4E2A slug`);
+      err.code = "SLUG_CONFLICT";
+      throw err;
+    }
+    return valid;
+  }
+  if (matchedSlug && isValidSlug(matchedSlug) && !taken.has(matchedSlug)) return matchedSlug;
+  if (profileSlug && isValidSlug(profileSlug) && !taken.has(profileSlug)) return profileSlug;
+  const base = deriveBaseSlug(projectDir);
+  if (!taken.has(base)) return base;
+  const parentRaw = path4.basename(path4.dirname(path4.resolve(projectDir)));
+  const parentNorm = normalizeSlugSegment(parentRaw);
+  if (parentNorm) {
+    let withParent = truncateSlug(`${parentNorm}-${base}`, SLUG_MAX_LENGTH);
+    if (withParent.startsWith("xn-")) withParent = truncateSlug("p-" + withParent, SLUG_MAX_LENGTH);
+    if (RESERVED_SLUGS.has(withParent)) withParent = truncateSlug(withParent, SLUG_MAX_LENGTH - 4) + "-app";
+    if (isValidSlug(withParent) && !taken.has(withParent)) return withParent;
+  }
+  for (let n = 2; n < 1e3; n++) {
+    const suffix = `-${n}`;
+    const candidate = truncateSlug(base, SLUG_MAX_LENGTH - suffix.length) + suffix;
+    if (isValidSlug(candidate) && !taken.has(candidate)) return candidate;
+  }
+  throw new Error("\u65E0\u6CD5\u4E3A\u9879\u76EE\u5206\u914D\u4E0D\u51B2\u7A81\u7684\u77ED\u540D\uFF1A" + projectDir);
+}
+async function readRecentProjects({ miyooHomeDir } = {}) {
+  const file = recentProjectsFilePath(miyooHomeDir);
+  try {
+    const info = await ignoreExpectedError(() => lstat3(file), FS_MISSING_CODES, null);
+    if (!info || !info.isFile() || info.isSymbolicLink()) {
+      return { version: RECENT_PROJECTS_VERSION, projects: [] };
+    }
+    const parsed = JSON.parse(await readFile3(file, "utf8"));
+    if (!parsed || typeof parsed !== "object" || !Array.isArray(parsed.projects)) {
+      return { version: RECENT_PROJECTS_VERSION, projects: [] };
+    }
+    const projects = [];
+    for (const item of parsed.projects) {
+      if (!item || typeof item.projectDir !== "string" || !item.projectDir.trim()) continue;
+      const projectDir = item.projectDir;
+      let duplicate = false;
+      for (const existing of projects) {
+        if (await samePath(existing.projectDir, projectDir)) {
+          duplicate = true;
+          break;
+        }
+      }
+      if (duplicate) continue;
+      const resolvedId = typeof item.projectId === "string" && item.projectId.trim() ? item.projectId.trim() : projectIdFor(path4.resolve(projectDir));
+      const profileDir = typeof item.profileDir === "string" && item.profileDir.trim() ? item.profileDir : null;
+      const slug = isValidSlug(item.slug) ? item.slug : null;
+      const title = typeof item.title === "string" && item.title.trim() ? item.title.trim() : null;
+      projects.push({
+        slug,
+        projectId: resolvedId,
+        projectDir,
+        profileDir,
+        title,
+        lastUsedAt: typeof item.lastUsedAt === "string" && item.lastUsedAt.trim() ? item.lastUsedAt : null
+      });
+    }
+    return { version: RECENT_PROJECTS_VERSION, projects };
+  } catch (error) {
+    if (error instanceof SyntaxError) {
+      logUnexpected("\u89E3\u6790 recent-projects.json \u5931\u8D25\uFF0C\u5DF2\u964D\u7EA7\u4E3A\u7A7A\u5217\u8868", error);
+      return { version: RECENT_PROJECTS_VERSION, projects: [] };
+    }
+    if (isExpectedErrorCode(error, FS_MISSING_CODES)) {
+      return { version: RECENT_PROJECTS_VERSION, projects: [] };
+    }
+    throw error;
+  }
+}
+async function writeRecentProjectsAtomically(file, payload, verifyLock) {
+  const dir = path4.dirname(file);
+  await mkdir(dir, { recursive: true });
+  const tmpFile = path4.join(dir, `.recent-projects.tmp-${process.pid}-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`);
+  try {
+    await writeFile(tmpFile, JSON.stringify(payload, null, 2) + "\n", { mode: 384 });
+    if (!await verifyLock()) throw new LockLostError();
+    await rename(tmpFile, file);
+  } catch (error) {
+    await unlinkQuietly(tmpFile, "\u6E05\u7406\u4E34\u65F6\u767B\u8BB0\u8868\u6587\u4EF6\u5931\u8D25");
+    throw error;
+  }
+}
+async function cleanRecentProjects({ miyooHomeDir, pluginRoot } = {}) {
+  const file = recentProjectsFilePath(miyooHomeDir);
+  const preInfo = await ignoreExpectedError(() => lstat3(file), FS_MISSING_CODES, null);
+  if (!preInfo || !preInfo.isFile() || preInfo.isSymbolicLink()) {
+    return { version: RECENT_PROJECTS_VERSION, projects: [], removed: [], cleaned: false };
+  }
+  const run = () => withRegistryLock(miyooHomeDir, async ({ verifyLock }) => {
+    const info = await ignoreExpectedError(() => lstat3(file), FS_MISSING_CODES, null);
+    if (!info || !info.isFile() || info.isSymbolicLink()) {
+      return { version: RECENT_PROJECTS_VERSION, projects: [], removed: [], cleaned: false };
+    }
+    let parsed;
+    try {
+      parsed = await readJsonFileOptional(file, "\u8BFB\u53D6 recent-projects.json");
+    } catch (error) {
+      if (isExpectedErrorCode(error, FS_MISSING_CODES)) {
+        return { version: RECENT_PROJECTS_VERSION, projects: [], removed: [], cleaned: false };
+      }
+      throw error;
+    }
+    if (!parsed || typeof parsed !== "object" || !Array.isArray(parsed.projects)) {
+      return { version: RECENT_PROJECTS_VERSION, projects: [], removed: [], cleaned: false };
+    }
+    const existing = await readRecentProjects({ miyooHomeDir });
+    const kept = [];
+    const removed = [];
+    for (const item of existing.projects) {
+      if (await isBuiltinExampleProject(item.projectDir, { pluginRoot })) removed.push(item);
+      else kept.push(item);
+    }
+    if (removed.length === 0 && kept.length === parsed.projects.length) {
+      return { version: RECENT_PROJECTS_VERSION, projects: kept, removed: [], cleaned: false };
+    }
+    await writeRecentProjectsAtomically(file, { version: RECENT_PROJECTS_VERSION, projects: kept }, verifyLock);
+    return { version: RECENT_PROJECTS_VERSION, projects: kept, removed, cleaned: true };
+  });
+  const task = recentWriteQueue.then(run, run);
+  recentWriteQueue = task.then(() => void 0, () => void 0);
+  return task;
+}
+function recordRecentProject({ projectDir, profileDir = null, projectId, slug, title, miyooHomeDir, pluginRoot } = {}) {
+  const run = () => withRegistryLock(miyooHomeDir, async ({ verifyLock }) => {
+    if (!projectDir || typeof projectDir !== "string" || !projectDir.trim()) return null;
+    if (await isBuiltinExampleProject(projectDir, { pluginRoot })) return null;
+    const resolvedProjectDir = await ignoreExpectedError(() => realpath2(projectDir), FS_MISSING_CODES, path4.resolve(projectDir));
+    if (await isBuiltinExampleProject(resolvedProjectDir, { pluginRoot })) return null;
+    const resolvedProfileDir = profileDir ? await ignoreExpectedError(() => realpath2(profileDir), FS_MISSING_CODES, path4.resolve(profileDir)) : null;
+    const resolvedProjectId = typeof projectId === "string" && projectId.trim() ? projectId.trim() : projectIdFor(resolvedProjectDir);
+    const existing = await readRecentProjects({ miyooHomeDir });
+    let matched = null;
+    const restRaw = [];
+    for (const item of existing.projects) {
+      if (!matched && await samePath(item.projectDir, resolvedProjectDir)) {
+        matched = item;
+      } else if (!await isBuiltinExampleProject(item.projectDir, { pluginRoot })) {
+        restRaw.push(item);
+      }
+    }
+    const rest = [];
+    const allocatedOthers = restRaw.filter((item) => item.slug);
+    for (const item of restRaw) {
+      if (item.slug) {
+        rest.push(item);
+        continue;
+      }
+      const itemProfileSlug = await readProfileSlug(item.profileDir);
+      let backfilledSlug = null;
+      try {
+        backfilledSlug = allocateSlugInList(item.projectDir, allocatedOthers, { profileSlug: itemProfileSlug });
+      } catch (error) {
+        logUnexpected("\u56DE\u586B\u5386\u53F2\u9879\u76EE\u77ED\u540D\u5931\u8D25", error);
+        backfilledSlug = null;
+      }
+      const updatedItem = backfilledSlug ? { ...item, slug: backfilledSlug } : item;
+      if (backfilledSlug) allocatedOthers.push(updatedItem);
+      rest.push(updatedItem);
+    }
+    const profileSlug = await readProfileSlug(resolvedProfileDir);
+    const resolvedSlug = allocateSlugInList(resolvedProjectDir, rest, {
+      explicitSlug: slug,
+      profileSlug,
+      matchedSlug: matched?.slug
+    });
+    const resolvedTitle = (typeof title === "string" && title.trim() ? title.trim() : null) ?? await readCanvasTitle(resolvedProjectDir) ?? matched?.title ?? path4.basename(resolvedProjectDir);
+    const entry = {
+      slug: resolvedSlug,
+      projectId: resolvedProjectId,
+      projectDir: resolvedProjectDir,
+      profileDir: resolvedProfileDir,
+      title: resolvedTitle,
+      lastUsedAt: (/* @__PURE__ */ new Date()).toISOString()
+    };
+    const next = {
+      version: RECENT_PROJECTS_VERSION,
+      projects: [entry, ...rest].slice(0, MAX_RECENT_PROJECTS)
+    };
+    const file = recentProjectsFilePath(miyooHomeDir);
+    await writeRecentProjectsAtomically(file, next, verifyLock);
+    return entry;
+  });
+  const task = recentWriteQueue.then(run, run);
+  recentWriteQueue = task.then(() => void 0, () => void 0);
+  return task;
+}
+
+// ../server/src/version.mjs
+var RUNTIME_VERSION = "0.16.1";
+
+// ../server/src/control.mjs
+var CONTROL_STDERR_TAIL_LIMIT = 2e3;
+function logUnexpected2(label, error) {
+  console.error(`[miyoo-control] ${label}: ${redactHeadersAndSecrets(formatErrorMessage(error))}`);
+}
+async function unlinkQuietly2(filePath, label) {
+  await disposeQuietly(() => unlink2(filePath), (error) => {
+    if (!isExpectedErrorCode(error, ["ENOENT"])) logUnexpected2(label, error);
+  });
+}
+function killQuietly(pid, signal) {
+  disposeQuietly(() => process.kill(pid, signal), (error) => {
+    if (!isExpectedErrorCode(error, ["ESRCH"])) logUnexpected2(`\u5411\u8FDB\u7A0B ${pid} \u53D1\u9001 ${signal} \u5931\u8D25`, error);
+  });
+}
+var LEGACY_CANVAS_HOSTNAME = "canvas.localhost";
+async function probeServerStatusWithLegacyFallback(primaryOrigin, port, { timeoutMs = 1500 } = {}) {
+  const primaryStatus = await fetchServerStatus(primaryOrigin, { timeoutMs });
+  if (isValidStatusPayload(primaryStatus)) {
+    return { status: primaryStatus, origin: primaryOrigin, viaLegacyHost: false };
+  }
+  const primaryHost = (() => {
+    try {
+      return new URL(primaryOrigin).hostname;
+    } catch {
+      return null;
+    }
+  })();
+  if (primaryHost === LEGACY_CANVAS_HOSTNAME) {
+    return { status: primaryStatus, origin: primaryOrigin, viaLegacyHost: false };
+  }
+  const legacyOrigin = canvasOriginFor(port, LEGACY_CANVAS_HOSTNAME);
+  const legacyStatus = await fetchServerStatus(legacyOrigin, { timeoutMs });
+  if (isValidStatusPayload(legacyStatus)) {
+    console.error(`[miyoo-control] \u901A\u8FC7\u65E7\u4E3B\u673A\u540D\u8DEF\u5F84(${LEGACY_CANVAS_HOSTNAME})\u63A2\u6D4B\u5230\u65E7\u7248\u753B\u5E03\u670D\u52A1: port=${port}, pid=${legacyStatus.pid}`);
+    return { status: legacyStatus, origin: legacyOrigin, viaLegacyHost: true };
+  }
+  return { status: primaryStatus ?? legacyStatus, origin: primaryOrigin, viaLegacyHost: false };
+}
+async function waitForStop({ origin, port, pid, timeoutMs = 2500, miyooHomeDir }) {
+  const deadline = performance.now() + timeoutMs;
+  while (performance.now() < deadline) {
+    const [status, lockPresent] = await Promise.all([fetchServerStatus(origin), lockFileExists(port, miyooHomeDir)]);
+    const alive = pid ? pidAlive(pid) : false;
+    if (!status && !alive && !lockPresent) return true;
+    await delay2(50);
+  }
+  return false;
+}
+async function stopLegacyProbeIfPresent(origin, miyooHomeDir) {
+  const port = portFromOrigin(origin);
+  const legacyLockPath = legacyProbeLockFilePath(miyooHomeDir);
+  const legacyLockStat = await ignoreExpectedError(() => lstat4(legacyLockPath), ["ENOENT", "ENOTDIR"], null);
+  let legacyLock = null;
+  if (legacyLockStat) {
+    try {
+      legacyLock = JSON.parse(await readFile4(legacyLockPath, "utf8"));
+    } catch (error) {
+      if (!isExpectedErrorCode(error, ["ENOENT"]) && !(error instanceof SyntaxError)) {
+        logUnexpected2("\u8BFB\u53D6\u65E7\u63A2\u9488\u9501\u5931\u8D25", error);
+      }
+    }
+  }
+  if (legacyLock?.port !== void 0 && legacyLock.port !== port) {
+    return false;
+  }
+  const [legacyRes, apiStatus] = await Promise.all([
+    localRequest(origin, "/status", { hostHeader: `127.0.0.1:${port}` }),
+    fetchServerStatus(origin)
+  ]);
+  const statusPayload = legacyRes?.status === 200 && Number.isSafeInteger(legacyRes.json?.pid) ? legacyRes.json : apiStatus?.ok && Number.isSafeInteger(apiStatus.pid) ? apiStatus : null;
+  const portPid = statusPayload?.pid ?? null;
+  if (!portPid) {
+    if (legacyLockStat && (legacyLock?.port === port || legacyLock?.port === void 0 && port === DEFAULT_SERVER_PORT || !legacyLock || !pidAlive(legacyLock?.pid))) {
+      console.error(`[miyoo-control] \u6E05\u7406\u5931\u6548\u65E7\u63A2\u9488\u9501: port=${port}, lockPid=${legacyLock?.pid ?? "none"}, \u4F9D\u636E=\u7AEF\u53E3\u72B6\u6001\u65E0\u54CD\u5E94\u4E14\u4E0D\u6267\u884C kill`);
+      await unlinkQuietly2(legacyLockPath, "\u6E05\u7406\u5931\u6548\u65E7\u63A2\u9488\u9501\u5931\u8D25");
+    }
+    return false;
+  }
+  if (!statusMatchesTargetPort(statusPayload, port)) {
+    console.error(`[miyoo-control] \u62D2\u7EDD\u7EC8\u6B62\u65E7\u63A2\u9488\u670D\u52A1: pid=${portPid}, port=${port}, \u4F9D\u636E=\u72B6\u6001\u7AEF\u53E3(${statusPayload?.port ?? "\u7F3A\u5931"}) \u4E0E\u76EE\u6807\u7AEF\u53E3\u4E0D\u4E00\u81F4`);
+    return false;
+  }
+  if (!Number.isSafeInteger(legacyLock?.pid) || legacyLock.pid !== portPid) {
+    console.error(`[miyoo-control] \u65E7\u63A2\u9488\u9501 PID(${legacyLock?.pid ?? "none"}) \u4E0E\u7AEF\u53E3 ${port} \u72B6\u6001 PID(${portPid}) \u4E0D\u4E00\u81F4\uFF0C\u8DF3\u8FC7\u7EC8\u6B62`);
+    if (legacyLockStat && (legacyLock?.port === port || legacyLock?.port === void 0 && port === DEFAULT_SERVER_PORT || !legacyLock || !pidAlive(legacyLock?.pid))) {
+      await unlinkQuietly2(legacyLockPath, "\u6E05\u7406\u4E0D\u4E00\u81F4\u65E7\u63A2\u9488\u9501\u5931\u8D25");
+    }
+    return false;
+  }
+  if (!await isCanvasServerPid(portPid, { allowLegacyProbe: true })) {
+    console.error(`[miyoo-control] \u62D2\u7EDD\u7EC8\u6B62\u975E\u753B\u5E03\u670D\u52A1\u8FDB\u7A0B: pid=${portPid}, port=${port}, \u4F9D\u636E=isCanvasServerPid \u4E3A\u5047`);
+    if (legacyLockStat) await unlinkQuietly2(legacyLockPath, "\u6E05\u7406\u65E7\u63A2\u9488\u9501\u5931\u8D25");
+    return false;
+  }
+  console.error(`[miyoo-control] \u53D1\u9001 SIGTERM \u7EC8\u6B62\u65E7\u63A2\u9488\u670D\u52A1: pid=${portPid}, port=${port}, \u4F9D\u636E=isCanvasServerPid \u4E3A\u771F\u4E14\u7AEF\u53E3\u72B6\u6001\u8FD4\u56DE\u540C\u4E00 pid`);
+  killQuietly(portPid, "SIGTERM");
+  const deadline = performance.now() + 2500;
+  while (performance.now() < deadline) {
+    const stillAlive = pidAlive(portPid);
+    const stillServing = Boolean(await localRequest(origin, "/status", { hostHeader: `127.0.0.1:${port}` })) || Boolean(await fetchServerStatus(origin));
+    if (!stillAlive && !stillServing) {
+      await unlinkQuietly2(legacyLockPath, "\u6E05\u7406\u5DF2\u9000\u51FA\u65E7\u63A2\u9488\u9501\u5931\u8D25");
+      return true;
+    }
+    await delay2(50);
+  }
+  if (!pidAlive(portPid)) {
+    await unlinkQuietly2(legacyLockPath, "\u6E05\u7406\u5DF2\u9000\u51FA\u65E7\u63A2\u9488\u9501\u5931\u8D25");
+    return true;
+  }
+  return false;
+}
+async function stopRunningServer({ origin, lock, port: explicitPort, miyooHomeDir } = {}) {
+  const port = explicitPort ?? (origin ? portFromOrigin(origin) : Number.isInteger(lock?.port) ? lock.port : DEFAULT_SERVER_PORT);
+  const primaryOrigin = origin ?? canvasOriginFor(port);
+  const currentLock = lock && (lock.port === void 0 || lock.port === port) ? lock : await readServerLock(port, miyooHomeDir);
+  let probe = await probeServerStatusWithLegacyFallback(primaryOrigin, port);
+  let status = probe.status;
+  let targetOrigin = probe.origin;
+  let shutdownToken = currentLock?.token;
+  if (!shutdownToken && status?.ok) {
+    const legacy = await readLegacyServerLock(miyooHomeDir);
+    if (legacy?.pid === status.pid && (legacy.port === void 0 || legacy.port === port)) {
+      shutdownToken = legacy.token;
+    }
+  }
+  if (status?.ok && shutdownToken && (!currentLock?.pid || currentLock.pid === status.pid) && statusMatchesTargetPort(status, port)) {
+    const hostLabel = probe.viaLegacyHost ? `\u65E7\u4E3B\u673A\u540D\u8DEF\u5F84(${LEGACY_CANVAS_HOSTNAME})` : "\u5F53\u524D\u4E3B\u673A\u540D";
+    console.error(`[miyoo-control] \u53D1\u9001 /api/shutdown \u5173\u95ED\u753B\u5E03\u670D\u52A1(${hostLabel}): pid=${status.pid}, port=${port}, \u4F9D\u636E=\u63A7\u5236\u4EE4\u724C\u4E0E /api/status \u4E00\u81F4`);
+    await localRequest(targetOrigin, "/api/shutdown", {
+      method: "POST",
+      headers: { "X-Miyoo-Control-Token": shutdownToken }
+    });
+    if (await waitForStop({ origin: targetOrigin, port, pid: status.pid, timeoutMs: 2500, miyooHomeDir })) {
+      return true;
+    }
+    probe = await probeServerStatusWithLegacyFallback(primaryOrigin, port);
+    status = probe.status;
+    targetOrigin = probe.origin;
+  }
+  if (status?.ok && Number.isSafeInteger(status.pid)) {
+    if (!statusMatchesTargetPort(status, port)) {
+      console.error(`[miyoo-control] \u62D2\u7EDD\u7EC8\u6B62\u8FDB\u7A0B: pid=${status.pid}, port=${port}, \u4F9D\u636E=/api/status \u8FD4\u56DE\u7AEF\u53E3(${status.port ?? "\u7F3A\u5931"}) \u4E0E\u76EE\u6807\u7AEF\u53E3\u4E0D\u4E00\u81F4`);
+    } else {
+      const targetPid = status.pid;
+      if (await isCanvasServerPid(targetPid)) {
+        const hostLabel = probe.viaLegacyHost ? `\u65E7\u4E3B\u673A\u540D\u8DEF\u5F84(${LEGACY_CANVAS_HOSTNAME})` : "\u5F53\u524D\u4E3B\u673A\u540D";
+        console.error(`[miyoo-control] \u53D1\u9001 SIGTERM \u7EC8\u6B62\u753B\u5E03\u670D\u52A1(${hostLabel}): pid=${targetPid}, port=${port}, \u4F9D\u636E=isCanvasServerPid \u4E3A\u771F\u4E14 /api/status \u8FD4\u56DE\u540C\u4E00 pid \u4E0E\u7AEF\u53E3`);
+        killQuietly(targetPid, "SIGTERM");
+        if (await waitForStop({ origin: targetOrigin, port, pid: targetPid, timeoutMs: 2500, miyooHomeDir })) {
+          return true;
+        }
+        if (!pidAlive(targetPid) && !await fetchServerStatus(targetOrigin)) {
+          await unlinkQuietly2(lockFilePath(port, miyooHomeDir), "\u6E05\u7406\u5DF2\u9000\u51FA\u753B\u5E03\u670D\u52A1\u9501\u5931\u8D25");
+        }
+      } else {
+        console.error(`[miyoo-control] \u62D2\u7EDD\u7EC8\u6B62\u8FDB\u7A0B: pid=${targetPid}, port=${port}, \u4F9D\u636E=isCanvasServerPid \u4E3A\u5047`);
+      }
+    }
+  } else if (currentLock?.pid || await lockFileExists(port, miyooHomeDir)) {
+    console.error(`[miyoo-control] \u8DF3\u8FC7 kill \u5E76\u6309\u5931\u6548\u9501\u5904\u7406: lockPid=${currentLock?.pid ?? "none"}, port=${port}, \u4F9D\u636E=\u672A\u83B7\u53D6\u5230\u5339\u914D\u7684 /api/status \u7B2C\u4E8C\u8BC1\u636E`);
+  }
+  if (!await fetchServerStatus(targetOrigin)) {
+    if (await lockFileExists(port, miyooHomeDir)) {
+      await unlinkQuietly2(lockFilePath(port, miyooHomeDir), "\u6E05\u7406\u5931\u6548\u753B\u5E03\u670D\u52A1\u9501\u5931\u8D25");
+    }
+  }
+  return !await fetchServerStatus(targetOrigin) && !await lockFileExists(port, miyooHomeDir);
+}
+async function ensureProjectServer({
+  projectDir,
+  profileDir,
+  slug,
+  title,
+  port,
+  serverScript,
+  canvasDist,
+  expectedVersion = RUNTIME_VERSION,
+  extraEnv = {},
+  trackRecent = true,
+  pluginRoot
+}) {
+  const origin = canvasOriginFor(port);
+  const miyooHomeDir = extraEnv.MIYOO_HOME ? path5.resolve(extraEnv.MIYOO_HOME) : void 0;
+  let recordedEntry = null;
+  let registryWarning = null;
+  if (trackRecent && await hasValidCanvasProject(projectDir)) {
+    try {
+      recordedEntry = await recordRecentProject({
+        projectDir,
+        profileDir: profileDir ?? null,
+        slug,
+        title,
+        miyooHomeDir,
+        pluginRoot
+      });
+    } catch (error) {
+      if (
+        /** @type {NodeJS.ErrnoException} */
+        error?.code === "SLUG_CONFLICT"
+      ) throw error;
+      registryWarning = redactHeadersAndSecrets(formatErrorMessage(error));
+      console.error(`[miyoo-control] \u5199\u5165\u9879\u76EE\u767B\u8BB0\u8868\u5931\u8D25\uFF0C\u5DF2\u964D\u7EA7\u4E3A\u4EC5\u5185\u5B58\u767B\u8BB0: ${registryWarning}`);
+    }
+  }
+  const [probe, lock, hasLockFile] = await Promise.all([
+    probeServerStatusWithLegacyFallback(origin, port),
+    readServerLock(port, miyooHomeDir),
+    lockFileExists(port, miyooHomeDir)
+  ]);
+  const status = probe.status;
+  const supportsMultiProject = Array.isArray(status?.projects);
+  if (status?.ok && !probe.viaLegacyHost && statusMatchesTargetPort(status, port) && status.version === expectedVersion && supportsMultiProject) {
+    const regHeaders = lock?.token ? { "X-Miyoo-Control-Token": String(lock.token) } : {};
+    const regRes = await localRequest(origin, "/api/projects/register", {
+      method: "POST",
+      headers: regHeaders,
+      body: {
+        projectDir,
+        profileDir: profileDir ?? null,
+        slug: recordedEntry?.slug ?? slug,
+        title: recordedEntry?.title ?? title
+      },
+      timeoutMs: 2500
+    });
+    if (!regRes || !regRes.status || regRes.status < 200 || regRes.status >= 300 || !regRes.json?.ok) {
+      const reason = regRes?.json?.message || (regRes ? `HTTP ${regRes.status}` : "\u670D\u52A1\u65E0\u54CD\u5E94");
+      throw new Error(`\u5411\u753B\u5E03\u670D\u52A1\u767B\u8BB0\u9879\u76EE\u5931\u8D25\uFF1A${reason}`);
+    }
+    const updatedStatus = await fetchServerStatus(origin) ?? status;
+    return {
+      action: "running",
+      status: updatedStatus,
+      origin,
+      project: regRes.json.project,
+      ...registryWarning && { registryWarning }
+    };
+  }
+  let hadRunningServer = Boolean(status);
+  if (status || hasLockFile) {
+    const stopped = await stopRunningServer({ origin, lock, port, miyooHomeDir });
+    if (!stopped) {
+      throw new Error(`\u7AEF\u53E3 ${port} \u4E0A\u7684\u65E7\u753B\u5E03\u670D\u52A1\u672A\u54CD\u5E94\u5173\u95ED\u8BF7\u6C42`);
+    }
+  } else if (await stopLegacyProbeIfPresent(origin, miyooHomeDir)) {
+    hadRunningServer = true;
+  }
+  const node = findSystemNode();
+  const env = buildSanitizedOrcaEnv({ ...process.env, ...extraEnv, ...node.env });
+  if (!node.env.ELECTRON_RUN_AS_NODE) delete env.ELECTRON_RUN_AS_NODE;
+  if (canvasDist) env.MIYOO_CANVAS_DIST = canvasDist;
+  env.MIYOO_IDLE_MS ??= "300000";
+  const args = [String(serverScript), "--project", projectDir, "--port", String(port), "--lock"];
+  if (profileDir) args.push("--profile", profileDir);
+  const safeCwd = resolveSafeCwd(projectDir);
+  const stderrLogPath = path5.join(os2.tmpdir(), `miyoo-srv-boot-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.log`);
+  const stderrFd = openSync(stderrLogPath, "w+", 384);
+  const readStderrTail = () => ignoreExpectedError(() => {
+    const text = readFileSync(stderrLogPath, "utf8").trim();
+    return redactHeadersAndSecrets(text.length > CONTROL_STDERR_TAIL_LIMIT ? text.slice(-CONTROL_STDERR_TAIL_LIMIT) : text);
+  }, ["ENOENT"], "");
+  let spawnFailure = "";
+  let child;
+  try {
+    child = spawn(node.cmd, args, { detached: true, stdio: ["ignore", "ignore", stderrFd], env, ...safeCwd ? { cwd: safeCwd } : {} });
+  } catch (error) {
+    disposeQuietly(() => closeSync(stderrFd));
+    disposeQuietly(() => ignoreExpectedError(() => unlinkSync(stderrLogPath), ["ENOENT", "EBUSY", "EPERM"]));
+    throw error;
+  }
+  const onError = (error) => {
+    spawnFailure = redactHeadersAndSecrets(formatErrorMessage(error));
+  };
+  const onExit = (code, signal) => {
+    if (!spawnFailure && code !== 0) spawnFailure = `\u8FDB\u7A0B\u63D0\u524D\u9000\u51FA\uFF08code=${code ?? "null"}, signal=${signal ?? "none"}\uFF09`;
+  };
+  child.once?.("error", onError);
+  child.once?.("exit", onExit);
+  child.unref();
+  try {
+    const deadline = performance.now() + 6e3;
+    while (performance.now() < deadline) {
+      if (spawnFailure) {
+        const tail2 = readStderrTail();
+        throw new Error(`\u542F\u52A8\u753B\u5E03\u670D\u52A1\u5931\u8D25\uFF1A${origin}\uFF08${spawnFailure}${tail2 ? `\uFF0Cstderr: ${tail2}` : ""}\uFF09`);
+      }
+      const next = await fetchServerStatus(origin);
+      if (next?.ok) {
+        return {
+          action: hadRunningServer ? "repointed" : "started",
+          status: next,
+          origin,
+          ...registryWarning && { registryWarning }
+        };
+      }
+      await delay2(50);
+    }
+    const tail = readStderrTail();
+    throw new Error(`\u542F\u52A8\u753B\u5E03\u670D\u52A1\u8D85\u65F6\uFF1A${origin}${tail ? `\uFF08stderr: ${tail}\uFF09` : ""}`);
+  } finally {
+    child.off?.("error", onError);
+    child.off?.("exit", onExit);
+    disposeQuietly(() => closeSync(stderrFd));
+    disposeQuietly(() => ignoreExpectedError(() => unlinkSync(stderrLogPath), ["ENOENT", "EBUSY", "EPERM"]));
+  }
+}
+
+// ../server/src/surface-doctor.mjs
+import { existsSync } from "node:fs";
+import { access, readdir } from "node:fs/promises";
+import path7 from "node:path";
+
+// ../server/src/surface-capture.mjs
+import { execFile as execFile4 } from "node:child_process";
+import { lstat as lstat5, mkdir as mkdir2, readFile as readFile5, realpath as realpath3, rm, writeFile as writeFile2 } from "node:fs/promises";
+import os3 from "node:os";
+import path6 from "node:path";
+import { promisify as promisify4 } from "node:util";
+
+// ../schema/src/surface-model.mjs
+var SURFACE_KINDS = Object.freeze(["web", "miniapp", "native-app", "image", "placeholder"]);
+var SOURCE_KINDS = Object.freeze(["url", "miniapp", "native-app", "image", "placeholder"]);
+var SURFACE_UNITS = Object.freeze(["px", "rpx", "pt", "dp", "vp"]);
+var NATIVE_PLATFORMS = Object.freeze(["ios", "android", "harmony"]);
+var NATIVE_PRESENTATIONS = Object.freeze(["page", "sheet", "modal"]);
+var DEFAULT_MINIAPP_CAPSULE = Object.freeze({
+  enabled: true,
+  width: 87,
+  height: 32,
+  top: 48,
+  right: 7
+});
+var SURFACE_KIND_SET = new Set(SURFACE_KINDS);
+var SURFACE_UNIT_SET = new Set(SURFACE_UNITS);
+var NATIVE_PLATFORM_SET = new Set(NATIVE_PLATFORMS);
+var PLATFORM_DEFAULT_UNIT = Object.freeze({
+  ios: "pt",
+  android: "dp",
+  harmony: "vp"
+});
+
+// ../schema/src/container.mjs
+var CONTAINER_MATCH_VALUES = Object.freeze(["all", "explicit-app"]);
+var SAFE_AREA_MODES = Object.freeze(["auto", "inset", "cover"]);
+var FORBIDDEN_PROTOTYPE_KEYS = Object.freeze(/* @__PURE__ */ new Set(["__proto__", "constructor", "prototype"]));
+var BUILTIN_CONTAINER_TEMPLATE_VARS = Object.freeze(/* @__PURE__ */ new Set(["top", "right", "bottom", "left"]));
+var NATIVE_PRESENTATION_SET = new Set(NATIVE_PRESENTATIONS);
+var PLATFORM_DEFAULT_SAFE_AREAS = Object.freeze({
+  ios: Object.freeze({
+    portrait: Object.freeze({ top: 47, right: 0, bottom: 34, left: 0 }),
+    landscape: Object.freeze({ top: 0, right: 47, bottom: 21, left: 47 }),
+    tablet: Object.freeze({ top: 24, right: 0, bottom: 20, left: 0 })
+  }),
+  android: Object.freeze({
+    portrait: Object.freeze({ top: 24, right: 0, bottom: 24, left: 0 }),
+    landscape: Object.freeze({ top: 24, right: 0, bottom: 24, left: 0 }),
+    tablet: Object.freeze({ top: 24, right: 0, bottom: 24, left: 0 })
+  }),
+  harmony: Object.freeze({
+    portrait: Object.freeze({ top: 38, right: 0, bottom: 28, left: 0 }),
+    landscape: Object.freeze({ top: 0, right: 38, bottom: 28, left: 38 }),
+    tablet: Object.freeze({ top: 24, right: 0, bottom: 24, left: 0 })
+  })
+});
+var ZERO_SAFE_AREA = Object.freeze({ top: 0, right: 0, bottom: 0, left: 0 });
 
 // ../schema/src/element-anchor-sanitize.mjs
 var SUPPORTED_SOURCE_REF_EXTENSIONS = Object.freeze([
@@ -1756,17 +2051,23 @@ function parseMiniappProjectConfigs({ projectConfig = null, appConfig = null, pa
   let tabBar = null;
   const rawTabs = Array.isArray(appConfig?.tabBar?.list) ? appConfig.tabBar.list : [];
   if (rawTabs.length >= 2 && rawTabs.length <= 5) {
-    const items = rawTabs.map((item, idx) => {
-      const pagePath = normalizeEntryPage(item?.pagePath ?? "");
-      const label = String(item?.text ?? `Tab ${idx + 1}`).trim() || `Tab ${idx + 1}`;
-      return {
-        id: `tab-${idx + 1}`,
-        label,
-        icon: guessTabIcon(label),
-        ...pagePath ? { path: "/" + pagePath } : {}
-      };
-    });
-    const activeItem = items.find((item) => item.path === "/" + resolvedEntry);
+    const items = rawTabs.map(
+      /** @param {any} item @param {number} idx */
+      (item, idx) => {
+        const pagePath = normalizeEntryPage(item?.pagePath ?? "");
+        const label = String(item?.text ?? `Tab ${idx + 1}`).trim() || `Tab ${idx + 1}`;
+        return {
+          id: `tab-${idx + 1}`,
+          label,
+          icon: guessTabIcon(label),
+          ...pagePath ? { path: "/" + pagePath } : {}
+        };
+      }
+    );
+    const activeItem = items.find(
+      /** @param {any} item */
+      (item) => item.path === "/" + resolvedEntry
+    );
     tabBar = { items, ...activeItem ? { active: activeItem.id } : {} };
   }
   return {
@@ -1788,18 +2089,21 @@ function parseMiniappProjectConfigs({ projectConfig = null, appConfig = null, pa
 }
 
 // ../server/src/surface-capture.mjs
-var execFileAsync3 = promisify3(execFile3);
+var execFileAsync4 = promisify4(execFile4);
 var DEVICE_ID_RE = /^[A-Za-z0-9._:-]{1,128}$/;
 var MAX_SNAPSHOT_BYTES = 20 * 1024 * 1024;
 var EXEC_TIMEOUT_MS = 15e3;
 function defaultToolSearchDirs() {
-  const home = os2.homedir();
+  const home = os3.homedir();
   const androidRoots = [
     process.env.ANDROID_HOME,
     process.env.ANDROID_SDK_ROOT,
     path6.join(home, "Library", "Android", "sdk"),
     path6.join(home, "Android", "Sdk")
-  ].filter(Boolean);
+  ].filter(
+    /** @param {string | undefined} v @returns {v is string} */
+    (v) => Boolean(v)
+  );
   const dirs = [
     path6.join(home, ".local", "bin"),
     "/opt/homebrew/bin",
@@ -1831,7 +2135,7 @@ function buildToolExecEnv(baseEnv = process.env) {
   return env;
 }
 function defaultExecFile(cmd, args, options = {}) {
-  return execFileAsync3(cmd, args, {
+  return execFileAsync4(cmd, args, {
     timeout: EXEC_TIMEOUT_MS,
     maxBuffer: MAX_SNAPSHOT_BYTES + 1024 * 1024,
     windowsHide: true,
@@ -1843,14 +2147,26 @@ async function runCmd(execFileImpl, cmd, args, options = {}) {
   const fn = execFileImpl ?? defaultExecFile;
   return fn(cmd, args, { timeout: EXEC_TIMEOUT_MS, maxBuffer: MAX_SNAPSHOT_BYTES + 1024 * 1024, ...options });
 }
+var FS_MISSING_CODES2 = ["ENOENT", "ENOTDIR"];
+var EXPECTED_PROBE_MSG_RE = /\b(?:ENOENT|not\s+(?:found|installed)|No such file|command not found|unable to find utility)\b/i;
+function logUnexpected3(label, error) {
+  console.error(`[miyoo-surface-capture] ${label}: ${redactHeadersAndSecrets(formatErrorMessage(error))}`);
+}
+function reportUnexpected(label, error) {
+  if (isExpectedErrorCode(error, FS_MISSING_CODES2)) return;
+  const msg = formatErrorMessage(error);
+  if (typeof /** @type {any} */
+  error?.code === "number" || EXPECTED_PROBE_MSG_RE.test(msg)) return;
+  console.error(`[miyoo-surface-capture] ${label}: ${redactHeadersAndSecrets(msg)}`);
+}
+function probeQuietly(promise, label) {
+  return promise.catch((error) => reportUnexpected(label, error));
+}
 async function readJsonOptional(filePath) {
-  try {
+  return ignoreExpectedError(async () => {
     const raw = await readFile5(filePath, "utf8");
     return JSON.parse(raw);
-  } catch (error) {
-    if (error?.code === "ENOENT") return null;
-    throw error;
-  }
+  }, ["ENOENT"], null);
 }
 function parseIosSimctlDevices(stdout) {
   try {
@@ -1864,7 +2180,8 @@ function parseIosSimctlDevices(stdout) {
       }
     }
     return result;
-  } catch {
+  } catch (error) {
+    logUnexpected3("\u89E3\u6790 simctl \u8BBE\u5907\u5217\u8868\u5931\u8D25", error);
     return [];
   }
 }
@@ -1904,16 +2221,21 @@ async function probeSurfaceEnvironment({ projectDir, codeRoot, miniappDir, execF
   const harmony = [];
   let hasIdb = false;
   await Promise.all([
-    runCmd(execFileImpl, "xcrun", ["simctl", "list", "devices", "booted", "-j"]).then(({ stdout }) => ios.push(...parseIosSimctlDevices(stdout))).catch(() => {
-    }),
-    runCmd(execFileImpl, "adb", ["devices", "-l"]).then(({ stdout }) => android.push(...parseAdbDevices(stdout))).catch(() => {
-    }),
-    runCmd(execFileImpl, "hdc", ["list", "targets"]).then(({ stdout }) => harmony.push(...parseHdcTargets(stdout))).catch(() => {
-    }),
-    runCmd(execFileImpl, "idb", ["--help"]).then(() => {
+    probeQuietly(runCmd(execFileImpl, "xcrun", ["simctl", "list", "devices", "booted", "-j"]).then(
+      /** @param {any} r */
+      ({ stdout }) => ios.push(...parseIosSimctlDevices(stdout))
+    ), "\u63A2\u6D4B\u5DF2\u542F\u52A8 iOS \u6A21\u62DF\u5668\u5931\u8D25"),
+    probeQuietly(runCmd(execFileImpl, "adb", ["devices", "-l"]).then(
+      /** @param {any} r */
+      ({ stdout }) => android.push(...parseAdbDevices(stdout))
+    ), "\u63A2\u6D4B Android \u8BBE\u5907\u5931\u8D25"),
+    probeQuietly(runCmd(execFileImpl, "hdc", ["list", "targets"]).then(
+      /** @param {any} r */
+      ({ stdout }) => harmony.push(...parseHdcTargets(stdout))
+    ), "\u63A2\u6D4B HarmonyOS \u8BBE\u5907\u5931\u8D25"),
+    probeQuietly(runCmd(execFileImpl, "idb", ["--help"]).then(() => {
       hasIdb = true;
-    }).catch(() => {
-    })
+    }), "\u63A2\u6D4B idb \u5931\u8D25")
   ]);
   let miniapp = null;
   const searchBase = codeRoot || projectDir;
@@ -1934,7 +2256,8 @@ async function probeSurfaceEnvironment({ projectDir, codeRoot, miniappDir, execF
           pageCount: parsed.pages.length
         };
       }
-    } catch {
+    } catch (error) {
+      reportUnexpected("\u63A2\u6D4B\u5C0F\u7A0B\u5E8F\u914D\u7F6E\u5931\u8D25", error);
       miniapp = { detected: false };
     }
   }
@@ -1947,10 +2270,10 @@ async function probeSurfaceEnvironment({ projectDir, codeRoot, miniappDir, execF
 }
 
 // ../server/src/surface-doctor-plans.mjs
-import { execFile as execFile4 } from "node:child_process";
+import { execFile as execFile5 } from "node:child_process";
 import { createHash as createHash2 } from "node:crypto";
-import { promisify as promisify4 } from "node:util";
-var execFileAsync4 = promisify4(execFile4);
+import { promisify as promisify5 } from "node:util";
+var execFileAsync5 = promisify5(execFile5);
 var PROBE_TIMEOUT_MS = 8e3;
 var ALLOWED_TOOL_IDS = /* @__PURE__ */ new Set(["ios_idb", "android_platform_tools", "cocoapods"]);
 var AVD_NAME_RE = /^[A-Za-z0-9._-]{1,128}$/;
@@ -2121,7 +2444,10 @@ function buildToolInstallPlan(toolId, installers, platform = process.platform) {
   return null;
 }
 function finalizeConsentPlan(rawPlan) {
-  const commands = rawPlan.steps.map(([cmd, args]) => [cmd, ...args].join(" "));
+  const commands = rawPlan.steps.map(
+    /** @param {[string, string[]]} pair */
+    ([cmd, args]) => [cmd, ...args].join(" ")
+  );
   const planHash = computePlanHash({ toolId: rawPlan.toolId, steps: rawPlan.steps });
   return {
     toolId: rawPlan.toolId,
@@ -2165,7 +2491,7 @@ function resolveSurfaceStatus(key, checks, relevanceSet) {
   };
 }
 function defaultExecFile2(cmd, args, options = {}) {
-  return execFileAsync4(cmd, args, {
+  return execFileAsync5(cmd, args, {
     timeout: PROBE_TIMEOUT_MS,
     maxBuffer: 4 * 1024 * 1024,
     windowsHide: true,
@@ -2179,18 +2505,36 @@ function runProbe(execFileImpl, cmd, args, timeout = PROBE_TIMEOUT_MS) {
 }
 
 // ../server/src/surface-doctor.mjs
+var FS_OPTIONAL_CODES = ["ENOENT", "ENOTDIR"];
+var EXPECTED_PROBE_MSG_RE2 = /\b(?:ENOENT|not\s+(?:found|installed)|No such file|command not found|unable to find utility)\b/i;
+function reportUnexpected2(label, error) {
+  if (isExpectedErrorCode(error, FS_OPTIONAL_CODES)) return;
+  const msg = formatErrorMessage(error);
+  if (typeof /** @type {any} */
+  error?.code === "number" || EXPECTED_PROBE_MSG_RE2.test(msg)) return;
+  console.error(`[miyoo-surface-doctor] ${label}: ${redactHeadersAndSecrets(msg)}`);
+}
+function probeQuietly2(promise, label) {
+  return promise.catch((error) => reportUnexpected2(label, error));
+}
 async function pathReadable(target) {
   try {
-    await access(target);
-    return true;
-  } catch {
+    return await ignoreExpectedError(() => access(target).then(() => true), FS_OPTIONAL_CODES, false);
+  } catch (error) {
+    reportUnexpected2("\u68C0\u67E5\u8DEF\u5F84\u53EF\u8BFB\u6027\u5931\u8D25", error);
     return false;
   }
 }
 async function hasProjectFileShallow(projectDir, fileName) {
   if (!projectDir) return false;
   if (await pathReadable(path7.join(projectDir, fileName))) return true;
-  const entries = await readdir(projectDir, { withFileTypes: true }).catch(() => []);
+  let entries = [];
+  try {
+    entries = await ignoreExpectedError(() => readdir(projectDir, { withFileTypes: true }), FS_OPTIONAL_CODES, []);
+  } catch (error) {
+    reportUnexpected2("\u626B\u63CF\u9879\u76EE\u76EE\u5F55\u5931\u8D25", error);
+    return false;
+  }
   for (const item of entries) {
     if (!item.isDirectory() || item.isSymbolicLink() || item.name.startsWith(".") || item.name === "node_modules") continue;
     if (await pathReadable(path7.join(projectDir, item.name, fileName))) return true;
@@ -2200,22 +2544,18 @@ async function hasProjectFileShallow(projectDir, fileName) {
 async function detectInstallers(execFileImpl) {
   const result = { pipx: false, pip: false, brew: false, gem: false };
   await Promise.all([
-    runProbe(execFileImpl, "pipx", ["--version"]).then(() => {
+    probeQuietly2(runProbe(execFileImpl, "pipx", ["--version"]).then(() => {
       result.pipx = true;
-    }).catch(() => {
-    }),
-    runProbe(execFileImpl, "python3", ["-m", "pip", "--version"]).then(() => {
+    }), "\u63A2\u6D4B pipx \u5931\u8D25"),
+    probeQuietly2(runProbe(execFileImpl, "python3", ["-m", "pip", "--version"]).then(() => {
       result.pip = true;
-    }).catch(() => {
-    }),
-    runProbe(execFileImpl, "brew", ["--version"]).then(() => {
+    }), "\u63A2\u6D4B pip \u5931\u8D25"),
+    probeQuietly2(runProbe(execFileImpl, "brew", ["--version"]).then(() => {
       result.brew = true;
-    }).catch(() => {
-    }),
-    runProbe(execFileImpl, "gem", ["--version"]).then(() => {
+    }), "\u63A2\u6D4B brew \u5931\u8D25"),
+    probeQuietly2(runProbe(execFileImpl, "gem", ["--version"]).then(() => {
       result.gem = true;
-    }).catch(() => {
-    })
+    }), "\u63A2\u6D4B gem \u5931\u8D25")
   ]);
   return result;
 }
@@ -2253,51 +2593,56 @@ async function diagnoseSurfaceEnvironment({
   const wechatCliPath = "/Applications/wechatwebdevtools.app/Contents/MacOS/cli";
   const hasWechatCli = isDarwin && existsSync(wechatCliPath);
   const tasks = [
-    runProbe(execFileImpl, "adb", ["devices", "-l"]).then(({ stdout }) => {
-      adbAvailable = true;
-      androidStates = parseAdbDeviceStates(stdout);
-    }).catch(() => {
-    }),
-    runProbe(execFileImpl, "emulator", ["-list-avds"]).then(({ stdout }) => {
-      androidAvds = parseAvdList(stdout);
-    }).catch(() => {
-    }),
-    runProbe(execFileImpl, "java", ["-version"]).then(() => {
+    probeQuietly2(runProbe(execFileImpl, "adb", ["devices", "-l"]).then(
+      /** @param {any} r */
+      ({ stdout }) => {
+        adbAvailable = true;
+        androidStates = parseAdbDeviceStates(stdout);
+      }
+    ), "\u63A2\u6D4B adb \u8BBE\u5907\u5931\u8D25"),
+    probeQuietly2(runProbe(execFileImpl, "emulator", ["-list-avds"]).then(
+      /** @param {any} r */
+      ({ stdout }) => {
+        androidAvds = parseAvdList(stdout);
+      }
+    ), "\u8BFB\u53D6 AVD \u5217\u8868\u5931\u8D25"),
+    probeQuietly2(runProbe(execFileImpl, "java", ["-version"]).then(() => {
       hasJava = true;
-    }).catch(() => {
-    }),
-    runProbe(execFileImpl, "hdc", ["list", "targets"]).then(({ stdout }) => {
-      hdcAvailable = true;
-      harmonyTargets = parseHdcTargets2(stdout);
-    }).catch(() => {
-    }),
-    runProbe(execFileImpl, "hvigorw", ["--version"]).then(() => {
+    }), "\u63A2\u6D4B java \u5931\u8D25"),
+    probeQuietly2(runProbe(execFileImpl, "hdc", ["list", "targets"]).then(
+      /** @param {any} r */
+      ({ stdout }) => {
+        hdcAvailable = true;
+        harmonyTargets = parseHdcTargets2(stdout);
+      }
+    ), "\u63A2\u6D4B hdc \u76EE\u6807\u5931\u8D25"),
+    probeQuietly2(runProbe(execFileImpl, "hvigorw", ["--version"]).then(() => {
       hasHvigor = true;
-    }).catch(() => {
-    }),
-    probeSurfaceEnvironment({ projectDir: projectDir || void 0, miniappDir, execFileImpl }).then((res) => {
+    }), "\u63A2\u6D4B hvigorw \u5931\u8D25"),
+    probeQuietly2(probeSurfaceEnvironment({ projectDir: projectDir || void 0, miniappDir, execFileImpl }).then((res) => {
       if (res?.miniapp) miniappProbe = res.miniapp;
-    }).catch(() => {
-    })
+    }), "\u63A2\u6D4B\u5C0F\u7A0B\u5E8F\u73AF\u5883\u5931\u8D25")
   ];
   if (isDarwin) {
     tasks.push(
-      runProbe(execFileImpl, "xcode-select", ["-p"]).then(({ stdout }) => {
-        xcodePath = String(stdout ?? "").trim();
-      }).catch(() => {
-      }),
-      runProbe(execFileImpl, "xcrun", ["simctl", "list", "devices", "available", "-j"]).then(({ stdout }) => {
-        iosDevices = parseSimctlAvailable(stdout);
-      }).catch(() => {
-      }),
-      runProbe(execFileImpl, "idb", ["--help"]).then(() => {
+      probeQuietly2(runProbe(execFileImpl, "xcode-select", ["-p"]).then(
+        /** @param {any} r */
+        ({ stdout }) => {
+          xcodePath = String(stdout ?? "").trim();
+        }
+      ), "\u63A2\u6D4B Xcode \u8DEF\u5F84\u5931\u8D25"),
+      probeQuietly2(runProbe(execFileImpl, "xcrun", ["simctl", "list", "devices", "available", "-j"]).then(
+        /** @param {any} r */
+        ({ stdout }) => {
+          iosDevices = parseSimctlAvailable(stdout);
+        }
+      ), "\u63A2\u6D4B iOS \u6A21\u62DF\u5668\u5217\u8868\u5931\u8D25"),
+      probeQuietly2(runProbe(execFileImpl, "idb", ["--help"]).then(() => {
         hasIdb = true;
-      }).catch(() => {
-      }),
-      runProbe(execFileImpl, "pod", ["--version"]).then(() => {
+      }), "\u63A2\u6D4B idb \u5931\u8D25"),
+      probeQuietly2(runProbe(execFileImpl, "pod", ["--version"]).then(() => {
         hasPod = true;
-      }).catch(() => {
-      })
+      }), "\u63A2\u6D4B CocoaPods \u5931\u8D25")
     );
   }
   const [installers] = await Promise.all([detectInstallers(execFileImpl), ...tasks]);
@@ -2608,7 +2953,7 @@ function buildLegacyPluginMigrationReceipt(pluginKey, { fromVersion = null, targ
     finishedAt: Date.now()
   };
 }
-function resolveUpdatePrecheck({ pluginKey, isDev = false, fromVersion = null, targetVersion = null } = {}) {
+function resolveUpdatePrecheck({ pluginKey = "", isDev = false, fromVersion = null, targetVersion = null } = {}) {
   if (isDev) {
     return {
       ok: false,
@@ -2729,7 +3074,7 @@ function parseLsRemoteTags(stdout) {
 async function checkRemoteLatestVersion({
   currentVersion = "0.0.0",
   fetchImpl = globalThis.fetch,
-  execImpl,
+  execImpl = void 0,
   timeoutMs = REMOTE_CHECK_TIMEOUT_MS,
   releaseUrl = GITHUB_RELEASE_URL,
   gitUrl = GITHUB_REPO_GIT_URL
@@ -2761,7 +3106,7 @@ async function checkRemoteLatestVersion({
         releaseError = `http_${response?.status ?? "error"}`;
       }
     } catch (error) {
-      releaseError = error?.message ?? String(error);
+      releaseError = formatErrorMessage(error);
     }
   }
   if (typeof execImpl === "function") {
@@ -2789,7 +3134,7 @@ async function checkRemoteLatestVersion({
     } catch (error) {
       return {
         ok: false,
-        error: error?.message ?? releaseError ?? "check_failed",
+        error: formatErrorMessage(error, releaseError ?? "check_failed"),
         checkedAt: Date.now()
       };
     }
@@ -2899,6 +3244,20 @@ function normalizeUpdateReceipt(receipt, {
 // src/changelog-helper.mjs
 import { readFile as readFile6 } from "node:fs/promises";
 import path8 from "node:path";
+
+// src/plugin-log.mjs
+var GLOBAL_URL_USERINFO_RE = new RegExp(CORE_URL_USERINFO_RE.source, "gi");
+var GLOBAL_KNOWN_TOKEN_RE = new RegExp(CORE_KNOWN_TOKEN_RE.source, "g");
+var GLOBAL_JWT_RE = new RegExp(CORE_JWT_RE.source, "g");
+function redactPluginText(text) {
+  return String(text ?? "").replace(GLOBAL_URL_USERINFO_RE, (match) => match.replace(/:\/\/[^/\s@]+:[^/\s@]+@/, "://***:***@")).replace(GLOBAL_KNOWN_TOKEN_RE, "[REDACTED]").replace(GLOBAL_JWT_RE, "[REDACTED_JWT]");
+}
+function logPluginError(label, error) {
+  const safeMessage = redactPluginText(formatErrorMessage(error));
+  console.error(`[miyoo-plugin] ${label}: ${safeMessage}`);
+}
+
+// src/changelog-helper.mjs
 var VERSION_HEADER_RE = /^##\s+\[?v?(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)\]?(?:\s*(?:-\s*([^\s]+)|[（(]\s*([^）)]+?)\s*[）)]))?\s*$/;
 var SUB_HEADING_RE = /^###\s+(.+?)\s*$/;
 var BULLET_RE = /^[-*]\s+(.+)$/;
@@ -3002,15 +3361,18 @@ async function loadPluginChangelog(pluginRoot, currentVersion) {
     const current = entries.find((item) => item.version === currentVersion) ?? entries[0] ?? null;
     const history = entries.filter((item) => item !== current);
     return { current, history };
-  } catch {
+  } catch (error) {
+    if (!isExpectedErrorCode(error, ["ENOENT", "ENOTDIR"])) {
+      logPluginError("\u8BFB\u53D6 CHANGELOG.md \u5931\u8D25", error);
+    }
     return { current: null, history: [] };
   }
 }
 
 // src/canvas-open-helper.mjs
-import { execFile as execFile5 } from "node:child_process";
+import { execFile as execFile6 } from "node:child_process";
 function runExec(cmd, args, opts = {}) {
-  const { maxOutputBytes = 2e3, maxBuffer = 2 * 1024 * 1024, execFileImpl = execFile5, cwd: rawCwd, ...execOpts } = opts;
+  const { maxOutputBytes = 2e3, maxBuffer = 2 * 1024 * 1024, execFileImpl = execFile6, cwd: rawCwd, ...execOpts } = opts;
   const safeCwd = resolveSafeCwd(rawCwd);
   const finalOpts = { timeout: 15e3, maxBuffer, ...execOpts, ...safeCwd ? { cwd: safeCwd } : {} };
   const sliceOutput = (text) => maxOutputBytes === null || maxOutputBytes === Infinity ? String(text) : String(text).slice(0, maxOutputBytes);
@@ -3053,7 +3415,7 @@ async function ensureServerForOpen({ origin, fetchStatus, controller }) {
     }
     return { ok: true, status: refreshed };
   } catch (error) {
-    return { ok: false, error: `\u542F\u52A8\u672C\u5730\u753B\u5E03\u670D\u52A1\u5931\u8D25\uFF1A${error?.message ?? error}` };
+    return { ok: false, error: `\u542F\u52A8\u672C\u5730\u753B\u5E03\u670D\u52A1\u5931\u8D25\uFF1A${formatErrorMessage(error)}` };
   }
 }
 
@@ -3076,7 +3438,7 @@ function pipeToCommand(cmd, args, text, spawnImpl = spawn2, baseEnv = process.en
     try {
       child = spawnImpl(cmd, args, { stdio: ["pipe", "ignore", "pipe"], env });
     } catch (error) {
-      finish({ ok: false, error: error?.message ?? String(error) });
+      finish({ ok: false, error: formatErrorMessage(error) });
       return;
     }
     let stderr = "";
@@ -3084,7 +3446,7 @@ function pipeToCommand(cmd, args, text, spawnImpl = spawn2, baseEnv = process.en
       if (stderr.length < 1e3) stderr += String(chunk);
     });
     child.on("error", (error) => {
-      finish({ ok: false, error: error?.message ?? String(error) });
+      finish({ ok: false, error: formatErrorMessage(error) });
     });
     child.on("close", (code) => {
       if (code === 0) {
@@ -3096,7 +3458,7 @@ function pipeToCommand(cmd, args, text, spawnImpl = spawn2, baseEnv = process.en
     try {
       child.stdin?.end(Buffer.from(text, "utf8"));
     } catch (error) {
-      finish({ ok: false, error: error?.message ?? String(error) });
+      finish({ ok: false, error: formatErrorMessage(error) });
     }
   });
 }
@@ -3158,6 +3520,14 @@ import {
 import path9 from "node:path";
 import { fileURLToPath as fileURLToPath2 } from "node:url";
 var HERE = path9.dirname(fileURLToPath2(import.meta.url));
+var MISSING_PATH_CODES = (
+  /** @type {const} */
+  ["ENOENT", "ENOTDIR"]
+);
+var MISSING_LINK_CODES = (
+  /** @type {const} */
+  ["ENOENT", "EINVAL"]
+);
 function resolvePluginRoot(here = HERE) {
   const parent = path9.resolve(here, "..");
   if (existsSync2(path9.join(parent, "orca-plugin.json")) || existsSync2(path9.join(parent, "packages", "mcp", "dist"))) {
@@ -3206,7 +3576,10 @@ async function existsNonEmptyReadable(targetPath) {
     await access2(targetPath, constants3.R_OK);
     const info = await stat3(targetPath);
     return info.isFile() && info.size > 0;
-  } catch {
+  } catch (error) {
+    if (!isExpectedErrorCode(error, MISSING_PATH_CODES)) {
+      logPluginError(`\u68C0\u67E5\u8FD0\u884C\u65F6\u6587\u4EF6\u53EF\u8BFB\u6027\u5931\u8D25 (${path9.basename(targetPath)})`, error);
+    }
     return false;
   }
 }
@@ -3224,7 +3597,12 @@ async function copyDirFiles(srcDir, dstDir) {
   }
 }
 async function listRelativeFiles(dir, prefix = "", exclude = /* @__PURE__ */ new Set()) {
-  const entries = await readdir2(dir, { withFileTypes: true }).catch(() => []);
+  const entries = await ignoreExpectedError(
+    () => readdir2(dir, { withFileTypes: true }),
+    MISSING_PATH_CODES,
+    /** @type {import('node:fs').Dirent[]} */
+    []
+  );
   const files = [];
   for (const entry of entries) {
     const rel = prefix ? `${prefix}/${entry.name}` : entry.name;
@@ -3242,9 +3620,9 @@ async function atomicSymlink(target, linkPath, type = void 0) {
   const dir = path9.dirname(linkPath);
   const name = path9.basename(linkPath);
   const tmpLink = path9.join(dir, `.link.tmp-${name}-${process.pid}-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`);
-  const existing = await lstat6(linkPath).catch(() => null);
+  const existing = await ignoreExpectedError(() => lstat6(linkPath), MISSING_PATH_CODES, null);
   if (existing?.isSymbolicLink()) {
-    const currentTarget = await readlink2(linkPath).catch(() => null);
+    const currentTarget = await ignoreExpectedError(() => readlink2(linkPath), MISSING_LINK_CODES, null);
     if (currentTarget === target) return;
   }
   await symlink(target, tmpLink, type);
@@ -3254,8 +3632,10 @@ async function atomicSymlink(target, linkPath, type = void 0) {
   try {
     await rename2(tmpLink, linkPath);
   } catch (error) {
-    await rm2(tmpLink, { force: true }).catch(() => {
-    });
+    await disposeQuietly(
+      () => rm2(tmpLink, { force: true }),
+      (err) => logPluginError(`\u6E05\u7406\u4E34\u65F6\u7B26\u53F7\u94FE\u63A5\u5931\u8D25 (${name})`, err)
+    );
     throw error;
   }
 }
@@ -3264,27 +3644,43 @@ async function cleanupRuntimeLeftovers(runtime, activeReleaseName, {
   releaseMaxAgeMs = DEFAULT_RELEASE_MAX_AGE_MS
 } = {}) {
   const now = Date.now();
-  const topEntries = await readdir2(runtime, { withFileTypes: true }).catch(() => []);
+  const topEntries = await ignoreExpectedError(
+    () => readdir2(runtime, { withFileTypes: true }),
+    MISSING_PATH_CODES,
+    /** @type {import('node:fs').Dirent[]} */
+    []
+  );
   for (const entry of topEntries) {
     const ownerPid = parseTempRuntimeOwnerPid(entry.name);
     if (!ownerPid) continue;
     const full = path9.join(runtime, entry.name);
-    const info = await lstat6(full).catch(() => null);
+    const info = await ignoreExpectedError(() => lstat6(full), MISSING_PATH_CODES, null);
     if (!info) continue;
     if (!pidAlive(ownerPid) || now - info.mtimeMs > 5e3) {
-      await rm2(full, { recursive: true, force: true }).catch(() => {
-      });
+      await disposeQuietly(
+        () => rm2(full, { recursive: true, force: true }),
+        (err) => logPluginError(`\u6E05\u7406\u8FC7\u671F\u4E34\u65F6\u8FD0\u884C\u65F6\u76EE\u5F55\u5931\u8D25 (${entry.name})`, err)
+      );
     }
   }
   const releasesDir = path9.join(runtime, "releases");
-  const activeTarget = await readlink2(path9.join(runtime, "current")).catch(() => null);
+  const activeTarget = await ignoreExpectedError(
+    () => readlink2(path9.join(runtime, "current")),
+    MISSING_LINK_CODES,
+    null
+  );
   const activeFromLink = activeTarget ? path9.basename(activeTarget) : activeReleaseName;
-  const releases = await readdir2(releasesDir, { withFileTypes: true }).catch(() => []);
+  const releases = await ignoreExpectedError(
+    () => readdir2(releasesDir, { withFileTypes: true }),
+    MISSING_PATH_CODES,
+    /** @type {import('node:fs').Dirent[]} */
+    []
+  );
   const releaseEntries = [];
   for (const entry of releases) {
     if (!entry.isDirectory()) continue;
     const full = path9.join(releasesDir, entry.name);
-    const info = await lstat6(full).catch(() => null);
+    const info = await ignoreExpectedError(() => lstat6(full), MISSING_PATH_CODES, null);
     if (!info) continue;
     releaseEntries.push({ name: entry.name, full, mtimeMs: info.mtimeMs });
   }
@@ -3294,18 +3690,27 @@ async function cleanupRuntimeLeftovers(runtime, activeReleaseName, {
     if (item.name === activeReleaseName || item.name === activeFromLink) continue;
     if (recentNames.has(item.name)) continue;
     if (now - item.mtimeMs >= releaseMaxAgeMs) {
-      await rm2(item.full, { recursive: true, force: true }).catch(() => {
-      });
+      await disposeQuietly(
+        () => rm2(item.full, { recursive: true, force: true }),
+        (err) => logPluginError(`\u6E05\u7406\u5386\u53F2\u8FD0\u884C\u65F6\u7248\u672C\u5931\u8D25 (${item.name})`, err)
+      );
     }
   }
 }
 async function ensureRuntimeDropped(pluginRoot = PLUGIN_ROOT, options = {}) {
-  const runtime = runtimeDir();
+  const runtime = runtimeDir(void 0);
   const mcpDist = path9.join(pluginRoot, "packages", "mcp", "dist");
   const serverDist = path9.join(pluginRoot, "packages", "server", "dist");
   const canvasDist = path9.join(pluginRoot, "packages", "canvas", "dist");
   const manifestPath = path9.join(mcpDist, "runtime-manifest.json");
-  const manifest = await readFile7(manifestPath, "utf8").then(JSON.parse).catch(() => null);
+  let manifest = null;
+  try {
+    manifest = JSON.parse(await readFile7(manifestPath, "utf8"));
+  } catch (error) {
+    if (!isExpectedErrorCode(error, MISSING_PATH_CODES)) {
+      logPluginError("\u8BFB\u53D6 runtime-manifest.json \u5931\u8D25", error);
+    }
+  }
   const targetVersion = options.version ?? manifest?.version ?? RUNTIME_VERSION;
   const force = options.force === true;
   const source = typeof options.source === "string" && options.source.trim() ? options.source.trim() : null;
@@ -3328,10 +3733,14 @@ async function ensureRuntimeDropped(pluginRoot = PLUGIN_ROOT, options = {}) {
   const currentLink = path9.join(runtime, "current");
   let installedVersion = null;
   try {
-    installedVersion = JSON.parse(await readFile7(versionFile, "utf8")).version;
-  } catch {
+    const versionData = JSON.parse(await readFile7(versionFile, "utf8"));
+    installedVersion = typeof versionData?.version === "string" ? versionData.version : null;
+  } catch (error) {
+    if (!isExpectedErrorCode(error, MISSING_PATH_CODES)) {
+      logPluginError("\u8BFB\u53D6\u5DF2\u5B89\u88C5 version.json \u5931\u8D25\uFF0C\u5C06\u91CD\u65B0\u843D\u76D8", error);
+    }
   }
-  const currentStat = await lstat6(currentLink).catch(() => null);
+  const currentStat = await ignoreExpectedError(() => lstat6(currentLink), MISSING_PATH_CODES, null);
   const allPresent = hasSchemaFiles && hasServerSchemaFiles && Boolean(currentStat?.isSymbolicLink()) && (await Promise.all(requiredRelatives.map((rel) => existsNonEmptyReadable(path9.join(runtime, rel))))).every(Boolean);
   if (!force && installedVersion === targetVersion && allPresent) {
     return { runtime, updated: false, version: targetVersion };
@@ -3376,8 +3785,10 @@ async function ensureRuntimeDropped(pluginRoot = PLUGIN_ROOT, options = {}) {
     );
     await rename2(stagingDir, releaseDir);
   } catch (error) {
-    await rm2(stagingDir, { recursive: true, force: true }).catch(() => {
-    });
+    await disposeQuietly(
+      () => rm2(stagingDir, { recursive: true, force: true }),
+      (err) => logPluginError("\u6E05\u7406 staging \u76EE\u5F55\u5931\u8D25", err)
+    );
     throw error;
   }
   const symlinkType = process.platform === "win32" ? "junction" : void 0;
@@ -3386,8 +3797,10 @@ async function ensureRuntimeDropped(pluginRoot = PLUGIN_ROOT, options = {}) {
     await symlink(path9.join("releases", releaseName), tmpCurrent, symlinkType);
     await rename2(tmpCurrent, currentLink);
   } catch (error) {
-    await rm2(tmpCurrent, { force: true }).catch(() => {
-    });
+    await disposeQuietly(
+      () => rm2(tmpCurrent, { force: true }),
+      (err) => logPluginError("\u6E05\u7406\u4E34\u65F6 current \u94FE\u63A5\u5931\u8D25", err)
+    );
     throw error;
   }
   for (const name of RUNTIME_ENTRYPOINTS) {
@@ -3403,15 +3816,27 @@ async function ensureRuntimeDropped(pluginRoot = PLUGIN_ROOT, options = {}) {
 import { lstat as lstat7 } from "node:fs/promises";
 import path10 from "node:path";
 var SERVER_PORT = DEFAULT_SERVER_PORT;
+var MISSING_PATH_CODES2 = (
+  /** @type {const} */
+  ["ENOENT", "ENOTDIR"]
+);
 async function resolveProfileIfPresent(projectRoot, miyooHomeDir) {
   const projectId = projectIdFor(projectRoot);
   const profileDir = profileDirFor(projectId, miyooHomeDir);
-  const entry = await lstat7(path10.join(profileDir, "profile.json")).catch(() => null);
+  const entry = await ignoreExpectedError(
+    () => lstat7(path10.join(profileDir, "profile.json")),
+    MISSING_PATH_CODES2,
+    null
+  );
   return entry?.isFile() ? profileDir : null;
 }
 async function resolveEffectiveProfile(candidateProfileDir, projectRoot, miyooHomeDir) {
   if (candidateProfileDir) {
-    const entry = await lstat7(path10.join(candidateProfileDir, "profile.json")).catch(() => null);
+    const entry = await ignoreExpectedError(
+      () => lstat7(path10.join(candidateProfileDir, "profile.json")),
+      MISSING_PATH_CODES2,
+      null
+    );
     if (entry?.isFile()) return candidateProfileDir;
   }
   return resolveProfileIfPresent(projectRoot, miyooHomeDir);
@@ -3430,37 +3855,51 @@ async function resolveRecentRealProject(pluginRoot, miyooHomeDir) {
   return null;
 }
 async function hasCanvasProject(projectRoot) {
-  const entry = await lstat7(path10.join(projectRoot, "canvas", "canvas.json")).catch(() => null);
+  const entry = await ignoreExpectedError(
+    () => lstat7(path10.join(projectRoot, "canvas", "canvas.json")),
+    MISSING_PATH_CODES2,
+    null
+  );
   return Boolean(entry?.isFile());
 }
 async function readActiveWorkspace(orca) {
+  if (typeof orca?.host?.call !== "function") return null;
   try {
     const ctx = await orca.host.call("workspace.readContext", {});
     if (!ctx?.workspaceId) return null;
-    const listed = await orca.host.call("workspace.list", {}).catch(() => null);
-    const match = listed?.workspaces?.find((ws) => ws.id === ctx.workspaceId);
+    const listed = await orca.host.call("workspace.list", {}).catch((error) => {
+      logPluginError("\u8BFB\u53D6\u5DE5\u4F5C\u533A\u5217\u8868\u5931\u8D25", error);
+      return null;
+    });
+    const match = Array.isArray(listed?.workspaces) ? listed.workspaces.find((ws) => ws.id === ctx.workspaceId) : void 0;
     return {
       workspaceId: ctx.workspaceId,
       branch: ctx.branch,
       displayName: ctx.displayName,
       path: match && (!match.hostId || match.hostId === "local") ? match.path : null
     };
-  } catch {
+  } catch (error) {
+    logPluginError("\u8BFB\u53D6\u5F53\u524D\u5DE5\u4F5C\u533A\u4E0A\u4E0B\u6587\u5931\u8D25", error);
     return null;
   }
 }
-async function resolveInitialTarget(orca, pluginRoot, port = SERVER_PORT, miyooHomeDir) {
+async function resolveInitialTarget(orca, pluginRoot, port = SERVER_PORT, miyooHomeDir = void 0) {
   try {
     await cleanRecentProjects({ miyooHomeDir, pluginRoot });
   } catch (error) {
-    const message = `\u6E05\u7406\u9879\u76EE\u767B\u8BB0\u8868\u5931\u8D25\uFF0C\u5DF2\u8DF3\u8FC7\u7EE7\u7EED\u542F\u52A8: ${error?.message ?? error}`;
+    const message = `\u6E05\u7406\u9879\u76EE\u767B\u8BB0\u8868\u5931\u8D25\uFF0C\u5DF2\u8DF3\u8FC7\u7EE7\u7EED\u542F\u52A8: ${formatErrorMessage(error)}`;
     orca?.log?.(message);
     console.warn(`[miyoo-worker] ${message}`);
   }
   const origin = canvasOriginFor(port);
   const ws = await readActiveWorkspace(orca);
   if (ws?.path) {
-    const location = await resolveProjectLocation(ws.path).catch(() => null);
+    const location = await resolveProjectLocation(ws.path).catch((error) => {
+      if (!isExpectedErrorCode(error, MISSING_PATH_CODES2)) {
+        logPluginError("\u89E3\u6790\u5DE5\u4F5C\u533A\u9879\u76EE\u8DEF\u5F84\u5931\u8D25", error);
+      }
+      return null;
+    });
     if (location?.root && await hasCanvasProject(location.root)) {
       return {
         projectDir: location.root,
@@ -3539,7 +3978,7 @@ function createServerController({
   getUpdateState = null
 } = {}) {
   const origin = canvasOriginFor(port);
-  const scopedHome = extraEnv.MIYOO_HOME ? path10.resolve(extraEnv.MIYOO_HOME) : miyooHome();
+  const scopedHome = extraEnv.MIYOO_HOME ? path10.resolve(extraEnv.MIYOO_HOME) : miyooHome(void 0);
   const scopedEnv = { MIYOO_HOME: scopedHome, ...extraEnv };
   async function ensureServerRunning() {
     const target = await resolveInitialTarget(orca, pluginRoot, port, scopedHome);
@@ -3547,6 +3986,8 @@ function createServerController({
     return ensureProjectServer({
       projectDir: target.projectDir,
       profileDir: target.profileDir,
+      slug: void 0,
+      title: void 0,
       port,
       serverScript,
       canvasDist,
@@ -3580,7 +4021,7 @@ function createServerController({
       try {
         await orca.host.call("statusBar.update", bar);
       } catch (error) {
-        orca.log?.(`statusBar.update failed: ${error?.message ?? error}`);
+        orca.log?.(`statusBar.update failed: ${formatErrorMessage(error)}`);
       }
     }
     return status;
@@ -3598,6 +4039,10 @@ function createServerController({
 var CANVAS_ORIGIN = canvasOriginFor(SERVER_PORT);
 var ORCA_FALLBACK = "/Applications/Orca.app/Contents/Resources/bin/orca";
 var HERE2 = path11.dirname(fileURLToPath3(import.meta.url));
+var MISSING_PATH_CODES3 = (
+  /** @type {const} */
+  ["ENOENT", "ENOTDIR"]
+);
 var activeTimers = /* @__PURE__ */ new Set();
 async function runOrcaCli(args, opts = {}) {
   const cliOpts = { maxOutputBytes: null, maxBuffer: 2 * 1024 * 1024, ...opts };
@@ -3609,7 +4054,7 @@ async function runOrcaCli(args, opts = {}) {
       return { ...result, attempts };
     }
   }
-  const last = attempts[attempts.length - 1] ?? { ok: false, code: "ENOENT", stdout: "", stderr: "orca not found" };
+  const last = attempts[attempts.length - 1] ?? { cmd: ORCA_FALLBACK, args, ok: false, code: "ENOENT", stdout: "", stderr: "orca not found" };
   return { ...last, attempts };
 }
 async function resolveInstalledPluginInfo(preferredKey = process.env.ORCA_PLUGIN_KEY?.trim() || null) {
@@ -3625,7 +4070,7 @@ async function resolvePluginKey() {
   }
   const info = await resolveInstalledPluginInfo(null);
   if (info?.pluginKey) {
-    return { pluginKey: info.pluginKey, fromEnv: false, info };
+    return { pluginKey: String(info.pluginKey), fromEnv: false, info };
   }
   return { pluginKey: DEFAULT_PLUGIN_KEY, fromEnv: false, info: null };
 }
@@ -3634,7 +4079,10 @@ async function readUpdateReceipt(receiptPath, { currentVersion = RUNTIME_VERSION
     const raw = await readFile8(receiptPath, "utf8");
     const data = JSON.parse(raw);
     return normalizeUpdateReceipt(data, { currentVersion, hasUpdate });
-  } catch {
+  } catch (error) {
+    if (!isExpectedErrorCode(error, MISSING_PATH_CODES3)) {
+      logPluginError("\u8BFB\u53D6\u66F4\u65B0\u56DE\u6267\u5931\u8D25", error);
+    }
     return null;
   }
 }
@@ -3657,7 +4105,7 @@ async function activate(orca) {
   let remoteCheckPromise = null;
   let updateInFlight = false;
   let pluginInfoCache = null;
-  const receiptPath = path11.join(miyooHome(), "plugin-update-receipt.json");
+  const receiptPath = path11.join(miyooHome(void 0), "plugin-update-receipt.json");
   const controller = createServerController({
     orca,
     pluginRoot: PLUGIN_ROOT,
@@ -3670,7 +4118,10 @@ async function activate(orca) {
   async function buildPanelState(statusOverride = null) {
     const status = statusOverride ?? await fetchServerStatus(CANVAS_ORIGIN);
     if (!pluginInfoCache) {
-      pluginInfoCache = await resolveInstalledPluginInfo().catch(() => null);
+      pluginInfoCache = await resolveInstalledPluginInfo().catch((error) => {
+        logPluginError("\u89E3\u6790\u5DF2\u5B89\u88C5\u63D2\u4EF6\u4FE1\u606F\u5931\u8D25", error);
+        return null;
+      });
     }
     const receipt = await readUpdateReceipt(receiptPath, {
       currentVersion: RUNTIME_VERSION,
@@ -3706,7 +4157,7 @@ async function activate(orca) {
       const payload = await buildPanelState(statusOverride);
       await orca.panels.post("miyoo.stateChanged", payload);
     } catch (error) {
-      orca.log?.(`panels.post failed: ${error?.message ?? error}`);
+      orca.log?.(`panels.post failed: ${formatErrorMessage(error)}`);
     }
   }
   async function refreshRemoteVersion() {
@@ -3721,8 +4172,8 @@ async function activate(orca) {
         });
         remoteState.checkedAt = res.checkedAt ?? Date.now();
         if (res.ok) {
-          remoteState.latestVersion = res.version;
-          remoteState.latestTag = res.tag;
+          remoteState.latestVersion = res.version ?? null;
+          remoteState.latestTag = res.tag ?? null;
           remoteState.notes = res.notes ?? "";
           remoteState.releaseUrl = res.url ?? null;
           remoteState.source = res.source ?? null;
@@ -3732,7 +4183,7 @@ async function activate(orca) {
           remoteState.error = res.error ?? "check_failed";
         }
       } catch (error) {
-        remoteState.error = error?.message ?? String(error);
+        remoteState.error = formatErrorMessage(error);
       } finally {
         remoteState.checking = false;
         remoteCheckPromise = null;
@@ -3746,7 +4197,7 @@ async function activate(orca) {
   try {
     await controller.ensureServerRunning();
   } catch (error) {
-    orca.log(`initial server start failed: ${error?.message ?? error}`);
+    orca.log(`initial server start failed: ${formatErrorMessage(error)}`);
   }
   await controller.refreshStatusBar();
   const heartbeat = setInterval(async () => {
@@ -3754,7 +4205,7 @@ async function activate(orca) {
       await controller.checkAndRestartIfNeeded();
       await controller.refreshStatusBar();
     } catch (error) {
-      orca.log(`heartbeat error: ${error?.message ?? error}`);
+      orca.log(`heartbeat error: ${formatErrorMessage(error)}`);
     }
   }, 6e4);
   heartbeat.unref?.();
@@ -3775,7 +4226,7 @@ async function activate(orca) {
     if (!res.ok && resolved.fromEnv) {
       const info = await resolveInstalledPluginInfo();
       if (info?.pluginKey && info.pluginKey !== resolved.pluginKey) {
-        res = await runOrcaCli(["plugin", "open", info.pluginKey, "--panel", "miyoo-status", "--json"]);
+        res = await runOrcaCli(["plugin", "open", String(info.pluginKey), "--panel", "miyoo-status", "--json"]);
       }
     }
     return JSON.stringify({ ok: Boolean(res.ok), pluginKey: resolved.pluginKey, attempts: res.attempts }, null, 2);
@@ -3794,7 +4245,12 @@ async function activate(orca) {
   async function resolveOpenUrl(workspace) {
     const status = await fetchServerStatus(CANVAS_ORIGIN);
     if (workspace?.path && Array.isArray(status?.projects)) {
-      const location = await resolveProjectLocation(workspace.path).catch(() => null);
+      const location = await resolveProjectLocation(workspace.path).catch((error) => {
+        if (!isExpectedErrorCode(error, MISSING_PATH_CODES3)) {
+          logPluginError("\u89E3\u6790\u6253\u5F00\u94FE\u63A5\u9879\u76EE\u8DEF\u5F84\u5931\u8D25", error);
+        }
+        return null;
+      });
       if (location?.root) {
         for (const item of status.projects) {
           if (item?.slug && item?.projectDir && await samePath(item.projectDir, location.root)) {
@@ -3875,22 +4331,39 @@ async function activate(orca) {
     });
     orca.panels.handle("miyoo.checkEnvironment", async () => {
       const [status, workspace] = await Promise.all([
-        fetchServerStatus(CANVAS_ORIGIN).catch(() => null),
-        readActiveWorkspace(orca).catch(() => null)
+        fetchServerStatus(CANVAS_ORIGIN).catch((error) => {
+          logPluginError("\u68C0\u67E5\u753B\u5E03\u670D\u52A1\u72B6\u6001\u5931\u8D25", error);
+          return null;
+        }),
+        readActiveWorkspace(orca).catch((error) => {
+          logPluginError("\u8BFB\u53D6\u5F53\u524D\u5DE5\u4F5C\u533A\u5931\u8D25", error);
+          return null;
+        })
       ]);
-      const candidates = [workspace?.path, status?.projectDir].filter(Boolean);
+      const candidates = [workspace?.path, status?.projectDir].filter((item) => typeof item === "string" && item.length > 0);
       let projectDir = null;
       for (const candidate of candidates) {
-        const location = await resolveProjectLocation(candidate).catch(() => null);
+        const location = await resolveProjectLocation(candidate).catch((error) => {
+          if (!isExpectedErrorCode(error, MISSING_PATH_CODES3)) {
+            logPluginError("\u89E3\u6790\u73AF\u5883\u4F53\u68C0\u9879\u76EE\u8DEF\u5F84\u5931\u8D25", error);
+          }
+          return null;
+        });
         const root = location?.root ?? null;
         if (!root) continue;
-        const isStarter = await isBuiltinExampleProject(root, { pluginRoot: PLUGIN_ROOT }).catch(() => false);
+        const isStarter = await isBuiltinExampleProject(root, { pluginRoot: PLUGIN_ROOT }).catch((error) => {
+          logPluginError("\u68C0\u67E5\u5185\u7F6E\u793A\u4F8B\u9879\u76EE\u5931\u8D25", error);
+          return false;
+        });
         if (!isStarter) {
           projectDir = root;
           break;
         }
       }
-      const report = await diagnoseSurfaceEnvironment({ projectDir });
+      const report = await diagnoseSurfaceEnvironment({ projectDir: (
+        /** @type {any} */
+        projectDir
+      ) });
       return {
         ok: true,
         checkedAt: Date.now(),
@@ -3970,11 +4443,11 @@ function buildUpdateRunnerLaunch({
   findNode = findSystemNode,
   baseEnv = process.env,
   runnerScript = path11.join(HERE2, "update-runner.mjs"),
-  pluginKey,
-  receiptPath,
+  pluginKey = DEFAULT_PLUGIN_KEY,
+  receiptPath = "",
   fromVersion = RUNTIME_VERSION,
   targetVersion = null,
-  preferredCwd
+  preferredCwd = void 0
 } = {}) {
   const node = findNode();
   const env = { ...baseEnv, ...node.env };
@@ -3997,7 +4470,10 @@ function buildUpdateRunnerLaunch({
     args,
     spawnOpts: {
       detached: true,
-      stdio: "ignore",
+      stdio: (
+        /** @type {'ignore'} */
+        "ignore"
+      ),
       env,
       ...safeCwd ? { cwd: safeCwd } : {}
     }

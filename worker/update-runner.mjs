@@ -4,6 +4,73 @@ import { mkdir, rename, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 
+// ../schema/src/errors.mjs
+function isThenable(value) {
+  return value != null && (typeof value === "object" || typeof value === "function") && typeof /** @type {{ then?: unknown }} */
+  value.then === "function";
+}
+function disposeQuietly(fnOrPromise, onUnexpected = null) {
+  if (fnOrPromise == null) return void 0;
+  const report = (error) => {
+    if (typeof onUnexpected === "function") {
+      onUnexpected(error);
+    }
+  };
+  if (typeof fnOrPromise === "function") {
+    let result;
+    try {
+      result = fnOrPromise();
+    } catch (error) {
+      report(error);
+      return void 0;
+    }
+    if (isThenable(result)) {
+      return Promise.resolve(result).then(
+        () => void 0,
+        (error) => {
+          report(error);
+          return void 0;
+        }
+      );
+    }
+    return void 0;
+  }
+  if (isThenable(fnOrPromise)) {
+    return Promise.resolve(fnOrPromise).then(
+      () => void 0,
+      (error) => {
+        report(error);
+        return void 0;
+      }
+    );
+  }
+  return void 0;
+}
+function formatErrorMessage(error, fallback = "\u672A\u77E5\u9519\u8BEF") {
+  if (error instanceof Error) {
+    return error.message || error.name || fallback;
+  }
+  if (typeof error === "string") {
+    const trimmed = error.trim();
+    return trimmed || fallback;
+  }
+  if (error && typeof error === "object") {
+    const msg = (
+      /** @type {{ message?: unknown }} */
+      error.message
+    );
+    if (typeof msg === "string" && msg.trim()) return msg.trim();
+    const code = (
+      /** @type {{ code?: unknown }} */
+      error.code
+    );
+    if (typeof code === "string" && code.trim()) return code.trim();
+  }
+  if (error == null) return fallback;
+  const text = String(error);
+  return text && text !== "[object Object]" ? text : fallback;
+}
+
 // ../server/src/runtime-utils.mjs
 import { accessSync, constants, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
@@ -18,11 +85,88 @@ function isReadableDir(dirPath) {
   }
 }
 function resolveSafeCwd(preferredDir, fallbackDir = homedir()) {
-  if (isReadableDir(preferredDir)) return preferredDir;
+  if (typeof preferredDir === "string" && isReadableDir(preferredDir)) return preferredDir;
   if (isReadableDir(fallbackDir)) return fallbackDir;
   const home = homedir();
   if (isReadableDir(home)) return home;
   return void 0;
+}
+
+// ../schema/src/redaction.mjs
+var CORE_CREDENTIAL_KEY_TOKENS = Object.freeze([
+  "password",
+  "passwd",
+  "pwd",
+  "passphrase",
+  "secret",
+  "token",
+  "authorization",
+  "cookie",
+  "apikey",
+  "privatekey",
+  "credential",
+  "credentials",
+  "jwt",
+  "bearer"
+]);
+var CORE_SENSITIVE_KEY_EXACT = Object.freeze([
+  "password",
+  "passwd",
+  "pwd",
+  "passphrase",
+  "token",
+  "accesstoken",
+  "refreshtoken",
+  "idtoken",
+  "authtoken",
+  "csrftoken",
+  "xsrftoken",
+  "sessiontoken",
+  "bearer",
+  "bearertoken",
+  "oauthtoken",
+  "jwt",
+  "secret",
+  "clientsecret",
+  "appsecret",
+  "apisecret",
+  "privatekey",
+  "signingkey",
+  "encryptionkey",
+  "apikey",
+  "accesskey",
+  "secretkey",
+  "authorization",
+  "cookie",
+  "cookies",
+  "setcookie",
+  "credential",
+  "credentials",
+  "session",
+  "sessionid",
+  "sessionkey",
+  "sessid",
+  "sesskey",
+  "jsessionid",
+  "phpsessid",
+  "connectsid",
+  "sid",
+  "signature"
+]);
+var CORE_JWT_RE = /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/;
+var CORE_KNOWN_TOKEN_RE = /\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}\b|\bgithub_pat_[A-Za-z0-9_]{20,}\b|\bsk-[A-Za-z0-9_-]{20,}\b|\bAKIA[0-9A-Z]{16}\b/;
+var CORE_URL_USERINFO_RE = /https?:\/\/[^/\s@]+:[^/\s@]+@/i;
+
+// src/plugin-log.mjs
+var GLOBAL_URL_USERINFO_RE = new RegExp(CORE_URL_USERINFO_RE.source, "gi");
+var GLOBAL_KNOWN_TOKEN_RE = new RegExp(CORE_KNOWN_TOKEN_RE.source, "g");
+var GLOBAL_JWT_RE = new RegExp(CORE_JWT_RE.source, "g");
+function redactPluginText(text) {
+  return String(text ?? "").replace(GLOBAL_URL_USERINFO_RE, (match) => match.replace(/:\/\/[^/\s@]+:[^/\s@]+@/, "://***:***@")).replace(GLOBAL_KNOWN_TOKEN_RE, "[REDACTED]").replace(GLOBAL_JWT_RE, "[REDACTED_JWT]");
+}
+function logPluginError(label, error) {
+  const safeMessage = redactPluginText(formatErrorMessage(error));
+  console.error(`[miyoo-plugin] ${label}: ${safeMessage}`);
 }
 
 // src/update-helper.mjs
@@ -185,20 +329,25 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
   if (!args.pluginKey || !args.receiptPath) {
     process.exitCode = 1;
   } else {
+    const pluginKey = args.pluginKey;
+    const receiptPath = args.receiptPath;
     try {
-      await runDetachedUpdate(args);
+      await runDetachedUpdate({ ...args, pluginKey, receiptPath });
     } catch (error) {
-      await writeReceiptAtomic(args.receiptPath, {
-        ok: false,
-        status: "failed",
-        code: "runner_exception",
-        message: error?.message ?? String(error),
-        pluginKey: args.pluginKey,
-        fromVersion: args.fromVersion ?? null,
-        targetVersion: args.targetVersion ?? null,
-        finishedAt: Date.now()
-      }).catch(() => {
-      });
+      logPluginError("\u540E\u53F0\u66F4\u65B0\u4EFB\u52A1\u5F02\u5E38", error);
+      await disposeQuietly(
+        () => writeReceiptAtomic(receiptPath, {
+          ok: false,
+          status: "failed",
+          code: "runner_exception",
+          message: formatErrorMessage(error),
+          pluginKey,
+          fromVersion: args.fromVersion ?? null,
+          targetVersion: args.targetVersion ?? null,
+          finishedAt: Date.now()
+        }),
+        (err) => logPluginError("\u5199\u5165\u66F4\u65B0\u5F02\u5E38\u56DE\u6267\u5931\u8D25", err)
+      );
       process.exitCode = 1;
     }
   }
