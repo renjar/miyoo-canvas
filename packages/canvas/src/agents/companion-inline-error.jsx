@@ -22,17 +22,35 @@ export function isPageTokenErrorCode(code) {
   return code === 'PAGE_TOKEN_INVALID' || code === 'PAGE_TOKEN_REQUIRED';
 }
 
+const FAILED_OR_UNCONFIRMED_DELIVERY_STATES = new Set(['notified_unconfirmed', 'failed_not_sent']);
+const FAILED_OR_UNCONFIRMED_STATUSES = new Set(['unconfirmed', 'delivery_failed', 'failed_not_sent']);
+
 /**
  * 归一化发送回调返回值与捕获异常为 `{ ok, message, code }`。
  */
 export function resolveSubmitOutcome(result, capturedError = null, fallbackMessage = '发送失败，请稍后重试') {
   if (typeof result === 'function') throw new TypeError('resolveSubmitOutcome 须传入已 await 的结果而非函数回调');
-  const ok = typeof result === 'object' && result !== null ? result.ok !== false : result !== false;
+  const isObj = typeof result === 'object' && result !== null;
+  const isUnconfirmed = isObj && (
+    result.unconfirmed === true
+    || result.deliveryState === 'notified_unconfirmed'
+    || result.status === 'unconfirmed'
+    || result.batch?.status === 'unconfirmed'
+  );
+  const isFailedDelivery = isObj && (
+    result.ok === false
+    || isUnconfirmed
+    || FAILED_OR_UNCONFIRMED_DELIVERY_STATES.has(result.deliveryState)
+    || FAILED_OR_UNCONFIRMED_STATUSES.has(result.status)
+    || FAILED_OR_UNCONFIRMED_STATUSES.has(result.batch?.status)
+  );
+  const ok = isObj ? !isFailedDelivery : result !== false;
   if (ok) return { ok: true, message: '', code: null };
+  const defaultMsg = isUnconfirmed ? '发送状态未确认，暂未收到总管回执，请检查后重试' : fallbackMessage;
   return {
     ok: false,
-    message: (typeof result === 'object' && result?.message) || capturedError?.message || fallbackMessage,
-    code: (typeof result === 'object' && result?.code) || capturedError?.code || null,
+    message: (isObj && (result.message || result.batch?.errorMessage)) || capturedError?.message || defaultMsg,
+    code: (isObj && (result.code || result.reason)) || capturedError?.code || null,
   };
 }
 

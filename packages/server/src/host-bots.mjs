@@ -331,30 +331,43 @@ async function readSafeSoulFirstParagraph({ botsRoot, botId, botName }) {
   return extractSoulFirstParagraph(buf.toString('utf8'));
 }
 
+const NUMERIC_REASON_RE = /^\d+$/;
+const AMBIGUOUS_NETWORK_CODES = new Set(['ECONNRESET', 'EPIPE', 'EAI_AGAIN', 'ENETUNREACH', 'EHOSTUNREACH', 'ECONNABORTED']);
+
 /** @returns {{ ok: false, definiteNotSent: boolean, unconfirmed: boolean, reason: string, message: string }} */
 function classifyOrcaBotError(/** @type {any} */ error, /** @type {any} */ payload = null) {
-  const rawMessage = payload?.error?.message ?? payload?.message ?? error?.stderr ?? error?.message ?? '';
-  const message = sanitizeOrcaCliErrorMessage(String(rawMessage ?? ''), 160);
-  const code = String(payload?.error?.code ?? payload?.code ?? error?.code ?? '').trim();
-  if (/** @type {NodeJS.ErrnoException} */ (error)?.code === 'ENOENT') {
+  const errCodeRaw = error?.code;
+  const errCodeStr = typeof errCodeRaw === 'string' ? errCodeRaw.trim() : '';
+  const payloadCode = String(payload?.error?.code ?? payload?.code ?? '').trim();
+  const payloadMessage = payload?.error?.message ?? payload?.message ?? '';
+  const stderrText = typeof error?.stderr === 'string' ? error.stderr.trim() : '';
+  const stderrTail = stderrText ? (stderrText.split(/\r?\n/).map(/** @param {string} line */ line => line.trim()).filter(Boolean).at(-1) ?? '') : '';
+  const errMessageRaw = typeof error?.message === 'string' ? error.message.trim() : '';
+  const errMessage = NUMERIC_REASON_RE.test(errMessageRaw) ? '' : errMessageRaw;
+  const message = sanitizeOrcaCliErrorMessage(String(payloadMessage || stderrTail || errMessage), 160);
+  const effectiveCode = payloadCode || (NUMERIC_REASON_RE.test(errCodeStr) ? '' : errCodeStr);
+
+  if (errCodeRaw === 'ENOENT') {
     return { ok: false, definiteNotSent: true, unconfirmed: false, reason: 'channel_unavailable', message: '未检测到 Orca CLI，本机总管通道不可用' };
   }
-  if (error?.killed || error?.signal === 'SIGTERM' || error?.code === 'ETIMEDOUT' || code === 'timeout') {
-    return { ok: false, definiteNotSent: false, unconfirmed: true, reason: 'timeout', message: '发送超时，暂无法确认总管是否收到' };
+  if (error?.killed || Boolean(error?.signal) || errCodeRaw === 'ETIMEDOUT' || payloadCode === 'timeout') {
+    return { ok: false, definiteNotSent: false, unconfirmed: true, reason: error?.signal ? 'signal_interrupted' : 'timeout', message: '发送超时，暂无法确认总管是否收到' };
   }
-  if (/not found|unknown bot|offline/i.test(`${code}\n${message}`)) {
+  if (AMBIGUOUS_NETWORK_CODES.has(errCodeStr)) {
+    return { ok: false, definiteNotSent: false, unconfirmed: true, reason: 'delivery_unconfirmed', message: message || '发送连接中断，暂无法确认总管是否收到' };
+  }
+  if (/not found|unknown bot|offline/i.test(`${effectiveCode}\n${message}`)) {
     return { ok: false, definiteNotSent: true, unconfirmed: false, reason: 'offline', message: message || '目标总管不可达或不存在' };
   }
-  if (/invalid|missing required|unknown option|usage:/i.test(`${code}\n${message}`)) {
+  if (/invalid|missing required|unknown option|usage:/i.test(`${effectiveCode}\n${message}`)) {
     return { ok: false, definiteNotSent: true, unconfirmed: false, reason: 'delivery_rejected', message: message || '总管投递参数校验失败' };
   }
-  return {
-    ok: false,
-    definiteNotSent: !payload && Boolean(error?.code),
-    unconfirmed: true,
-    reason: code || 'delivery_unconfirmed',
-    message: message || '发送至总管失败，暂无法确认是否已送达',
-  };
+  const hasExplicitExitCode = (typeof errCodeRaw === 'number' && errCodeRaw > 0) || NUMERIC_REASON_RE.test(errCodeStr);
+  const safeReason = effectiveCode && !NUMERIC_REASON_RE.test(effectiveCode) ? effectiveCode : '';
+  if ((payload && payload.ok === false) || hasExplicitExitCode) {
+    return { ok: false, definiteNotSent: true, unconfirmed: false, reason: safeReason || 'delivery_failed', message: message || '发送至总管失败，请检查目标状态后重试' };
+  }
+  return { ok: false, definiteNotSent: false, unconfirmed: true, reason: safeReason || 'delivery_unconfirmed', message: message || '发送至总管失败，暂无法确认是否已送达' };
 }
 
 function stripBotAddressPrefix(/** @type {unknown} */ raw) {
@@ -570,7 +583,9 @@ export function createOrcaBotOps({
         raw: parsed,
       };
     } catch (error) {
-      return classifyOrcaBotError(error);
+      const err = /** @type {any} */ (error);
+      const parsed = tryParseOrcaJson(err?.stdout) ?? tryParseOrcaJson(err?.stderr);
+      return classifyOrcaBotError(error, parsed);
     }
   }
 
@@ -607,7 +622,9 @@ export function createOrcaBotOps({
       }
       toolNames = extractOrcaBotToolNames(parsed);
     } catch (error) {
-      const classified = classifyOrcaBotError(error);
+      const err = /** @type {any} */ (error);
+      const parsed = tryParseOrcaJson(err?.stdout) ?? tryParseOrcaJson(err?.stderr);
+      const classified = classifyOrcaBotError(error, parsed);
       return { ok: false, supported: true, ensured: false, added: false, alreadyPresent: false, serverName: safeServerName, botId: resolvedBotId, reason: classified.reason, message: classified.message };
     }
 
@@ -662,7 +679,9 @@ export function createOrcaBotOps({
         botId: resolvedBotId,
       };
     } catch (error) {
-      const classified = classifyOrcaBotError(error);
+      const err = /** @type {any} */ (error);
+      const parsed = tryParseOrcaJson(err?.stdout) ?? tryParseOrcaJson(err?.stderr);
+      const classified = classifyOrcaBotError(error, parsed);
       return { ok: false, supported: true, ensured: false, added: false, alreadyPresent: false, serverName: safeServerName, botId: resolvedBotId, reason: classified.reason, message: classified.message };
     }
   }

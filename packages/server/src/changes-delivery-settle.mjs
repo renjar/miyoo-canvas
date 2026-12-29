@@ -450,6 +450,7 @@ export function createHostDeliverySettler(/** @type {any} */ deps) {
         projectId,
         batchId,
         deliveryState: finalBatch.deliveryState,
+        unconfirmed: finalBatch.status === BATCH_STATUS.UNCONFIRMED,
         connectionMode: isDirect ? 'orca-direct' : 'mcp',
         reason: finalBatch.errorReason,
         message: finalBatch.errorMessage || (isDirect

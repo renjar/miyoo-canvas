@@ -22,6 +22,7 @@ import {
   readServerLock,
   statusMatchesTargetPort,
 } from './control-process.mjs';
+import { buildSanitizedOrcaEnv } from './orca-workspace.mjs';
 import {
   allocateSlugInList,
   cleanRecentProjects,
@@ -392,7 +393,7 @@ export async function ensureProjectServer({
 
   const node = findSystemNode();
   /** @type {Record<string, string | undefined>} */
-  const env = { ...process.env, ...extraEnv, ...node.env };
+  const env = buildSanitizedOrcaEnv({ ...process.env, ...extraEnv, ...node.env });
   if (!node.env.ELECTRON_RUN_AS_NODE) delete env.ELECTRON_RUN_AS_NODE;
   if (canvasDist) env.MIYOO_CANVAS_DIST = canvasDist;
   env.MIYOO_IDLE_MS ??= '300000';

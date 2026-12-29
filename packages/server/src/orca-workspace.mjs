@@ -17,6 +17,18 @@ export const ORCA_AGENT_LIST_CACHE_TTL_MS = 12_000;
 const ORCA_SESSION_PREFIX = 'orca_session_id:';
 const RAW_UUID_RE = /^[0-9a-f][0-9a-f-]{7,63}$/i;
 export const VALID_ORCA_REQUEST_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
+export const STRIPPED_ORCA_PARENT_ENV_KEYS = Object.freeze([
+  'ORCA_AGENT_SESSION_ID', 'ORCA_SESSION_ID', 'ORCA_TERMINAL_HANDLE', 'ORCA_DISPATCH_ID', 'ORCA_RUN_ID',
+  'ORCA_BOT_ID', 'ORCA_BOT_TOOLS_TOKEN', 'ORCA_AGENT_SESSION_SPAWN_TOKEN', 'ORCA_STRUCTURED_SESSION', 'ORCA_CHAT_SCRATCH_DIR',
+]);
+
+/** 剥离继承自父会话/Bot 的 Orca 身份变量，保留定位本机 Orca 所需的环境配置。 @param {NodeJS.ProcessEnv | Record<string, any>} [baseEnv] */
+export function buildSanitizedOrcaEnv(baseEnv = process.env) {
+  /** @type {Record<string, any>} */
+  const next = { ...(baseEnv ?? {}) };
+  for (const key of STRIPPED_ORCA_PARENT_ENV_KEYS) delete next[key];
+  return next;
+}
 
 /** 清理 Orca CLI 原始错误消息（剥离命令行回显与本机绝对路径）。 @param {unknown} raw @param {number} [maxLen] */
 export function sanitizeOrcaCliErrorMessage(raw, maxLen = 160) {
@@ -294,6 +306,7 @@ export async function resolveOrcaWorktree({
       const safeCwd = resolveSafeCwd(projectReal, homeDir);
       const { stdout } = await execFileImpl(orcaBin, args, {
         timeout: timeoutMs,
+        env: buildSanitizedOrcaEnv(process.env),
         ...(safeCwd ? { cwd: safeCwd } : {}),
       });
       const parsed = tryParseOrcaJson(stdout);
@@ -670,9 +683,10 @@ export function createOrcaCliOps({
   const listCache = createOrcaListCache({ ttlMs: listCacheTtlMs, nowFn });
   /** @param {Record<string, any>} [options] */
   const withSafeCwd = (options = {}) => {
-    const { cwd: _ignored, ...rest } = options;
+    const { cwd: _ignored, env, ...rest } = options;
     const cwd = resolveSafeCwd(options.cwd);
-    return cwd ? { ...rest, cwd } : rest;
+    const sanitizedEnv = buildSanitizedOrcaEnv(env ?? process.env);
+    return cwd ? { ...rest, cwd, env: sanitizedEnv } : { ...rest, env: sanitizedEnv };
   };
   /** @param {string[]} args @param {Record<string, any>} [options] */
   const runExec = (args, options = {}) => limiter.run(

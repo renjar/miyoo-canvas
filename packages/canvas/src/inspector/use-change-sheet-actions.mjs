@@ -53,6 +53,23 @@ export function useChangeSheetDeliveryActions({
           noticeRef.current = result.message;
         }
         applyServerPayload({ ...(payloadRef.current ?? {}), ...result });
+        const batchStatus = result?.status ?? result?.batch?.status ?? null;
+        const isUnconfirmed = result?.unconfirmed === true
+          || result?.deliveryState === 'notified_unconfirmed'
+          || batchStatus === 'unconfirmed';
+        const isFailedDelivery = result?.ok === false
+          || isUnconfirmed
+          || result?.deliveryState === 'failed_not_sent'
+          || batchStatus === 'delivery_failed'
+          || batchStatus === 'failed_not_sent';
+        if (isFailedDelivery) {
+          reportError(
+            result?.message
+            || result?.batch?.errorMessage
+            || (isUnconfirmed ? '发送状态未确认，暂未收到总管回执，请检查后重试' : '通知未能发出，原修改单已保留'),
+          );
+          return false;
+        }
         return true;
       });
     } catch (err) {
